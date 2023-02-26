@@ -1,7 +1,11 @@
 dependencies {
+    api(project(":kirc-core"))
+    api(project(":kirc-image"))
+
     // kotlin
     implementation(kotlin("stdlib"))
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.6.4")
+    implementation(platform(coroutines.bom))
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
 
     // fuel
     implementation("com.github.kittinunf.fuel:fuel:2.3.1")
@@ -10,7 +14,7 @@ dependencies {
     implementation("im.toss:http-auth-parser:0.1.2")
 
     // jackson
-    implementation(platform("com.fasterxml.jackson:jackson-bom:2.14.2"))
+    implementation(platform(jackson.bom))
     implementation("com.fasterxml.jackson.core:jackson-databind")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jdk8")
     implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
@@ -20,17 +24,12 @@ dependencies {
     implementation("io.github.hakky54:sslcontext-kickstart:7.4.9")
 
     // tests
-    testImplementation(platform("org.junit:junit-bom:5.9.2"))
-    testImplementation("org.junit.jupiter:junit-jupiter-api")
-    testImplementation("org.junit.jupiter:junit-jupiter-params")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
+    testImplementation(platform(tests.junit.bom))
+    testImplementation(tests.bundles.junit)
+    testImplementation(tests.bundles.kotest)
 
     // resource injection
     testImplementation("io.hosuaby:inject-resources-junit-jupiter:0.3.2")
-
-    val kotest = "5.5.5"
-    testImplementation("io.kotest:kotest-runner-junit5:$kotest")
-    testImplementation("io.kotest:kotest-assertions-core-jvm:$kotest")
 }
 
 tasks {
