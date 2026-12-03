@@ -19,7 +19,7 @@ Non-goals: Kotlin Multiplatform (kept possible, not built), registry server feat
 | Topic | Decision | Why |
 |---|---|---|
 | JDK baseline | 21 | virtual threads, `HttpClient.close()` |
-| HTTP | JDK `java.net.http.HttpClient` behind an exchangeable `HttpTransport` interface | zero dependencies, native-friendly; swap possible via contract tests |
+| HTTP | JDK `java.net.http.HttpClient` behind an exchangeable `HttpTransport` interface; `JdkHttpTransport` spreads parallel blob transfers over a small pool of `HttpClient`s (default = max parallel transfers) | zero dependencies, native-friendly; one client's single selector thread caps at ~1.1 GiB/s (phase-0 benchmark), a pool reaches Ktor CIO throughput at similar CPU |
 | Concurrency model | **one blocking core**, thin facades for coroutines and Reactor | the hard logic exists once; virtual threads make blocking cheap |
 | Threads | no blocking platform threads: facades run the core on a client-owned virtual-thread executor; the `HttpClient` executor is virtual threads | requirement |
 | Serialization | kotlinx.serialization, serializers referenced explicitly | no reflection → native without metadata |
@@ -27,24 +27,24 @@ Non-goals: Kotlin Multiplatform (kept possible, not built), registry server feat
 | Push of uncompressed `docker save` layers | gzip on the fly, like `docker push`; zstd selectable | parity with the daemon |
 | Compression | gzip via JDK `java.util.zip`; **zstd** via `io.airlift:aircompressor` **2.x** (pure Java, Java 8+, no runtime deps, ~250 KB) — everywhere: archives, layers, import, export. Both behind one internal `Compression` enum | zstd images (buildx `compression=zstd`) are common; aircompressor's own gzip only wraps the JDK, and `aircompressor-v3` needs JDK 25 + bundles native libs (FFM), so not v3 |
 | Reactive | thin `kirc-reactor` facade | almost free given the core |
-| Tar | small internal reader/writer in `archive` (ustar, PAX extended headers, GNU long names; writes ustar + PAX) | commons-compress 1.26+ pulls in commons-io, commons-lang3 and commons-codec at runtime; `docker save` tars need only a few hundred lines |
+| Tar | commons-compress (tar only); accept its transitive commons-io, commons-lang3, commons-codec | battle-tested tar handling (PAX, GNU long names) outweighs three small jars |
 | Publishing | JitPack | owner's choice |
 | Errors | one sealed `KircException` hierarchy | v1 had three error systems + Result monad |
 
-Validated in phase 0 by a benchmark (see below): if a Ktor CIO prototype clearly beats the virtual-thread design on throughput/CPU/heap, revisit before building further.
+Validated in phase 0 by a benchmark (`benchmarks/README.md`): coroutine facade has no measurable overhead; JDK push ≥ Ktor at ~⅓ less CPU; a single JDK client pulls ~35% slower than Ktor CIO, a client pool closes that to ~6%. Decision: keep the design, with the client pool.
 
 ## Modules
 
 | Artifact | Contents | Dependencies |
 |---|---|---|
-| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, aircompressor 2.x (pure-Java zstd) |
+| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress (tar; brings commons-io/-lang3/-codec), aircompressor 2.x (pure-Java zstd) |
 | `kirc-coroutines` | `SuspendingRegistryClient`, `SuspendingImageOperations` | kirc, kotlinx-coroutines-core |
 | `kirc-reactor` | `ReactiveRegistryClient`, `ReactiveImageOperations` | kirc, reactor-core |
 | `kirc-testing` (optional) | Testcontainers registry (anonymous / Basic / token), image fixture builder | testcontainers |
 
 The `model` package must not import `java.*` (except where unavoidable behind `expect`-able seams such as hashing), so it can later move to a multiplatform module unchanged.
 
-Dropped from v1: `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking`, `kirc-reactive`, `aot-smoke-test`, kapt + goodforgod hints, Jackson, commons-compress, Ktor, kittinunf Result, Caffeine, `libs.publisher`, git-versioning plugin, OWASP / ben-manes plugins.
+Dropped from v1: `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking`, `kirc-reactive`, `aot-smoke-test`, kapt + goodforgod hints, Jackson, Ktor, kittinunf Result, Caffeine, `libs.publisher`, git-versioning plugin, OWASP / ben-manes plugins.
 
 ## Architecture
 

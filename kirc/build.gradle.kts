@@ -8,6 +8,7 @@ plugins {
 dependencies {
     api(libs.kotlinx.serialization.json)
     implementation(libs.aircompressor)
+    implementation(libs.commons.compress)
 }
 
 val generateVersionSource = tasks.register("generateVersionSource") {
