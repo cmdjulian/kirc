@@ -4,6 +4,7 @@ kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 reactor = "3.9.0"
 aircompressor = "2.0.3"
+commons-compress = "1.28.0"
 ktor = "3.6.2"
 testcontainers = "2.0.5"
 junit = "6.1.3"
@@ -19,6 +20,7 @@ kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-t
 reactor-core = { module = "io.projectreactor:reactor-core", version.ref = "reactor" }
 reactor-test = { module = "io.projectreactor:reactor-test", version.ref = "reactor" }
 aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }
+commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
