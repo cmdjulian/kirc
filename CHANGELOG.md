@@ -14,6 +14,9 @@ kirc 2 is a rewrite and not compatible with 1.x. The 1.x line continues on `main
 - New modules `kirc`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` (group `de.cmdjulian.kirc`) replace
   `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking` and `kirc-reactive`
 - JDK 21 baseline; GraalVM native image support is verified by running the test suite natively
+- New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
+  verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
+  `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
 
 ## [Unreleased] – 1.x
 

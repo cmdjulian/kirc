@@ -1,0 +1,26 @@
+{
+   "schemaVersion": 2,
+   "mediaType": "application/vnd.oci.image.index.v1+json",
+   "manifests": [
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "digest": "sha256:ff46817ad2aeead0a08ad3f6dc232b6a4bcb4228fcf9413cf2fac6bdca1baff0",
+         "size": 974,
+         "artifactType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+         "annotations": {
+            "dev.sigstore.bundle.content": "message-signature",
+            "dev.sigstore.bundle.predicateType": "https://sigstore.dev/cosign/sign/v1",
+            "org.opencontainers.image.created": "2025-06-02T10:15:01.123Z"
+         }
+      },
+      {
+         "mediaType": "application/vnd.oci.image.manifest.v1+json",
+         "digest": "sha256:e4c64895ab98a34d76cc531e274819318ec7ed2e5f1c86863895e56819edc559",
+         "size": 729,
+         "artifactType": "application/spdx+json",
+         "annotations": {
+            "org.opencontainers.image.created": "2025-06-02T10:16:44Z"
+         }
+      }
+   ]
+}
