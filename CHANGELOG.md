@@ -4,7 +4,18 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [Unreleased] – 2.0.0
+
+kirc 2 is a rewrite and not compatible with 1.x. The 1.x line continues on `main`; the design is described in
+[docs/v2-plan.md](docs/v2-plan.md).
+
+### Changed
+
+- New modules `kirc`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` (group `de.cmdjulian.kirc`) replace
+  `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking` and `kirc-reactive`
+- JDK 21 baseline; GraalVM native image support is verified by running the test suite natively
+
+## [Unreleased] – 1.x
 
 ### Added
 

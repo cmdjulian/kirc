@@ -1,3 +1,2 @@
-# Use JDK 17 for Gradle 9.x compatibility
 jdk:
-  - openjdk17
+  - openjdk21

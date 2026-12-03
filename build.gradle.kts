@@ -1,126 +1,103 @@
-import com.github.benmanes.gradle.versions.updates.DependencyUpdatesTask
-import org.gradle.api.publish.tasks.GenerateModuleMetadata
+import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
+import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import org.jetbrains.kotlinx.publisher.developer
-import org.jetbrains.kotlinx.publisher.githubRepo
-import java.util.*
 
 plugins {
-    kotlin("jvm") version "2.4.20" apply false
-    kotlin("kapt") version "2.4.20" apply false
-    kotlin("libs.publisher") version "0.0.61-dev-34"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0" apply false
-    id("org.owasp.dependencycheck") version "13.0.0" apply false // "dependencyCheckAnalyze"
-    id("com.github.ben-manes.versions") version "0.64.0" apply false // "dependencyUpdates --refresh-dependencies"
-    id("me.qoomon.git-versioning") version "6.4.4"
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.graalvm.native) apply false
+    alias(libs.plugins.kover)
 }
 
-kotlinPublications {
-    defaultGroup = "com.github.cmdjulian.kirc"
-    fairDokkaJars = false
-
-    pom {
-        inceptionYear = "2022"
-        licenses {
-            license {
-                name = "MIT License"
-                url = "https://opensource.org/licenses/MIT"
-                distribution = "repo"
-            }
-        }
-        githubRepo("cmdjulian", "kirc")
-        developers {
-            developer("cmdjulian", "Julian Goede", "julian.goede@pm.me")
-        }
-    }
-
-    localRepositories {
-        defaultLocalMavenRepository()
-    }
-}
-
-version = "0.0.0-SNAPSHOT"
-gitVersioning.apply {
-    refs {
-        branch(".+") { version = "\${ref}-SNAPSHOT-\${commit.short}" }
-        tag("v(?<version>.*)") { version = "\${ref.version}" }
-    }
-}
-
-allprojects {
-    group = "de.cmdjulian"
-    repositories {
-        mavenCentral()
-        maven(url = "https://jitpack.io")
-    }
-}
+val publishedModules = setOf("kirc", "kirc-coroutines", "kirc-reactor", "kirc-testing")
 
 subprojects {
-    apply {
-        plugin("org.jetbrains.kotlin.jvm")
-        plugin("org.jlleitschuh.gradle.ktlint")
-        plugin("org.owasp.dependencycheck")
-        plugin("com.github.ben-manes.versions")
-    }
+    group = "de.cmdjulian.kirc"
 
-    // only configured if subProject applies the publishing plugin
-    plugins.withId("org.jetbrains.kotlin.libs.publisher") {
-        // JitPack rewrites Gradle module metadata component identity to com.github.cmdjulian:kirc for all
-        // submodules, breaking transitive dependency resolution. Disable module metadata on JitPack so consumers
-        // fall back to POM files which JitPack handles correctly.
-        if (System.getenv("JITPACK") == "true") {
-            logger.lifecycle("JitPack build detected: disabling Gradle module metadata generation for ${project.name}")
-            tasks.withType<GenerateModuleMetadata>().configureEach {
-                enabled = false
+    pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        configure<KotlinJvmProjectExtension> {
+            jvmToolchain(21)
+            compilerOptions {
+                jvmTarget = JvmTarget.JVM_21
+                javaParameters = true
+                freeCompilerArgs.addAll("-Xjsr305=strict")
             }
         }
 
-        publishing {
+        dependencies {
+            "testImplementation"(platform(rootProject.libs.junit.bom))
+            "testImplementation"(rootProject.libs.junit.jupiter)
+            "testImplementation"(rootProject.libs.assertj)
+            "testRuntimeOnly"(rootProject.libs.junit.platform.launcher)
+        }
+
+        tasks.withType<Test>().configureEach {
+            useJUnitPlatform()
+        }
+    }
+
+    pluginManager.withPlugin("org.graalvm.buildtools.native") {
+        // kirc must work natively without any reachability metadata, so the shared repository stays off.
+        (the<GraalVMExtension>() as ExtensionAware).extensions.configure<GraalVMReachabilityMetadataRepositoryExtension> {
+            enabled = false
+        }
+    }
+
+    if (name in publishedModules) pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        configure<KotlinJvmProjectExtension> {
+            explicitApi()
+        }
+
+        apply(plugin = "maven-publish")
+
+        configure<JavaPluginExtension> {
+            withSourcesJar()
+        }
+
+        configure<PublishingExtension> {
             repositories {
                 maven {
                     name = "GitHubPackages"
                     url = uri("https://maven.pkg.github.com/cmdjulian/kirc")
                     credentials {
-                        username = project.findProperty("gpr.user") as? String? ?: System.getenv("USERNAME")
-                        password = project.findProperty("gpr.key") as? String? ?: System.getenv("TOKEN")
+                        username = System.getenv("GITHUB_ACTOR")
+                        password = System.getenv("GITHUB_TOKEN")
+                    }
+                }
+            }
+            publications {
+                create<MavenPublication>("maven") {
+                    from(components["java"])
+                    pom {
+                        name = project.name
+                        description = "Kotlin OCI / Docker container image registry client"
+                        url = "https://github.com/cmdjulian/kirc"
+                        licenses {
+                            license {
+                                name = "MIT License"
+                                url = "https://opensource.org/licenses/MIT"
+                            }
+                        }
+                        scm {
+                            url = "https://github.com/cmdjulian/kirc"
+                        }
                     }
                 }
             }
         }
-    }
 
-    configure<KotlinJvmProjectExtension> {
-        jvmToolchain(17)
-    }
-
-    tasks.withType<DependencyUpdatesTask>().configureEach {
-        fun isNonStable(version: String): Boolean {
-            val stableKeyword = listOf("RELEASE", "FINAL", "GA").any { s -> s in version.uppercase(Locale.getDefault()) }
-            val isStable = stableKeyword || Regex("^[0-9,.v-]+(-r)?$").matches(version)
-
-            return !isStable
-        }
-
-        checkForGradleUpdate = true
-        outputFormatter = "json"
-        outputDir = "build/dependencyUpdates"
-        reportfileName = "report"
-        gradleReleaseChannel = "current"
-
-        rejectVersionIf {
-            isNonStable(candidate.version)
+        // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
+        // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
+        if (System.getenv("JITPACK") == "true") {
+            tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
         }
     }
+}
 
-    tasks.withType<Test>().configureEach {
-        useJUnitPlatform()
-    }
-
-    tasks.withType<KotlinCompile>().configureEach {
-        compilerOptions {
-            javaParameters = true
-            freeCompilerArgs = listOf("-Xjsr305=strict", "-Xemit-jvm-type-annotations", "-jvm-default=enable")
-        }
-    }
+dependencies {
+    kover(project(":kirc"))
+    kover(project(":kirc-coroutines"))
+    kover(project(":kirc-reactor"))
+    kover(project(":kirc-testing"))
 }
