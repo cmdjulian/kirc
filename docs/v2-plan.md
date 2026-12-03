@@ -27,6 +27,7 @@ Non-goals: Kotlin Multiplatform (kept possible, not built), registry server feat
 | Push of uncompressed `docker save` layers | gzip on the fly, like `docker push`; zstd selectable | parity with the daemon |
 | Compression | gzip via JDK `java.util.zip`; **zstd** via `io.airlift:aircompressor` **2.x** (pure Java, Java 8+, no runtime deps, ~250 KB) — everywhere: archives, layers, import, export. Both behind one internal `Compression` enum | zstd images (buildx `compression=zstd`) are common; aircompressor's own gzip only wraps the JDK, and `aircompressor-v3` needs JDK 25 + bundles native libs (FFM), so not v3 |
 | Reactive | thin `kirc-reactor` facade | almost free given the core |
+| Tar | small internal reader/writer in `archive` (ustar, PAX extended headers, GNU long names; writes ustar + PAX) | commons-compress 1.26+ pulls in commons-io, commons-lang3 and commons-codec at runtime; `docker save` tars need only a few hundred lines |
 | Publishing | JitPack | owner's choice |
 | Errors | one sealed `KircException` hierarchy | v1 had three error systems + Result monad |
 
@@ -36,14 +37,14 @@ Validated in phase 0 by a benchmark (see below): if a Ktor CIO prototype clearly
 
 | Artifact | Contents | Dependencies |
 |---|---|---|
-| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress (tar), aircompressor 2.x (pure-Java zstd) |
+| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, aircompressor 2.x (pure-Java zstd) |
 | `kirc-coroutines` | `SuspendingRegistryClient`, `SuspendingImageOperations` | kirc, kotlinx-coroutines-core |
 | `kirc-reactor` | `ReactiveRegistryClient`, `ReactiveImageOperations` | kirc, reactor-core |
 | `kirc-testing` (optional) | Testcontainers registry (anonymous / Basic / token), image fixture builder | testcontainers |
 
 The `model` package must not import `java.*` (except where unavoidable behind `expect`-able seams such as hashing), so it can later move to a multiplatform module unchanged.
 
-Dropped from v1: `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking`, `kirc-reactive`, `aot-smoke-test`, kapt + goodforgod hints, Jackson, Ktor, kittinunf Result, Caffeine, `libs.publisher`, git-versioning plugin, OWASP / ben-manes plugins.
+Dropped from v1: `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking`, `kirc-reactive`, `aot-smoke-test`, kapt + goodforgod hints, Jackson, commons-compress, Ktor, kittinunf Result, Caffeine, `libs.publisher`, git-versioning plugin, OWASP / ben-manes plugins.
 
 ## Architecture
 
