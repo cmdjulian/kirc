@@ -96,13 +96,20 @@ public sealed interface CopyOption {
  *   Layers are always written as the registry stores them.
  * - a [PlatformFilter]: which platforms of every reference to export; default [PlatformFilter.current], like
  *   `docker pull`. [ArchiveFormat.LEGACY] has no indexes: each platform becomes an image of its own there.
- * - [TransferOption.progress]: receives the progress of every blob
+ * - [progress] (the same as [TransferOption.progress]): receives the progress of every blob
  */
-public sealed interface ExportOption
+public sealed interface ExportOption {
+    public companion object {
+        /** Sends the progress of every blob to [listener]; the same option as [TransferOption.progress]. */
+        @JvmStatic
+        public fun progress(listener: ProgressListener): ProgressOption = TransferOption.progress(listener)
+    }
+}
 
 /**
  * An option of the transfers [ImageOperations.pull], [ImageOperations.push] and [ImageOperations.copy]; see
- * [parallelism] and [progress].
+ * [parallelism] and [progress]. [progress] is an [ExportOption] of [ImageOperations.export] too (also available as
+ * [ExportOption.progress]).
  */
 public sealed interface TransferOption :
     PullOption,

@@ -136,7 +136,7 @@ Decided in phase 7:
   the caller's `ThreadLocal`s or the coroutine / Reactor context; documented on the facades.
 
 Kotlin API (`kirc-kotlin`, after phase 8):
-- Configuration DSL `RegistryClient { credentials { … }; hosts { … }; transfers { parallel = 8 }; timeouts { … } }`
+- Configuration DSL `RegistryClient { credentials { … }; hosts { … }; transfers { maxParallel = 8 }; timeouts { … } }`
   (`operator fun RegistryClient.Companion.invoke`, not a top-level function; a member `create(…)` would shadow an
   extension of that name). It only drives `RegistryClient.Builder`, which keeps the defaults and validation; a test
   fails when a builder method has no DSL counterpart. `kotlin.time.Duration`, `Duration.INFINITE` disables a timeout.

@@ -29,6 +29,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -167,6 +168,31 @@ class SuspendingProgressTest {
         }
 
         failure.message shouldBe "boom"
+        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        waitUntil { registry.blobGetsInFlight.get() == 0 }
+    }
+
+    @Test
+    fun `a timeout inside the lambda is a failure, not a silent end of the progress`(@TempDir dir: Path) {
+        val image = ImageBuilder.image(amd64, layers = (1..2).map { ImageBuilder.layer("l$it") })
+        registry.put("app", image, "v1")
+        val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
+        val aborted = CountDownLatch(1)
+        registry.blobGet = { _, digest, exchange ->
+            if (digest in layers) dribble(exchange, 1L shl 30, aborted)
+            digest in layers
+        }
+
+        val failure = shouldThrow<IllegalStateException> {
+            runBlocking(Dispatchers.Default) {
+                images.pull(registry.reference("app:v1"), dir, parallelism = 2) { event ->
+                    if (event.kind == STARTED) withTimeout(10) { awaitCancellation() }
+                }
+            }
+        }
+
+        // with assertions on, kotlinx.coroutines recovers the stack trace: the thrown exception is a copy, its cause the original
+        generateSequence<Throwable>(failure) { it.cause }.any { it is TimeoutCancellationException }.shouldBeTrue()
         withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         waitUntil { registry.blobGetsInFlight.get() == 0 }
     }

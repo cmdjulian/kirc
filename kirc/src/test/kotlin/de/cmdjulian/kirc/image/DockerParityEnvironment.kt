@@ -29,7 +29,9 @@ enum class DockerImageStore(val containerdSnapshotter: Boolean) {
 
 /**
  * The environment of the Docker parity tests, the same on every machine and in CI: nothing comes from the host but a
- * Docker daemon that Testcontainers can use, and every image is pinned by digest (the tag in the comment next to it).
+ * Docker daemon that Testcontainers can use, and every image the tests start is pinned by digest (the tag in the comment
+ * next to it). Testcontainers' own Ryuk reaper (`testcontainers/ryuk`) is the exception: Testcontainers pulls it by its
+ * tag; it only removes containers after the run and has no effect on what the tests compare.
  *
  * In one Testcontainers network:
  * - a registry ([REGISTRY], `registry:2.8.3`), the alias `parity-registry` on port 5000. The Docker daemons and crane

@@ -8,6 +8,7 @@ import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 
@@ -103,6 +104,7 @@ public class Digest(public val algorithm: Algorithm, public val hex: String) {
         /** Computes the digest of all remaining bytes of [input] with [algorithm]. [input] is not closed. */
         @JvmStatic
         @JvmOverloads
+        @Throws(IOException::class)
         public fun compute(input: InputStream, algorithm: Algorithm = Algorithm.SHA256): Digest {
             val messageDigest = algorithm.newMessageDigest()
             val buffer = ByteArray(BUFFER_SIZE)

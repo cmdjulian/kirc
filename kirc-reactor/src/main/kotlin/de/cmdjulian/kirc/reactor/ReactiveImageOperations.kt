@@ -47,6 +47,10 @@ public class ReactiveImageOperations internal constructor(
     /** See [ImageOperations.resolve]. */
     public fun resolve(reference: String, platform: Platform): Mono<ResolvedImage> = threads.mono { blocking.resolve(reference, platform) }
 
+    /** See [ImageOperations.resolve]. */
+    public fun resolve(reference: String, matcher: PlatformMatcher): Mono<ResolvedImage> =
+        threads.mono { blocking.resolve(reference, matcher) }
+
     /** See [ImageOperations.resolveAll]. */
     public fun resolveAll(reference: ImageReference): Mono<List<ResolvedImage>> = threads.mono { blocking.resolveAll(reference) }
 
@@ -82,8 +86,15 @@ public class ReactiveImageOperations internal constructor(
     public fun config(reference: ImageReference, matcher: PlatformMatcher): Mono<ConfigResponse> =
         threads.mono { blocking.config(reference, matcher) }
 
+    /** See [ImageOperations.config]. */
+    public fun config(reference: String, matcher: PlatformMatcher): Mono<ConfigResponse> =
+        threads.mono { blocking.config(reference, matcher) }
+
     /** See [ImageOperations.deleteManifest]. */
     public fun deleteManifest(reference: ImageReference): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
+
+    /** See [ImageOperations.deleteManifest]. */
+    public fun deleteManifest(reference: String): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
 
     /** See [ImageOperations.pull]. */
     public fun pull(reference: ImageReference, target: Path, vararg options: PullOption): Mono<TransferResult> =
