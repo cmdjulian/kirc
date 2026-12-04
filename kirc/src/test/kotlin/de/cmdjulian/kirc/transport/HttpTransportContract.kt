@@ -1,7 +1,18 @@
 package de.cmdjulian.kirc.transport
 
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldBeEqualIgnoringCase
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -47,10 +58,10 @@ abstract class HttpTransportContract {
         server.handler = { it.respond(201, "hello", "X-Multi" to "a", "X-Multi" to "b", "Content-Type" to "text/plain") }
 
         client.execute(HttpRequest("GET", server.uri("/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(201)
-            assertThat(response.headers.values("x-multi")).containsExactly("a", "b")
-            assertThat(response.headers["CONTENT-TYPE"]).isEqualTo("text/plain")
-            assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("hello")
+            response.status shouldBe 201
+            response.headers.values("x-multi").shouldContainExactly("a", "b")
+            response.headers["CONTENT-TYPE"] shouldBe "text/plain"
+            response.body.readAllBytes().decodeToString() shouldBe "hello"
         }
     }
 
@@ -63,12 +74,12 @@ abstract class HttpTransportContract {
         client.execute(HttpRequest("PUT", server.uri("/v2/x?q=1"), headers, body)).close()
 
         val request = server.requests.single()
-        assertThat(request.method).isEqualTo("PUT")
-        assertThat(request.uri.toString()).isEqualTo("/v2/x?q=1")
-        assertThat(request.headers.values("Accept")).containsExactly("a", "b")
-        assertThat(request.headers["X-One"]).isEqualTo("1")
-        assertThat(request.headers["Content-Type"]).isEqualTo("application/json")
-        assertThat(request.headers["Content-Length"]).isEqualTo("2")
+        request.method shouldBe "PUT"
+        request.uri.toString() shouldBe "/v2/x?q=1"
+        request.headers.values("Accept").shouldContainExactly("a", "b")
+        request.headers["X-One"] shouldBe "1"
+        request.headers["Content-Type"] shouldBe "application/json"
+        request.headers["Content-Length"] shouldBe "2"
     }
 
     @Test
@@ -78,7 +89,7 @@ abstract class HttpTransportContract {
 
         client.execute(HttpRequest("PUT", server.uri("/x"), Headers.of("content-type", "text/plain"), body)).close()
 
-        assertThat(server.requests.single().headers.values("Content-Type")).containsExactly("text/plain")
+        server.requests.single().headers.values("Content-Type").shouldContainExactly("text/plain")
     }
 
     @Test
@@ -87,8 +98,8 @@ abstract class HttpTransportContract {
 
         client.execute(HttpRequest("GET", server.uri("/"))).close()
 
-        assertThat(server.requests.single().protocol).isEqualTo("HTTP/1.1")
-        assertThat(server.requests.single().headers.contains("Upgrade")).isFalse()
+        server.requests.single().protocol shouldBe "HTTP/1.1"
+        server.requests.single().headers.contains("Upgrade").shouldBeFalse()
     }
 
     @Test
@@ -96,19 +107,19 @@ abstract class HttpTransportContract {
         server.handler = { it.respond(307, "", "Location" to "/elsewhere") }
 
         client.execute(HttpRequest("GET", server.uri("/start"))).use { response ->
-            assertThat(response.status).isEqualTo(307)
-            assertThat(response.headers["Location"]).isEqualTo("/elsewhere")
+            response.status shouldBe 307
+            response.headers["Location"] shouldBe "/elsewhere"
         }
-        assertThat(server.requests).hasSize(1)
+        server.requests shouldHaveSize 1
     }
 
     @Test
     fun `returns error responses without retrying`() {
         server.handler = { it.respond(503, "busy") }
 
-        client.execute(HttpRequest("GET", server.uri("/"))).use { assertThat(it.status).isEqualTo(503) }
+        client.execute(HttpRequest("GET", server.uri("/"))).use { it.status shouldBe 503 }
 
-        assertThat(server.requests).hasSize(1)
+        server.requests shouldHaveSize 1
     }
 
     @Test
@@ -119,9 +130,9 @@ abstract class HttpTransportContract {
         }
 
         client.execute(HttpRequest("HEAD", server.uri("/blob"))).use { response ->
-            assertThat(response.status).isEqualTo(200)
-            assertThat(response.headers["Content-Length"]).isEqualTo("1234")
-            assertThat(response.body.readAllBytes()).isEmpty()
+            response.status shouldBe 200
+            response.headers["Content-Length"] shouldBe "1234"
+            response.body.readAllBytes().shouldBeEmpty()
         }
     }
 
@@ -152,14 +163,14 @@ abstract class HttpTransportContract {
             readSome(1024 * 1024)
             Thread.sleep(500)
             // The server can only be ahead by what the socket buffers and the transport's small queue hold.
-            assertThat(written.get()).isLessThan(48L * 1024 * 1024)
+            written.get() shouldBeLessThan 48L * 1024 * 1024
             readSome(size / 2)
             System.gc()
             val usedHalfway = runtime.totalMemory() - runtime.freeMemory()
-            assertThat(usedHalfway - usedBefore).isLessThan(64L * 1024 * 1024)
+            usedHalfway - usedBefore shouldBeLessThan 64L * 1024 * 1024
             readSome(Long.MAX_VALUE)
-            assertThat(total).isEqualTo(size)
-            assertThat(crc.value).isEqualTo(Generated(size).crc())
+            total shouldBe size
+            crc.value shouldBe Generated(size).crc()
         }
     }
 
@@ -172,9 +183,9 @@ abstract class HttpTransportContract {
         client.execute(HttpRequest("PATCH", server.uri("/upload"), Headers.EMPTY, body)).close()
 
         val request = server.requests.single()
-        assertThat(request.headers["Content-Length"]).isEqualTo(size.toString())
-        assertThat(request.headers["Transfer-Encoding"]).isNull()
-        assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+        request.headers["Content-Length"] shouldBe size.toString()
+        request.headers["Transfer-Encoding"].shouldBeNull()
+        received.get() shouldBe (size to Generated(size).crc())
     }
 
     @Test
@@ -186,9 +197,9 @@ abstract class HttpTransportContract {
         client.execute(HttpRequest("PATCH", server.uri("/upload"), Headers.EMPTY, body)).close()
 
         val request = server.requests.single()
-        assertThat(request.headers["Transfer-Encoding"]).isEqualToIgnoringCase("chunked")
-        assertThat(request.headers["Content-Length"]).isNull()
-        assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+        request.headers["Transfer-Encoding"] shouldBeEqualIgnoringCase "chunked"
+        request.headers["Content-Length"].shouldBeNull()
+        received.get() shouldBe (size to Generated(size).crc())
     }
 
     @Test
@@ -201,8 +212,8 @@ abstract class HttpTransportContract {
 
             client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, RequestBody.File(file))).close()
 
-            assertThat(server.requests.single().headers["Content-Length"]).isEqualTo(size.toString())
-            assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+            server.requests.single().headers["Content-Length"] shouldBe size.toString()
+            received.get() shouldBe (size to Generated(size).crc())
         } finally {
             Files.deleteIfExists(file)
         }
@@ -215,8 +226,8 @@ abstract class HttpTransportContract {
 
         repeat(2) { client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, body)).close() }
 
-        assertThat(server.requests).hasSize(2)
-        assertThat(received.get().first).isEqualTo(5L)
+        server.requests shouldHaveSize 2
+        received.get().first shouldBe 5L
     }
 
     @Test
@@ -227,7 +238,7 @@ abstract class HttpTransportContract {
         response.body.readNBytes(1024 * 1024)
         response.close()
 
-        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+        withClue("server saw the connection close") { aborted.await(20, TimeUnit.SECONDS).shouldBeTrue() }
     }
 
     @Test
@@ -248,13 +259,13 @@ abstract class HttpTransportContract {
                 failure.set(e)
             }
         }
-        assertThat(reading.await(20, TimeUnit.SECONDS)).isTrue()
+        reading.await(20, TimeUnit.SECONDS).shouldBeTrue()
         thread.interrupt()
         thread.join(20_000)
 
-        assertThat(thread.isAlive).isFalse()
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
-        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+        thread.isAlive.shouldBeFalse()
+        failure.get().shouldBeInstanceOf<InterruptedException>()
+        withClue("server saw the connection close") { aborted.await(20, TimeUnit.SECONDS).shouldBeTrue() }
     }
 
     @Test
@@ -276,14 +287,14 @@ abstract class HttpTransportContract {
                 failure.set(e)
             }
         }
-        assertThat(arrived.await(20, TimeUnit.SECONDS)).isTrue()
+        arrived.await(20, TimeUnit.SECONDS).shouldBeTrue()
         thread.interrupt()
         thread.join(20_000)
         release.countDown()
 
-        assertThat(thread.isAlive).isFalse()
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
-        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+        thread.isAlive.shouldBeFalse()
+        failure.get().shouldBeInstanceOf<InterruptedException>()
+        withClue("server saw the connection close") { aborted.await(20, TimeUnit.SECONDS).shouldBeTrue() }
     }
 
     @Test
@@ -329,21 +340,20 @@ abstract class HttpTransportContract {
         // interrupt in the middle of the transfer, from another thread
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         while (received.get() < 1024 * 1024 && System.nanoTime() < deadline) Thread.sleep(10)
-        assertThat(received.get()).describedAs("bytes the server received").isGreaterThanOrEqualTo(1024L * 1024)
+        withClue("bytes the server received") { received.get() shouldBeGreaterThanOrEqualTo 1024L * 1024 }
 
         thread.interrupt()
 
-        assertThat(thread.join(java.time.Duration.ofSeconds(10))).describedAs("the exchange stopped").isTrue()
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
-        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+        withClue("the exchange stopped") { thread.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
+        failure.get().shouldBeInstanceOf<InterruptedException>()
+        withClue("server saw the connection close") { aborted.await(20, TimeUnit.SECONDS).shouldBeTrue() }
     }
 
     @Test
     fun `connection failures are IOExceptions`() {
         val port = TestServer.http().use { it.port } // closed again: nothing listens there
 
-        assertThatThrownBy { client.execute(HttpRequest("GET", java.net.URI("http://127.0.0.1:$port/v2/"))) }
-            .isInstanceOf(IOException::class.java)
+        shouldThrow<IOException> { client.execute(HttpRequest("GET", java.net.URI("http://127.0.0.1:$port/v2/"))) }
     }
 
     @Test
@@ -353,7 +363,7 @@ abstract class HttpTransportContract {
 
         transport(TestServer.trustStore("server.p12")).closeLater()
             .execute(HttpRequest("GET", tls.uri("/v2/"))).use { response ->
-                assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("secure")
+                response.body.readAllBytes().decodeToString() shouldBe "secure"
             }
     }
 
@@ -362,11 +372,10 @@ abstract class HttpTransportContract {
         val tls = TestServer.https(TestServer.keyStore("server.p12")).closeLater()
         val wrongHost = TestServer.https(TestServer.keyStore("wrong-host.p12")).closeLater()
 
-        assertThatThrownBy { client.execute(HttpRequest("GET", tls.uri("/v2/"))) }
-            .isInstanceOf(IOException::class.java)
-        assertThatThrownBy {
+        shouldThrow<IOException> { client.execute(HttpRequest("GET", tls.uri("/v2/"))) }
+        shouldThrow<IOException> {
             transport(TestServer.trustStore("wrong-host.p12")).closeLater().execute(HttpRequest("GET", wrongHost.uri("/v2/")))
-        }.isInstanceOf(IOException::class.java)
+        }
     }
 
     @Test
@@ -375,7 +384,7 @@ abstract class HttpTransportContract {
         wrongHost.handler = { it.respond(200, "whatever") }
 
         insecureTransport().closeLater().execute(HttpRequest("GET", wrongHost.uri("/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(200)
+            response.status shouldBe 200
         }
     }
 

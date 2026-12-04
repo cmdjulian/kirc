@@ -1,9 +1,10 @@
 package de.cmdjulian.kirc
 
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 
 @Serializable
@@ -32,8 +33,8 @@ class SerializationTest {
         val encoded = json.encodeToString(TestDescriptor.serializer(), descriptor)
         val decoded = json.decodeFromString(TestDescriptor.serializer(), encoded)
 
-        assertThat(decoded).isEqualTo(descriptor)
-        assertThat(encoded).contains("\"artifactType\":\"application/vnd.example\"")
+        decoded shouldBe descriptor
+        encoded shouldContain "\"artifactType\":\"application/vnd.example\""
     }
 
     @Test
@@ -43,6 +44,6 @@ class SerializationTest {
             """{"mediaType":"m","digest":"d","size":1,"unknown":true}""",
         )
 
-        assertThat(decoded).isEqualTo(TestDescriptor(mediaType = "m", digest = "d", size = 1))
+        decoded shouldBe TestDescriptor(mediaType = "m", digest = "d", size = 1)
     }
 }

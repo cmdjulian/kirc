@@ -1,6 +1,9 @@
 package de.cmdjulian.kirc.benchmarks
 
-import org.assertj.core.api.Assertions.assertThat
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import org.junit.jupiter.api.Test
 
 class LayerTest {
@@ -18,23 +21,23 @@ class LayerTest {
             }
             out.toByteArray()
         }
-        assertThat(whole).hasSize(size.toInt()).isEqualTo(small)
-        assertThat(RandomDataStream(8, size).readAllBytes()).isNotEqualTo(whole)
+        whole.shouldHaveSize(size.toInt()) shouldBe small
+        RandomDataStream(8, size).readAllBytes() shouldNotBe whole
     }
 
     @Test
     fun `layer digest matches generated content and round-trips as text`() {
         val layer = Layer.create(seed = 1, size = 100_000)
         val expected = sha256().also { it.update(layer.open().readAllBytes()) }.digestString()
-        assertThat(layer.digest).isEqualTo(expected)
-        assertThat(Layer.parse(layer.toString())).isEqualTo(layer)
+        layer.digest shouldBe expected
+        Layer.parse(layer.toString()) shouldBe layer
     }
 
     @Test
     fun `settings parse key value arguments`() {
         val settings = Settings.parse(listOf("layers=2", "variants=a,c", "operations=pull"))
-        assertThat(settings.layers).isEqualTo(2)
-        assertThat(settings.variants).containsExactly(Variant.A, Variant.C)
-        assertThat(settings.operations).containsExactly(Operation.PULL)
+        settings.layers shouldBe 2
+        settings.variants.shouldContainExactly(Variant.A, Variant.C)
+        settings.operations.shouldContainExactly(Operation.PULL)
     }
 }

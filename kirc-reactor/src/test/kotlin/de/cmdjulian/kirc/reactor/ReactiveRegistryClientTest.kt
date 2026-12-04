@@ -4,13 +4,11 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.dribble
-import de.cmdjulian.kirc.spoolFiles
-import de.cmdjulian.kirc.tempFileDirectory
-import de.cmdjulian.kirc.waitUntil
 import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobReader
+import de.cmdjulian.kirc.client.Page
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.dribble
 import de.cmdjulian.kirc.image.ExportOptions
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
@@ -26,16 +24,34 @@ import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.spoolFiles
+import de.cmdjulian.kirc.tempFileDirectory
 import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import de.cmdjulian.kirc.waitUntil
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.throwables.shouldThrowExactly
+import io.kotest.assertions.withClue
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.optional.shouldBeEmpty
+import io.kotest.matchers.paths.shouldNotExist
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.throwable.shouldHaveCauseInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import de.cmdjulian.kirc.client.Page
 import org.reactivestreams.Subscription
 import reactor.core.publisher.BaseSubscriber
 import reactor.core.publisher.Flux
@@ -45,12 +61,12 @@ import reactor.core.scheduler.Schedulers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
-import java.nio.file.StandardOpenOption
-import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -82,14 +98,14 @@ class ReactiveRegistryClientTest {
         transport.close()
         registry.close()
         TestThreads.awaitEnded(baseline)
-        assertThat(dropped).describedAs("dropped errors").isEmpty()
+        withClue("dropped errors") { dropped.shouldBeEmpty() }
     }
 
     private fun assertCoreRanOnVirtualThreads() {
-        assertThat(transport.threads).isNotEmpty()
-        assertThat(transport.threads).allSatisfy { thread ->
-            assertThat(thread.isVirtual).describedAs("$thread is virtual").isTrue()
-            assertThat(thread.name).matches("kirc-reactor-\\d+|kirc-transfer-\\d+")
+        transport.threads.shouldNotBeEmpty()
+        transport.threads.forAll { thread ->
+            withClue("$thread is virtual") { thread.isVirtual.shouldBeTrue() }
+            thread.name shouldMatch "kirc-reactor-\\d+|kirc-transfer-\\d+"
         }
     }
 
@@ -101,42 +117,42 @@ class ReactiveRegistryClientTest {
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
 
         val manifest = client.manifest(reference)
-        assertThat(transport.threads).describedAs("nothing happens before subscribing").isEmpty()
-        assertThat(manifest.block()!!.digest).isEqualTo(image.digest)
+        withClue("nothing happens before subscribing") { transport.threads.shouldBeEmpty() }
+        manifest.block()!!.digest shouldBe image.digest
         val exchanges = transport.threads.size
-        assertThat(manifest.block()!!.digest).describedAs("every subscription calls again").isEqualTo(image.digest)
-        assertThat(transport.threads).hasSize(exchanges + 1)
+        withClue("every subscription calls again") { manifest.block()!!.digest shouldBe image.digest }
+        transport.threads shouldHaveSize exchanges + 1
 
-        assertThat(client.headManifest(reference).block()!!.digest).isEqualTo(image.digest)
-        assertThat(client.headManifest(registry.reference("app:missing")).blockOptional()).isEmpty()
-        assertThat(client.tags(registry.repository("app")).block()).containsExactly("v1")
-        assertThat(client.blob(registry.repository("app"), layer.digest, dir.resolve("layer")).block()).isEqualTo(layer.size)
+        client.headManifest(reference).block()!!.digest shouldBe image.digest
+        client.headManifest(registry.reference("app:missing")).blockOptional().shouldBeEmpty()
+        client.tags(registry.repository("app")).block().shouldContainExactly("v1")
+        client.blob(registry.repository("app"), layer.digest, dir.resolve("layer")).block() shouldBe layer.size
         val output = ByteArrayOutputStream()
         client.blob(registry.repository("app"), layer.digest, output).block()
-        assertThat(output.toByteArray()).isEqualTo(image.blobs.getValue(layer.digest))
+        output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
         val readerThread = AtomicReference<Thread>()
         val read = client.blob(registry.repository("app"), layer.digest, BlobReader { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
         }).block()
-        assertThat(read).isEqualTo(image.blobs.getValue(layer.digest))
-        assertThat(readerThread.get().isVirtual).isTrue()
+        read shouldBe image.blobs.getValue(layer.digest)
+        readerThread.get().isVirtual.shouldBeTrue()
 
-        assertThat(images.resolve(reference).block()!!.digest).isEqualTo(image.digest)
-        assertThat(images.exists("${registry.registry}/app:v1").block()).isTrue()
-        assertThat(images.pull(reference, dir.resolve("layout")).block()!!.digest).isEqualTo(image.digest)
-        assertThat(images.push(registry.reference("copy:v1"), ImageSource.ociLayout(dir.resolve("layout"))).block()!!.digest).isEqualTo(image.digest)
-        assertThat(images.copy(reference, registry.reference("copied:v1")).block()!!.digest).isEqualTo(image.digest)
+        images.resolve(reference).block()!!.digest shouldBe image.digest
+        images.exists("${registry.registry}/app:v1").block().shouldBeTrue()
+        images.pull(reference, dir.resolve("layout")).block()!!.digest shouldBe image.digest
+        images.push(registry.reference("copy:v1"), ImageSource.ociLayout(dir.resolve("layout"))).block()!!.digest shouldBe image.digest
+        images.copy(reference, registry.reference("copied:v1")).block()!!.digest shouldBe image.digest
         val archive = ByteArrayOutputStream()
-        assertThat(images.export(reference, archive).block()!!.digest).isEqualTo(image.digest)
-        assertThat(archive.size()).isGreaterThan(0)
+        images.export(reference, archive).block()!!.digest shouldBe image.digest
+        archive.size() shouldBeGreaterThan 0
         assertCoreRanOnVirtualThreads()
     }
 
     @Test
     fun `errors are signalled unchanged`() {
-        assertThatThrownBy { client.manifest(registry.reference("missing:v1")).block() }.isExactlyInstanceOf(NotFoundException::class.java)
-        assertThatThrownBy { images.resolve("not a reference").block() }.isExactlyInstanceOf(InvalidReferenceException::class.java)
+        shouldThrowExactly<NotFoundException> { client.manifest(registry.reference("missing:v1")).block() }
+        shouldThrowExactly<InvalidReferenceException> { images.resolve("not a reference").block() }
     }
 
     @Test
@@ -153,8 +169,8 @@ class ReactiveRegistryClientTest {
         images.export(reference, dir.resolve("image.tar")).block()
 
         assertCoreRanOnVirtualThreads()
-        assertThat(transport.threads).noneMatch(::isReactorThread)
-        assertThat(listenerThreads).isNotEmpty().allMatch { it.isVirtual }
+        transport.threads.filter(::isReactorThread).shouldBeEmpty()
+        listenerThreads.shouldNotBeEmpty().forAll { it.isVirtual.shouldBeTrue() }
     }
 
     @Test
@@ -164,8 +180,8 @@ class ReactiveRegistryClientTest {
 
         val resolved = Flux.range(1, 100).flatMap({ images.resolve(registry.reference("app:v1"), amd64) }, 100).collectList().block()!!
 
-        assertThat(resolved).hasSize(100)
-        assertThat(resolved.map { it.platform }.toSet()).containsExactly(amd64)
+        resolved shouldHaveSize 100
+        resolved.map { it.platform }.toSet().shouldContainExactly(amd64)
         assertCoreRanOnVirtualThreads()
     }
 
@@ -186,9 +202,9 @@ class ReactiveRegistryClientTest {
         waitUntil { registry.blobGetsInFlight.get() == 1 }
         subscription.dispose()
 
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw the connection closed").isTrue()
+        withClue("the registry saw the connection closed") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        assertThat(signals).describedAs("nothing is signalled after dispose").isEmpty()
+        withClue("nothing is signalled after dispose") { signals.shouldBeEmpty() }
     }
 
     @Test
@@ -204,13 +220,12 @@ class ReactiveRegistryClientTest {
         val started = CopyOnWriteArrayList<Digest>()
         val options = PullOptions.builder().parallelism(4).progress(ProgressListener { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }).build()
 
-        assertThatThrownBy { images.pull(registry.reference("app"), dir, options).timeout(Duration.ofSeconds(2)).block() }
-            .hasCauseInstanceOf(TimeoutException::class.java)
+        shouldThrowAny { images.pull(registry.reference("app"), dir, options).timeout(Duration.ofSeconds(2)).block() }.shouldHaveCauseInstanceOf<TimeoutException>()
 
-        assertThat(started).containsAll(layers)
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw every download aborted").isTrue()
+        started shouldContainAll layers
+        withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
     }
 
     @Test
@@ -240,12 +255,12 @@ class ReactiveRegistryClientTest {
         }
 
         val subscription = images.push(registry.reference("app:v1"), image.source()).subscribe()
-        assertThat(receiving.await(10, TimeUnit.SECONDS)).describedAs("the upload started").isTrue()
+        withClue("the upload started") { receiving.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         subscription.dispose()
 
-        assertThat(aborted.await(15, TimeUnit.SECONDS)).describedAs("the registry saw the upload aborted").isTrue()
+        withClue("the registry saw the upload aborted") { aborted.await(15, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        assertThat(registry.manifest("app", "v1")).isNull()
+        registry.manifest("app", "v1").shouldBeNull()
     }
 
     @Test
@@ -253,7 +268,7 @@ class ReactiveRegistryClientTest {
         TestServer.http().use { server ->
             server.handler = { exchange ->
                 val last = exchange.requestURI.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("last=") }?.substringAfter('=')
-                val (items, next) = when (last) {
+                val [items, next] = when (last) {
                     null -> listOf("a", "b") to "b"
                     "b" -> listOf("c", "d") to "d"
                     else -> listOf("e") to null
@@ -265,11 +280,11 @@ class ReactiveRegistryClientTest {
             val hosts = RegistryHosts.builder().endpoint(server.authority, server.base).build()
             RegistryClient.builder().registryHosts(hosts).build().reactive().use { own ->
                 val repository = RepositoryRef(Registry(server.authority), Repository("a/b"))
-                assertThat(own.tagPages(repository, 2).map { it.items }.collectList().block()).containsExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
-                assertThat(own.catalogPages(Registry(server.authority), 2).flatMapIterable { it.items }.collectList().block()).containsExactly("a", "b", "c", "d", "e")
+                own.tagPages(repository, 2).map { it.items }.collectList().block().shouldContainExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
+                own.catalogPages(Registry(server.authority), 2).flatMapIterable { it.items }.collectList().block().shouldContainExactly("a", "b", "c", "d", "e")
                 server.requests.clear()
-                assertThat(own.tagPages(repository, 2).blockFirst()!!.items).containsExactly("a", "b")
-                assertThat(server.requests.filter { it.path.endsWith("/tags/list") }).hasSize(1)
+                own.tagPages(repository, 2).blockFirst()!!.items.shouldContainExactly("a", "b")
+                server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 1
 
                 // a subscriber that requests one page at a time gets them one fetch each, none ahead
                 server.requests.clear()
@@ -284,14 +299,14 @@ class ReactiveRegistryClientTest {
                 own.tagPages(repository, 2).subscribe(subscriber)
                 waitUntil { received.size == 1 }
                 Thread.sleep(300)
-                assertThat(server.requests.filter { it.path.endsWith("/tags/list") }).describedAs("fetches for one requested page").hasSize(1)
+                withClue("fetches for one requested page") { server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 1 }
                 subscriber.request(1)
                 waitUntil { received.size == 2 }
                 Thread.sleep(300)
-                assertThat(server.requests.filter { it.path.endsWith("/tags/list") }).describedAs("fetches for two requested pages").hasSize(2)
+                withClue("fetches for two requested pages") { server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 2 }
                 subscriber.request(5)
                 waitUntil { received.size == 3 }
-                assertThat(received).containsExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
+                received.shouldContainExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
                 subscriber.dispose()
             }
         }
@@ -307,22 +322,22 @@ class ReactiveRegistryClientTest {
 
         val opened = ReactiveImageArchive.open(file)
         ReactiveImageArchive.open(file).block()!!.use { archive ->
-            assertThat(archive.compression).isEqualTo(Compression.ZSTD)
-            assertThat(archive.repoTags()).containsExactly("${registry.registry}/app:v1")
-            assertThat(archive.metadata().block()!!.manifest.digest).isEqualTo(image.digest)
-            assertThat(archive.metadata(archive.image(), amd64).block()!!.platform).isEqualTo(amd64)
+            archive.compression shouldBe Compression.ZSTD
+            archive.repoTags().shouldContainExactly("${registry.registry}/app:v1")
+            archive.metadata().block()!!.manifest.digest shouldBe image.digest
+            archive.metadata(archive.image(), amd64).block()!!.platform shouldBe amd64
             archive.verify().block()
             val config = ImageManifest.parse(image.manifestBytes()).config.digest
-            assertThat(archive.blob(config, BlobReader { it.readAllBytes() }).block()).isEqualTo(image.blobs.getValue(config))
-            assertThat(images.push(registry.reference("imported:v1"), archive.source()).block()!!.digest).isEqualTo(image.digest)
+            archive.blob(config, BlobReader { it.readAllBytes() }).block() shouldBe image.blobs.getValue(config)
+            images.push(registry.reference("imported:v1"), archive.source()).block()!!.digest shouldBe image.digest
         }
         // with Reactor's resource handling: closed when the pipeline ends
         val digest = Mono.usingWhen(opened, { archive -> archive.metadata().map { it.manifest.digest } }, { archive -> Mono.fromRunnable<Void>(archive::close) }).block()
-        assertThat(digest).isEqualTo(image.digest)
+        digest shouldBe image.digest
         Files.newInputStream(file).use { input ->
-            ReactiveImageArchive.open(input).block()!!.use { archive -> assertThat(archive.metadata().block()!!.manifest.digest).isEqualTo(image.digest) }
+            ReactiveImageArchive.open(input).block()!!.use { archive -> archive.metadata().block()!!.manifest.digest shouldBe image.digest }
         }
-        assertThat(spoolFiles()).describedAs("spooled archives are deleted").isSubsetOf(spooled)
+        withClue("spooled archives are deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
     }
 
     @Test
@@ -340,8 +355,8 @@ class ReactiveRegistryClientTest {
                 Thread.currentThread()
             }
             .block()!!
-        assertThat(result.isVirtual).isTrue()
-        assertThat(Files.readString(written)).isEqualTo(image.digest.toString())
+        result.isVirtual.shouldBeTrue()
+        Files.readString(written) shouldBe image.digest.toString()
 
         // the same on the error path of open: the fallback runs on the thread whose scheduler was just closed
         val notAnArchive = Files.writeString(dir.resolve("not-an-archive.tar"), "no tar")
@@ -349,7 +364,7 @@ class ReactiveRegistryClientTest {
             .map { "opened" }
             .onErrorResume { Mono.fromCallable { FileChannel.open(written, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(byteArrayOf(1))) }; "fallback" } }
             .block()
-        assertThat(fallback).isEqualTo("fallback")
+        fallback shouldBe "fallback"
     }
 
     @Test
@@ -373,13 +388,13 @@ class ReactiveRegistryClientTest {
         val target = dir.resolve("app.tar.gz")
 
         val subscription = images.export(registry.reference("app:v1"), target, ExportOptions.builder().compression(Compression.GZIP).build()).subscribe()
-        assertThat(layerRequested.await(10, TimeUnit.SECONDS)).describedAs("the layer download started").isTrue()
+        withClue("the layer download started") { layerRequested.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         subscription.dispose()
 
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw the download aborted").isTrue()
+        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        assertThat(target).doesNotExist()
-        Files.list(dir).use { files -> assertThat(files.toList()).describedAs("no partial archive").isEmpty() }
+        target.shouldNotExist()
+        Files.list(dir).use { files -> withClue("no partial archive") { files.toList().shouldBeEmpty() } }
     }
 
     @Test
@@ -411,13 +426,13 @@ class ReactiveRegistryClientTest {
         val signals = CopyOnWriteArrayList<String>()
 
         val subscription = ReactiveImageArchive.open(input).subscribe({ signals += "next"; it.close() }, { signals += "error $it" })
-        assertThat(reading.await(10, TimeUnit.SECONDS)).describedAs("spooling started").isTrue()
-        assertThat(spoolFiles() - spooled).describedAs("the spool file in $tempFileDirectory").isNotEmpty()
+        withClue("spooling started") { reading.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the spool file in $tempFileDirectory") { (spoolFiles() - spooled).shouldNotBeEmpty() }
         subscription.dispose()
 
-        assertThat(interrupted.await(10, TimeUnit.SECONDS)).describedAs("the spooling was interrupted").isTrue()
+        withClue("the spooling was interrupted") { interrupted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         waitUntil { spoolFiles().all { it in spooled } }
-        assertThat(signals).describedAs("nothing is signalled after dispose").isEmpty()
+        withClue("nothing is signalled after dispose") { signals.shouldBeEmpty() }
     }
 
     @Test
@@ -431,9 +446,9 @@ class ReactiveRegistryClientTest {
 
         own.close()
 
-        assertThatThrownBy { own.manifest(reference).block() }.isExactlyInstanceOf(IllegalStateException::class.java)
-        assertThatThrownBy { own.images().resolve(reference).block() }.isExactlyInstanceOf(IllegalStateException::class.java)
-        assertThatThrownBy { own.blocking.manifest(reference) }.describedAs("the blocking client is closed").hasMessageContaining("closed")
+        shouldThrowExactly<IllegalStateException> { own.manifest(reference).block() }
+        shouldThrowExactly<IllegalStateException> { own.images().resolve(reference).block() }
+        withClue("the blocking client is closed") { shouldThrowAny { own.blocking.manifest(reference) }.message shouldContain "closed" }
     }
 }
 

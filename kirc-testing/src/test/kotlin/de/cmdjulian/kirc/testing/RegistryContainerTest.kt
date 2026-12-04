@@ -2,15 +2,21 @@ package de.cmdjulian.kirc.testing
 
 import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.UnauthorizedException
-import de.cmdjulian.kirc.image.PlatformFilter
-import de.cmdjulian.kirc.model.Platform
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.PullOptions
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.nio.file.Path
+import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.or
+import io.kotest.matchers.should
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.types.beInstanceOf
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
@@ -20,6 +26,9 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.utility.DockerImageName
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.file.Path
 
 /** Starts the registry in every mode, with `registry:2` and `registry:3`, and uses it with kirc. Needs Docker. */
 class RegistryContainerTest {
@@ -28,32 +37,32 @@ class RegistryContainerTest {
     fun `push, resolve and pull with the preconfigured client`(image: DockerImageName, auth: RegistryContainer.Auth, @TempDir target: Path) {
         RegistryContainer(image).withAuth(auth).use { registry ->
             registry.start()
-            assertThat(registry.endpoint).endsWith(":${registry.getMappedPort(5000)}")
+            registry.endpoint shouldEndWith ":${registry.getMappedPort(5000)}"
             val fixture = ImageFixture.multiPlatform(Platform.LINUX_AMD64, Platform.LINUX_ARM64)
             val reference = registry.reference("fixtures/multi:1.0")
 
             registry.client().use { client ->
                 val pushed = fixture.push(client, reference)
-                assertThat(pushed.digest).isEqualTo(fixture.digest)
-                assertThat(client.images().manifestDigest(reference)).isEqualTo(fixture.digest)
-                assertThat(client.tags(registry.repository("fixtures/multi"))).containsExactly("1.0")
+                pushed.digest shouldBe fixture.digest
+                client.images().manifestDigest(reference) shouldBe fixture.digest
+                client.tags(registry.repository("fixtures/multi")).shouldContainExactly("1.0")
                 val arm = client.images().resolve(reference, Platform.LINUX_ARM64)
-                assertThat(arm.manifestDigest).isEqualTo(fixture.images()[1].digest)
+                arm.manifestDigest shouldBe fixture.images()[1].digest
                 val pulled = client.images().pull(reference, target, PullOptions.builder().platforms(PlatformFilter.all()).build())
-                assertThat(pulled.digest).isEqualTo(fixture.digest)
+                pulled.digest shouldBe fixture.digest
             }
 
             if (auth == RegistryContainer.Auth.ANONYMOUS) {
-                assertThat(registry.credentials()).isEqualTo(Credentials.Anonymous)
-                assertThat(registry.tokenRealm).isNull()
+                registry.credentials() shouldBe Credentials.Anonymous
+                registry.tokenRealm.shouldBeNull()
             } else {
                 registry.client(registry.username, "wrong").use { client ->
-                    assertThatThrownBy { client.images().exists(reference) }.isInstanceOfAny(UnauthorizedException::class.java, DeniedException::class.java)
+                    shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                 }
                 registry.anonymousClient().use { client ->
-                    assertThatThrownBy { client.images().exists(reference) }.isInstanceOfAny(UnauthorizedException::class.java, DeniedException::class.java)
+                    shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                 }
-                assertThat(registry.tokenRealm != null).isEqualTo(auth == RegistryContainer.Auth.TOKEN)
+                (registry.tokenRealm != null) shouldBe (auth == RegistryContainer.Auth.TOKEN)
             }
         }
     }
@@ -64,13 +73,13 @@ class RegistryContainerTest {
         val registry = RegistryContainer().withAuth(auth).withUser("alice", "alice-secret").withUser("bob", "bob-secret")
         registry.use {
             registry.start()
-            assertThat(registry.username).isEqualTo("alice")
-            assertThat(registry.password).isEqualTo("alice-secret")
+            registry.username shouldBe "alice"
+            registry.password shouldBe "alice-secret"
             val reference = registry.reference("users/app:1")
             registry.client("bob", "bob-secret").use { ImageFixture.random().push(it, reference) }
-            registry.client().use { assertThat(it.images().exists(reference)).isTrue() }
+            registry.client().use { it.images().exists(reference).shouldBeTrue() }
             registry.client(RegistryContainer.DEFAULT_USERNAME, registry.password).use { client ->
-                assertThatThrownBy { client.images().exists(reference) }.isInstanceOfAny(UnauthorizedException::class.java, DeniedException::class.java)
+                shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
             }
         }
     }
@@ -80,10 +89,10 @@ class RegistryContainerTest {
         val registry = RegistryContainer().withTokenAuth()
         val realm = registry.use {
             registry.start()
-            registry.tokenRealm!!.also { assertThat(reachable(it.host, it.port)).isTrue() }
+            registry.tokenRealm!!.also { reachable(it.host, it.port).shouldBeTrue() }
         }
-        assertThat(registry.tokenRealm).isNull()
-        assertThat(reachable(realm.host, realm.port)).isFalse()
+        registry.tokenRealm.shouldBeNull()
+        reachable(realm.host, realm.port).shouldBeFalse()
     }
 
     @ParameterizedTest(name = "legacy key id {0}")
@@ -95,10 +104,9 @@ class RegistryContainerTest {
                 registry.client().use { client ->
                     val reference = registry.reference("legacy/app:1")
                     if (legacy) {
-                        assertThat(ImageFixture.random().push(client, reference).digest).isNotNull()
+                        ImageFixture.random().push(client, reference).digest.shouldNotBeNull()
                     } else {
-                        assertThatThrownBy { ImageFixture.random().push(client, reference) }
-                            .isInstanceOfAny(UnauthorizedException::class.java, DeniedException::class.java)
+                        shouldThrowAny { ImageFixture.random().push(client, reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                     }
                 }
             }
@@ -114,10 +122,10 @@ class RegistryContainerTest {
             )
             val reference = registry.reference("docker/list:1")
             registry.client().use { client ->
-                assertThat(fixture.push(client, reference).digest).isEqualTo(fixture.digest)
-                assertThat(client.images().resolve(reference, Platform.LINUX_ARM64).manifestDigest).isEqualTo(fixture.images()[1].digest)
+                fixture.push(client, reference).digest shouldBe fixture.digest
+                client.images().resolve(reference, Platform.LINUX_ARM64).manifestDigest shouldBe fixture.images()[1].digest
                 val pulled = client.images().pull(reference, target, PullOptions.builder().platforms(PlatformFilter.all()).build())
-                assertThat(pulled.digest).isEqualTo(fixture.digest)
+                pulled.digest shouldBe fixture.digest
             }
         }
     }

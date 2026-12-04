@@ -8,8 +8,17 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.should
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -44,13 +53,13 @@ class ResolveTest {
 
         for (repo in listOf("app", "first")) {
             val resolved = images.resolve(registry.reference(repo), arm64)
-            assertThat(resolved.platform).isEqualTo(arm64)
-            assertThat(resolved.manifest.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-            assertThat(resolved.config.parsed.architecture).isEqualTo("arm64")
-            assertThat(resolved.indexDigest).isEqualTo(registry.manifest(repo, "latest")!!.second.let(Digest::of))
-            assertThat(resolved.digest).isEqualTo(resolved.indexDigest)
-            assertThat(resolved.imageManifest.layers).hasSize(2)
-            assertThat(resolved.descriptor.platform).isEqualTo(arm64)
+            resolved.platform shouldBe arm64
+            resolved.manifest.mediaType shouldBe MediaTypes.OCI_MANIFEST
+            resolved.config.parsed.architecture shouldBe "arm64"
+            resolved.indexDigest shouldBe registry.manifest(repo, "latest")!!.second.let(Digest::of)
+            resolved.digest shouldBe resolved.indexDigest
+            resolved.imageManifest.layers shouldHaveSize 2
+            resolved.descriptor.platform shouldBe arm64
         }
     }
 
@@ -64,9 +73,9 @@ class ResolveTest {
 
         val resolved = images.resolve(registry.reference("nested"), arm64)
 
-        assertThat(resolved.manifestDigest).isEqualTo(arm.digest)
-        assertThat(resolved.indexDigest).isEqualTo(outer.digest)
-        assertThat(images.resolveAll(registry.reference("nested")).map { it.platform }).containsExactly(amd64, arm64)
+        resolved.manifestDigest shouldBe arm.digest
+        resolved.indexDigest shouldBe outer.digest
+        images.resolveAll(registry.reference("nested")).map { it.platform }.shouldContainExactly(amd64, arm64)
     }
 
     @Test
@@ -74,9 +83,9 @@ class ResolveTest {
         val index = ImageBuilder.index(listOf(ImageBuilder.image(amd64), ImageBuilder.image(arm64), ImageBuilder.image(armV7)), withPlatforms = false)
         registry.put("noplatform", index)
 
-        assertThat(images.resolve(registry.reference("noplatform"), armV7).config.parsed.variant).isEqualTo("v7")
-        assertThat(images.resolve(registry.reference("noplatform"), arm64).platform).isEqualTo(arm64)
-        assertThat(images.resolveAll(registry.reference("noplatform")).map { it.platform }).containsExactly(amd64, arm64, armV7)
+        images.resolve(registry.reference("noplatform"), armV7).config.parsed.variant shouldBe "v7"
+        images.resolve(registry.reference("noplatform"), arm64).platform shouldBe arm64
+        images.resolveAll(registry.reference("noplatform")).map { it.platform }.shouldContainExactly(amd64, arm64, armV7)
     }
 
     @Test
@@ -92,13 +101,13 @@ class ResolveTest {
             // neither: the config's unknown/unknown gives it away
             "neither" to attestation.root.copy(annotations = emptyMap(), platform = null),
         )
-        for ((name, root) in variants) {
+        for ([name, root] in variants) {
             val marked = TestImage(root, attestation.manifests, attestation.blobs)
             // the attestation comes first, it must never be chosen
             registry.put(name, ImageBuilder.index(listOf(marked, amd, arm)))
 
-            assertThat(images.resolveAll(registry.reference(name)).map { it.platform }).describedAs(name).containsExactly(amd64, arm64)
-            assertThat(images.resolve(registry.reference(name), amd64).manifestDigest).describedAs(name).isEqualTo(amd.digest)
+            withClue(name) { images.resolveAll(registry.reference(name)).map { it.platform }.shouldContainExactly(amd64, arm64) }
+            withClue(name) { images.resolve(registry.reference(name), amd64).manifestDigest shouldBe amd.digest }
         }
     }
 
@@ -112,22 +121,20 @@ class ResolveTest {
         registry.put("amd-and-v7", ImageBuilder.index(listOf(ImageBuilder.image(amd64), v7)))
 
         // arm64 prefers arm64, else the highest 32-bit arm variant it runs
-        assertThat(images.resolve(registry.reference("all-arm"), arm64).manifestDigest).isEqualTo(a64.digest)
-        assertThat(images.resolve(registry.reference("arm32"), arm64).manifestDigest).isEqualTo(v7.digest)
-        assertThat(images.resolve(registry.reference("all-arm"), Platform("linux", "arm64", "v8")).manifestDigest).isEqualTo(a64.digest)
+        images.resolve(registry.reference("all-arm"), arm64).manifestDigest shouldBe a64.digest
+        images.resolve(registry.reference("arm32"), arm64).manifestDigest shouldBe v7.digest
+        images.resolve(registry.reference("all-arm"), Platform("linux", "arm64", "v8")).manifestDigest shouldBe a64.digest
         // arm/v7 never takes arm64, prefers v7 over v6; arm/v6 cannot run v7
-        assertThat(images.resolve(registry.reference("all-arm"), armV7).manifestDigest).isEqualTo(v7.digest)
-        assertThat(images.resolve(registry.reference("all-arm"), Platform("linux", "arm")).manifestDigest).isEqualTo(v7.digest)
-        assertThat(images.resolve(registry.reference("all-arm"), armV6).manifestDigest).isEqualTo(v6.digest)
-        assertThatThrownBy { images.resolve(registry.reference("amd-and-v7"), armV6) }
-            .isInstanceOfSatisfying(PlatformNotFoundException::class.java) {
-                assertThat(it.platform).isEqualTo(armV6)
-                assertThat(it.available).containsExactly(amd64, armV7)
-                assertThat(it.message).contains("linux/arm/v6", "linux/amd64", "linux/arm/v7")
-            }
+        images.resolve(registry.reference("all-arm"), armV7).manifestDigest shouldBe v7.digest
+        images.resolve(registry.reference("all-arm"), Platform("linux", "arm")).manifestDigest shouldBe v7.digest
+        images.resolve(registry.reference("all-arm"), armV6).manifestDigest shouldBe v6.digest
+        shouldThrow<PlatformNotFoundException> { images.resolve(registry.reference("amd-and-v7"), armV6) } should {
+            it.platform shouldBe armV6
+            it.available.shouldContainExactly(amd64, armV7)
+            it.message.shouldContain("linux/arm/v6").shouldContain("linux/amd64") shouldContain "linux/arm/v7"
+        }
         // a strict matcher
-        assertThatThrownBy { images.resolve(registry.reference("arm32"), PlatformMatcher.onlyStrict(arm64)) }
-            .isInstanceOf(PlatformNotFoundException::class.java)
+        shouldThrow<PlatformNotFoundException> { images.resolve(registry.reference("arm32"), PlatformMatcher.onlyStrict(arm64)) }
     }
 
     @Test
@@ -137,13 +144,12 @@ class ResolveTest {
 
         // like docker pull without --platform: any platform
         val resolved = images.resolve(registry.reference("single"))
-        assertThat(resolved.platform).isEqualTo(Platform("linux", "s390x"))
-        assertThat(resolved.index).isNull()
-        assertThat(resolved.digest).isEqualTo(image.digest)
-        assertThatThrownBy { images.resolve(registry.reference("single"), amd64) }
-            .isInstanceOfSatisfying(PlatformNotFoundException::class.java) { assertThat(it.available).containsExactly(Platform("linux", "s390x")) }
-        assertThat(images.resolveAll(registry.reference("single")).single().manifestDigest).isEqualTo(image.digest)
-        assertThat(images.config(registry.reference("single")).parsed.architecture).isEqualTo("s390x")
+        resolved.platform shouldBe Platform("linux", "s390x")
+        resolved.index.shouldBeNull()
+        resolved.digest shouldBe image.digest
+        shouldThrow<PlatformNotFoundException> { images.resolve(registry.reference("single"), amd64) }.available.shouldContainExactly(Platform("linux", "s390x"))
+        images.resolveAll(registry.reference("single")).single().manifestDigest shouldBe image.digest
+        images.config(registry.reference("single")).parsed.architecture shouldBe "s390x"
     }
 
     @Test
@@ -151,8 +157,8 @@ class ResolveTest {
         val index = ImageBuilder.index(listOf(ImageBuilder.image(Platform.current()), ImageBuilder.image(Platform("plan9", "386"))))
         registry.put("current", index)
 
-        assertThat(images.resolve(registry.reference("current").toString()).platform).isEqualTo(Platform.current())
-        assertThat(images.config(registry.reference("current"), PlatformMatcher.current()).parsed.os).isEqualTo(Platform.current().os)
+        images.resolve(registry.reference("current").toString()).platform shouldBe Platform.current()
+        images.config(registry.reference("current"), PlatformMatcher.current()).parsed.os shouldBe Platform.current().os
     }
 
     @Test
@@ -160,19 +166,19 @@ class ResolveTest {
         val image = ImageBuilder.multiPlatform()
         registry.put("app", image, "v1")
 
-        assertThat(images.exists(registry.reference("app:v1"))).isTrue()
-        assertThat(images.exists(registry.reference("app:v2"))).isFalse()
-        assertThat(images.manifestDigest(registry.reference("app:v1"))).isEqualTo(image.digest)
-        assertThat(registry.server.requests.filter { it.method == "GET" && "/manifests/" in it.path }).isEmpty()
-        assertThatThrownBy { images.manifestDigest(registry.reference("app:v2")) }.isInstanceOf(NotFoundException::class.java)
+        images.exists(registry.reference("app:v1")).shouldBeTrue()
+        images.exists(registry.reference("app:v2")).shouldBeFalse()
+        images.manifestDigest(registry.reference("app:v1")) shouldBe image.digest
+        registry.server.requests.filter { it.method == "GET" && "/manifests/" in it.path }.shouldBeEmpty()
+        shouldThrow<NotFoundException> { images.manifestDigest(registry.reference("app:v2")) }
 
         registry.sendDigest = false
-        assertThat(images.manifestDigest(registry.reference("app:v1").toString())).isEqualTo(image.digest)
+        images.manifestDigest(registry.reference("app:v1").toString()) shouldBe image.digest
     }
 
     @Test
     fun `resolve of a missing reference is not found`() {
-        assertThatThrownBy { images.resolve(registry.reference("missing:v1")) }.isInstanceOf(NotFoundException::class.java)
+        shouldThrow<NotFoundException> { images.resolve(registry.reference("missing:v1")) }
     }
 
     @Test
@@ -192,7 +198,7 @@ class ResolveTest {
 
         images.deleteManifest(registry.reference("app:v1"))
 
-        assertThat(images.exists(registry.reference("app:v1"))).isFalse()
+        images.exists(registry.reference("app:v1")).shouldBeFalse()
     }
 
     /** The test image of [digest] within [image], with its index descriptor. */

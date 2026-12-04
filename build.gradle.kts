@@ -36,7 +36,7 @@ subprojects {
         dependencies {
             "testImplementation"(platform(rootProject.libs.junit.bom))
             "testImplementation"(rootProject.libs.junit.jupiter)
-            "testImplementation"(rootProject.libs.assertj)
+            "testImplementation"(rootProject.libs.kotest.assertions.core)
             "testRuntimeOnly"(rootProject.libs.junit.platform.launcher)
         }
 

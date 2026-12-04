@@ -5,7 +5,12 @@ import de.cmdjulian.kirc.ApiMethods.signature
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ImageOperations
-import org.assertj.core.api.Assertions.assertThat
+import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldHaveAtLeastSize
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledInNativeImage
 import java.lang.reflect.Method
@@ -51,13 +56,13 @@ class FacadeParityTest {
     @Test
     fun `ArchiveImage metadata as SuspendingImageArchive metadata(image, …)`() {
         val metadata = publicMethods(ImageArchive.ArchiveImage::class.java, static = false).filter { it.name == "metadata" }
-        assertThat(metadata).hasSize(3)
+        metadata shouldHaveSize 3
         val missing = metadata.filter { method ->
             SuspendingImageArchive::class.java.methods.none { twin ->
                 twin.name == "metadata" && twin.parameterTypes.toList() == listOf(ImageArchive.ArchiveImage::class.java) + method.parameterTypes + Continuation::class.java
             }
         }
-        assertThat(missing.map(::signature)).describedAs("ArchiveImage methods without suspend twin").isEmpty()
+        withClue("ArchiveImage methods without suspend twin") { missing.map(::signature).shouldBeEmpty() }
     }
 
     @Test
@@ -68,19 +73,19 @@ class FacadeParityTest {
             SuspendingImageArchive::class.java to ARCHIVE_PLAIN + "getBlocking",
             SuspendingImageArchive.Companion::class.java to emptySet(),
         )
-        for ((facade, plain) in facades) {
+        for ([facade, plain] in facades) {
             val methods = facade.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close") }
-            assertThat(methods).describedAs(facade.simpleName).isNotEmpty()
-            assertThat(methods.filter { it.name !in plain && !suspends(it) }.map(::signature)).describedAs("${facade.simpleName}: blocking methods").isEmpty()
-            assertThat(methods.filter { it.name in plain && suspends(it) }.map(::signature)).describedAs("${facade.simpleName}: plain methods").isEmpty()
+            withClue(facade.simpleName) { methods.shouldNotBeEmpty() }
+            withClue("${facade.simpleName}: blocking methods") { methods.filter { it.name !in plain && !suspends(it) }.map(::signature).shouldBeEmpty() }
+            withClue("${facade.simpleName}: plain methods") { methods.filter { it.name in plain && suspends(it) }.map(::signature).shouldBeEmpty() }
         }
     }
 
     @Test
     fun `the check sees the methods`() {
-        assertThat(publicMethods(RegistryClient::class.java, static = false).map(::signature)).contains("manifest(ImageReference)", "blob(RepositoryRef, Digest, Path)")
-        assertThat(publicMethods(ImageArchive::class.java, static = true).map(::signature)).contains("open(Path)", "open(InputStream, ArchiveOptions)")
-        assertThat(publicMethods(ImageOperations::class.java, static = false)).hasSizeGreaterThan(40)
+        publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll("manifest(ImageReference)", "blob(RepositoryRef, Digest, Path)")
+        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll("open(Path)", "open(InputStream, ArchiveOptions)")
+        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 41
     }
 
     private fun suspends(method: Method) = method.parameterTypes.lastOrNull() == Continuation::class.java
@@ -96,9 +101,9 @@ class FacadeParityTest {
             val expected = if (method.name in plain) parameters else parameters + Continuation::class.java
             signature(method) !in excluded && facade.methods.none { it.name == method.name && it.parameterTypes.toList() == expected }
         }
-        assertThat(missing.map(::signature)).describedAs("methods of ${blocking.simpleName} without twin in ${facade.simpleName}").isEmpty()
-        assertThat(excluded - methods.map(::signature).toSet()).describedAs("exclusions that are not methods of ${blocking.simpleName}").isEmpty()
-        assertThat(plain - methods.map { it.name }.toSet()).describedAs("plain names that are not methods of ${blocking.simpleName}").isEmpty()
+        withClue("methods of ${blocking.simpleName} without twin in ${facade.simpleName}") { missing.map(::signature).shouldBeEmpty() }
+        withClue("exclusions that are not methods of ${blocking.simpleName}") { (excluded - methods.map(::signature).toSet()).shouldBeEmpty() }
+        withClue("plain names that are not methods of ${blocking.simpleName}") { (plain - methods.map { it.name }.toSet()).shouldBeEmpty() }
     }
 
     private companion object {

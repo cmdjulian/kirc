@@ -13,8 +13,20 @@ import de.cmdjulian.kirc.transport.Recorded
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
 import de.cmdjulian.kirc.transport.respond
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -131,10 +143,10 @@ class AuthorizerTest {
         }
         val authorizer = authorizer(Credentials.Basic("user", "pass"))
 
-        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
-        assertThat(authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))).isEqualTo(200)
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+        authorizer.status("/v2/b/manifests/latest", Scope.pull("b")) shouldBe 200
 
-        assertThat(server.requests.map { it.path }).containsExactly("/v2/", "/v2/a/manifests/latest", "/v2/b/manifests/latest")
+        server.requests.map { it.path }.shouldContainExactly("/v2/", "/v2/a/manifests/latest", "/v2/b/manifests/latest")
     }
 
     @Test
@@ -143,13 +155,13 @@ class AuthorizerTest {
         val asked = AtomicInteger()
         val authorizer = Authorizer(http, { asked.incrementAndGet(); Credentials.Basic("user", "wrong") }, clock = clock)
 
-        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(401)
-        assertThatThrownBy { http.send(HttpRequest("GET", server.uri("/v2/a/tags/list")), AuthContext(authorizer, registry, emptySet())) }
-            .isInstanceOf(UnauthorizedException::class.java)
-            .satisfies({ assertThat(it.message).doesNotContain("wrong") })
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 401
+        shouldThrow<UnauthorizedException> {
+            http.send(HttpRequest("GET", server.uri("/v2/a/tags/list")), AuthContext(authorizer, registry, emptySet()))
+        }.message shouldNotContain "wrong"
 
-        assertThat(server.requests.filter { it.path == "/v2/a/manifests/latest" }).hasSize(2)
-        assertThat(asked.get()).isGreaterThanOrEqualTo(2)
+        server.requests.filter { it.path == "/v2/a/manifests/latest" } shouldHaveSize 2
+        asked.get() shouldBeGreaterThanOrEqualTo 2
     }
 
     @Test
@@ -157,20 +169,18 @@ class AuthorizerTest {
         val mock = TokenRegistry()
         val authorizer = authorizer(Credentials.Basic("user", "pass"))
 
-        assertThat(authorizer.status("/v2/library/ubuntu/manifests/latest", Scope.pull("library/ubuntu"))).isEqualTo(200)
+        authorizer.status("/v2/library/ubuntu/manifests/latest", Scope.pull("library/ubuntu")) shouldBe 200
 
         val tokenRequest = mock.tokenRequests.single()
-        assertThat(tokenRequest.method).isEqualTo("GET")
-        assertThat(tokenRequest.query).isEqualTo(
-            mapOf(
-                "service" to listOf("test-registry"),
-                "scope" to listOf("repository:library/ubuntu:pull"),
-                "account" to listOf("user"),
-            ),
+        tokenRequest.method shouldBe "GET"
+        tokenRequest.query shouldBe mapOf(
+            "service" to listOf("test-registry"),
+            "scope" to listOf("repository:library/ubuntu:pull"),
+            "account" to listOf("user"),
         )
-        assertThat(tokenRequest.headers["Authorization"]).isEqualTo(basicHeader("user", "pass"))
+        tokenRequest.headers["Authorization"] shouldBe basicHeader("user", "pass")
         val apiRequest = server.requests.single { it.path == "/v2/library/ubuntu/manifests/latest" }
-        assertThat(apiRequest.headers["Authorization"]).isEqualTo("Bearer tok-1")
+        apiRequest.headers["Authorization"] shouldBe "Bearer tok-1"
     }
 
     @Test
@@ -180,7 +190,7 @@ class AuthorizerTest {
 
         authorizer.status("/v2/b/blobs/uploads/", Scope.repository("b", "push"), Scope.pull("b"), Scope.pull("a"))
 
-        assertThat(mock.tokenRequests.first().query["scope"]).containsExactly("repository:a:pull", "repository:b:pull,push")
+        mock.tokenRequests.first().query["scope"].shouldContainExactly("repository:a:pull", "repository:b:pull,push")
     }
 
     @Test
@@ -189,22 +199,21 @@ class AuthorizerTest {
         mock.pingStatus = 200
         val authorizer = authorizer()
 
-        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
-        assertThat(server.requests.map { it.path })
-            .containsExactly("/v2/", "/v2/a/manifests/latest", "/token", "/v2/a/manifests/latest")
-        assertThat(mock.tokenRequests.single().query["scope"]).containsExactly("repository:a:pull")
+        server.requests.map { it.path }.shouldContainExactly("/v2/", "/v2/a/manifests/latest", "/token", "/v2/a/manifests/latest")
+        mock.tokenRequests.single().query["scope"].shouldContainExactly("repository:a:pull")
     }
 
     @Test
     fun `anonymous token requests have neither Authorization nor account`() {
         val mock = TokenRegistry()
 
-        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer().status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
         val tokenRequest = mock.tokenRequests.single()
-        assertThat(tokenRequest.headers["Authorization"]).isNull()
-        assertThat(tokenRequest.query.keys).containsExactlyInAnyOrder("service", "scope")
+        tokenRequest.headers["Authorization"].shouldBeNull()
+        tokenRequest.query.keys.shouldContainExactlyInAnyOrder("service", "scope")
     }
 
     @Test
@@ -215,9 +224,9 @@ class AuthorizerTest {
             exchange.json(200, """{"token":"tok-$n","access_token":"access-$n","expires_in":300}""")
         }
 
-        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer().status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
-        assertThat(server.requests.last().headers["Authorization"]).isEqualTo("Bearer access-1")
+        server.requests.last().headers["Authorization"] shouldBe "Bearer access-1"
     }
 
     @Test
@@ -225,12 +234,12 @@ class AuthorizerTest {
         val mock = TokenRegistry()
         mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","access_token":""}""") }
 
-        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer().status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
         mock.tokenResponse = { exchange, _, _ -> exchange.json(200, """{"expires_in":300}""") }
-        assertThatThrownBy { authorizer().status("/v2/b/manifests/latest", Scope.pull("b")) }
-            .isInstanceOf(UnauthorizedException::class.java)
-            .hasMessageContaining("no token")
+        shouldThrow<UnauthorizedException> {
+            authorizer().status("/v2/b/manifests/latest", Scope.pull("b"))
+        }.message shouldContain "no token"
     }
 
     @Test
@@ -240,19 +249,19 @@ class AuthorizerTest {
         val authorizer = authorizer()
 
         repeat(3) { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) }
-        assertThat(mock.count.get()).isEqualTo(1)
+        mock.count.get() shouldBe 1
 
         authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))
-        assertThat(mock.count.get()).isEqualTo(2)
-        assertThat(mock.tokenRequests.map { it.query["scope"] }).containsExactly(listOf("repository:a:pull"), listOf("repository:b:pull"))
+        mock.count.get() shouldBe 2
+        mock.tokenRequests.map { it.query["scope"] }.shouldContainExactly(listOf("repository:a:pull"), listOf("repository:b:pull"))
 
         clock.advance(Duration.ofSeconds(500)) // 90 % of 600 s not reached yet
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
-        assertThat(mock.count.get()).isEqualTo(2)
+        mock.count.get() shouldBe 2
 
         clock.advance(Duration.ofSeconds(50)) // 550 s > 540 s: refreshed
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
-        assertThat(mock.count.get()).isEqualTo(3)
+        mock.count.get() shouldBe 3
     }
 
     @Test
@@ -264,11 +273,11 @@ class AuthorizerTest {
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
         clock.advance(Duration.ofSeconds(30))
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
-        assertThat(mock.count.get()).isEqualTo(1)
+        mock.count.get() shouldBe 1
 
         clock.advance(Duration.ofSeconds(25)) // 55 s > 90 % of 60 s
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
-        assertThat(mock.count.get()).isEqualTo(2)
+        mock.count.get() shouldBe 2
     }
 
     @Test
@@ -282,7 +291,7 @@ class AuthorizerTest {
         clock.advance(Duration.ofSeconds(46)) // 50 s were left; refreshed after 45 s
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
 
-        assertThat(mock.count.get()).isEqualTo(2)
+        mock.count.get() shouldBe 2
     }
 
     @Test
@@ -291,25 +300,23 @@ class AuthorizerTest {
         mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"access_token":"tok-$n","refresh_token":"rotated-$n","expires_in":300}""") }
         val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
 
-        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
         val request = mock.tokenRequests.single()
-        assertThat(request.method).isEqualTo("POST")
-        assertThat(request.headers["Content-Type"]).startsWith("application/x-www-form-urlencoded")
-        assertThat(request.headers["Authorization"]).isNull()
-        assertThat(mock.tokenForms.single()).isEqualTo(
-            mapOf(
-                "grant_type" to listOf("refresh_token"),
-                "refresh_token" to listOf("refresh-secret"),
-                "service" to listOf("test-registry"),
-                "client_id" to listOf("kirc"),
-                "scope" to listOf("repository:a:pull"),
-            ),
+        request.method shouldBe "POST"
+        request.headers["Content-Type"] shouldStartWith "application/x-www-form-urlencoded"
+        request.headers["Authorization"].shouldBeNull()
+        mock.tokenForms.single() shouldBe mapOf(
+            "grant_type" to listOf("refresh_token"),
+            "refresh_token" to listOf("refresh-secret"),
+            "service" to listOf("test-registry"),
+            "client_id" to listOf("kirc"),
+            "scope" to listOf("repository:a:pull"),
         )
 
         // a returned refresh_token replaces the identity token for the next exchange
         authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))
-        assertThat(mock.tokenForms[1]["refresh_token"]).containsExactly("rotated-1")
+        mock.tokenForms[1]["refresh_token"].shouldContainExactly("rotated-1")
     }
 
     @Test
@@ -321,12 +328,12 @@ class AuthorizerTest {
         }
         val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
 
-        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
 
-        assertThat(mock.tokenRequests.map { it.method }).containsExactly("POST", "GET")
+        mock.tokenRequests.map { it.method }.shouldContainExactly("POST", "GET")
         val get = mock.tokenRequests[1]
-        assertThat(get.headers["Authorization"]).isEqualTo(basicHeader("", "refresh-secret"))
-        assertThat(get.query.keys).containsExactlyInAnyOrder("service", "scope")
+        get.headers["Authorization"] shouldBe basicHeader("", "refresh-secret")
+        get.query.keys.shouldContainExactlyInAnyOrder("service", "scope")
     }
 
     @Test
@@ -338,11 +345,11 @@ class AuthorizerTest {
             }
         }
 
-        assertThatThrownBy { authorizer(Credentials.IdentityToken("refresh-secret")).get("/v2/a/manifests/latest", Scope.pull("a")) }
-            .isInstanceOf(UnauthorizedException::class.java)
-            .satisfies({ assertThat((it as UnauthorizedException).statusCode).isEqualTo(400) })
+        shouldThrow<UnauthorizedException> {
+            authorizer(Credentials.IdentityToken("refresh-secret")).get("/v2/a/manifests/latest", Scope.pull("a"))
+        }.statusCode shouldBe 400
 
-        assertThat(server.requests.map { it.method + " " + it.path }).containsExactly("GET /v2/", "POST /token", "GET /token")
+        server.requests.map { it.method + " " + it.path }.shouldContainExactly("GET /v2/", "POST /token", "GET /token")
     }
 
     @Test
@@ -359,7 +366,8 @@ class AuthorizerTest {
             http.send(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
         }
 
-        assertThat(error.toString()).doesNotContain("s3cr3t").doesNotContain(Base64.getEncoder().encodeToString("user:s3cr3t".encodeToByteArray()))
+        error.toString() shouldNotContain "s3cr3t"
+        error.toString() shouldNotContain Base64.getEncoder().encodeToString("user:s3cr3t".encodeToByteArray())
     }
 
     @Test
@@ -376,14 +384,17 @@ class AuthorizerTest {
         }
         val authorizer = authorizer(Credentials.Basic("user", "pass"))
 
-        assertThatThrownBy { http.send(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a")))) }
-            .isInstanceOf(UnauthorizedException::class.java)
+        shouldThrow<UnauthorizedException> {
+            http.send(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
+        }
 
-        assertThat(server.requests(path = "/v2/a/manifests/latest")).hasSize(2)
+        server.requests(path = "/v2/a/manifests/latest") shouldHaveSize 2
         // the rejected token was invalidated, so the retry used a new one
-        assertThat(mock.count.get()).isEqualTo(2)
-        assertThat(server.requests(path = "/v2/a/manifests/latest").map { it.headers["Authorization"] })
-            .containsExactly("Bearer tok-1", "Bearer tok-2")
+        mock.count.get() shouldBe 2
+        server.requests(path = "/v2/a/manifests/latest").map { it.headers["Authorization"] }.shouldContainExactly(
+            "Bearer tok-1",
+            "Bearer tok-2",
+        )
     }
 
     @Test
@@ -395,9 +406,8 @@ class AuthorizerTest {
         val status = http.execute(HttpRequest("PUT", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
             .use { it.status }
 
-        assertThat(status).isEqualTo(200)
-        assertThat(mock.tokenRequests.map { it.query["scope"] })
-            .containsExactly(listOf("repository:a:pull"), listOf("repository:a:pull,push"))
+        status shouldBe 200
+        mock.tokenRequests.map { it.query["scope"] }.shouldContainExactly(listOf("repository:a:pull"), listOf("repository:a:pull,push"))
     }
 
     @Test
@@ -412,11 +422,11 @@ class AuthorizerTest {
 
         Executors.newVirtualThreadPerTaskExecutor().use { threads ->
             val results = List(16) { threads.submit<Int> { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) } }
-            assertThat(results.map { it.get() }).containsOnly(200)
+            results.map { it.get() }.shouldContainOnly(200)
         }
 
-        assertThat(server.requests(path = "/v2/")).hasSize(1)
-        assertThat(mock.count.get()).isEqualTo(1)
+        server.requests(path = "/v2/") shouldHaveSize 1
+        mock.count.get() shouldBe 1
     }
 
     @Test
@@ -444,7 +454,7 @@ class AuthorizerTest {
             }
         }
         try {
-            assertThat(firstArrived.await(10, TimeUnit.SECONDS)).isTrue()
+            firstArrived.await(10, TimeUnit.SECONDS).shouldBeTrue()
             val second = Executors.newVirtualThreadPerTaskExecutor().use { threads ->
                 val waiting = threads.submit<Int> { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) }
                 Thread.sleep(200) // let it wait for the token being fetched
@@ -453,9 +463,9 @@ class AuthorizerTest {
             }
             fetching.join(10_000)
 
-            assertThat(first.get()).isInstanceOf(InterruptedException::class.java)
-            assertThat(second).isEqualTo(200)
-            assertThat(mock.count.get()).isEqualTo(2)
+            first.get().shouldBeInstanceOf<InterruptedException>()
+            second shouldBe 200
+            mock.count.get() shouldBe 2
         } finally {
             release.countDown()
         }
@@ -467,21 +477,21 @@ class AuthorizerTest {
         mock.pingStatus = 503
         val authorizer = authorizer()
 
-        assertThat(authorizer.challenges(server.base)).isEmpty()
+        authorizer.challenges(server.base).shouldBeEmpty()
         mock.pingStatus = 401
-        assertThat(authorizer.challenges(server.base).single().realm).isEqualTo(realm)
-        assertThat(authorizer.challenges(server.base).single().realm).isEqualTo(realm)
+        authorizer.challenges(server.base).single().realm shouldBe realm
+        authorizer.challenges(server.base).single().realm shouldBe realm
 
-        assertThat(server.requests(path = "/v2/")).hasSize(2)
+        server.requests(path = "/v2/") shouldHaveSize 2
     }
 
     @Test
     fun `a registry token is sent as is without ping or token fetch`() {
         server.handler = { it.respond(200) }
 
-        assertThat(authorizer(Credentials.RegistryToken("bearer-secret")).status("/v2/a/manifests/latest")).isEqualTo(200)
+        authorizer(Credentials.RegistryToken("bearer-secret")).status("/v2/a/manifests/latest") shouldBe 200
 
-        assertThat(server.requests.single().headers["Authorization"]).isEqualTo("Bearer bearer-secret")
+        server.requests.single().headers["Authorization"] shouldBe "Bearer bearer-secret"
     }
 
     @Test
@@ -491,9 +501,9 @@ class AuthorizerTest {
             server.handler = { exchange -> if (exchange.requestURI.path == "/blob") exchange.respond(200) else routed(exchange) }
         }
 
-        assertThat(authorizer(Credentials.Basic("u", "p")).status("/blob")).isEqualTo(200)
+        authorizer(Credentials.Basic("u", "p")).status("/blob") shouldBe 200
 
-        assertThat(server.requests.single().headers["Authorization"]).isNull()
+        server.requests.single().headers["Authorization"].shouldBeNull()
     }
 
     @Test
@@ -506,10 +516,10 @@ class AuthorizerTest {
         }
         val authorizer = Authorizer(http, chain, clock = clock)
 
-        repeat(3) { assertThat(authorizer.status("/v2/a/tags/list")).isEqualTo(200) }
+        repeat(3) { authorizer.status("/v2/a/tags/list") shouldBe 200 }
 
-        assertThat(asked.get()).isEqualTo(1)
-        assertThat(CredentialProvider.chain(first).credentials(Registry("other.example"))).isEqualTo(Credentials.Anonymous)
+        asked.get() shouldBe 1
+        CredentialProvider.chain(first).credentials(Registry("other.example")) shouldBe Credentials.Anonymous
     }
 
     private fun parseForm(body: String): Map<String, List<String>> = body.split('&').filter { it.isNotEmpty() }.groupBy(

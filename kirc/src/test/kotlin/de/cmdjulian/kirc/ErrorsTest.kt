@@ -5,10 +5,15 @@ import de.cmdjulian.kirc.model.ErrorCode
 import de.cmdjulian.kirc.model.ErrorDetail
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.assertj.core.api.Assertions.assertThat
 import org.junit.jupiter.api.Test
 import java.time.Duration
 
@@ -27,41 +32,39 @@ class ErrorsTest {
 
         val response = ErrorResponse.parseOrNull(body)!!
 
-        assertThat(response.errors.map { it.code }).containsExactly(
+        response.errors.map { it.code }.shouldContainExactly(
             ErrorCode.MANIFEST_UNKNOWN,
             ErrorCode.DENIED,
             ErrorCode("VENDOR_SPECIFIC"),
             ErrorCode.UNKNOWN,
         )
-        assertThat(response.errors[0].message).isEqualTo("manifest unknown")
-        assertThat(response.errors[0].detail).isEqualTo(JsonObject(mapOf("Tag" to JsonPrimitive("nope"))))
-        assertThat(response.errors[1].detail).isInstanceOf(JsonArray::class.java)
-        assertThat(response.errors[2].message).isNull()
-        assertThat(ErrorResponse.parseOrNull(body.encodeToByteArray())).isEqualTo(response)
+        response.errors[0].message shouldBe "manifest unknown"
+        response.errors[0].detail shouldBe JsonObject(mapOf("Tag" to JsonPrimitive("nope")))
+        response.errors[1].detail.shouldBeInstanceOf<JsonArray>()
+        response.errors[2].message.shouldBeNull()
+        ErrorResponse.parseOrNull(body.encodeToByteArray()) shouldBe response
     }
 
     @Test
     fun `non oci bodies are not error responses`() {
-        assertThat(ErrorResponse.parseOrNull("")).isNull()
-        assertThat(ErrorResponse.parseOrNull("<html>502 Bad Gateway</html>")).isNull()
-        assertThat(ErrorResponse.parseOrNull("""{"errors":[]}""")).isNull()
-        assertThat(ErrorResponse.parseOrNull("""{"error":"quay style"}""")).isNull()
-        assertThat(ErrorResponse.parseOrNull("""{"errors":"wrong"}""")).isNull()
-        assertThat(ErrorResponse.parseOrNull("[1]")).isNull()
+        ErrorResponse.parseOrNull("").shouldBeNull()
+        ErrorResponse.parseOrNull("<html>502 Bad Gateway</html>").shouldBeNull()
+        ErrorResponse.parseOrNull("""{"errors":[]}""").shouldBeNull()
+        ErrorResponse.parseOrNull("""{"error":"quay style"}""").shouldBeNull()
+        ErrorResponse.parseOrNull("""{"errors":"wrong"}""").shouldBeNull()
+        ErrorResponse.parseOrNull("[1]").shouldBeNull()
     }
 
     @Test
     fun `error codes are open values`() {
-        assertThat(ErrorCode("TOOMANYREQUESTS")).isEqualTo(ErrorCode.TOOMANYREQUESTS)
-        assertThat(ErrorCode.BLOB_UNKNOWN.toString()).isEqualTo("BLOB_UNKNOWN")
-        assertThat(
-            listOf(
-                ErrorCode.BLOB_UPLOAD_INVALID, ErrorCode.BLOB_UPLOAD_UNKNOWN, ErrorCode.DIGEST_INVALID,
-                ErrorCode.MANIFEST_BLOB_UNKNOWN, ErrorCode.MANIFEST_INVALID, ErrorCode.NAME_INVALID,
-                ErrorCode.NAME_UNKNOWN, ErrorCode.SIZE_INVALID, ErrorCode.UNAUTHORIZED, ErrorCode.UNSUPPORTED,
-                ErrorCode.UNAVAILABLE,
-            ).map { it.value }.toSet(),
-        ).hasSize(11)
+        ErrorCode("TOOMANYREQUESTS") shouldBe ErrorCode.TOOMANYREQUESTS
+        ErrorCode.BLOB_UNKNOWN.toString() shouldBe "BLOB_UNKNOWN"
+        listOf(
+            ErrorCode.BLOB_UPLOAD_INVALID, ErrorCode.BLOB_UPLOAD_UNKNOWN, ErrorCode.DIGEST_INVALID,
+            ErrorCode.MANIFEST_BLOB_UNKNOWN, ErrorCode.MANIFEST_INVALID, ErrorCode.NAME_INVALID,
+            ErrorCode.NAME_UNKNOWN, ErrorCode.SIZE_INVALID, ErrorCode.UNAUTHORIZED, ErrorCode.UNSUPPORTED,
+            ErrorCode.UNAVAILABLE,
+        ).map { it.value }.toSet() shouldHaveSize 11
     }
 
     @Test
@@ -86,15 +89,15 @@ class ErrorsTest {
 
         val described = exceptions.map { describe(it) }
 
-        assertThat(described).containsExactly(
+        described.shouldContainExactly(
             "404 [MANIFEST_UNKNOWN]", "401 []", "403 []", "429 []", "502 []",
             "network", "timeout", "digest", "archive", "platform", "reference", "manifest", "credentials",
         )
-        assertThat((exceptions[3] as RateLimitedException).retryAfter).isEqualTo(Duration.ofSeconds(10))
-        assertThat(exceptions[7].message).isEqualTo("digest mismatch: expected $digest, got null")
-        assertThat(exceptions[9].message).isEqualTo("no manifest for platform linux/arm64, available: linux/amd64")
-        assertThat(exceptions[10].message).isEqualTo("invalid reference \"UPPER\": repository name must be lowercase")
-        assertThat(exceptions).allSatisfy { assertThat(it).isInstanceOf(RuntimeException::class.java) }
+        (exceptions[3] as RateLimitedException).retryAfter shouldBe Duration.ofSeconds(10)
+        exceptions[7].message shouldBe "digest mismatch: expected $digest, got null"
+        exceptions[9].message shouldBe "no manifest for platform linux/arm64, available: linux/amd64"
+        exceptions[10].message shouldBe "invalid reference \"UPPER\": repository name must be lowercase"
+        exceptions.forAll { it.shouldBeInstanceOf<RuntimeException>() }
     }
 
     // exhaustive when over the sealed hierarchy, no else branch

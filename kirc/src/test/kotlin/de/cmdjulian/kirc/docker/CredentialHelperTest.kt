@@ -2,8 +2,19 @@ package de.cmdjulian.kirc.docker
 
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.Credentials
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.longs.shouldBeZero
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.DisabledOnOs
@@ -28,48 +39,48 @@ class CredentialHelperTest {
 
     @Test
     fun `get returns user name and secret`() {
-        assertThat(helper().get("found.example")).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(helper().get("https://index.docker.io/v1/")).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(fake.calls).containsExactly("get found.example", "get https://index.docker.io/v1/")
+        helper().get("found.example") shouldBe Credentials.Basic("helper-user", "helper:secret")
+        helper().get("https://index.docker.io/v1/") shouldBe Credentials.Basic("helper-user", "helper:secret")
+        fake.calls.shouldContainExactly("get found.example", "get https://index.docker.io/v1/")
     }
 
     @Test
     fun `the user name token marks an identity token`() {
-        assertThat(helper().get("token.example")).isEqualTo(Credentials.IdentityToken("identity-secret"))
+        helper().get("token.example") shouldBe Credentials.IdentityToken("identity-secret")
     }
 
     @Test
     fun `credentials not found and empty answers are anonymous`() {
-        assertThat(helper().get("unknown.example")).isEqualTo(Credentials.Anonymous)
-        assertThat(helper().get("empty.example")).isEqualTo(Credentials.Anonymous)
+        helper().get("unknown.example") shouldBe Credentials.Anonymous
+        helper().get("empty.example") shouldBe Credentials.Anonymous
         // the not found message on stderr instead of stdout
-        assertThat(helper().get("stderr-notfound.example")).isEqualTo(Credentials.Anonymous)
+        helper().get("stderr-notfound.example") shouldBe Credentials.Anonymous
     }
 
     @Test
     fun `a secret without user name is a password with an empty user name, like Docker`() {
-        assertThat(helper().get("nouser.example")).isEqualTo(Credentials.Basic("", "only-secret"))
+        helper().get("nouser.example") shouldBe Credentials.Basic("", "only-secret")
     }
 
     @Test
     fun `a failing store is an exception`() {
-        assertThatThrownBy { helper().store("fail.example", Credentials.Basic("me", "pw")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest store failed with exit status 6: read-only keychain")
+        shouldThrow<CredentialsException> {
+            helper().store("fail.example", Credentials.Basic("me", "pw"))
+        }.message shouldBe "docker-credential-kirctest store failed with exit status 6: read-only keychain"
     }
 
     @Test
     fun `invalid list answers are exceptions`() {
         fake.listAnswer("""{"a.io":""")
-        assertThatThrownBy { helper().list() }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest list returned an invalid answer: not a JSON object")
+        shouldThrow<CredentialsException> {
+            helper().list()
+        }.message shouldBe "docker-credential-kirctest list returned an invalid answer: not a JSON object"
         fake.listAnswer("""{"a.io":1}""")
-        assertThatThrownBy { helper().list() }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest list returned an invalid answer: not an object of strings")
+        shouldThrow<CredentialsException> {
+            helper().list()
+        }.message shouldBe "docker-credential-kirctest list returned an invalid answer: not an object of strings"
         fake.listAnswer("""{"a.io":"me"}""")
-        assertThat(helper().list()).isEqualTo(mapOf("a.io" to "me"))
+        helper().list() shouldBe mapOf("a.io" to "me")
     }
 
     @Test
@@ -79,40 +90,37 @@ class CredentialHelperTest {
         helper.store("registry.example:5000", Credentials.Basic("me", "pa:ss"))
         helper.store("https://index.docker.io/v1/x", Credentials.IdentityToken("refresh"))
 
-        assertThat(helper.get("registry.example:5000")).isEqualTo(Credentials.Basic("me", "pa:ss"))
-        assertThat(helper.get("https://index.docker.io/v1/x")).isEqualTo(Credentials.IdentityToken("refresh"))
-        assertThat(helper.list()).containsExactlyInAnyOrderEntriesOf(
-            mapOf("registry.example:5000" to "me", "https://index.docker.io/v1/x" to "<token>"),
-        )
+        helper.get("registry.example:5000") shouldBe Credentials.Basic("me", "pa:ss")
+        helper.get("https://index.docker.io/v1/x") shouldBe Credentials.IdentityToken("refresh")
+        helper.list() shouldBe mapOf("registry.example:5000" to "me", "https://index.docker.io/v1/x" to "<token>")
 
         helper.erase("registry.example:5000")
         helper.erase("registry.example:5000") // not found is fine
 
-        assertThat(helper.get("registry.example:5000")).isEqualTo(Credentials.Anonymous)
-        assertThat(helper.list()).containsOnlyKeys("https://index.docker.io/v1/x")
-        assertThatThrownBy { helper.store("x", Credentials.RegistryToken("t")) }.isInstanceOf(IllegalArgumentException::class.java)
+        helper.get("registry.example:5000") shouldBe Credentials.Anonymous
+        helper.list().keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/x")
+        shouldThrow<IllegalArgumentException> { helper.store("x", Credentials.RegistryToken("t")) }
     }
 
     @Test
     fun `an error exit is an exception with the helper's message`() {
-        assertThatThrownBy { helper().get("error.example") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest get failed with exit status 2: keychain locked")
+        shouldThrow<CredentialsException> {
+            helper().get("error.example")
+        }.message shouldBe "docker-credential-kirctest get failed with exit status 2: keychain locked"
     }
 
     @Test
     fun `large error output is truncated without blocking the helper`() {
-        assertThatThrownBy { helper().get("noisy.example") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageStartingWith("docker-credential-kirctest get failed with exit status 3: eeee")
-            .satisfies({ assertThat(it.message!!.length).isLessThan(1200) })
+        val message = shouldThrow<CredentialsException> { helper().get("noisy.example") }.message.shouldNotBeNull()
+        message shouldStartWith "docker-credential-kirctest get failed with exit status 3: eeee"
+        message.length shouldBeLessThan 1200
     }
 
     @Test
     fun `invalid answers are exceptions without the output`() {
-        assertThatThrownBy { helper().get("garbage.example") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest get returned an invalid answer: not a JSON object")
+        shouldThrow<CredentialsException> {
+            helper().get("garbage.example")
+        }.message shouldBe "docker-credential-kirctest get returned an invalid answer: not a JSON object"
     }
 
     @Test
@@ -122,24 +130,24 @@ class CredentialHelperTest {
         script.toFile().setExecutable(true)
         val echo = CredentialHelper.builder("echo").searchPath(fake.dir.toString()).build()
 
-        assertThatThrownBy { echo.store("x.io", Credentials.Basic("me", "top-secret")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageNotContaining("top-secret")
+        shouldThrow<CredentialsException> {
+            echo.store("x.io", Credentials.Basic("me", "top-secret"))
+        }.message shouldNotContain "top-secret"
         Files.writeString(script, "#!/bin/sh\necho 'something top-secret'\nexit 1\n")
-        assertThatThrownBy { echo.store("x.io", Credentials.Basic("me", "top-secret")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-echo store failed with exit status 1: something ****")
+        shouldThrow<CredentialsException> {
+            echo.store("x.io", Credentials.Basic("me", "top-secret"))
+        }.message shouldBe "docker-credential-echo store failed with exit status 1: something ****"
     }
 
     @Test
     fun `a slow helper is killed after the timeout`() {
         val started = System.nanoTime()
 
-        assertThatThrownBy { helper(Duration.ofMillis(500)).get("slow.example") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest get timed out after 500 ms")
+        shouldThrow<CredentialsException> {
+            helper(Duration.ofMillis(500)).get("slow.example")
+        }.message shouldBe "docker-credential-kirctest get timed out after 500 ms"
 
-        assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(10))
+        Duration.ofNanos(System.nanoTime() - started) shouldBeLessThan Duration.ofSeconds(10)
         assertNoSleepLeft()
     }
 
@@ -159,8 +167,8 @@ class CredentialHelperTest {
         thread.interrupt()
         thread.join(Duration.ofSeconds(10))
 
-        assertThat(thread.isAlive).isFalse()
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
+        thread.isAlive.shouldBeFalse()
+        failure.get().shouldBeInstanceOf<InterruptedException>()
         assertNoSleepLeft()
     }
 
@@ -168,14 +176,14 @@ class CredentialHelperTest {
         val deadline = System.nanoTime() + Duration.ofSeconds(5).toNanos()
         fun leftovers() = ProcessHandle.current().descendants().filter { it.isAlive }.count()
         while (leftovers() > 0 && System.nanoTime() < deadline) Thread.sleep(20)
-        assertThat(leftovers()).isZero()
+        leftovers().shouldBeZero()
     }
 
     @Test
     fun `huge output is rejected`() {
-        assertThatThrownBy { helper().get("huge.example") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("docker-credential-kirctest get returned more than 4194304 bytes")
+        shouldThrow<CredentialsException> {
+            helper().get("huge.example")
+        }.message shouldBe "docker-credential-kirctest get returned more than 4194304 bytes"
         assertNoSleepLeft()
     }
 
@@ -183,18 +191,18 @@ class CredentialHelperTest {
     fun `missing helpers and invalid names`() {
         val missing = CredentialHelper.builder("missing").searchPath(fake.dir.toString()).build()
 
-        assertThat(missing.isInstalled()).isFalse()
-        assertThat(helper().executable()).isEqualTo(fake.dir.resolve("docker-credential-kirctest"))
-        assertThat(CredentialHelper.builder(fake.name).searchPath(null).build().executable()).isNull()
-        assertThatThrownBy { missing.get("x") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("credential helper docker-credential-missing not found in the search path")
+        missing.isInstalled().shouldBeFalse()
+        helper().executable() shouldBe fake.dir.resolve("docker-credential-kirctest")
+        CredentialHelper.builder(fake.name).searchPath(null).build().executable().shouldBeNull()
+        shouldThrow<CredentialsException> {
+            missing.get("x")
+        }.message shouldBe "credential helper docker-credential-missing not found in the search path"
         for (name in listOf("", "../kirctest", "a/b", "a b", "-flag")) {
-            assertThatThrownBy { CredentialHelper.of(name) }.isInstanceOf(IllegalArgumentException::class.java)
+            shouldThrow<IllegalArgumentException> { CredentialHelper.of(name) }
         }
         // not executable
         Files.writeString(fake.dir.resolve("docker-credential-plain"), "#!/bin/sh\n")
-        assertThat(CredentialHelper.builder("plain").searchPath(fake.dir.toString()).build().isInstalled()).isFalse()
+        CredentialHelper.builder("plain").searchPath(fake.dir.toString()).build().isInstalled().shouldBeFalse()
     }
 
     @Test
@@ -202,8 +210,8 @@ class CredentialHelperTest {
         Files.createFile(fake.dir.resolve("docker-credential-win.exe"))
         val helper = CredentialHelper.builder("win").searchPath("C:\\nowhere;${fake.dir}").windows(true, ".COM;.EXE").build()
 
-        assertThat(helper.executable()).isEqualTo(fake.dir.resolve("docker-credential-win.exe"))
-        assertThat(CredentialHelper.builder("win").searchPath(fake.dir.toString()).windows(true, null).build().isInstalled()).isTrue()
-        assertThat(CredentialHelper.builder("win").searchPath(fake.dir.toString()).build().isInstalled()).isFalse()
+        helper.executable() shouldBe fake.dir.resolve("docker-credential-win.exe")
+        CredentialHelper.builder("win").searchPath(fake.dir.toString()).windows(true, null).build().isInstalled().shouldBeTrue()
+        CredentialHelper.builder("win").searchPath(fake.dir.toString()).build().isInstalled().shouldBeFalse()
     }
 }

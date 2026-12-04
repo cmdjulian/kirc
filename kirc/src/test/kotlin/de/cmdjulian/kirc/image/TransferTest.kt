@@ -14,8 +14,37 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.transport.respond
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldBeIn
+import io.kotest.matchers.collections.shouldBeSorted
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.collections.shouldHaveAtLeastSize
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.ints.shouldBeZero
+import io.kotest.matchers.comparables.shouldBeBetween
+import io.kotest.matchers.longs.shouldBeZero
+import io.kotest.matchers.maps.shouldContain
+import io.kotest.matchers.maps.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldBeEmpty
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -44,7 +73,7 @@ class TransferTest {
         toClose.reversed().forEach { it.close() }
         client.close()
         registry.close()
-        assertThat(Transfers.alive.get()).describedAs("transfer threads left").isZero()
+        withClue("transfer threads left") { Transfers.alive.get().shouldBeZero() }
     }
 
     private val amd64 = Platform("linux", "amd64")
@@ -66,41 +95,40 @@ class TransferTest {
     fun `pull of all platforms writes an OCI layout with the original index`(@TempDir dir: Path) {
         val image = ImageBuilder.multiPlatform()
         registry.put("app", image, "v1")
-        val (listener, events) = events()
+        val [listener, events] = events()
 
         val result = images.pull(registry.reference("app:v1"), dir, PullOptions.builder().platforms(PlatformFilter.all()).progress(listener).build())
 
-        assertThat(result.digest).isEqualTo(image.digest)
-        assertThat(result.manifests.map { it.digest }).hasSize(7).last().isEqualTo(image.digest)
-        assertThat(result.blobs.map { it.digest }).containsExactlyInAnyOrderElementsOf(image.blobs.keys)
-        assertThat(result.transferredBytes).isEqualTo(image.blobs.values.sumOf { it.size.toLong() })
-        assertThat(Files.readString(dir.resolve("oci-layout"))).isEqualTo("""{"imageLayoutVersion":"1.0.0"}""")
-        (image.blobs + image.manifests.mapValues { it.value.second }).forEach { (digest, bytes) ->
-            assertThat(Files.readAllBytes(blobFile(dir, digest))).describedAs("$digest").isEqualTo(bytes)
+        result.digest shouldBe image.digest
+        result.manifests.map { it.digest }.shouldHaveSize(7).last() shouldBe image.digest
+        result.blobs.map { it.digest } shouldContainExactlyInAnyOrder image.blobs.keys
+        result.transferredBytes shouldBe image.blobs.values.sumOf { it.size.toLong() }
+        Files.readString(dir.resolve("oci-layout")) shouldBe """{"imageLayoutVersion":"1.0.0"}"""
+        (image.blobs + image.manifests.mapValues { it.value.second }).forEach { [digest, bytes] ->
+            withClue("$digest") { Files.readAllBytes(blobFile(dir, digest)) shouldBe bytes }
         }
         val entry = layoutIndex(dir).manifests.single()
-        assertThat(entry.digest).isEqualTo(image.digest)
-        assertThat(entry.mediaType).isEqualTo(MediaTypes.OCI_INDEX)
-        assertThat(entry.annotations).containsEntry(Annotations.REF_NAME, "v1")
-            .containsEntry(Annotations.CONTAINERD_IMAGE_NAME, "${registry.registry}/app:v1")
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        entry.digest shouldBe image.digest
+        entry.mediaType shouldBe MediaTypes.OCI_INDEX
+        entry.annotations.shouldContain(Annotations.REF_NAME, "v1").shouldContain(Annotations.CONTAINERD_IMAGE_NAME, "${registry.registry}/app:v1")
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
 
         // every blob: STARTED, PROGRESS…, COMPLETED with all bytes
         val byBlob = events.groupBy { it.descriptor.digest }
-        assertThat(byBlob.keys).containsExactlyInAnyOrderElementsOf(image.blobs.keys)
-        byBlob.forEach { (digest, blobEvents) ->
-            assertThat(blobEvents.first().kind).isEqualTo(ProgressEvent.Kind.STARTED)
-            assertThat(blobEvents.last().kind).isEqualTo(ProgressEvent.Kind.COMPLETED)
-            assertThat(blobEvents.last().bytes).isEqualTo(image.blobs.getValue(digest).size.toLong())
-            assertThat(blobEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.last().bytes).isEqualTo(blobEvents.last().total)
+        byBlob.keys shouldContainExactlyInAnyOrder image.blobs.keys
+        byBlob.forEach { [digest, blobEvents] ->
+            blobEvents.first().kind shouldBe ProgressEvent.Kind.STARTED
+            blobEvents.last().kind shouldBe ProgressEvent.Kind.COMPLETED
+            blobEvents.last().bytes shouldBe image.blobs.getValue(digest).size.toLong()
+            blobEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.last().bytes shouldBe blobEvents.last().total
         }
 
         // again: everything exists, nothing is downloaded
         events.clear()
         val again = images.pull(registry.reference("app:v1"), dir, PullOptions.builder().platforms(PlatformFilter.all()).progress(listener).build())
-        assertThat(again.transferredBytes).isZero()
-        assertThat(events.map { it.kind }.toSet()).containsExactly(ProgressEvent.Kind.EXISTED)
-        assertThat(layoutIndex(dir).manifests).hasSize(1)
+        again.transferredBytes.shouldBeZero()
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.EXISTED)
+        layoutIndex(dir).manifests shouldHaveSize 1
     }
 
     @Test
@@ -111,22 +139,21 @@ class TransferTest {
         val result = images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.single(armV7)).build())
 
         val resolved = images.resolve(registry.reference("app"), armV7)
-        assertThat(result.digest).isEqualTo(resolved.manifestDigest)
-        assertThat(result.root.platform).isEqualTo(armV7)
-        assertThat(result.manifests).hasSize(1)
-        assertThat(result.blobs.map { it.digest }).containsExactlyInAnyOrderElementsOf(resolved.imageManifest.layers.map { it.digest } + resolved.config.digest)
+        result.digest shouldBe resolved.manifestDigest
+        result.root.platform shouldBe armV7
+        result.manifests shouldHaveSize 1
+        result.blobs.map { it.digest } shouldContainExactlyInAnyOrder resolved.imageManifest.layers.map { it.digest } + resolved.config.digest
         val entry = layoutIndex(dir).manifests.single()
-        assertThat(entry.digest).isEqualTo(resolved.manifestDigest)
-        assertThat(entry.platform).isEqualTo(armV7)
-        assertThat(Files.exists(blobFile(dir, image.digest))).isFalse()
+        entry.digest shouldBe resolved.manifestDigest
+        entry.platform shouldBe armV7
+        Files.exists(blobFile(dir, image.digest)).shouldBeFalse()
 
         // a second image is added to the layout, the same name replaces its entry
         registry.put("other", ImageBuilder.image(amd64))
         images.pull(registry.reference("other"), dir, PullOptions.builder().platforms(PlatformFilter.all()).build())
         images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.single(arm64)).build())
-        assertThat(layoutIndex(dir).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] })
-            .containsExactly("${registry.registry}/other:latest", "${registry.registry}/app:latest")
-        assertThat(layoutIndex(dir).manifests.last().platform).isEqualTo(arm64)
+        layoutIndex(dir).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] }.shouldContainExactly("${registry.registry}/other:latest", "${registry.registry}/app:latest")
+        layoutIndex(dir).manifests.last().platform shouldBe arm64
     }
 
     @Test
@@ -136,20 +163,19 @@ class TransferTest {
 
         val result = images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.matching(amd64, arm64)).build())
 
-        assertThat(result.digest).isNotEqualTo(image.digest)
+        result.digest shouldNotBe image.digest
         val index = ImageIndex.parse(Files.readAllBytes(blobFile(dir, result.digest)))
-        assertThat(index.mediaType).isEqualTo(MediaTypes.OCI_INDEX)
+        index.mediaType shouldBe MediaTypes.OCI_INDEX
         val original = ImageIndex.parse(image.manifestBytes()).manifests
         val kept = original.filter { it.platform == amd64 || it.platform == arm64 }
         val keptAttestations = original.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in kept.map { k -> k.digest.toString() } }
-        assertThat(index.manifests).containsExactlyElementsOf(kept + keptAttestations)
-        assertThat(Digest.of(Files.readAllBytes(blobFile(dir, result.digest)))).isEqualTo(result.digest)
+        index.manifests shouldContainExactly kept + keptAttestations
+        Digest.of(Files.readAllBytes(blobFile(dir, result.digest))) shouldBe result.digest
 
         // all platforms matching keeps the original index
         val all = images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.matching(amd64, arm64, armV7)).build())
-        assertThat(all.digest).isEqualTo(image.digest)
-        assertThatThrownBy { images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.matching(Platform("windows", "amd64"))).build()) }
-            .isInstanceOf(PlatformNotFoundException::class.java)
+        all.digest shouldBe image.digest
+        shouldThrow<PlatformNotFoundException> { images.pull(registry.reference("app"), dir, PullOptions.builder().platforms(PlatformFilter.matching(Platform("windows", "amd64"))).build()) }
     }
 
     @Test
@@ -168,15 +194,14 @@ class TransferTest {
             }
         }.forEach { it.join() }
 
-        assertThat(failures).isEmpty()
-        assertThat(layoutIndex(dir).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] })
-            .containsExactlyInAnyOrderElementsOf(names.map { "${registry.registry}/$it:latest" })
+        failures.shouldBeEmpty()
+        layoutIndex(dir).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] } shouldContainExactlyInAnyOrder names.map { "${registry.registry}/$it:latest" }
     }
 
     @Test
     fun `a pull of a missing reference creates no layout`(@TempDir dir: Path) {
-        assertThatThrownBy { images.pull(registry.reference("missing"), dir.resolve("layout")) }.isInstanceOf(NotFoundException::class.java)
-        assertThat(Files.exists(dir.resolve("layout"))).isFalse()
+        shouldThrow<NotFoundException> { images.pull(registry.reference("missing"), dir.resolve("layout")) }
+        Files.exists(dir.resolve("layout")).shouldBeFalse()
     }
 
     @Test
@@ -201,9 +226,9 @@ class TransferTest {
 
         images.pull(registry.reference("app"), sink)
 
-        assertThat(received.keys).containsExactlyInAnyOrderElementsOf(image.blobs.keys + image.digest)
-        assertThat(finished.get().mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST)
-        assertThat(finished.get().digest).isEqualTo(image.digest)
+        received.keys shouldContainExactlyInAnyOrder image.blobs.keys + image.digest
+        finished.get().mediaType shouldBe MediaTypes.DOCKER_MANIFEST
+        finished.get().digest shouldBe image.digest
     }
 
     @Test
@@ -213,11 +238,11 @@ class TransferTest {
         val layer = manifestOf(image).layers.single().digest
         registry.blobs("app")[layer] = Random.nextBytes(image.blobs.getValue(layer).size)
 
-        assertThatThrownBy { images.pull(registry.reference("app"), dir) }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { images.pull(registry.reference("app"), dir) }
 
-        assertThat(Files.exists(blobFile(dir, layer))).isFalse()
-        assertThat(Files.exists(dir.resolve("index.json"))).isFalse()
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        Files.exists(blobFile(dir, layer)).shouldBeFalse()
+        Files.exists(dir.resolve("index.json")).shouldBeFalse()
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
     }
 
     @Test
@@ -241,27 +266,27 @@ class TransferTest {
 
         registry.client { maxAttempts(3) }.use { it.images().pull(registry.reference("app"), dir) }
 
-        assertThat(Files.readAllBytes(blobFile(dir, Digest.of(random)))).isEqualTo(random)
-        assertThat(registry.server.requests.filter { it.path.endsWith(Digest.of(random).toString()) }.mapNotNull { it.headers["Range"] }).hasSize(1)
+        Files.readAllBytes(blobFile(dir, Digest.of(random))) shouldBe random
+        registry.server.requests.filter { it.path.endsWith(Digest.of(random).toString()) }.mapNotNull { it.headers["Range"] } shouldHaveSize 1
     }
 
     @Test
     fun `chunked push reports progress across chunks`(@TempDir dir: Path) {
         val random = Random.nextBytes(3 * 1024 * 1024)
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(random, Digest.of(random), MediaTypes.OCI_LAYER_TAR)))
-        val (listener, events) = events()
+        val [listener, events] = events()
 
         registry.client { chunkSize(1024L * 1024) }.use {
             it.images().push(registry.reference("chunked:v1"), image.writeLayout(dir), PushOptions.builder().progress(listener).build())
         }
 
-        assertThat(registry.blob("chunked", Digest.of(random))).isEqualTo(random)
+        registry.blob("chunked", Digest.of(random)) shouldBe random
         val layerEvents = events.filter { it.descriptor.digest == Digest.of(random) }
-        assertThat(layerEvents.first().kind).isEqualTo(ProgressEvent.Kind.STARTED)
-        assertThat(layerEvents.last().kind).isEqualTo(ProgressEvent.Kind.COMPLETED)
+        layerEvents.first().kind shouldBe ProgressEvent.Kind.STARTED
+        layerEvents.last().kind shouldBe ProgressEvent.Kind.COMPLETED
         val progress = layerEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.map { it.bytes }
-        assertThat(progress).isSorted().hasSizeGreaterThan(3).last().isEqualTo(random.size.toLong())
-        assertThat(registry.server.requests.count { it.method == "PATCH" }).isEqualTo(3)
+        progress.shouldBeSorted().shouldHaveAtLeastSize(4).last() shouldBe random.size.toLong()
+        registry.server.requests.count { it.method == "PATCH" } shouldBe 3
     }
 
     @Test
@@ -271,20 +296,19 @@ class TransferTest {
             val layer = Digest.of(random)
             val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(random, layer, MediaTypes.OCI_LAYER_TAR)))
             registry.put("src", image, "v1")
-            val (listener, events) = events()
+            val [listener, events] = events()
 
             registry.client(other) { chunkSize(1024L * 1024) }.use {
                 it.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOptions.builder().progress(listener).build())
             }
 
-            assertThat(other.blob("dst", layer)).isEqualTo(random)
+            other.blob("dst", layer) shouldBe random
             // one GET per chunk, each for exactly the bytes of the chunk, not the blob again from its start
             val gets = registry.server.requests.filter { it.method == "GET" && it.path.endsWith(layer.toString()) }
-            assertThat(gets.map { it.headers["Range"] })
-                .containsExactly("bytes=0-1048575", "bytes=1048576-2097151", "bytes=2097152-3145727", "bytes=3145728-3145744")
-            assertThat(other.server.requests.count { it.method == "PATCH" }).isEqualTo(4)
+            gets.map { it.headers["Range"] }.shouldContainExactly("bytes=0-1048575", "bytes=1048576-2097151", "bytes=2097152-3145727", "bytes=3145728-3145744")
+            other.server.requests.count { it.method == "PATCH" } shouldBe 4
             val progress = events.filter { it.descriptor.digest == layer && it.kind == ProgressEvent.Kind.PROGRESS }.map { it.bytes }
-            assertThat(progress).isSorted().last().isEqualTo(random.size.toLong())
+            progress.shouldBeSorted().last() shouldBe random.size.toLong()
         }
     }
 
@@ -293,22 +317,22 @@ class TransferTest {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a"), ImageBuilder.layer("b")))
         registry.put("src", image, "v1")
         registry.mountDenied += listOf("pushed", "copied")
-        val (listener, events) = events()
+        val [listener, events] = events()
         val finals = setOf(ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED)
 
         images.push(registry.reference("pushed:v1"), image.writeLayout(dir), PushOptions.builder().mountFrom(registry.repository("src")).progress(listener).build())
 
-        assertThat(events.filter { it.kind in finals }.map { it.kind }).hasSize(image.blobs.size).containsOnly(ProgressEvent.Kind.COMPLETED)
-        image.blobs.forEach { (digest, bytes) -> assertThat(registry.blob("pushed", digest)).isEqualTo(bytes) }
+        events.filter { it.kind in finals }.map { it.kind }.shouldHaveSize(image.blobs.size).shouldContainOnly(ProgressEvent.Kind.COMPLETED)
+        image.blobs.forEach { [digest, bytes] -> registry.blob("pushed", digest) shouldBe bytes }
 
         events.clear()
         images.copy(registry.reference("src:v1"), registry.reference("copied:v1"), CopyOptions.builder().progress(listener).build())
 
-        assertThat(events.filter { it.kind in finals }.map { it.kind }).hasSize(image.blobs.size).containsOnly(ProgressEvent.Kind.COMPLETED)
-        image.blobs.forEach { (digest, bytes) -> assertThat(registry.blob("copied", digest)).isEqualTo(bytes) }
-        assertThat(registry.manifest("copied", "v1")!!.second).isEqualTo(image.manifestBytes())
+        events.filter { it.kind in finals }.map { it.kind }.shouldHaveSize(image.blobs.size).shouldContainOnly(ProgressEvent.Kind.COMPLETED)
+        image.blobs.forEach { [digest, bytes] -> registry.blob("copied", digest) shouldBe bytes }
+        registry.manifest("copied", "v1")!!.second shouldBe image.manifestBytes()
         val mounts = registry.server.requests.filter { it.method == "POST" && "/copied/" in it.path && "mount=" in it.uri.rawQuery.orEmpty() }
-        assertThat(mounts).hasSize(image.blobs.size)
+        mounts shouldHaveSize image.blobs.size
     }
 
     @Test
@@ -319,9 +343,9 @@ class TransferTest {
         val file = blobFile(layout, layer)
         Files.write(file, Files.readAllBytes(file).also { it[it.size - 1] = (it[it.size - 1] + 1).toByte() })
 
-        assertThatThrownBy { images.push(registry.reference("bad:v1"), layout) }.isInstanceOf(DigestMismatchException::class.java)
-        assertThat(registry.blob("bad", layer)).isNull()
-        assertThat(registry.manifest("bad", "v1")).isNull()
+        shouldThrow<DigestMismatchException> { images.push(registry.reference("bad:v1"), layout) }
+        registry.blob("bad", layer).shouldBeNull()
+        registry.manifest("bad", "v1").shouldBeNull()
     }
 
     @Test
@@ -334,11 +358,11 @@ class TransferTest {
         }
 
         images.pull(registry.reference("app"), dir, PullOptions.builder().parallelism(2).build())
-        assertThat(registry.maxBlobGetsInFlight.get()).isEqualTo(2)
+        registry.maxBlobGetsInFlight.get() shouldBe 2
 
         registry.maxBlobGetsInFlight.set(0)
         images.pull(registry.reference("app"), dir.resolve("default"))
-        assertThat(registry.maxBlobGetsInFlight.get()).isEqualTo(3)
+        registry.maxBlobGetsInFlight.get() shouldBe 3
     }
 
     @Test
@@ -367,13 +391,12 @@ class TransferTest {
         }
         val started = System.nanoTime()
 
-        assertThatThrownBy { images.pull(registry.reference("app"), dir, PullOptions.builder().parallelism(10).build()) }
-            .isInstanceOf(UnexpectedStatusException::class.java)
+        shouldThrow<UnexpectedStatusException> { images.pull(registry.reference("app"), dir, PullOptions.builder().parallelism(10).build()) }
 
-        assertThat(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)).isLessThan(10)
-        assertThat(Transfers.alive.get()).isZero()
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the server saw the other downloads aborted").isTrue()
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started) shouldBeLessThan 10
+        Transfers.alive.get().shouldBeZero()
+        withClue("the server saw the other downloads aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
     }
 
     @Test
@@ -387,7 +410,7 @@ class TransferTest {
             digest in layers
         }
         val baseline = TestThreads.platformThreads()
-        val (listener, events) = events()
+        val [listener, events] = events()
         val failure = AtomicReference<Throwable>()
         registry.client().use { own ->
             val caller = Thread.ofVirtual().start {
@@ -398,16 +421,16 @@ class TransferTest {
                 }
             }
             waitUntil { events.count { it.kind == ProgressEvent.Kind.STARTED } == image.blobs.size }
-            assertThat(TestThreads.kircPlatformThreads() - baseline).describedAs("the client's selector threads").isNotEmpty()
+            withClue("the client's selector threads") { (TestThreads.kircPlatformThreads() - baseline).shouldNotBeEmpty() }
 
             caller.interrupt()
 
-            assertThat(caller.join(java.time.Duration.ofSeconds(10))).isTrue()
+            caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue()
         }
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
-        assertThat(Transfers.alive.get()).isZero()
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the server saw every download aborted").isTrue()
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        failure.get().shouldBeInstanceOf<InterruptedException>()
+        Transfers.alive.get().shouldBeZero()
+        withClue("the server saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
         TestThreads.awaitEnded(baseline)
     }
 
@@ -417,26 +440,26 @@ class TransferTest {
     fun `push of an OCI layout is byte-exact, then exists, then mounts`(@TempDir dir: Path) {
         val image = ImageBuilder.multiPlatform(docker = true)
         val layout = image.writeLayout(dir.resolve("layout"), "v1")
-        val (listener, events) = events()
+        val [listener, events] = events()
 
         val result = images.push(registry.reference("pushed:v1"), layout, PushOptions.builder().progress(listener).build())
 
-        assertThat(result.digest).isEqualTo(image.digest)
-        assertThat(registry.manifest("pushed", "v1")).isNotNull()
-        assertThat(registry.manifest("pushed", "v1")!!.second).isEqualTo(image.manifestBytes())
-        assertThat(registry.manifest("pushed", "v1")!!.first).isEqualTo(MediaTypes.DOCKER_MANIFEST_LIST)
-        image.manifests.forEach { (digest, manifest) -> assertThat(registry.manifest("pushed", digest.toString())!!.second).isEqualTo(manifest.second) }
-        image.blobs.forEach { (digest, bytes) -> assertThat(registry.blob("pushed", digest)).isEqualTo(bytes) }
-        assertThat(events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest }).containsExactlyInAnyOrderElementsOf(image.blobs.keys)
-        assertThat(result.transferredBytes).isEqualTo(image.blobs.values.sumOf { it.size.toLong() })
+        result.digest shouldBe image.digest
+        registry.manifest("pushed", "v1").shouldNotBeNull()
+        registry.manifest("pushed", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("pushed", "v1")!!.first shouldBe MediaTypes.DOCKER_MANIFEST_LIST
+        image.manifests.forEach { [digest, manifest] -> registry.manifest("pushed", digest.toString())!!.second shouldBe manifest.second }
+        image.blobs.forEach { [digest, bytes] -> registry.blob("pushed", digest) shouldBe bytes }
+        events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest } shouldContainExactlyInAnyOrder image.blobs.keys
+        result.transferredBytes shouldBe image.blobs.values.sumOf { it.size.toLong() }
         // manifests children first, the index by tag last
         val manifestPuts = registry.server.requests.filter { it.method == "PUT" && "/manifests/" in it.path }.map { it.path.substringAfterLast('/') }
-        assertThat(manifestPuts.last()).isEqualTo("v1")
-        assertThat(manifestPuts.dropLast(1)).containsExactlyInAnyOrderElementsOf(image.manifests.keys.filter { it != image.digest }.map { it.toString() })
+        manifestPuts.last() shouldBe "v1"
+        manifestPuts.dropLast(1) shouldContainExactlyInAnyOrder image.manifests.keys.filter { it != image.digest }.map { it.toString() }
 
         events.clear()
         images.push(registry.reference("pushed:v2"), ImageSource.ociLayout(layout, "v1"), PushOptions.builder().progress(listener).build())
-        assertThat(events.map { it.kind }.toSet()).containsExactly(ProgressEvent.Kind.EXISTED)
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.EXISTED)
 
         events.clear()
         val mounted = images.push(
@@ -444,9 +467,9 @@ class TransferTest {
             layout,
             PushOptions.builder().progress(listener).mountFrom(registry.repository("pushed")).build(),
         )
-        assertThat(events.map { it.kind }.toSet()).containsExactly(ProgressEvent.Kind.MOUNTED)
-        assertThat(mounted.transferredBytes).isZero()
-        assertThat(registry.manifest("mounted", "v1")!!.second).isEqualTo(image.manifestBytes())
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+        mounted.transferredBytes.shouldBeZero()
+        registry.manifest("mounted", "v1")!!.second shouldBe image.manifestBytes()
     }
 
     @Test
@@ -456,9 +479,9 @@ class TransferTest {
 
         val result = images.push(registry.reference("single:v1"), ImageSource.ociLayout(layout), PushOptions.builder().platforms(PlatformFilter.single(arm64)).build())
 
-        assertThat(result.root.platform).isEqualTo(arm64)
-        assertThat(Digest.of(registry.manifest("single", "v1")!!.second)).isEqualTo(result.digest)
-        assertThat(registry.blobs("single")).hasSize(3)
+        result.root.platform shouldBe arm64
+        Digest.of(registry.manifest("single", "v1")!!.second) shouldBe result.digest
+        registry.blobs("single") shouldHaveSize 3
     }
 
     @Test
@@ -467,10 +490,10 @@ class TransferTest {
         val index = ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json")))
         Files.write(layout.resolve("index.json"), index.copy(manifests = index.manifests + index.manifests.single().copy(annotations = mapOf(Annotations.REF_NAME to "other"))).encode())
 
-        assertThatThrownBy { images.push(registry.reference("x:v1"), layout) }.isInstanceOf(IllegalArgumentException::class.java).hasMessageContaining("latest, other")
-        assertThatThrownBy { images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "missing")) }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "other")).root.digest).isEqualTo(index.manifests.single().digest)
-        assertThatThrownBy { images.push(registry.reference("x:v1"), dir.resolve("nothing")) }.isInstanceOf(de.cmdjulian.kirc.CorruptArchiveException::class.java)
+        shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), layout) }.message shouldContain "latest, other"
+        shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "missing")) }
+        images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "other")).root.digest shouldBe index.manifests.single().digest
+        shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { images.push(registry.reference("x:v1"), dir.resolve("nothing")) }
     }
 
     @Test
@@ -489,8 +512,8 @@ class TransferTest {
 
         // what the socket buffers held is still read, but no upload is sent completely
         waitUntil { uploads.active.get() == 0 }
-        assertThat(uploads.completed.get()).describedAs("uploads received completely").isZero()
-        assertThat(registry.manifest("app", "v1")).isNull()
+        withClue("uploads received completely") { uploads.completed.get().shouldBeZero() }
+        registry.manifest("app", "v1").shouldBeNull()
     }
 
     @Test
@@ -514,11 +537,11 @@ class TransferTest {
                 own.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOptions.builder().parallelism(10).progress(listener).build())
             }
 
-            assertThat(downloadsEnded.await(10, TimeUnit.SECONDS)).describedAs("the source saw every download aborted").isTrue()
+            withClue("the source saw every download aborted") { downloadsEnded.await(10, TimeUnit.SECONDS).shouldBeTrue() }
             // an upload aborted before the client sent its request never reaches the server
             waitUntil { uploads.active.get() == 0 }
-            assertThat(uploads.completed.get()).isZero()
-            assertThat(other.manifest("dst", "v1")).isNull()
+            uploads.completed.get().shouldBeZero()
+            other.manifest("dst", "v1").shouldBeNull()
         }
     }
 
@@ -528,7 +551,7 @@ class TransferTest {
      */
     private fun interrupted(blobs: List<Digest>, vararg others: FakeRegistry, operation: (RegistryClient, ProgressListener) -> Unit) {
         val baseline = TestThreads.platformThreads()
-        val (listener, events) = events()
+        val [listener, events] = events()
         val failure = AtomicReference<Throwable>()
         registry.client(*others).use { own ->
             val caller = Thread.ofVirtual().start {
@@ -539,14 +562,14 @@ class TransferTest {
                 }
             }
             waitUntil { events.filter { it.kind == ProgressEvent.Kind.STARTED }.map { it.descriptor.digest }.containsAll(blobs) }
-            assertThat(TestThreads.kircPlatformThreads() - baseline).describedAs("the client's selector threads").isNotEmpty()
+            withClue("the client's selector threads") { (TestThreads.kircPlatformThreads() - baseline).shouldNotBeEmpty() }
 
             caller.interrupt()
 
-            assertThat(caller.join(java.time.Duration.ofSeconds(10))).describedAs("the operation stopped").isTrue()
+            withClue("the operation stopped") { caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
         }
-        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
-        assertThat(Transfers.alive.get()).isZero()
+        failure.get().shouldBeInstanceOf<InterruptedException>()
+        Transfers.alive.get().shouldBeZero()
         TestThreads.awaitEnded(baseline)
     }
 
@@ -587,10 +610,9 @@ class TransferTest {
         }
         val pusher = Pusher(client, registry.reference("app:v1"), 5, ProgressListener.NONE, null)
 
-        assertThatThrownBy { pusher.push(graph, blobs) }
-            .isInstanceOf(UnexpectedStatusException::class.java)
+        shouldThrow<UnexpectedStatusException> { pusher.push(graph, blobs) }
 
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).isTrue()
+        aborted.await(10, TimeUnit.SECONDS).shouldBeTrue()
         waitUntil { hanging.get() in registry.cancelledUploads }
     }
 
@@ -606,16 +628,16 @@ class TransferTest {
         images.push(registry.reference("app@${sbom.digest}"), sbom.source())
 
         val tag = registry.manifest("app", "sha256-${image.digest.hex}")!!
-        assertThat(tag.first).isEqualTo(MediaTypes.OCI_INDEX)
+        tag.first shouldBe MediaTypes.OCI_INDEX
         val referrers = ImageIndex.parse(tag.second).manifests
-        assertThat(referrers.map { it.digest }).containsExactly(signature.digest, sbom.digest)
-        assertThat(referrers.map { it.artifactType }).containsExactly("application/vnd.example.signature", "application/vnd.example.sbom")
-        assertThat(client.referrers(registry.repository("app"), image.digest).map { it.digest }).containsExactly(signature.digest, sbom.digest)
+        referrers.map { it.digest }.shouldContainExactly(signature.digest, sbom.digest)
+        referrers.map { it.artifactType }.shouldContainExactly("application/vnd.example.signature", "application/vnd.example.sbom")
+        client.referrers(registry.repository("app"), image.digest).map { it.digest }.shouldContainExactly(signature.digest, sbom.digest)
 
         // a registry with referrers API needs no tag
         registry.referrersApi = true
         images.push(registry.reference("api@${signature.digest}"), signature.source())
-        assertThat(registry.manifest("api", "sha256-${image.digest.hex}")).isNull()
+        registry.manifest("api", "sha256-${image.digest.hex}").shouldBeNull()
     }
 
     @Test
@@ -626,8 +648,8 @@ class TransferTest {
 
         images.push(registry.reference("app@${signature.digest}"), signature.source())
 
-        assertThat(registry.manifest("app", "sha512-${subject.digest.hex.take(64)}")).isNotNull()
-        assertThat(client.referrers(registry.repository("app"), subject.digest).map { it.digest }).containsExactly(signature.digest)
+        registry.manifest("app", "sha512-${subject.digest.hex.take(64)}").shouldNotBeNull()
+        client.referrers(registry.repository("app"), subject.digest).map { it.digest }.shouldContainExactly(signature.digest)
     }
 
     // -------------------------------------------------------------------------------------------------------- copy
@@ -638,29 +660,28 @@ class TransferTest {
             val image = ImageBuilder.multiPlatform()
             registry.put("src", image, "v1")
             val both = registry.client(other).also { toClose += it }
-            val (listener, events) = events()
+            val [listener, events] = events()
 
             val all = both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOptions.builder().progress(listener).build())
 
-            assertThat(all.digest).isEqualTo(image.digest)
-            assertThat(other.manifest("dst", "v1")!!.second).isEqualTo(image.manifestBytes())
-            image.blobs.forEach { (digest, bytes) -> assertThat(other.blob("dst", digest)).isEqualTo(bytes) }
-            assertThat(events.filter { it.kind == ProgressEvent.Kind.COMPLETED }).hasSize(image.blobs.size)
+            all.digest shouldBe image.digest
+            other.manifest("dst", "v1")!!.second shouldBe image.manifestBytes()
+            image.blobs.forEach { [digest, bytes] -> other.blob("dst", digest) shouldBe bytes }
+            events.filter { it.kind == ProgressEvent.Kind.COMPLETED } shouldHaveSize image.blobs.size
 
             val subset = both.images().copy(
                 registry.reference("src:v1"),
                 other.reference("dst:arm"),
                 CopyOptions.builder().platforms(PlatformFilter.matching(arm64, armV7)).build(),
             )
-            assertThat(subset.digest).isNotEqualTo(image.digest)
-            assertThat(ImageIndex.parse(other.manifest("dst", "arm")!!.second).manifests.mapNotNull { it.platform })
-                .contains(arm64, armV7).doesNotContain(amd64)
+            subset.digest shouldNotBe image.digest
+            ImageIndex.parse(other.manifest("dst", "arm")!!.second).manifests.mapNotNull { it.platform }.shouldContainAll(arm64, armV7) shouldNotContain amd64
 
             // the String overload, all platforms by default
             val allAgain = both.images().copy("${registry.registry}/src:v1", "${other.registry}/dst:again")
-            assertThat(allAgain.digest).isEqualTo(image.digest)
+            allAgain.digest shouldBe image.digest
             val one = both.images().copy(registry.reference("src:v1"), other.reference("dst:one"), CopyOptions.builder().platforms(PlatformFilter.single(amd64)).build())
-            assertThat(one.digest).isEqualTo(both.images().resolve(registry.reference("src:v1"), amd64).manifestDigest)
+            one.digest shouldBe both.images().resolve(registry.reference("src:v1"), amd64).manifestDigest
         }
     }
 
@@ -668,21 +689,23 @@ class TransferTest {
     fun `copy within a registry mounts, with another destination client too`() {
         val image = ImageBuilder.multiPlatform()
         registry.put("src", image, "v1")
-        val (listener, events) = events()
+        val [listener, events] = events()
 
         images.copy(registry.reference("src:v1"), registry.reference("dst:v1"), CopyOptions.builder().progress(listener).build())
 
-        assertThat(events.map { it.kind }.toSet()).containsExactly(ProgressEvent.Kind.MOUNTED)
-        assertThat(registry.server.requests.filter { it.method == "GET" && "/blobs/" in it.path }.map { it.path.substringAfterLast('/') })
-            .describedAs("only configs are read, for the platforms").allMatch { Digest.parse(it) in image.blobs.keys }
-        assertThat(registry.manifest("dst", "v1")!!.second).isEqualTo(image.manifestBytes())
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+        withClue("only configs are read, for the platforms") {
+            registry.server.requests.filter { it.method == "GET" && "/blobs/" in it.path }.map { it.path.substringAfterLast('/') }
+                .forAll { Digest.parse(it) shouldBeIn image.blobs.keys }
+        }
+        registry.manifest("dst", "v1")!!.second shouldBe image.manifestBytes()
 
         events.clear()
         registry.client().use { destination ->
             images.copy(registry.reference("src:v1"), registry.reference("dst2:v1"), CopyOptions.builder().destination(destination).mount(false).progress(listener).build())
         }
-        assertThat(events.map { it.kind }.toSet()).contains(ProgressEvent.Kind.COMPLETED).doesNotContain(ProgressEvent.Kind.MOUNTED)
-        assertThat(registry.manifest("dst2", "v1")!!.second).isEqualTo(image.manifestBytes())
+        events.map { it.kind }.toSet().shouldContain(ProgressEvent.Kind.COMPLETED) shouldNotContain ProgressEvent.Kind.MOUNTED
+        registry.manifest("dst2", "v1")!!.second shouldBe image.manifestBytes()
     }
 
     @Test
@@ -698,15 +721,15 @@ class TransferTest {
             val both = registry.client(other).also { toClose += it }
 
             both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"))
-            assertThat(other.manifest("dst", signature.digest.toString())).isNull()
+            other.manifest("dst", signature.digest.toString()).shouldBeNull()
 
             both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOptions.builder().referrers(true).build())
 
-            assertThat(other.manifest("dst", signature.digest.toString())!!.second).isEqualTo(signature.manifestBytes())
-            assertThat(other.manifest("dst", signatureOfSignature.digest.toString())!!.second).isEqualTo(signatureOfSignature.manifestBytes())
+            other.manifest("dst", signature.digest.toString())!!.second shouldBe signature.manifestBytes()
+            other.manifest("dst", signatureOfSignature.digest.toString())!!.second shouldBe signatureOfSignature.manifestBytes()
             // the destination has no referrers API: the referrers tags were written
-            assertThat(both.referrers(other.repository("dst"), image.digest).map { it.digest }).containsExactly(signature.digest)
-            assertThat(both.referrers(other.repository("dst"), signature.digest).map { it.digest }).containsExactly(signatureOfSignature.digest)
+            both.referrers(other.repository("dst"), image.digest).map { it.digest }.shouldContainExactly(signature.digest)
+            both.referrers(other.repository("dst"), signature.digest).map { it.digest }.shouldContainExactly(signatureOfSignature.digest)
         }
     }
 
@@ -719,14 +742,13 @@ class TransferTest {
             val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("small"), large))
             registry.put("src", image, "v1")
             val both = registry.client(other).also { toClose += it }
-            for ((i, layer) in manifestOf(image).layers.map { it.digest }.withIndex()) {
+            for ([i, layer] in manifestOf(image).layers.map { it.digest }.withIndex()) {
                 val original = registry.blobs("src").getValue(layer)
                 registry.blobs("src")[layer] = original.copyOf().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
 
-                assertThatThrownBy { both.images().copy(registry.reference("src:v1"), other.reference("dst$i:v1")) }
-                    .isInstanceOf(DigestMismatchException::class.java)
-                assertThat(other.blob("dst$i", layer)).isNull()
-                assertThat(other.manifest("dst$i", "v1")).isNull()
+                shouldThrow<DigestMismatchException> { both.images().copy(registry.reference("src:v1"), other.reference("dst$i:v1")) }
+                other.blob("dst$i", layer).shouldBeNull()
+                other.manifest("dst$i", "v1").shouldBeNull()
                 registry.blobs("src")[layer] = original
             }
         }
@@ -754,13 +776,13 @@ class TransferTest {
 
             registry.client(other) { maxAttempts(3) }.use { it.images().copy(registry.reference("src:v1"), other.reference("dst:v1")) }
 
-            assertThat(other.blob("dst", layer)).isEqualTo(random)
+            other.blob("dst", layer) shouldBe random
             // one resume from where the download broke, not a restart. The offset is what the client received, which
             // can be a few bytes short of what the server sent: the JDK HttpClient can drop the tail of the last read
             // when the connection closes (seen on slow CI runners), so the test cannot expect exactly half.
             val ranges = registry.server.requests.filter { it.path.endsWith(layer.toString()) }.mapNotNull { it.headers["Range"] }
-            assertThat(ranges).hasSize(1).allSatisfy { assertThat(it).matches("bytes=\\d+-") }
-            assertThat(ranges.single().removePrefix("bytes=").removeSuffix("-").toLong()).isBetween(1L, random.size / 2L)
+            ranges.shouldHaveSize(1).forAll { it shouldMatch "bytes=\\d+-" }
+            ranges.single().removePrefix("bytes=").removeSuffix("-").toLong().shouldBeBetween(1L, random.size / 2L)
         }
     }
 
@@ -772,22 +794,22 @@ class TransferTest {
             val present = manifestOf(image).layers.first().digest
             other.blobs("dst")[present] = image.blobs.getValue(present)
             val both = registry.client(other).also { toClose += it }
-            val (listener, events) = events()
+            val [listener, events] = events()
 
             val result = both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOptions.builder().progress(listener).build())
 
             val finals = events.filter { it.kind != ProgressEvent.Kind.STARTED && it.kind != ProgressEvent.Kind.PROGRESS }.associate { it.descriptor.digest to it.kind }
-            assertThat(finals).hasSize(image.blobs.size).containsEntry(present, ProgressEvent.Kind.EXISTED)
-            assertThat(finals.filterKeys { it != present }.values).containsOnly(ProgressEvent.Kind.COMPLETED)
-            assertThat(result.transferredBytes).isEqualTo(image.blobs.values.sumOf { it.size.toLong() } - image.blobs.getValue(present).size)
-            assertThat(registry.server.requests.filter { it.method == "GET" && it.path.endsWith(present.toString()) }).isEmpty()
-            image.blobs.forEach { (digest, bytes) -> assertThat(other.blob("dst", digest)).isEqualTo(bytes) }
+            finals.shouldHaveSize(image.blobs.size).shouldContain(present, ProgressEvent.Kind.EXISTED)
+            finals.filterKeys { it != present }.values.shouldContainOnly(ProgressEvent.Kind.COMPLETED)
+            result.transferredBytes shouldBe image.blobs.values.sumOf { it.size.toLong() } - image.blobs.getValue(present).size
+            registry.server.requests.filter { it.method == "GET" && it.path.endsWith(present.toString()) }.shouldBeEmpty()
+            image.blobs.forEach { [digest, bytes] -> other.blob("dst", digest) shouldBe bytes }
         }
     }
 
     @Test
     fun `copy of a missing image is not found`() {
-        assertThatThrownBy { images.copy(registry.reference("missing:v1"), registry.reference("dst:v1")) }.isInstanceOf(NotFoundException::class.java)
+        shouldThrow<NotFoundException> { images.copy(registry.reference("missing:v1"), registry.reference("dst:v1")) }
     }
 
     // ------------------------------------------------------------------------------------------------------ helpers

@@ -36,7 +36,7 @@ object ArchiveBuilder {
         entries["blobs/"] = DIRECTORY
         entries["blobs/sha256/"] = DIRECTORY
         for (saved in images) {
-            (saved.image.manifests.mapValues { it.value.second } + saved.image.blobs).forEach { (digest, bytes) -> entries[blob(digest)] = bytes }
+            (saved.image.manifests.mapValues { it.value.second } + saved.image.blobs).forEach { [digest, bytes] -> entries[blob(digest)] = bytes }
         }
         return entries
     }
@@ -173,14 +173,14 @@ object ArchiveBuilder {
         val tar = ByteArrayOutputStream()
         TarArchiveOutputStream(tar).use { out ->
             out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
-            for ((name, bytes) in order) {
+            for ([name, bytes] in order) {
                 val entry = TarArchiveEntry(name)
                 if (bytes !== DIRECTORY) entry.size = bytes.size.toLong()
                 out.putArchiveEntry(entry)
                 if (bytes !== DIRECTORY) out.write(bytes)
                 out.closeArchiveEntry()
             }
-            for ((name, target) in links) {
+            for ([name, target] in links) {
                 val entry = TarArchiveEntry(name, TarArchiveEntry.LF_SYMLINK)
                 entry.linkName = target
                 out.putArchiveEntry(entry)

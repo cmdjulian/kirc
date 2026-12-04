@@ -1,12 +1,13 @@
 package de.cmdjulian.kirc
 
-import org.assertj.core.api.Assertions.assertThat
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotBeBlank
 import org.junit.jupiter.api.Test
 
 class KircVersionTest {
     @Test
     fun `user agent contains version`() {
-        assertThat(KircVersion.VERSION).isNotBlank()
-        assertThat(KircVersion.USER_AGENT).isEqualTo("kirc/${KircVersion.VERSION}")
+        KircVersion.VERSION.shouldNotBeBlank()
+        KircVersion.USER_AGENT shouldBe "kirc/${KircVersion.VERSION}"
     }
 }

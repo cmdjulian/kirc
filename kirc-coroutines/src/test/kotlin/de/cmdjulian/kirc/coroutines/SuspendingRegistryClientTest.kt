@@ -4,12 +4,10 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.dribble
-import de.cmdjulian.kirc.spoolFiles
-import de.cmdjulian.kirc.waitUntil
 import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.dribble
 import de.cmdjulian.kirc.image.ExportOptions
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
@@ -24,13 +22,34 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.spoolFiles
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
+import de.cmdjulian.kirc.waitUntil
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.throwables.shouldThrowExactly
+import io.kotest.assertions.withClue
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.paths.shouldNotExist
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.types.shouldBeInstanceOf
+import io.kotest.matchers.types.shouldBeTypeOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
@@ -39,8 +58,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -74,10 +91,10 @@ class SuspendingRegistryClientTest {
 
     /** The core ran on virtual threads only: the facade's, or the transfer threads the core started from them. */
     private fun assertCoreRanOnVirtualThreads() {
-        assertThat(transport.threads).isNotEmpty()
-        assertThat(transport.threads).allSatisfy { thread ->
-            assertThat(thread.isVirtual).describedAs("$thread is virtual").isTrue()
-            assertThat(thread.name).matches("kirc-coroutines-\\d+|kirc-transfer-\\d+")
+        transport.threads.shouldNotBeEmpty()
+        transport.threads.forAll { thread ->
+            withClue("$thread is virtual") { thread.isVirtual.shouldBeTrue() }
+            thread.name shouldMatch "kirc-coroutines-\\d+|kirc-transfer-\\d+"
         }
     }
 
@@ -88,41 +105,41 @@ class SuspendingRegistryClientTest {
         val reference = registry.reference("app:v1")
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
 
-        assertThat(client.manifest(reference).digest).isEqualTo(image.digest)
-        assertThat(client.headManifest(reference)!!.digest).isEqualTo(image.digest)
-        assertThat(client.headManifest(registry.reference("app:missing"))).isNull()
-        assertThat(client.tags(registry.repository("app"))).containsExactly("v1")
-        assertThat(client.blob(registry.repository("app"), layer.digest, dir.resolve("layer"))).isEqualTo(layer.size)
-        assertThat(Files.readAllBytes(dir.resolve("layer"))).isEqualTo(image.blobs.getValue(layer.digest))
+        client.manifest(reference).digest shouldBe image.digest
+        client.headManifest(reference)!!.digest shouldBe image.digest
+        client.headManifest(registry.reference("app:missing")).shouldBeNull()
+        client.tags(registry.repository("app")).shouldContainExactly("v1")
+        client.blob(registry.repository("app"), layer.digest, dir.resolve("layer")) shouldBe layer.size
+        Files.readAllBytes(dir.resolve("layer")) shouldBe image.blobs.getValue(layer.digest)
         val output = ByteArrayOutputStream()
         client.blob(registry.repository("app"), layer.digest, output)
-        assertThat(output.toByteArray()).isEqualTo(image.blobs.getValue(layer.digest))
+        output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
         val readerThread = AtomicReference<Thread>()
         val read = client.blob(registry.repository("app"), layer.digest, BlobReader { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
         })
-        assertThat(read).isEqualTo(image.blobs.getValue(layer.digest))
-        assertThat(readerThread.get().isVirtual).describedAs("the reader runs on a virtual thread").isTrue()
+        read shouldBe image.blobs.getValue(layer.digest)
+        withClue("the reader runs on a virtual thread") { readerThread.get().isVirtual.shouldBeTrue() }
 
-        assertThat(images.resolve(reference).digest).isEqualTo(image.digest)
-        assertThat(images.exists("${registry.registry}/app:v1")).isTrue()
-        assertThat(images.manifestDigest(reference)).isEqualTo(image.digest)
+        images.resolve(reference).digest shouldBe image.digest
+        images.exists("${registry.registry}/app:v1").shouldBeTrue()
+        images.manifestDigest(reference) shouldBe image.digest
         val pulled = images.pull(reference, dir.resolve("layout"))
-        assertThat(pulled.digest).isEqualTo(image.digest)
+        pulled.digest shouldBe image.digest
         val pushed = images.push(registry.reference("copy:v1"), ImageSource.ociLayout(dir.resolve("layout")))
-        assertThat(pushed.digest).isEqualTo(image.digest)
-        assertThat(images.copy(reference, registry.reference("copied:v1")).digest).isEqualTo(image.digest)
+        pushed.digest shouldBe image.digest
+        images.copy(reference, registry.reference("copied:v1")).digest shouldBe image.digest
         val archive = ByteArrayOutputStream()
-        assertThat(images.export(reference, archive).digest).isEqualTo(image.digest)
-        assertThat(archive.size()).isGreaterThan(0)
+        images.export(reference, archive).digest shouldBe image.digest
+        archive.size() shouldBeGreaterThan 0
         assertCoreRanOnVirtualThreads()
     }
 
     @Test
     fun `exceptions are thrown unchanged`() = runBlocking {
-        assertThatThrownBy { runBlocking { client.manifest(registry.reference("missing:v1")) } }.isExactlyInstanceOf(NotFoundException::class.java)
-        assertThatThrownBy { runBlocking { images.resolve("not a reference") } }.isExactlyInstanceOf(InvalidReferenceException::class.java)
+        shouldThrowExactly<NotFoundException> { runBlocking { client.manifest(registry.reference("missing:v1")) } }
+        shouldThrowExactly<InvalidReferenceException> { runBlocking { images.resolve("not a reference") } }
         Unit
     }
 
@@ -141,8 +158,8 @@ class SuspendingRegistryClientTest {
         runBlocking { images.export(reference, dir.resolve("image.tar")) }
 
         assertCoreRanOnVirtualThreads()
-        assertThat(transport.threads).noneMatch(::isDispatcherThread)
-        assertThat(listenerThreads).isNotEmpty().allMatch { it.isVirtual }
+        transport.threads.filter(::isDispatcherThread).shouldBeEmpty()
+        listenerThreads.shouldNotBeEmpty().forAll { it.isVirtual.shouldBeTrue() }
     }
 
     @Test
@@ -152,7 +169,7 @@ class SuspendingRegistryClientTest {
 
         val resolved = (1..100).map { async(Dispatchers.Default) { images.resolve(registry.reference("app:v1"), amd64) } }.awaitAll()
 
-        assertThat(resolved.map { it.platform }.toSet()).containsExactly(amd64)
+        resolved.map { it.platform }.toSet().shouldContainExactly(amd64)
         assertCoreRanOnVirtualThreads()
     }
 
@@ -180,8 +197,8 @@ class SuspendingRegistryClientTest {
 
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
         }
-        assertThat(failure.get()).isInstanceOf(CancellationException::class.java)
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw the connection closed").isTrue()
+        failure.get().shouldBeInstanceOf<CancellationException>()
+        withClue("the registry saw the connection closed") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
     }
 
     @Test
@@ -197,15 +214,15 @@ class SuspendingRegistryClientTest {
         val started = CopyOnWriteArrayList<Digest>()
         val options = PullOptions.builder().parallelism(4).progress(ProgressListener { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }).build()
 
-        assertThatThrownBy {
+        shouldThrow<CancellationException> {
             runBlocking {
                 withTimeout(2_000) { images.pull(registry.reference("app"), dir, options) }
             }
-        }.isInstanceOf(CancellationException::class.java)
+        }
 
-        assertThat(started).containsAll(layers)
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw every download aborted").isTrue()
-        Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
+        started shouldContainAll layers
+        withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
     }
 
     @Test
@@ -235,12 +252,12 @@ class SuspendingRegistryClientTest {
         }
         runBlocking {
             val job = launch(Dispatchers.Default) { images.push(registry.reference("app:v1"), image.source()) }
-            assertThat(withContext(Dispatchers.IO) { receiving.await(10, TimeUnit.SECONDS) }).describedAs("the upload started").isTrue()
+            withClue("the upload started") { withContext(Dispatchers.IO) { receiving.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
-            assertThat(job.isCancelled).isTrue()
+            job.isCancelled.shouldBeTrue()
         }
-        assertThat(aborted.await(15, TimeUnit.SECONDS)).describedAs("the registry saw the upload aborted").isTrue()
-        assertThat(registry.manifest("app", "v1")).isNull()
+        withClue("the registry saw the upload aborted") { aborted.await(15, TimeUnit.SECONDS).shouldBeTrue() }
+        registry.manifest("app", "v1").shouldBeNull()
     }
 
     @Test
@@ -248,7 +265,7 @@ class SuspendingRegistryClientTest {
         TestServer.http().use { server ->
             server.handler = { exchange ->
                 val last = exchange.requestURI.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("last=") }?.substringAfter('=')
-                val (items, next) = when (last) {
+                val [items, next] = when (last) {
                     null -> listOf("a", "b") to "b"
                     "b" -> listOf("c", "d") to "d"
                     else -> listOf("e") to null
@@ -261,11 +278,11 @@ class SuspendingRegistryClientTest {
             RegistryClient.builder().registryHosts(hosts).build().suspending().use { own ->
                 val repository = RepositoryRef(Registry(server.authority), de.cmdjulian.kirc.model.Repository("a/b"))
                 runBlocking {
-                    assertThat(own.tagPages(repository, 2).toList().map { it.items }).containsExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
-                    assertThat(own.catalogPages(Registry(server.authority), 2).toList().flatMap { it.items }).containsExactly("a", "b", "c", "d", "e")
+                    own.tagPages(repository, 2).toList().map { it.items }.shouldContainExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
+                    own.catalogPages(Registry(server.authority), 2).toList().flatMap { it.items }.shouldContainExactly("a", "b", "c", "d", "e")
                     server.requests.clear()
-                    assertThat(own.tagPages(repository, 2).first().items).containsExactly("a", "b")
-                    assertThat(server.requests.filter { it.path.endsWith("/tags/list") }).hasSize(1)
+                    own.tagPages(repository, 2).first().items.shouldContainExactly("a", "b")
+                    server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 1
                 }
             }
         }
@@ -280,19 +297,19 @@ class SuspendingRegistryClientTest {
         images.export(registry.reference("app:v1"), file, ExportOptions.builder().compression(Compression.GZIP).build())
 
         SuspendingImageArchive.open(file).use { archive ->
-            assertThat(archive.compression).isEqualTo(Compression.GZIP)
-            assertThat(archive.repoTags()).containsExactly("${registry.registry}/app:v1")
-            assertThat(archive.metadata().manifest.digest).isEqualTo(image.digest)
-            assertThat(archive.metadata(archive.image(), amd64).platform).isEqualTo(amd64)
+            archive.compression shouldBe Compression.GZIP
+            archive.repoTags().shouldContainExactly("${registry.registry}/app:v1")
+            archive.metadata().manifest.digest shouldBe image.digest
+            archive.metadata(archive.image(), amd64).platform shouldBe amd64
             archive.verify()
             val config = ImageManifest.parse(image.manifestBytes()).config.digest
-            assertThat(archive.blob(config, BlobReader { it.readAllBytes() })).isEqualTo(image.blobs.getValue(config))
-            assertThat(images.push(registry.reference("imported:v1"), archive.source()).digest).isEqualTo(image.digest)
+            archive.blob(config, BlobReader { it.readAllBytes() }) shouldBe image.blobs.getValue(config)
+            images.push(registry.reference("imported:v1"), archive.source()).digest shouldBe image.digest
         }
         Files.newInputStream(file).use { input ->
-            SuspendingImageArchive.open(input).use { archive -> assertThat(archive.metadata().manifest.digest).isEqualTo(image.digest) }
+            SuspendingImageArchive.open(input).use { archive -> archive.metadata().manifest.digest shouldBe image.digest }
         }
-        assertThat(spoolFiles()).describedAs("spooled archives are deleted").isSubsetOf(spooled)
+        withClue("spooled archives are deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
     }
 
     @Test
@@ -306,15 +323,15 @@ class SuspendingRegistryClientTest {
 
         own.close()
 
-        assertThatThrownBy { runBlocking { own.manifest(reference) } }.isExactlyInstanceOf(IllegalStateException::class.java)
-        assertThatThrownBy { runBlocking { own.images().resolve(reference) } }.isExactlyInstanceOf(IllegalStateException::class.java)
-        assertThatThrownBy { own.blocking.manifest(reference) }.describedAs("the blocking client is closed").hasMessageContaining("closed")
+        shouldThrowExactly<IllegalStateException> { runBlocking { own.manifest(reference) } }
+        shouldThrowExactly<IllegalStateException> { runBlocking { own.images().resolve(reference) } }
+        withClue("the blocking client is closed") { shouldThrowAny { own.blocking.manifest(reference) }.message shouldContain "closed" }
         // not a cancellation: a launched coroutine fails with it instead of ending quietly
         val failure = AtomicReference<Throwable>()
         runBlocking {
             launch(CoroutineExceptionHandler { _, e -> failure.set(e) } + SupervisorJob()) { own.manifest(reference) }.join()
         }
-        assertThat(failure.get()).isExactlyInstanceOf(IllegalStateException::class.java)
+        failure.get().shouldBeTypeOf<IllegalStateException>()
     }
 
     @Test
@@ -340,14 +357,14 @@ class SuspendingRegistryClientTest {
             val job = launch(Dispatchers.Default) {
                 images.export(registry.reference("app:v1"), target, ExportOptions.builder().compression(Compression.GZIP).build())
             }
-            assertThat(withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }).describedAs("the layer download started").isTrue()
+            withClue("the layer download started") { withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
-            assertThat(job.isCancelled).isTrue()
+            job.isCancelled.shouldBeTrue()
         }
-        assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the registry saw the download aborted").isTrue()
+        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        assertThat(target).doesNotExist()
-        Files.list(dir).use { files -> assertThat(files.toList()).describedAs("no partial archive").isEmpty() }
+        target.shouldNotExist()
+        Files.list(dir).use { files -> withClue("no partial archive") { files.toList().shouldBeEmpty() } }
     }
 
     @Test
@@ -378,13 +395,13 @@ class SuspendingRegistryClientTest {
         }
         runBlocking {
             val job = launch(Dispatchers.Default) { SuspendingImageArchive.open(input).close() }
-            assertThat(withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) }).describedAs("spooling started").isTrue()
-            assertThat(spoolFiles() - spooled).describedAs("the spool file").isNotEmpty()
+            withClue("spooling started") { withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
+            withClue("the spool file") { (spoolFiles() - spooled).shouldNotBeEmpty() }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
-            assertThat(job.isCancelled).isTrue()
+            job.isCancelled.shouldBeTrue()
         }
-        assertThat(interrupted.await(10, TimeUnit.SECONDS)).describedAs("the spooling was interrupted").isTrue()
-        assertThat(spoolFiles()).describedAs("spool files left").isSubsetOf(spooled)
+        withClue("the spooling was interrupted") { interrupted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("spool files left") { (spoolFiles() - spooled).shouldBeEmpty() }
     }
 
     private suspend fun kotlinx.coroutines.Job.cancelAndJoinQuietly() {

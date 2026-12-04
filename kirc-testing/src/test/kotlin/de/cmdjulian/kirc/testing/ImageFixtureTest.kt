@@ -6,11 +6,21 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import java.util.zip.GZIPInputStream
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.maps.shouldContain
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
+import java.util.zip.GZIPInputStream
 
 class ImageFixtureTest {
     @Test
@@ -19,36 +29,36 @@ class ImageFixtureTest {
         val manifest = ImageManifest.parse(image.manifestBytes())
         val config = ImageConfig.parse(image.blobBytes(manifest.config.digest))
 
-        assertThat(image.root().mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-        assertThat(image.root().platform).isEqualTo(Platform("linux", "arm64"))
-        assertThat(config.platform).isEqualTo(Platform("linux", "arm64"))
-        assertThat(config.config!!.labels).containsEntry("a", "b")
-        assertThat(config.config!!.cmd).containsExactly("/bin/sh")
-        assertThat(manifest.layers).hasSize(3).allSatisfy { assertThat(it.mediaType).isEqualTo(MediaTypes.OCI_LAYER_TAR_GZIP) }
+        image.root().mediaType shouldBe MediaTypes.OCI_MANIFEST
+        image.root().platform shouldBe Platform("linux", "arm64")
+        config.platform shouldBe Platform("linux", "arm64")
+        config.config!!.labels.shouldContain("a", "b")
+        config.config!!.cmd.shouldContainExactly("/bin/sh")
+        manifest.layers.shouldHaveSize(3).forAll { it.mediaType shouldBe MediaTypes.OCI_LAYER_TAR_GZIP }
         val tars = manifest.layers.map { GZIPInputStream(image.blobBytes(it.digest).inputStream()).readAllBytes() }
-        assertThat(config.rootfs.diffIds).isEqualTo(tars.map { Digest.of(it) })
-        assertThat(image.blobBytes(manifest.config.digest).decodeToString()).contains(""""rootfs":{"type":"layers","diff_ids":[""")
-        assertThat(image.blobDigests()).containsExactlyInAnyOrderElementsOf(manifest.layers.map { it.digest } + manifest.config.digest)
+        config.rootfs.diffIds shouldBe tars.map { Digest.of(it) }
+        image.blobBytes(manifest.config.digest).decodeToString() shouldContain """"rootfs":{"type":"layers","diff_ids":["""
+        image.blobDigests() shouldContainExactlyInAnyOrder manifest.layers.map { it.digest } + manifest.config.digest
 
         val entries = tars.map { tar ->
             TarArchiveInputStream(tar.inputStream()).use { input ->
                 val entry = input.nextEntry
-                assertThat(input.nextEntry).isNull()
+                input.nextEntry.shouldBeNull()
                 entry.name to entry.size
             }
         }
-        assertThat(entries).containsExactly("fixture/layer-0.bin" to 3000L, "fixture/layer-1.bin" to 3000L, "etc/motd" to 6L)
+        entries.shouldContainExactly("fixture/layer-0.bin" to 3000L, "fixture/layer-1.bin" to 3000L, "etc/motd" to 6L)
         TarArchiveInputStream(tars.last().inputStream()).use { input ->
             input.nextEntry
-            assertThat(input.readAllBytes().decodeToString()).isEqualTo("hello\n")
+            input.readAllBytes().decodeToString() shouldBe "hello\n"
         }
     }
 
     @Test
     fun `a seed makes images reproducible, without one they differ`() {
-        assertThat(ImageFixture.builder().seed(7).build().digest).isEqualTo(ImageFixture.builder().seed(7).build().digest)
-        assertThat(ImageFixture.builder().seed(7).build().digest).isNotEqualTo(ImageFixture.builder().seed(8).build().digest)
-        assertThat(ImageFixture.random().digest).isNotEqualTo(ImageFixture.random().digest)
+        ImageFixture.builder().seed(7).build().digest shouldBe ImageFixture.builder().seed(7).build().digest
+        ImageFixture.builder().seed(7).build().digest shouldNotBe ImageFixture.builder().seed(8).build().digest
+        ImageFixture.random().digest shouldNotBe ImageFixture.random().digest
     }
 
     @Test
@@ -56,20 +66,20 @@ class ImageFixtureTest {
         val index = ImageFixture.multiPlatform("linux/amd64", "linux/arm64", "linux/arm/v7")
         val parsed = ImageIndex.parse(index.manifestBytes())
 
-        assertThat(index.root().mediaType).isEqualTo(MediaTypes.OCI_INDEX)
-        assertThat(parsed.manifests.map { it.platform!!.format() }).containsExactly("linux/amd64", "linux/arm64", "linux/arm/v7")
-        assertThat(index.images().map { it.digest }).isEqualTo(parsed.manifests.map { it.digest })
+        index.root().mediaType shouldBe MediaTypes.OCI_INDEX
+        parsed.manifests.map { it.platform!!.format() }.shouldContainExactly("linux/amd64", "linux/arm64", "linux/arm/v7")
+        index.images().map { it.digest } shouldBe parsed.manifests.map { it.digest }
         index.images().forEach { image ->
-            assertThat(index.manifest(image.root())).isEqualTo(image.manifestBytes())
+            index.manifest(image.root()) shouldBe image.manifestBytes()
             val manifest = ImageManifest.parse(image.manifestBytes())
-            assertThat(image.blobDigests()).containsExactlyInAnyOrderElementsOf(manifest.layers.map { it.digest } + manifest.config.digest)
-            assertThat(index.blobDigests()).containsAll(image.blobDigests())
+            image.blobDigests() shouldContainExactlyInAnyOrder manifest.layers.map { it.digest } + manifest.config.digest
+            index.blobDigests() shouldContainAll image.blobDigests()
         }
-        assertThat(index.blobDigests()).hasSize(6)
+        index.blobDigests() shouldHaveSize 6
 
         val docker = ImageFixture.index(ImageFixture.builder().docker(true).build(), ImageFixture.builder().docker(true).platform(Platform.LINUX_ARM64).build())
-        assertThat(docker.root().mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST_LIST)
-        assertThat(ImageManifest.parse(docker.images().first().manifestBytes()).layers.map { it.mediaType }).containsOnly(MediaTypes.DOCKER_LAYER_GZIP)
+        docker.root().mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
+        ImageManifest.parse(docker.images().first().manifestBytes()).layers.map { it.mediaType }.shouldContainOnly(MediaTypes.DOCKER_LAYER_GZIP)
     }
 
     @Test
@@ -78,18 +88,18 @@ class ImageFixtureTest {
         val image = ImageFixture.builder().layers(0).file(path, "x").build()
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
         TarArchiveInputStream(GZIPInputStream(image.blobBytes(layer.digest).inputStream())).use {
-            assertThat(it.nextEntry.name).isEqualTo(path)
+            it.nextEntry.name shouldBe path
         }
 
         val digests = image.blobDigests()
         (digests as MutableSet<Digest>).clear()
-        assertThat(image.blobDigests()).hasSize(2)
+        image.blobDigests() shouldHaveSize 2
     }
 
     @Test
     fun `invalid options are rejected`() {
-        assertThatThrownBy { ImageFixture.builder().layers(-1) }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { ImageFixture.builder().file("/etc/motd", "x") }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { ImageFixture.index(emptyList()) }.isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> { ImageFixture.builder().layers(-1) }
+        shouldThrow<IllegalArgumentException> { ImageFixture.builder().file("/etc/motd", "x") }
+        shouldThrow<IllegalArgumentException> { ImageFixture.index(emptyList()) }
     }
 }

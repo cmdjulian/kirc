@@ -15,8 +15,21 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RequestBody
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldBeSingleton
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotContainAnyOf
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
@@ -41,13 +54,13 @@ class RegistryClientIntegrationTest {
         target.client().use { client ->
             val result = client.ping(target.registry)
 
-            assertThat(result.endpoint.scheme).isEqualTo("http")
+            result.endpoint.scheme shouldBe "http"
             when (target.auth) {
-                Auth.ANONYMOUS -> assertThat(result.statusCode).isEqualTo(200)
-                Auth.BASIC -> assertThat(result.authSchemes).containsExactly("basic")
-                Auth.TOKEN -> assertThat(result.authSchemes).containsExactly("bearer")
+                Auth.ANONYMOUS -> result.statusCode shouldBe 200
+                Auth.BASIC -> result.authSchemes.shouldContainExactly("basic")
+                Auth.TOKEN -> result.authSchemes.shouldContainExactly("bearer")
             }
-            if (target.auth != Auth.ANONYMOUS) assertThat(result.requiresAuthentication).isTrue()
+            if (target.auth != Auth.ANONYMOUS) result.requiresAuthentication.shouldBeTrue()
         }
     }
 
@@ -58,34 +71,34 @@ class RegistryClientIntegrationTest {
             val repository = target.repository("manifest")
             val image = pushImage(client, repository, "v1")
 
-            assertThat(image.pushed.digest).isEqualTo(Digest.of(image.bytes))
+            image.pushed.digest shouldBe Digest.of(image.bytes)
             val head = client.headManifest(repository.withTag("v1"))!!
-            assertThat(head.digest).isEqualTo(image.pushed.digest)
-            assertThat(head.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-            assertThat(head.size).isEqualTo(image.bytes.size.toLong())
+            head.digest shouldBe image.pushed.digest
+            head.mediaType shouldBe MediaTypes.OCI_MANIFEST
+            head.size shouldBe image.bytes.size.toLong()
 
             val byTag = client.manifest(repository.withTag("v1"))
             val byDigest = client.manifest(repository.withDigest(image.pushed.digest))
-            assertThat(byTag.bytes()).isEqualTo(image.bytes)
-            assertThat(byDigest.bytes()).isEqualTo(image.bytes)
-            assertThat(byDigest.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-            assertThat(byDigest.parsed).isEqualTo(image.manifest)
+            byTag.bytes() shouldBe image.bytes
+            byDigest.bytes() shouldBe image.bytes
+            byDigest.mediaType shouldBe MediaTypes.OCI_MANIFEST
+            byDigest.parsed shouldBe image.manifest
 
             // the same bytes by digest, then a Docker manifest list referring to it
-            assertThat(client.putManifest(repository.withDigest(image.pushed.digest), byDigest).digest).isEqualTo(image.pushed.digest)
+            client.putManifest(repository.withDigest(image.pushed.digest), byDigest).digest shouldBe image.pushed.digest
             val list = ImageIndex(
                 MediaTypes.DOCKER_MANIFEST_LIST,
                 listOf(image.pushed.toDescriptor().copy(mediaType = MediaTypes.OCI_MANIFEST, platform = de.cmdjulian.kirc.model.Platform("linux", "amd64"))),
             ).encode()
             val pushedList = client.putManifest(repository.withTag("list"), list, MediaTypes.DOCKER_MANIFEST_LIST)
-            assertThat(client.manifest(repository.withTag("list")).mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST_LIST)
+            client.manifest(repository.withTag("list")).mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
 
             client.deleteManifest(repository.withTag("list"))
-            assertThat(client.headManifest(repository.withDigest(pushedList.digest))).isNull()
+            client.headManifest(repository.withDigest(pushedList.digest)).shouldBeNull()
             client.deleteManifest(repository.withTag("v1"))
-            assertThat(client.headManifest(repository.withTag("v1"))).isNull()
-            assertThatThrownBy { client.manifest(repository.withDigest(image.pushed.digest)) }.isInstanceOf(NotFoundException::class.java)
-            assertThatThrownBy { client.deleteManifest(repository.withTag("v1")) }.isInstanceOf(NotFoundException::class.java)
+            client.headManifest(repository.withTag("v1")).shouldBeNull()
+            shouldThrow<NotFoundException> { client.manifest(repository.withDigest(image.pushed.digest)) }
+            shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag("v1")) }
         }
     }
 
@@ -98,7 +111,7 @@ class RegistryClientIntegrationTest {
             listOf("b", "c", "d", "e").forEach { client.putManifest(repository.withTag(it), image.bytes, MediaTypes.OCI_MANIFEST) }
 
             // registry:2 does not sort its tags
-            assertThat(client.tags(repository)).containsExactlyInAnyOrder("a", "b", "c", "d", "e")
+            client.tags(repository).shouldContainExactlyInAnyOrder("a", "b", "c", "d", "e")
             val pages = ArrayList<List<String>>()
             var page = client.tagPage(repository, 2)
             pages += page.items
@@ -106,10 +119,10 @@ class RegistryClientIntegrationTest {
                 page = client.tagPage(repository, 2, page.last)
                 pages += page.items
             }
-            assertThat(pages.flatten()).containsExactlyInAnyOrder("a", "b", "c", "d", "e")
+            pages.flatten().shouldContainExactlyInAnyOrder("a", "b", "c", "d", "e")
             // registry:2 ignores n for tags (paginated since distribution v3)
-            if (target.kind != Kind.REGISTRY2) assertThat(pages.map { it.size }).containsExactly(2, 2, 1)
-            assertThatThrownBy { client.tags(target.repository("missing")) }.isInstanceOf(NotFoundException::class.java)
+            if (target.kind != Kind.REGISTRY2) pages.map { it.size }.shouldContainExactly(2, 2, 1)
+            shouldThrow<NotFoundException> { client.tags(target.repository("missing")) }
         }
     }
 
@@ -123,12 +136,12 @@ class RegistryClientIntegrationTest {
             pushImage(client, second, "v1")
 
             val all = client.catalog(target.registry)
-            assertThat(all).contains(first.repository.path, second.repository.path)
+            all.shouldContainAll(first.repository.path, second.repository.path)
             val page = client.catalogPage(target.registry, 1)
-            assertThat(page.items).hasSize(1)
-            assertThat(page.hasMore).isTrue()
+            page.items shouldHaveSize 1
+            page.hasMore.shouldBeTrue()
             val next = client.catalogPage(target.registry, 1, page.last)
-            assertThat(next.items).hasSize(1).doesNotContainAnyElementsOf(page.items)
+            next.items.shouldHaveSize(1) shouldNotContainAnyOf page.items
         }
     }
 
@@ -141,24 +154,24 @@ class RegistryClientIntegrationTest {
             val small = Random.nextBytes(1000)
             val opened = client.uploadMonolithic(repository, Digest.of(small), RequestBody.Bytes(small))
             // zot stores the blob of a single POST, the distribution registries open a session instead
-            if (target.kind == Kind.ZOT) assertThat(opened).isNull() else assertThat(opened).isNotNull()
+            if (target.kind == Kind.ZOT) opened.shouldBeNull() else opened.shouldNotBeNull()
             opened?.let { client.completeUpload(it, Digest.of(small), RequestBody.Bytes(small)) }
-            assertThat(readBlob(client, repository, Digest.of(small))).isEqualTo(small)
+            readBlob(client, repository, Digest.of(small)) shouldBe small
 
             val large = Random.nextBytes(3 * 1024 * 1024 + 17)
             val file = Files.write(dir.resolve("blob"), large)
             val streamed = client.pushBlob(repository, BlobSource.of(file))
-            assertThat(streamed.outcome).isEqualTo(PushedBlob.Outcome.UPLOADED)
-            assertThat(streamed.digest).isEqualTo(Digest.of(large))
-            assertThat(streamed.size).isEqualTo(large.size.toLong())
-            assertThat(client.headBlob(repository, streamed.digest)!!.size).isEqualTo(large.size.toLong())
-            assertThat(client.pushBlob(repository, BlobSource.of(file, streamed.digest)).outcome).isEqualTo(PushedBlob.Outcome.EXISTED)
+            streamed.outcome shouldBe PushedBlob.Outcome.UPLOADED
+            streamed.digest shouldBe Digest.of(large)
+            streamed.size shouldBe large.size.toLong()
+            client.headBlob(repository, streamed.digest)!!.size shouldBe large.size.toLong()
+            client.pushBlob(repository, BlobSource.of(file, streamed.digest)).outcome shouldBe PushedBlob.Outcome.EXISTED
 
             // unknown size: chunked transfer encoding
             val unknownSize = Random.nextBytes(200_000)
             val pushed = client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(unknownSize) })
-            assertThat(pushed.digest).isEqualTo(Digest.of(unknownSize))
-            assertThat(readBlob(client, repository, pushed.digest)).isEqualTo(unknownSize)
+            pushed.digest shouldBe Digest.of(unknownSize)
+            readBlob(client, repository, pushed.digest) shouldBe unknownSize
 
             // chunks by hand
             val chunked = Random.nextBytes(250_000)
@@ -166,24 +179,24 @@ class RegistryClientIntegrationTest {
             for (start in chunked.indices step 100_000) {
                 val end = minOf(start + 100_000, chunked.size)
                 session = client.uploadChunk(session, RequestBody.Bytes(chunked.copyOfRange(start, end)))
-                assertThat(session.offset).isEqualTo(end.toLong())
+                session.offset shouldBe end.toLong()
             }
-            assertThat(client.uploadStatus(session).offset).isEqualTo(chunked.size.toLong())
+            client.uploadStatus(session).offset shouldBe chunked.size.toLong()
             client.completeUpload(session, Digest.of(chunked))
-            assertThat(readBlob(client, repository, Digest.of(chunked))).isEqualTo(chunked)
+            readBlob(client, repository, Digest.of(chunked)) shouldBe chunked
 
             // chunks by pushBlob
             target.client { chunkSize(64 * 1024) }.use { chunkingClient ->
                 val content = Random.nextBytes(300_000)
                 val result = chunkingClient.pushBlob(repository, BlobSource.of(Files.write(dir.resolve("chunked"), content)))
-                assertThat(result.digest).isEqualTo(Digest.of(content))
-                assertThat(readBlob(client, repository, result.digest)).isEqualTo(content)
+                result.digest shouldBe Digest.of(content)
+                readBlob(client, repository, result.digest) shouldBe content
             }
 
             // cancelled session
             val cancelled = client.startUpload(repository)
             client.cancelUpload(cancelled)
-            assertThatThrownBy { client.uploadStatus(cancelled) }.isInstanceOf(NotFoundException::class.java)
+            shouldThrow<NotFoundException> { client.uploadStatus(cancelled) }
         }
     }
 
@@ -195,22 +208,22 @@ class RegistryClientIntegrationTest {
             val content = Random.nextBytes(1024 * 1024 + 3)
             val digest = client.pushBlob(repository, BlobSource.of(content)).digest
 
-            client.blob(repository, digest).use { assertThat(it.readAllBytes()).isEqualTo(content) }
-            assertThat(client.blob(repository, digest, dir.resolve("out"))).isEqualTo(content.size.toLong())
-            assertThat(Files.readAllBytes(dir.resolve("out"))).isEqualTo(content)
+            client.blob(repository, digest).use { it.readAllBytes() shouldBe content }
+            client.blob(repository, digest, dir.resolve("out")) shouldBe content.size.toLong()
+            Files.readAllBytes(dir.resolve("out")) shouldBe content
             val out = ByteArrayOutputStream()
             client.blob(repository, digest, out)
-            assertThat(out.toByteArray()).isEqualTo(content)
-            assertThat(client.blob(repository, digest, BlobReader { it.readNBytes(10) })).isEqualTo(content.copyOf(10))
-            client.blobRange(repository, digest, 1000).use { assertThat(it.readAllBytes()).isEqualTo(content.copyOfRange(1000, content.size)) }
-            client.blobRange(repository, digest, 10, 20).use { assertThat(it.readAllBytes()).isEqualTo(content.copyOfRange(10, 30)) }
+            out.toByteArray() shouldBe content
+            client.blob(repository, digest, BlobReader { it.readNBytes(10) }) shouldBe content.copyOf(10)
+            client.blobRange(repository, digest, 1000).use { it.readAllBytes() shouldBe content.copyOfRange(1000, content.size) }
+            client.blobRange(repository, digest, 10, 20).use { it.readAllBytes() shouldBe content.copyOfRange(10, 30) }
 
             val missing = Digest.of(Random.nextBytes(10))
-            assertThat(client.headBlob(repository, missing)).isNull()
-            assertThatThrownBy { client.blob(repository, missing) }.isInstanceOf(NotFoundException::class.java)
+            client.headBlob(repository, missing).shouldBeNull()
+            shouldThrow<NotFoundException> { client.blob(repository, missing) }
 
             client.deleteBlob(repository, digest)
-            assertThat(client.headBlob(repository, digest)).isNull()
+            client.headBlob(repository, digest).shouldBeNull()
         }
     }
 
@@ -225,15 +238,15 @@ class RegistryClientIntegrationTest {
 
             val result = client.pushBlob(to, BlobSource.of(content), from)
 
-            assertThat(result.outcome).isEqualTo(PushedBlob.Outcome.MOUNTED)
-            assertThat(readBlob(client, to, Digest.of(content))).isEqualTo(content)
+            result.outcome shouldBe PushedBlob.Outcome.MOUNTED
+            readBlob(client, to, Digest.of(content)) shouldBe content
 
             // a blob the source does not have: the registry opens an upload session instead
             val other = Random.nextBytes(100)
             val mount = client.mountBlob(to, Digest.of(other), from)
-            assertThat(mount.isMounted).isFalse()
+            mount.isMounted.shouldBeFalse()
             client.completeUpload(mount.session!!, Digest.of(other), RequestBody.Bytes(other))
-            assertThat(readBlob(client, to, Digest.of(other))).isEqualTo(other)
+            readBlob(client, to, Digest.of(other)) shouldBe other
         }
     }
 
@@ -247,19 +260,19 @@ class RegistryClientIntegrationTest {
             val sbom = artifact(client, repository, subject.pushed.toDescriptor(), "application/vnd.example.sbom")
 
             if (target.kind == Kind.ZOT) {
-                assertThat(signature.subject).isEqualTo(subject.pushed.digest)
+                signature.subject shouldBe subject.pushed.digest
             } else {
                 // no referrers API: maintain the fallback tag like a client must
-                assertThat(signature.subject).isNull()
+                signature.subject.shouldBeNull()
                 val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(signature.descriptor, sbom.descriptor)).encode()
                 client.putManifest(repository.withTag("sha256-${subject.pushed.digest.hex}"), index, MediaTypes.OCI_INDEX)
             }
 
-            assertThat(client.referrers(repository, subject.pushed.digest).map { it.digest })
-                .containsExactlyInAnyOrder(signature.descriptor.digest, sbom.descriptor.digest)
-            assertThat(client.referrers(repository, subject.pushed.digest, "application/vnd.example.sbom"))
-                .singleElement().satisfies({ assertThat(it.digest).isEqualTo(sbom.descriptor.digest) })
-            assertThat(client.referrers(repository, Digest.of(Random.nextBytes(8)))).isEmpty()
+            client.referrers(repository, subject.pushed.digest).map { it.digest }
+                .shouldContainExactlyInAnyOrder(signature.descriptor.digest, sbom.descriptor.digest)
+            client.referrers(repository, subject.pushed.digest, "application/vnd.example.sbom")
+                .shouldBeSingleton { it.digest shouldBe sbom.descriptor.digest }
+            client.referrers(repository, Digest.of(Random.nextBytes(8))).shouldBeEmpty()
         }
     }
 
@@ -271,23 +284,25 @@ class RegistryClientIntegrationTest {
 
         // anonymous: no push (and no pull, except public/* on the token service)
         target.client(CredentialProvider.anonymous()).use { client ->
-            assertThatThrownBy { client.startUpload(repository) }.isInstanceOf(UnauthorizedException::class.java)
-            assertThatThrownBy { client.manifest(repository.withTag("v1")) }.isInstanceOf(UnauthorizedException::class.java)
+            shouldThrow<UnauthorizedException> { client.startUpload(repository) }
+            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag("v1")) }
         }
         // wrong password
         target.client(target.credentials(IntegrationRegistries.USER, "wrong")).use { client ->
-            assertThatThrownBy { client.manifest(repository.withTag("v1")) }.isInstanceOf(UnauthorizedException::class.java)
+            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag("v1")) }
         }
         // the reader may pull, but not push or delete; registry:2 and registry:3 with htpasswd have no permissions,
         // every user may do everything
         target.client(target.reader()).use { client ->
-            assertThat(client.manifest(repository.withTag("v1")).bytes()).isEqualTo(image.bytes)
+            client.manifest(repository.withTag("v1")).bytes() shouldBe image.bytes
             if (target.kind == Kind.ZOT || target.auth == Auth.TOKEN) {
                 // the token services leave out the actions the user may not do, so the registry answers 401
                 // insufficient_scope; zot checks its access control after authentication and answers 403
                 val denied = if (target == Target.ZOT_BASIC) DeniedException::class.java else UnauthorizedException::class.java
-                assertThatThrownBy { client.pushBlob(repository, BlobSource.of(Random.nextBytes(10))) }.isExactlyInstanceOf(denied)
-                assertThatThrownBy { client.deleteManifest(repository.withTag("v1")) }.isExactlyInstanceOf(denied)
+                shouldThrowAny {
+                    client.pushBlob(repository, BlobSource.of(Random.nextBytes(10)))
+                }.javaClass shouldBe denied
+                shouldThrowAny { client.deleteManifest(repository.withTag("v1")) }.javaClass shouldBe denied
             }
         }
         // anonymous pull of a public repository through the token service
@@ -295,8 +310,8 @@ class RegistryClientIntegrationTest {
             val public = RepositoryRef(target.registry, Repository(IntegrationRegistries.uniqueName("public").replace("it/", "public/")))
             val publicImage = target.client().use { pushImage(it, public, "v1") }
             target.client(CredentialProvider.anonymous()).use { client ->
-                assertThat(client.manifest(public.withTag("v1")).bytes()).isEqualTo(publicImage.bytes)
-                assertThatThrownBy { client.catalog(target.registry) }.isInstanceOf(UnauthorizedException::class.java)
+                client.manifest(public.withTag("v1")).bytes() shouldBe publicImage.bytes
+                shouldThrow<UnauthorizedException> { client.catalog(target.registry) }
             }
         }
     }

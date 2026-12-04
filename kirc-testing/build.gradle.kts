@@ -9,4 +9,6 @@ dependencies {
     api(libs.testcontainers)
     // already a runtime dependency of kirc
     implementation(libs.commons.compress)
+    // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
+    testImplementation(libs.assertj)
 }
