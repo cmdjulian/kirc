@@ -109,8 +109,8 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
 
     /**
      * Whether tokens name their signing key with a libtrust key ID (`registry:2`) instead of the RFC 7638 JWK
-     * thumbprint (`registry:3`). By default chosen from the image: legacy for a `registry` image tagged `2…`; set it
-     * for a `registry:2` pinned by digest only.
+     * thumbprint (`registry:3`). By default chosen from the image: legacy for [RegistryImages.DISTRIBUTION_2] and a
+     * `registry` image tagged `2…`; set it for another `registry:2` pinned by digest only.
      */
     public fun withLegacyTokenKeyId(legacy: Boolean): RegistryContainer = apply { legacyKeyId = legacy }
 
@@ -187,7 +187,8 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
     private fun startTokenService(key: TokenKey, accounts: List<User>): TokenService {
         tokenService?.stop()
         val legacy = legacyKeyId ?: DockerImageName.parse(dockerImageName).let { image ->
-            image.repository.substringAfterLast('/') == "registry" && ':' !in image.versionPart && image.versionPart.startsWith("2")
+            image.asCanonicalNameString() == RegistryImages.DISTRIBUTION_2.asCanonicalNameString() ||
+                (image.repository.substringAfterLast('/') == "registry" && ':' !in image.versionPart && image.versionPart.startsWith("2"))
         }
         val config = buildString {
             appendLine("server:")

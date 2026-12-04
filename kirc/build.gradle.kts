@@ -13,6 +13,8 @@ dependencies {
     implementation(libs.commons.compress)
     // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
     testImplementation(libs.assertj)
+    // the Docker parity tests run Docker (docker:dind), crane and zstd in containers (DockerParityEnvironment)
+    testImplementation(libs.testcontainers)
 }
 
 val generateVersionSource = tasks.register("generateVersionSource") {
@@ -96,6 +98,8 @@ fun Task.usesFreshRegistries() {
 
 // -Pkirc.dockerParity=false leaves out the Docker parity tests (@Tag("docker-parity"), JVM only). CI's native job sets
 // it: nativeTest runs this task first (to list the tests for the native image), and the JVM job already runs them.
+// They need nothing on the host but a Docker daemon for Testcontainers: Docker (docker:dind, both image stores), crane
+// and zstd run in containers pinned by digest (src/test/.../image/DockerParityEnvironment.kt).
 val dockerParityEnabled = providers.gradleProperty("kirc.dockerParity").map { it.toBoolean() }.getOrElse(true)
 
 tasks.test {
