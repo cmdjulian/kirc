@@ -287,6 +287,58 @@ abstract class HttpTransportContract {
     }
 
     @Test
+    fun `interrupt while sending an endless request body aborts the exchange with InterruptedException`() {
+        val received = AtomicLong()
+        val aborted = CountDownLatch(1)
+        server.handler = { exchange ->
+            if (exchange.requestMethod == "GET") {
+                exchange.respond(200, "warm")
+            } else {
+                try {
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = exchange.requestBody.read(buffer)
+                        if (read < 0) break
+                        received.addAndGet(read.toLong())
+                    }
+                } finally {
+                    aborted.countDown()
+                }
+            }
+        }
+        val failure = AtomicReference<Throwable>()
+        // Always readable at once: on a reused connection the JDK client may pull such a body on the calling thread
+        // before it waits for the response, where JdkHttpTransport must notice the interrupt itself. Whether the JDK
+        // does so depends on timing, so this checks the contract but does not reliably reproduce a regression of that
+        // check; the interrupt tests of TransferTest (push, copy) exercise it too.
+        val endless = RequestBody.Stream(1L shl 40, {
+            object : InputStream() {
+                override fun read(): Int = 0
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = len
+            }
+        })
+        val thread = Thread.ofVirtual().start {
+            try {
+                client.execute(HttpRequest("GET", server.uri("/warm"))).use { it.body.readAllBytes() }
+                client.execute(HttpRequest("PUT", server.uri("/upload"), body = endless)).close()
+            } catch (e: Throwable) {
+                failure.set(e)
+            }
+        }
+        // interrupt in the middle of the transfer, from another thread
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (received.get() < 1024 * 1024 && System.nanoTime() < deadline) Thread.sleep(10)
+        assertThat(received.get()).describedAs("bytes the server received").isGreaterThanOrEqualTo(1024L * 1024)
+
+        thread.interrupt()
+
+        assertThat(thread.join(java.time.Duration.ofSeconds(10))).describedAs("the exchange stopped").isTrue()
+        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
+        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+    }
+
+    @Test
     fun `connection failures are IOExceptions`() {
         val port = TestServer.http().use { it.port } // closed again: nothing listens there
 

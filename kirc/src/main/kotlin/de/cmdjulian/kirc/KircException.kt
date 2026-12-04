@@ -102,16 +102,21 @@ public class CorruptArchiveException @JvmOverloads constructor(message: String?,
     KircException(message, cause)
 
 /**
- * An image index has no manifest for the requested platform.
+ * An image has no manifest for the requested platform.
  *
- * @property platform the requested platform
- * @property available the platforms the index offers
+ * @property platform the requested platform, `null` if the platforms were chosen by a
+ *   [de.cmdjulian.kirc.model.PlatformMatcher] that does not stand for one platform
+ * @property available the platforms the image offers
  */
 public class PlatformNotFoundException @JvmOverloads constructor(
-    public val platform: Platform,
+    public val platform: Platform?,
     public val available: List<Platform>,
-    message: String? = "no manifest for platform $platform, available: ${available.joinToString()}",
+    message: String? = platformNotFound(platform ?: "matching the request", available),
 ) : KircException(message, null)
+
+/** The message of a [PlatformNotFoundException] for [requested] (a platform or a description of the request). */
+internal fun platformNotFound(requested: Any, available: List<Platform>): String =
+    "no manifest for platform $requested, available: " + available.joinToString().ifEmpty { "none" }
 
 /**
  * A string is not a valid image reference.

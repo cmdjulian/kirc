@@ -98,6 +98,54 @@ tasks.named("nativeTest") {
     usesRegistries()
 }
 
+// Bounded memory (docs/v2-plan.md, "Resources"): push, pull and copy of a ~2.75 GiB image with a 48 MiB heap, on the
+// JVM (resourceTest) and as native image (nativeResourceTest). A source set of its own keeps it out of test/nativeTest.
+val resourceTestSourceSet: SourceSet = sourceSets.create("resourceTest")
+configurations["resourceTestImplementation"].extendsFrom(configurations.testImplementation.get(), configurations.implementation.get())
+configurations["resourceTestRuntimeOnly"].extendsFrom(configurations.testRuntimeOnly.get(), configurations.runtimeOnly.get())
+dependencies {
+    // through the configuration (not only the source set's classpath), so the native test image gets them too
+    "resourceTestImplementation"(sourceSets.main.get().output)
+    "resourceTestImplementation"(sourceSets.test.get().output)
+}
+
+val resourceTest = tasks.register<Test>("resourceTest") {
+    group = "verification"
+    description = "Pushes, pulls and copies a ~2.75 GiB image with a 48 MiB heap against the integration registries."
+    testClassesDirs = resourceTestSourceSet.output.classesDirs
+    classpath = resourceTestSourceSet.runtimeClasspath
+    maxHeapSize = "48m"
+    shouldRunAfter(tasks.test)
+    testLogging.showStandardStreams = true
+    usesRegistries()
+    if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
+}
+
+graalvmNative {
+    registerTestBinary("resourceTest") {
+        usingSourceSet(resourceTestSourceSet)
+        forTestTask(resourceTest)
+    }
+    binaries.named("resourceTest") {
+        buildArgs.add("--initialize-at-build-time=org.junit.platform.engine.TestTag")
+        runtimeArgs.add("-Xmx48m")
+        if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=${registriesEndpoints.absolutePath}")
+    }
+}
+
+tasks.named("nativeResourceTest") {
+    usesRegistries()
+}
+
+// Coverage comes from test; without this, kover would make check (and so build) run the slow resource test too.
+kover {
+    currentProject {
+        instrumentation {
+            disabledForTestTasks.add("resourceTest")
+        }
+    }
+}
+
 stopRegistries.configure {
-    mustRunAfter(tasks.test, tasks.named("nativeTest"))
+    mustRunAfter(tasks.test, tasks.named("nativeTest"), resourceTest, tasks.named("nativeResourceTest"))
 }

@@ -62,8 +62,15 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
     override fun execute(request: HttpRequest): HttpResponse {
         check(!closed) { "transport is closed" }
         val slot = acquire()
+        val caller = Thread.currentThread()
         try {
-            val response = slot.client.send(toJdk(request), BodyHandlers.ofInputStream())
+            val response = try {
+                slot.client.send(toJdk(request, caller), BodyHandlers.ofInputStream())
+            } catch (e: IOException) {
+                // a request body read noticed the interrupt (see InterruptibleBody)
+                if (Thread.interrupted()) throw InterruptedException("interrupted while sending the request body").apply { initCause(e) }
+                throw e
+            }
             val headers = Headers.builder()
             response.headers().map().forEach { (name, values) ->
                 if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
@@ -110,8 +117,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         return builder.build()
     }
 
-    private fun toJdk(request: HttpRequest): JdkRequest {
-        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body))
+    private fun toJdk(request: HttpRequest, caller: Thread): JdkRequest {
+        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller))
         request.headers.toMap().forEach { (name, values) ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
@@ -130,12 +137,12 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         false
     }
 
-    private fun publisher(body: RequestBody): BodyPublisher = when (body) {
+    private fun publisher(body: RequestBody, caller: Thread): BodyPublisher = when (body) {
         is RequestBody.Empty -> BodyPublishers.noBody()
         is RequestBody.Bytes -> BodyPublishers.ofByteArray(body.bytes)
         is RequestBody.File -> BodyPublishers.ofFile(body.path)
         is RequestBody.Stream -> {
-            val stream = BodyPublishers.ofInputStream { body.opener.open() }
+            val stream = BodyPublishers.ofInputStream { InterruptibleBody(body.opener.open(), caller) }
             if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
         }
     }
@@ -153,6 +160,27 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             Thread.currentThread().interrupt()
         }
         executor.shutdownNow()
+    }
+
+    /**
+     * A request body that fails once [caller] is interrupted. The `HttpClient` may pull a body that is always readable
+     * (a file, a fast stream) on the calling thread before it waits for the response, so without this check an
+     * interrupt would only abort the exchange after the whole body was sent.
+     */
+    private class InterruptibleBody(input: InputStream, private val caller: Thread) : java.io.FilterInputStream(input) {
+        override fun read(): Int {
+            check()
+            return super.read()
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            check()
+            return super.read(b, off, len)
+        }
+
+        private fun check() {
+            if (caller.isInterrupted) throw java.io.InterruptedIOException("request cancelled: the calling thread was interrupted")
+        }
     }
 
     /** Releases the pool slot on close and turns an interrupt during a read into `InterruptedException`. */
