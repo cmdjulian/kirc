@@ -127,3 +127,10 @@ public class InvalidReferenceException @JvmOverloads constructor(
 /** A manifest, index or image config is not valid JSON, has an unsupported media type or misses required fields. */
 public class InvalidManifestException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
     KircException(message, cause)
+
+/**
+ * Credentials could not be looked up: a Docker `config.json` is malformed (e.g. an `auth` field that is not base64)
+ * or a credential helper failed. Messages never contain secrets.
+ */
+public class CredentialsException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
+    KircException(message, cause)

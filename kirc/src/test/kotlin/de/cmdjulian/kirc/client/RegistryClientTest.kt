@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.NotFoundException
+import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
@@ -845,6 +846,38 @@ class RegistryClientTest {
                 handle(exchange)
             }
         }
+    }
+
+    @Test
+    fun `builder credentials for one registry or for all`() {
+        val basic = "Basic " + java.util.Base64.getEncoder().encodeToString("user:secret".encodeToByteArray())
+        val other = TestServer.http().also { toClose += it }
+        val otherRepository = RepositoryRef(Registry(other.authority), Repository("foo/bar"))
+        for (target in listOf(server, other)) {
+            val previous = target.handler
+            target.handler = { exchange ->
+                when {
+                    exchange.requestHeaders.getFirst("Authorization") != basic ->
+                        exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"test\"")
+                    exchange.requestURI.rawPath == "/v2/foo/bar/tags/list" -> exchange.json(200, """{"name":"foo/bar","tags":["a"]}""")
+                    else -> previous(exchange)
+                }
+            }
+        }
+        fun clientWith(credentials: RegistryClient.Builder.() -> Unit) = client {
+            registryHosts(RegistryHosts.builder().endpoint(registry, server.base).endpoint(otherRepository.registry, other.base).build())
+            credentials()
+        }
+
+        val oneRegistry = clientWith { credentials(registry.value, Credentials.Basic("user", "secret")) }
+        assertThat(oneRegistry.tags(repository)).containsExactly("a")
+        assertThatThrownBy { oneRegistry.tags(otherRepository) }.isInstanceOf(UnauthorizedException::class.java)
+        assertThat(server.requests.map { it.headers["Authorization"] }).contains(basic)
+        assertThat(other.requests).isNotEmpty().allSatisfy { assertThat(it.headers["Authorization"]).isNull() }
+
+        val everyRegistry = clientWith { credentials(Credentials.Basic("user", "secret")) }
+        assertThat(everyRegistry.tags(otherRepository)).containsExactly("a")
+        assertThat(other.requests.map { it.headers["Authorization"] }).contains(basic)
     }
 
     @Test

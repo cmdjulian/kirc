@@ -145,6 +145,7 @@ Rules:
 - Lookup order like Docker: `DOCKER_AUTH_CONFIG` → `$DOCKER_CONFIG/config.json` / `~/.docker/config.json` → (optional) podman `auth.json`; per host `credHelpers[key]` → `credsStore` → `auths`; exact key first, then hostname-normalized key.
 - `auth` field: base64, split at the first `:`; `identitytoken`, `registrytoken`.
 - Credential helper: run `docker-credential-<name>` via `ProcessBuilder` (no shell), JSON over stdin/stdout, timeout; "credentials not found" → anonymous; username `<token>` → identity token.
+- Decided in phase 4: `DOCKER_AUTH_CONFIG` is searched first and the `config.json` file is the fallback for registries not in it (Docker CLI 28+ semantics); a credential helper that is missing, fails or times out is ignored and the `auths` entry used, like the Docker CLI (logged; `failOnHelperError` makes it throw); a malformed config always throws `CredentialsException`. Hub lookups also accept `docker.io` / `registry-1.docker.io` keys (podman). Helper output is read by polling on the calling thread (no reader threads, no temp files), killed with its descendants on timeout or interrupt. `DockerConfigCredentialProvider` re-reads on every lookup unless a cache TTL is set (the `Authorizer` already caches per registry). A helper answer with a secret but no user name is a password with an empty user name, like Docker. `DockerConfig.load()` returns the first source found (`DOCKER_AUTH_CONFIG` or the file), not merged: lookups go through the provider, rewrites through `load(configFile(env, home))`. `write` replaces a symlink's target and keeps an existing file's permissions (0600 for new files), like Docker's `Save`.
 - `RegistryHosts` (in `transport`, phase 2): endpoint resolution (Hub → `registry-1.docker.io`, localhost/127.0.0.1/::1 and configured hosts are insecure: https without certificate verification via `JdkHttpTransport.Builder.insecureRegistries`, then http fallback, like the Docker daemon). Mirrors come with the pull path.
 
 ### High-level operations (`image`)
@@ -171,7 +172,7 @@ Export (registry → archive):
 
 ### Errors
 
-`KircException` (sealed): `NotFound`, `Unauthorized`, `Denied`, `RateLimited`, `Network`, `Timeout`, `DigestMismatch`, `CorruptArchive`, `PlatformNotFound`, `UnexpectedStatus`. Each carries HTTP status and OCI `ErrorCode`s where available. `InterruptedException` is never wrapped.
+`KircException` (sealed): `NotFound`, `Unauthorized`, `Denied`, `RateLimited`, `Network`, `Timeout`, `DigestMismatch`, `CorruptArchive`, `PlatformNotFound`, `UnexpectedStatus`, `Credentials` (phase 4: malformed Docker config, failing credential helper). Each carries HTTP status and OCI `ErrorCode`s where available. `InterruptedException` is never wrapped.
 
 ### Resource usage
 
