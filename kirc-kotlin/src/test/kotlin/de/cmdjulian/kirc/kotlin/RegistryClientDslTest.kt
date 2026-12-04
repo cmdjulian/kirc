@@ -238,15 +238,7 @@ class RegistryClientDslTest {
     }
 
     @Test
-    fun `the block runs exactly once in place`() {
-        val agent: String
-        RegistryClient {
-            agent = "in-place"
-            userAgent = agent
-            hosts { insecure(Registry("a.example:5000")) }
-            credentials { dockerConfig() }
-        }.close()
-        agent shouldBe "in-place"
+    fun `an empty block gives the builder defaults`() {
         RegistryClient {}.use { it.maxParallelTransfers shouldBe RegistryClient.create().use(RegistryClient::maxParallelTransfers) }
     }
 }

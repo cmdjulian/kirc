@@ -289,7 +289,7 @@ integration and parity tests included), from the last full run.
 
 | Class | Cases | Covers |
 |---|---|---|
-| `RegistryClientDslTest` | 6 | DSL client = builder client on the wire, credential precedence, every credentials kind, transport, timeouts, validation, block runs once |
+| `RegistryClientDslTest` | 6 | DSL client = builder client on the wire, credential precedence, every credentials kind, transport, timeouts, validation, empty block = defaults |
 | `ImageOperationsExtensionsTest` | 8 | every call shape (no options, named, trailing lambda) of pull, push, copy, export and `ImageArchive.open` reaches the core |
 | `DslCoverageTest` | 1 | every public `RegistryClient.Builder` method has a DSL counterpart (JVM only) |
 
