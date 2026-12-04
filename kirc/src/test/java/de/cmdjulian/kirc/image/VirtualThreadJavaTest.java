@@ -91,7 +91,8 @@ class VirtualThreadJavaTest {
     @Test
     void interruptingAnExportThrowsInterruptedException(@TempDir Path dir) throws Exception {
         try (FakeRegistry registry = new FakeRegistry()) {
-            TestImage image = imageWithLayers(2);
+            // larger than the dribble sends before the interrupt: a blob longer than its tar entry fails the export
+            TestImage image = ImageBuilder.INSTANCE.image(AMD64, randomLayers(2, 1 << 20));
             registry.put("app", image, "v1");
             List<Digest> layers = layers(image);
             CountDownLatch aborted = new CountDownLatch(1);
@@ -113,12 +114,7 @@ class VirtualThreadJavaTest {
     void interruptingAPushThrowsInterruptedException() throws Exception {
         try (FakeRegistry registry = new FakeRegistry()) {
             // larger than the socket buffers, so the uploads cannot complete into them
-            List<TestLayer> layers = new ArrayList<>();
-            for (int i = 0; i < 2; i++) {
-                byte[] bytes = new byte[32 << 20];
-                new Random(i).nextBytes(bytes);
-                layers.add(new TestLayer(bytes, Digest.Companion.of(bytes), MediaTypes.OCI_LAYER_TAR, bytes));
-            }
+            List<TestLayer> layers = randomLayers(2, 32 << 20);
             TestImage image = ImageBuilder.INSTANCE.image(AMD64, layers);
             CountDownLatch aborted = new CountDownLatch(layers.size());
             registry.setUpload((id, exchange) -> {
@@ -181,6 +177,17 @@ class VirtualThreadJavaTest {
         List<TestLayer> layers = new ArrayList<>();
         for (int i = 0; i < count; i++) layers.add(ImageBuilder.INSTANCE.layer("layer-" + i, Compression.GZIP));
         return ImageBuilder.INSTANCE.image(AMD64, layers);
+    }
+
+    /** {@code count} uncompressed layers of {@code size} random bytes. */
+    private static List<TestLayer> randomLayers(int count, int size) {
+        List<TestLayer> layers = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            byte[] bytes = new byte[size];
+            new Random(i).nextBytes(bytes);
+            layers.add(new TestLayer(bytes, Digest.Companion.of(bytes), MediaTypes.OCI_LAYER_TAR, bytes));
+        }
+        return layers;
     }
 
     private static List<Digest> layers(TestImage image) {
