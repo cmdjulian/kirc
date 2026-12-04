@@ -1,10 +1,14 @@
 package de.cmdjulian.kirc.archive
 
-import de.cmdjulian.kirc.client.IntegrationRegistries
-import de.cmdjulian.kirc.client.IntegrationRegistries.Target
-import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.DockerImageStore
+import de.cmdjulian.kirc.image.DockerParityEnvironment
+import de.cmdjulian.kirc.image.DockerParityEnvironment.BUILDKIT
+import de.cmdjulian.kirc.image.DockerParityEnvironment.BUSYBOX
+import de.cmdjulian.kirc.image.DockerParityEnvironment.BUSYBOX_TAG
+import de.cmdjulian.kirc.image.DockerParityEnvironment.REGISTRY
+import de.cmdjulian.kirc.image.DockerParityEnvironment.unique
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -19,31 +23,28 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
-import org.junit.jupiter.api.AfterAll
-import org.junit.jupiter.api.Assumptions
-import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.TestInstance
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import java.io.File
+import org.junit.jupiter.params.ParameterizedClass
+import org.junit.jupiter.params.provider.EnumSource
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.UUID
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Docker parity of archives: `docker save` output is imported by kirc, kirc's exports are loaded by `docker load`, and
- * zstd images go both ways. Runs on the JVM when a Docker daemon is available (CI requires it), against
- * `registry2.anonymous` (insecure for Docker as it listens on 127.0.0.1), with `busybox:1.37.0` from Docker Hub.
+ * zstd images go both ways. Runs on the JVM for both image stores of Docker ([DockerImageStore]), with Docker, buildx,
+ * crane, zstd and the registry in containers pinned by digest ([DockerParityEnvironment]), based on `busybox:1.37.0`
+ * from Docker Hub (pinned by digest).
  *
  * What `docker save` writes depends on the image store of the daemon:
  * - containerd image store: the blobs as pulled (compressed layers, original manifests), and the index of a
  *   multi-platform image with only the platforms that were pulled (containerd's `WithSkipMissing`). kirc pushes the
  *   blobs as they are and, like `docker push`, only the platform the archive has, so the digest equals what
- *   `docker push` of the same image gives. (Checked with Docker 29.10 `docker:29-dind`, see docs/v2-plan.md.)
+ *   `docker push` of the same image gives.
  * - graphdriver (overlay2, the default before Docker 29 on upgraded hosts): uncompressed layers (Docker 25+ in an OCI
  *   layout with `…layer.v1.tar` layers). `docker push` does not compress them again but reuses the compressed blobs
  *   it pulled, which a `docker save` archive does not contain, so no tool can reproduce its digest from the archive.
@@ -53,69 +54,48 @@ import java.util.concurrent.TimeUnit
 @Tag("docker-parity")
 @Tag("integration")
 @Timeout(600)
-@TestInstance(TestInstance.Lifecycle.PER_CLASS)
-class ArchiveDockerParityTest {
-    private val target = Target.REGISTRY2_ANONYMOUS
-    private val createdImages = CopyOnWriteArrayList<String>()
-    private lateinit var client: RegistryClient
-    private lateinit var base: ImageReference
-    private lateinit var crane: String
-    private var containerdStore = false
+@ParameterizedClass(name = "{0}")
+@EnumSource(DockerImageStore::class)
+class ArchiveDockerParityTest(private val store: DockerImageStore) {
+    private val dockerd by lazy { DockerParityEnvironment.daemon(store) }
+    private val client by lazy { DockerParityEnvironment.client }
+    private val base: ImageReference by lazy { bases.computeIfAbsent(store) { pushBase(dockerd) } }
+    private val containerdStore = store == DockerImageStore.CONTAINERD
 
-    @BeforeAll
-    fun setUp() {
-        Assumptions.assumeTrue(System.getProperty("org.graalvm.nativeimage.imagecode") == null) { "Docker parity runs on the JVM only" }
-        IntegrationRegistries.assumeAvailable()
-        requireTool("docker", exec("docker", "info").exit == 0) { "no Docker daemon" }
-        crane = listOfNotNull(System.getenv("CRANE"), "crane", System.getProperty("user.home") + "/go/bin/crane")
-            .firstOrNull { runCatching { exec(it, "version").exit == 0 }.getOrDefault(false) }
-            ?: "crane".also { requireTool("crane", false) { "not found, set CRANE or put it on the PATH" } }
-        containerdStore = "io.containerd.snapshotter" in docker("info", "--format", "{{json .DriverStatus}}")
-        client = target.client()
+    private companion object {
+        /** A runnable image per image store that prints `kirc`, built and pushed by docker once. */
+        val bases = ConcurrentHashMap<DockerImageStore, ImageReference>()
 
-        // BuildKit does not add the images it builds from to the image store, so busybox is pulled first: the
-        // multi-platform test saves it (with the containerd image store: the index with only this platform)
-        val pulled = exec("docker", "pull", "--quiet", "busybox:1.37.0")
-        requireTool("busybox:1.37.0", pulled.exit == 0) { "cannot pull it (Docker Hub unreachable?): ${pulled.error}${pulled.output}" }
-        base = ImageReference.parse("${target.registry}/parity/archive-base:${unique()}")
-        val built = exec("docker", "build", "--quiet", "-t", base.toString(), "-", input = "FROM busybox:1.37.0\nRUN echo kirc > /kirc.txt\nCMD [\"cat\", \"/kirc.txt\"]\n")
-        requireTool("busybox:1.37.0", built.exit == 0) { "cannot build the base image (Docker Hub unreachable?): ${built.error}${built.output}" }
-        createdImages += base.toString()
-        docker("push", base.toString())
+        fun pushBase(dockerd: DockerParityEnvironment.DockerDaemon): ImageReference {
+            val base = ImageReference.parse("$REGISTRY/parity/archive-base:${unique()}")
+            val built = dockerd.build(base.toString(), "FROM $BUSYBOX\nRUN echo kirc > /kirc.txt\nCMD [\"cat\", \"/kirc.txt\"]\n")
+            check(built.exit == 0) { "cannot build the base image: ${built.error}${built.output}" }
+            dockerd.docker("push", base.toString())
+            return base
+        }
     }
 
-    @AfterAll
-    fun tearDown() {
-        if (::client.isInitialized) client.close()
-        createdImages.forEach { exec("docker", "rmi", "-f", it) }
-    }
-
-    private fun requireTool(tool: String, available: Boolean, reason: () -> String) {
-        if (System.getenv("KIRC_IT_REQUIRED") == "true") check(available) { "$tool required: ${reason()}" }
-        Assumptions.assumeTrue(available) { "$tool unavailable: ${reason()}" }
-    }
+    @BeforeEach
+    fun available() = DockerParityEnvironment.assumeAvailable()
 
     private fun imageId(reference: String): String = docker("image", "inspect", "--format", "{{.Id}}", reference).trim()
 
     @Test
     fun `docker save of a pulled multi-platform image is imported like docker push`(@TempDir dir: Path) {
-        // busybox:1.37.0 was pulled from Docker Hub for this machine only (in setUp)
-        val tagged = "${target.registry}/parity/busybox:${unique()}"
-        docker("tag", "busybox:1.37.0", tagged)
-        createdImages += tagged
+        // busybox was pulled from Docker Hub for this machine's platform only (by digest, then tagged BUSYBOX_TAG)
+        val tagged = "$REGISTRY/parity/busybox:${unique()}"
+        docker("tag", BUSYBOX_TAG, tagged)
         docker("push", tagged)
         val pushedByDocker = Digest.parse(crane("digest", tagged).trim())
         val dockerConfig = client.images().resolve(tagged).config.digest
 
-        val saved = dir.resolve("busybox.tar")
-        docker("save", "-o", saved.toString(), "busybox:1.37.0")
-        val reference = ImageReference.parse("${target.registry}/parity/busybox-import:${unique()}")
+        val saved = save(BUSYBOX_TAG, dir.resolve("busybox.tar"))
+        val reference = ImageReference.parse("$REGISTRY/parity/busybox-import:${unique()}")
         val pushed = ImageArchive.open(saved).use { archive ->
-            archive.repoTags() shouldContain "busybox:1.37.0"
+            archive.repoTags() shouldContain BUSYBOX_TAG
             archive.metadata().configDigest shouldBe dockerConfig
             client.images().push(reference, archive.source())
         }
-        createdImages += reference.toString()
         crane("digest", reference.toString()).trim() shouldBe pushed.digest.toString()
         withClue("config = image ID") { client.images().resolve(reference).config.digest shouldBe dockerConfig }
         if (containerdStore) withClue("containerd store: the pulled platform as pulled") { pushed.digest shouldBe pushedByDocker }
@@ -126,25 +106,23 @@ class ArchiveDockerParityTest {
     @Test
     fun `docker save as tar, tar gz and tar zst is imported by kirc like docker push`(@TempDir dir: Path) {
         val pushedByDocker = Digest.parse(crane("digest", base.toString()).trim())
-        val saved = dir.resolve("saved.tar")
-        docker("save", "-o", saved.toString(), base.toString())
-        val bytes = Files.readAllBytes(saved)
+        val saved = save(base.toString(), dir.resolve("saved.tar"))
         val files = listOf(
             saved,
-            Files.write(dir.resolve("saved.tar.gz"), ArchiveBuilder.compress(bytes, Compression.GZIP)),
-            zstdCli(saved) ?: Files.write(dir.resolve("saved.tar.zst"), ArchiveBuilder.compress(bytes, Compression.ZSTD)),
+            Files.write(dir.resolve("saved.tar.gz"), ArchiveBuilder.compress(Files.readAllBytes(saved), Compression.GZIP)),
+            // docker save | zstd
+            DockerParityEnvironment.zstd(saved),
         )
         // with the containerd image store, docker build and push give an index with the image and its attestation
         val dockerManifest = client.images().resolve(base).imageManifest
         val digests = files.map { file ->
-            val reference = ImageReference.parse("${target.registry}/parity/archive-import:${unique()}")
+            val reference = ImageReference.parse("$REGISTRY/parity/archive-import:${unique()}")
             val pushed = ImageArchive.open(file).use { archive ->
                 archive.repoTags().shouldContainExactly(base.familiarString)
                 val metadata = archive.metadata()
                 metadata.configDigest shouldBe dockerManifest.config.digest
                 client.images().push(reference, archive.source())
             }
-            createdImages += reference.toString()
             crane("digest", reference.toString()).trim() shouldBe pushed.digest.toString()
             val manifest = client.images().resolve(reference).imageManifest
             withClue("config = image ID") { manifest.config.digest shouldBe dockerManifest.config.digest }
@@ -167,7 +145,7 @@ class ArchiveDockerParityTest {
         val manifest = client.images().resolve(base).imageManifest
         for (format in ArchiveFormat.entries) {
             for (compression in Compression.entries) {
-                val name = "${target.registry}/parity/archive-export:${format.name.lowercase()}-${compression.name.lowercase()}-${unique()}"
+                val name = "$REGISTRY/parity/archive-export:${format.name.lowercase()}-${compression.name.lowercase()}-${unique()}"
                 val reference = ImageReference.parse(name)
                 client.images().copy(base, reference)
                 val file = dir.resolve("$format-$compression.tar")
@@ -175,7 +153,7 @@ class ArchiveDockerParityTest {
 
                 if (format == ArchiveFormat.OCI && !containerdStore) {
                     // the graphdriver image store loads only archives with manifest.json
-                    exec("docker", "load", "-i", file.toString()).error shouldContain "manifest.json"
+                    dockerd.exec("load", "-i", dockerd.copyIn(file)).error shouldContain "manifest.json"
                     continue
                 }
                 // the containerd image store's ID is the digest of the exported root: the manifest of this platform
@@ -186,13 +164,12 @@ class ArchiveDockerParityTest {
                     format == ArchiveFormat.LEGACY -> ImageArchive.open(file).use { it.metadata().manifest.digest.toString() }
                     else -> client.images().resolve(base).manifestDigest.toString()
                 }
-                val loaded = docker("load", "-i", file.toString())
-                createdImages += name
+                val loaded = docker("load", "-i", dockerd.copyIn(file))
                 // an OCI layout names the image by its annotation (Docker 25+), the others by their RepoTags
                 withClue("$format $compression") { loaded shouldContain name }
                 withClue("$format $compression") { imageId(name) shouldBe expectedId }
                 docker("run", "--rm", name).trim() shouldBe "kirc"
-                exec("docker", "rmi", "-f", name)
+                docker("rmi", "-f", name)
             }
         }
     }
@@ -200,23 +177,37 @@ class ArchiveDockerParityTest {
     @Test
     fun `zstd images - buildx zstd push to kirc round trip, kirc zstd push to docker`(@TempDir dir: Path) {
         // an image with zstd layers, as buildx pushes it with compression=zstd
-        val zstd = ImageReference.parse("${target.registry}/parity/archive-zstd:${unique()}")
-        val context = Files.createDirectories(dir.resolve("context"))
-        Files.writeString(context.resolve("Dockerfile"), "FROM busybox:1.37.0\nRUN echo zstd > /kirc.txt\nCMD [\"cat\", \"/kirc.txt\"]\n")
-        // the docker driver ignores compression=zstd, a BuildKit container on the host network reaches 127.0.0.1
+        val zstd = ImageReference.parse("$REGISTRY/parity/archive-zstd:${unique()}")
+        val context = dockerd.context("FROM $BUSYBOX\nRUN echo zstd > /kirc.txt\nCMD [\"cat\", \"/kirc.txt\"]\n")
+        // the docker driver ignores compression=zstd. The BuildKit container (pinned image) shares the network of the
+        // daemon's container (network=host inside it), so it reaches the registry by name like the daemon does.
         val builder = "kirc-parity-${unique()}"
-        val built = try {
-            exec("docker", "buildx", "create", "--name", builder, "--driver", "docker-container", "--driver-opt", "network=host")
-            exec(
-                "docker", "buildx", "build", "--builder", builder, "--provenance=false",
-                "--output", "type=image,name=$zstd,push=true,compression=zstd,force-compression=true,oci-mediatypes=true,registry.insecure=true",
-                context.toString(),
+        try {
+            docker(
+                "buildx",
+                "create",
+                "--name",
+                builder,
+                "--driver",
+                "docker-container",
+                "--driver-opt",
+                "network=host",
+                "--driver-opt",
+                "image=$BUILDKIT",
+            )
+            docker(
+                "buildx",
+                "build",
+                "--builder",
+                builder,
+                "--provenance=false",
+                "--output",
+                "type=image,name=$zstd,push=true,compression=zstd,force-compression=true,oci-mediatypes=true,registry.insecure=true",
+                context,
             )
         } finally {
-            exec("docker", "buildx", "rm", "--force", builder)
+            dockerd.exec("buildx", "rm", "--force", builder)
         }
-        // no BuildKit container (e.g. its image cannot be pulled) skips the test, CI fails
-        requireTool("docker buildx with a docker-container builder", built.exit == 0) { built.error.lines().lastOrNull { it.isNotBlank() }.orEmpty() }
         val source = zstd
         val manifest = client.images().resolve(source).imageManifest
         manifest.layers.map { it.mediaType } shouldContain MediaTypes.OCI_LAYER_TAR_ZSTD
@@ -227,7 +218,7 @@ class ArchiveDockerParityTest {
         for (compression in Compression.entries) {
             val file = dir.resolve("zstd-$compression.tar")
             client.images().export(listOf(source), file, compression, PlatformFilter.all())
-            val copy = ImageReference.parse("${target.registry}/parity/archive-zstd-copy:${unique()}")
+            val copy = ImageReference.parse("$REGISTRY/parity/archive-zstd-copy:${unique()}")
             ImageArchive.open(file).use { archive ->
                 archive.verify()
                 client.images().push(copy, archive.source()).digest shouldBe pulled.digest
@@ -238,11 +229,9 @@ class ArchiveDockerParityTest {
         // kirc pushes a docker save with zstd layers: docker pulls and runs it. layerCompression applies to uncompressed
         // layers only: the graphdriver's docker save has them, the containerd image store's has the pulled gzip blobs,
         // which are pushed as they are (the image docker push gives)
-        val saved = dir.resolve("saved.tar")
-        docker("save", "-o", saved.toString(), base.toString())
-        val pushedZstd = ImageReference.parse("${target.registry}/parity/archive-kirc-zstd:${unique()}")
+        val saved = save(base.toString(), dir.resolve("saved.tar"))
+        val pushedZstd = ImageReference.parse("$REGISTRY/parity/archive-kirc-zstd:${unique()}")
         val pushed = ImageArchive.open(saved).use { client.images().push(pushedZstd, it.source(), Compression.ZSTD) }
-        createdImages += pushedZstd.toString()
         // the docker save of base keeps its index (with the containerd image store: the image and its attestation)
         val pushedManifest = client.images().resolve(pushedZstd).imageManifest
         if (containerdStore) {
@@ -259,40 +248,14 @@ class ArchiveDockerParityTest {
         config.platform.os shouldBe Platform.current().os
     }
 
-    /** `zstd` of the CLI if installed (`docker save | zstd`), else `null`. */
-    private fun zstdCli(file: Path): Path? {
-        val result = runCatching { exec("zstd", "-q", "-f", file.toString(), "-o", "$file.zst") }.getOrNull() ?: return null
-        return if (result.exit == 0) Path.of("$file.zst") else null
+    private fun docker(vararg arguments: String): String = dockerd.docker(*arguments)
+
+    private fun crane(vararg arguments: String): String = DockerParityEnvironment.crane(*arguments)
+
+    /** `docker save -o <file> <reference>`, copied out of the daemon's container to [file]. */
+    private fun save(reference: String, file: Path): Path {
+        val path = dockerd.path(file.fileName.toString())
+        docker("save", "-o", path, reference)
+        return dockerd.copyOut(path, file)
     }
-
-    private fun unique() = UUID.randomUUID().toString().take(8)
-
-    private class Result(val exit: Int, val output: String, val error: String)
-
-    private fun exec(vararg command: String, input: String? = null): Result {
-        val out = File.createTempFile("kirc-parity", ".out")
-        val err = File.createTempFile("kirc-parity", ".err")
-        try {
-            val process = ProcessBuilder(*command).redirectOutput(out).redirectError(err).start()
-            process.outputStream.use { if (input != null) it.write(input.encodeToByteArray()) }
-            if (!process.waitFor(300, TimeUnit.SECONDS)) {
-                process.destroyForcibly()
-                error("${command.joinToString(" ")} timed out")
-            }
-            return Result(process.exitValue(), out.readText(), err.readText())
-        } finally {
-            out.delete()
-            err.delete()
-        }
-    }
-
-    private fun checked(vararg command: String, input: String? = null): String {
-        val result = exec(*command, input = input)
-        check(result.exit == 0) { "${command.joinToString(" ")} failed (${result.exit}): ${result.error}${result.output}" }
-        return result.output
-    }
-
-    private fun docker(vararg arguments: String, input: String? = null): String = checked("docker", *arguments, input = input)
-
-    private fun crane(vararg arguments: String): String = checked(crane, "--insecure", *arguments)
 }

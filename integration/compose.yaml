@@ -2,20 +2,22 @@
 # Every registry API port is published on a random loopback port; registries.sh writes the endpoints to a properties
 # file. The token services must be started first: their published ports are part of the token realms (KIRC_IT_REALM,
 # KIRC_IT_REALM3).
+# Every image is pinned by digest (the tag next to it is for reading), so all machines and CI run the same registries;
+# keep the digests of kirc-testing's RegistryImages in sync.
 name: kirc-it
 
 x-registry2: &registry2
-  image: registry:2.8.3
+  image: registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
   tmpfs: [ /var/lib/registry ]
   ports: [ "127.0.0.1::5000" ]
 
 x-zot: &zot
-  image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.23
+  image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.23@sha256:63384d37f482ab49e112e006dba47855edcac567db247d2be9b0fe6a05da7b33
   tmpfs: [ /var/lib/registry ]
   ports: [ "127.0.0.1::5000" ]
 
 x-registry3: &registry3
-  image: registry:3.1.2
+  image: registry:3.1.2@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c
   tmpfs: [ /var/lib/registry ]
   ports: [ "127.0.0.1::5000" ]
 
@@ -37,7 +39,7 @@ services:
   # Token service (cesanta/docker_auth); users in auth_config.yml. Its tokens name the signing key with a libtrust key
   # ID, which registry:2 and zot accept.
   auth:
-    image: cesanta/docker_auth:1.14.0
+    image: cesanta/docker_auth:1.14.0@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478693f78c3c0d67fe776ab4
     command: [ "/config/auth_config.yml" ]
     ports: [ "127.0.0.1::5001" ]
     volumes:
@@ -47,7 +49,7 @@ services:
   # The same token service for registry:3 (distribution v3), which looks signing keys up by their RFC 7638 JWK
   # thumbprint: the same users and key, with `disable_legacy_key_id` (registries.sh writes auth3_config.yml).
   auth3:
-    image: cesanta/docker_auth:1.14.0
+    image: cesanta/docker_auth:1.14.0@sha256:98e0307e0d2dcbafe10098814a97d248143b78ca478693f78c3c0d67fe776ab4
     command: [ "/config/auth_config.yml" ]
     ports: [ "127.0.0.1::5001" ]
     volumes:
