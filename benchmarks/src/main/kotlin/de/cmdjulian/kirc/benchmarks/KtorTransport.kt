@@ -78,6 +78,9 @@ class KtorTransport(private val registry: URI) : AutoCloseable {
             layer.open().use { input ->
                 val buffer = ByteArray(BUFFER_SIZE)
                 while (true) {
+                    // RandomDataStream generates the bytes in memory and never blocks: switching to Dispatchers.IO would only
+                    // add a dispatch to every chunk of the measurement
+                    @Suppress("BlockingMethodInNonBlockingContext")
                     val n = input.read(buffer)
                     if (n < 0) break
                     sha.update(buffer, 0, n)

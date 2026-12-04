@@ -170,7 +170,10 @@ class KircJavaApiTest {
         ExportOption archiveCompression = Compression.GZIP;
         ExportOption format = ArchiveFormat.valueOf("OCI");
         TransferOption parallelism = TransferOption.parallelism(4);
+        // the typed locals prove from Java that a progress option is a ProgressOption and, as such, an ExportOption
+        //noinspection UnnecessaryLocalVariable
         ProgressOption progress = TransferOption.progress(ProgressListener.NONE);
+        //noinspection UnnecessaryLocalVariable
         ExportOption exportProgress = progress;
         PushOption mount = PushOption.mountFrom("registry.example/team/base");
         CopyOption referrers = CopyOption.INCLUDE_REFERRERS;
@@ -267,6 +270,8 @@ class KircJavaApiTest {
                     .isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> images.pull("busybox", target, (PullOption) null))
                     .isInstanceOf(IllegalArgumentException.class);
+            // open rejects the options before it opens anything, there is no archive to close
+            //noinspection resource
             assertThatThrownBy(() -> ImageArchive.open(target, ArchiveOption.maxEntries(1), ArchiveOption.maxEntries(2)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("ArchiveOption.maxEntries(1)");

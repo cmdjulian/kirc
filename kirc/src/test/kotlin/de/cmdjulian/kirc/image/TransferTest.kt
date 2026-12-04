@@ -41,7 +41,6 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
-import io.kotest.matchers.string.shouldBeEmpty
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldMatch
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -123,7 +122,7 @@ class TransferTest {
             blobEvents.first().kind shouldBe ProgressEvent.Kind.STARTED
             blobEvents.last().kind shouldBe ProgressEvent.Kind.COMPLETED
             blobEvents.last().bytes shouldBe image.blobs.getValue(digest).size.toLong()
-            blobEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.last().bytes shouldBe blobEvents.last().total
+            blobEvents.last { it.kind == ProgressEvent.Kind.PROGRESS }.bytes shouldBe blobEvents.last().total
         }
 
         // again: everything exists, nothing is downloaded
@@ -393,19 +392,23 @@ class TransferTest {
         val aborted = CountDownLatch(layers.size - 1)
         val reached = AtomicInteger()
         registry.blobGet = { _, digest, exchange ->
-            if (digest !in layers) {
-                false
-            } else if (digest == broken) {
-                // fails only once every layer download reached the server, so each of the others must be aborted (a
-                // fixed sleep let a download start after the failure on a slow runner, which then never counted down)
-                reached.incrementAndGet()
-                waitUntil { reached.get() == layers.size }
-                exchange.respond(500, "broken")
-                true
-            } else {
-                reached.incrementAndGet()
-                hang(exchange, aborted)
-                true
+            when (digest) {
+                !in layers -> false
+
+                broken -> {
+                    // fails only once every layer download reached the server, so each of the others must be aborted (a
+                    // fixed sleep let a download start after the failure on a slow runner, which then never counted down)
+                    reached.incrementAndGet()
+                    waitUntil { reached.get() == layers.size }
+                    exchange.respond(500, "broken")
+                    true
+                }
+
+                else -> {
+                    reached.incrementAndGet()
+                    hang(exchange, aborted)
+                    true
+                }
             }
         }
         val started = System.nanoTime()
@@ -647,7 +650,7 @@ class TransferTest {
     }
 
     @Test
-    fun `a manifest with subject maintains the referrers tag without referrers API`(@TempDir dir: Path) {
+    fun `a manifest with subject maintains the referrers tag without referrers API`() {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val signature = ImageBuilder.artifact(image.root, "application/vnd.example.signature")
@@ -657,9 +660,9 @@ class TransferTest {
         images.push(registry.reference("app@${sbom.digest}"), sbom.source())
         images.push(registry.reference("app@${sbom.digest}"), sbom.source())
 
-        val tag = registry.manifest("app", "sha256-${image.digest.hex}")!!
-        tag.first shouldBe MediaTypes.OCI_INDEX
-        val referrers = ImageIndex.parse(tag.second).manifests
+        val [tagMediaType, tagBytes] = registry.manifest("app", "sha256-${image.digest.hex}")!!
+        tagMediaType shouldBe MediaTypes.OCI_INDEX
+        val referrers = ImageIndex.parse(tagBytes).manifests
         referrers.map { it.digest }.shouldContainExactly(signature.digest, sbom.digest)
         referrers.map { it.artifactType }.shouldContainExactly("application/vnd.example.signature", "application/vnd.example.sbom")
         client.referrers(registry.repository("app"), image.digest).map { it.digest }.shouldContainExactly(signature.digest, sbom.digest)

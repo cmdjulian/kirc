@@ -14,7 +14,7 @@ internal object ReferenceGrammar {
     private const val SEPARATOR = "(?:[._]|__|[-]+)"
     private const val DOMAIN_NAME_COMPONENT = "[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?"
     private const val OPTIONAL_PORT = "(?::[0-9]+)?"
-    private const val TAG = "[\\w][\\w.-]{0,127}"
+    private const val TAG = "\\w[\\w.-]{0,127}"
     private const val DIGEST = "[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*+[:][0-9A-Fa-f]{32,}"
     private const val IDENTIFIER = "([a-f0-9]{64})"
     private const val IPV6_ADDRESS = "\\[(?:[a-fA-F0-9:]+)\\]"

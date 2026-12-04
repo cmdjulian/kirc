@@ -8,7 +8,6 @@ import de.cmdjulian.kirc.archive.ArchiveImageSource
 import de.cmdjulian.kirc.archive.ArchiveWriter
 import de.cmdjulian.kirc.archive.ExportImage
 import de.cmdjulian.kirc.archive.ImageArchive
-import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Annotations
@@ -571,7 +570,7 @@ private class SourceStreams(private val client: RegistryClient, private val repo
     }
 
     override fun failure(descriptor: Descriptor, error: Throwable): Throwable =
-        if (error is InterruptedException) error else failures.remove(descriptor.digest) ?: error
+        (error as? InterruptedException) ?: failures.remove(descriptor.digest) ?: error
 
     private inner class Recording(private val digest: Digest, input: InputStream) : FilterInputStream(input) {
         override fun read(): Int = record { super.read() }

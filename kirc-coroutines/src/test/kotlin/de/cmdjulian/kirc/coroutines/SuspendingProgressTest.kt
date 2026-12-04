@@ -138,7 +138,7 @@ class SuspendingProgressTest {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 3) {
                     threads += Thread.currentThread().name
                     maxRunning = maxOf(maxRunning, ++running)
-                    kotlinx.coroutines.delay(5)
+                    kotlinx.coroutines.delay(5.milliseconds)
                     running--
                 }
             }
@@ -235,8 +235,7 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `without lambda there is no bridge`() = runBlocking {
+    fun `without lambda there is no bridge`(): Unit = runBlocking {
         withProgress(null) { it }.shouldBeNull()
-        Unit
     }
 }

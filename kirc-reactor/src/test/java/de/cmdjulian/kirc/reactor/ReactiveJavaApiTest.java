@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.image.TransferResult;
 import de.cmdjulian.kirc.model.Digest;
 import de.cmdjulian.kirc.model.ImageManifest;
 import de.cmdjulian.kirc.model.Platform;
+import java.io.InputStream;
 import de.cmdjulian.kirc.transport.RegistryHosts;
 import java.nio.file.Path;
 import java.util.List;
@@ -38,7 +39,7 @@ class ReactiveJavaApiTest {
     private static final Platform AMD64 = new Platform("linux", "amd64");
 
     @Test
-    void reactiveFacadeFromJava(@TempDir Path dir) throws Exception {
+    void reactiveFacadeFromJava(@TempDir Path dir) {
         try (FakeRegistry registry = new FakeRegistry()) {
             TestImage image = ImageBuilder.INSTANCE.image(AMD64, List.of(ImageBuilder.INSTANCE.layer("layer", Compression.GZIP)));
             registry.put("app", image, "v1");
@@ -54,7 +55,7 @@ class ReactiveJavaApiTest {
                 assertThat(resolved.getDigest()).isEqualTo(image.getDigest());
 
                 Digest config = ImageManifest.Companion.parse(image.manifestBytes(image.getDigest())).getConfig().getDigest();
-                byte[] bytes = client.blob(registry.repository("app"), config, in -> in.readAllBytes()).block();
+                byte[] bytes = client.blob(registry.repository("app"), config, InputStream::readAllBytes).block();
                 assertThat(bytes).isEqualTo(image.getBlobs().get(config));
 
                 AtomicInteger completed = new AtomicInteger();

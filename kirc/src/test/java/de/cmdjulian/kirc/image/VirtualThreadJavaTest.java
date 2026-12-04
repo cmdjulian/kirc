@@ -6,6 +6,7 @@ import com.sun.net.httpserver.HttpExchange;
 import de.cmdjulian.kirc.TestThreads;
 import de.cmdjulian.kirc.client.IntegrationRegistries;
 import de.cmdjulian.kirc.client.RegistryClient;
+import de.cmdjulian.kirc.model.Descriptor;
 import de.cmdjulian.kirc.model.Digest;
 import de.cmdjulian.kirc.model.ImageManifest;
 import de.cmdjulian.kirc.model.ImageReference;
@@ -191,13 +192,13 @@ class VirtualThreadJavaTest {
     }
 
     private static List<Digest> layers(TestImage image) {
-        return ImageManifest.Companion.parse(image.manifestBytes(image.getDigest())).getLayers().stream().map(it -> it.getDigest()).toList();
+        return ImageManifest.Companion.parse(image.manifestBytes(image.getDigest())).getLayers().stream().map(Descriptor::getDigest).toList();
     }
 
     /** Sends a huge blob very slowly until the client aborts, then counts down {@code aborted}. */
     private static void dribble(HttpExchange exchange, CountDownLatch aborted) {
         serving.incrementAndGet();
-        try {
+        try (exchange) {
             exchange.sendResponseHeaders(200, 1L << 30);
             OutputStream out = exchange.getResponseBody();
             while (true) {
@@ -209,15 +210,13 @@ class VirtualThreadJavaTest {
             aborted.countDown();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } finally {
-            exchange.close();
         }
     }
 
     /** Reads an upload of 32 MiB in about 20 s; it ends earlier only if the client aborted it. */
     private static void readSlowly(HttpExchange exchange, CountDownLatch aborted) {
         serving.incrementAndGet();
-        try {
+        try (exchange) {
             byte[] buffer = new byte[32 * 1024];
             while (exchange.getRequestBody().read(buffer) >= 0) Thread.sleep(20);
         } catch (IOException e) {
@@ -226,7 +225,6 @@ class VirtualThreadJavaTest {
             Thread.currentThread().interrupt();
         } finally {
             aborted.countDown();
-            exchange.close();
         }
     }
 }

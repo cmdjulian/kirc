@@ -27,13 +27,13 @@ internal class RegistryHttp(val http: HttpExecutor, val authorizer: Authorizer, 
         endpoints[registry]?.let { return it }
         var failure: KircException? = null
         for (candidate in hosts.endpoints(registry)) {
-            try {
+            failure = try {
                 authorizer.challenges(candidate)
                 return endpoints.putIfAbsent(registry, candidate) ?: candidate
             } catch (e: NetworkException) {
-                failure = failure?.apply { addSuppressed(e) } ?: e
+                failure?.apply { addSuppressed(e) } ?: e
             } catch (e: RequestTimeoutException) {
-                failure = failure?.apply { addSuppressed(e) } ?: e
+                failure?.apply { addSuppressed(e) } ?: e
             }
         }
         throw failure ?: NetworkException("no endpoint for $registry")

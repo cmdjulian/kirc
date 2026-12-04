@@ -35,9 +35,9 @@ class LayerTest {
 
     @Test
     fun `settings parse key value arguments`() {
-        val settings = Settings.parse(listOf("layers=2", "variants=a,c", "operations=pull"))
-        settings.layers shouldBe 2
-        settings.variants.shouldContainExactly(Variant.A, Variant.C)
-        settings.operations.shouldContainExactly(Operation.PULL)
+        (val layers, val variants, val operations) = Settings.parse(listOf("layers=2", "variants=a,c", "operations=pull"))
+        layers shouldBe 2
+        variants.shouldContainExactly(Variant.A, Variant.C)
+        operations.shouldContainExactly(Operation.PULL)
     }
 }

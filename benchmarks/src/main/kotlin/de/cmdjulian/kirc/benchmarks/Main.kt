@@ -69,15 +69,13 @@ fun main(args: Array<String>) {
     println("kirc benchmarks (${KircVersion.USER_AGENT}), $settings")
 
     val container = if (settings.registry == null) RegistryContainer.start(settings.registryCpus) else null
-    try {
+    container.use {
         val registry = URI(settings.registry ?: container!!.url)
         val layers = createLayers(settings)
         pushImage(registry, layers)
         val samples = runAll(settings, registry, layers)
         println()
         println(report(settings, samples))
-    } finally {
-        container?.close()
     }
 }
 
@@ -129,14 +127,19 @@ private fun runAll(settings: Settings, registry: URI, layers: List<Layer>): List
             for (variant in order) {
                 println("round ${round + 1}/${settings.rounds}: $operation ${variant.label}")
                 awaitQuietMachine(settings.maxIdleBusyCores)
-                val pin = settings.childCpus?.let { listOf("taskset", "-c", it) }.orEmpty()
-                val command =
-                    pin + listOf(java, "-Xmx${settings.heap}") + settings.jvmArgs +
+                val command = buildList {
+                    settings.childCpus?.let { addAll(listOf("taskset", "-c", it)) }
+                    addAll(listOf(java, "-Xmx${settings.heap}"))
+                    addAll(settings.jvmArgs)
+                    addAll(
                         listOf(
                             "-cp", classpath, "de.cmdjulian.kirc.benchmarks.MainKt",
                             "measure", operation.name, variant.name, registry.toString(),
                             settings.warmups.toString(), settings.iterations.toString(),
-                        ) + layers.map(Layer::toString)
+                        ),
+                    )
+                    addAll(layers.map(Layer::toString))
+                }
                 val process = ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start()
                 process.inputReader().forEachLine { line ->
                     if (line.startsWith("SAMPLE ")) {
@@ -251,19 +254,14 @@ class RegistryContainer private constructor(private val id: String, val url: Str
 
     companion object {
         fun start(cpus: String?): RegistryContainer {
-            val pin = cpus?.let { listOf("--cpuset-cpus", it) }.orEmpty()
             val id = docker(
-                *(
-                    listOf("run", "-d", "--rm") + pin + listOf(
-                        "--tmpfs",
-                        "/var/lib/registry:size=8g",
-                        "-e",
-                        "REGISTRY_LOG_LEVEL=warn",
-                        "-e",
-                        "REGISTRY_LOG_ACCESSLOG_DISABLED=true",
-                        "registry:2",
-                    )
-                    ).toTypedArray(),
+                *buildList {
+                    addAll(listOf("run", "-d", "--rm"))
+                    cpus?.let { addAll(listOf("--cpuset-cpus", it)) }
+                    addAll(listOf("--tmpfs", "/var/lib/registry:size=8g"))
+                    addAll(listOf("-e", "REGISTRY_LOG_LEVEL=warn", "-e", "REGISTRY_LOG_ACCESSLOG_DISABLED=true"))
+                    add("registry:2")
+                }.toTypedArray(),
             )
             val container = runCatching {
                 val ip = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", id)
@@ -273,7 +271,15 @@ class RegistryContainer private constructor(private val id: String, val url: Str
                 docker("rm", "-f", id)
                 throw it
             }
-            Runtime.getRuntime().addShutdownHook(Thread { runCatching { docker("rm", "-f", id) }.getOrNull() })
+            Runtime.getRuntime().addShutdownHook(
+                Thread {
+                    try {
+                        docker("rm", "-f", id)
+                    } catch (_: Exception) {
+                        // best effort: the container may already be gone
+                    }
+                },
+            )
             container.awaitReady()
             println("started registry:2 ${id.take(12)} at ${container.url}")
             return container

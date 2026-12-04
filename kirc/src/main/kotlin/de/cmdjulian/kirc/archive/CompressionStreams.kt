@@ -189,7 +189,7 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
             val base = 1L shl (10 + (windowDescriptor ushr 3))
             base + (base / 8) * (windowDescriptor and 7)
         }
-        if (window > maxWindow || window < 0) {
+        if (window !in 0..maxWindow) {
             throw CorruptArchiveException("zstd window of ${window shr 20} MiB exceeds the limit of ${maxWindow shr 20} MiB")
         }
         next(State.BLOCK, 3)
@@ -249,7 +249,7 @@ internal class CompressingInputStream(private val input: InputStream, compressio
  * Bytes written to it, kept in fixed chunks of [Compression.BUFFER_SIZE] until they are read (first in, first out). A
  * few drained chunks are reused, the rest are left to the young generation.
  */
-private class ChunkQueue : java.io.OutputStream() {
+private class ChunkQueue : OutputStream() {
     private val chunks = ArrayDeque<ByteArray>()
     private val spare = ArrayDeque<ByteArray>()
 

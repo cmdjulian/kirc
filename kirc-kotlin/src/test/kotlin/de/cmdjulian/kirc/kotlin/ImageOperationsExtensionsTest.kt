@@ -8,7 +8,6 @@ import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.ImageSink
-import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener

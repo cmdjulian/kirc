@@ -4,7 +4,6 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.Page
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
@@ -438,7 +437,7 @@ class ReactiveRegistryClientTest {
                 reading.countDown()
                 try {
                     Thread.sleep(60_000)
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     interrupted.countDown()
                     throw java.io.InterruptedIOException("interrupted")
                 }

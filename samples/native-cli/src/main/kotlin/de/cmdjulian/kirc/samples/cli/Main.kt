@@ -47,7 +47,7 @@ fun main(args: Array<String>) {
     exitProcess(code)
 }
 
-private val USAGE = """
+private const val USAGE = """
     |Usage: kirc <command> [options]
     |
     |Commands:

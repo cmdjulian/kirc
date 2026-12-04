@@ -172,10 +172,10 @@ class KircJavaLowLevelApiTest {
 
     @Test
     void requestBodies(@TempDir Path dir) {
-        assertThat(RequestBody.bytes(CONTENT).getLength()).isEqualTo((long) CONTENT.length);
+        assertThat(RequestBody.bytes(CONTENT).getLength()).isEqualTo(CONTENT.length);
         try {
             Path file = Files.write(dir.resolve("layer"), CONTENT);
-            assertThat(RequestBody.file(file).getLength()).isEqualTo((long) CONTENT.length);
+            assertThat(RequestBody.file(file).getLength()).isEqualTo(CONTENT.length);
             assertThat(RequestBody.file(file, "application/octet-stream").getContentType()).isEqualTo("application/octet-stream");
         } catch (IOException e) {
             throw new AssertionError(e);

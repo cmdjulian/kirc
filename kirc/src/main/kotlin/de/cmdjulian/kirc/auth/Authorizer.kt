@@ -233,8 +233,12 @@ internal class Authorizer(
         fallbackAuthorization: String,
         account: String?,
     ): Token {
-        val fields = form + listOfNotNull(service?.let { "service" to it }) + ("client_id" to clientId) +
-            (if (scopes.isEmpty()) emptyList() else listOf("scope" to scopes.joinToString(" ")))
+        val fields = buildList {
+            addAll(form)
+            if (service != null) add("service" to service)
+            add("client_id" to clientId)
+            if (scopes.isNotEmpty()) add("scope" to scopes.joinToString(" "))
+        }
         val body = RequestBody.Bytes(formEncode(fields).encodeToByteArray(), "application/x-www-form-urlencoded; charset=utf-8")
         val response = http.execute(HttpRequest("POST", realm, Headers.EMPTY, body))
         if (response.status in OAUTH_FALLBACK_STATUS) {
