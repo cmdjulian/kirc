@@ -1,30 +1,35 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.archive.Compression
+import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.IntegrationRegistries
 import de.cmdjulian.kirc.client.IntegrationRegistries.Target
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.image.ExportOptions
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
-import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.io.InputStream
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
+import org.assertj.core.api.Assertions.assertThat
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 
 /**
  * Bounded resource usage (docs/v2-plan.md, "Resources"): a synthetic image with one 2 GiB and three 256 MiB layers,
  * generated on the fly and never held in memory, is pushed, pulled to an OCI layout and copied registry to registry
- * by a JVM (or native image) with a 48 MiB heap; 8 layers transferred at once stay within the same bound, and
+ * by a JVM (or native image) with a 48 MiB heap, exported to archives (plain, gzip and zstd) and imported back (layers
+ * compressed while uploading, or verified by decompressing them); 8 layers transferred at once stay within the same
+ * bound, and
  * interrupted transfers leave no files or threads behind. Run by the Gradle tasks `resourceTest` and `nativeResourceTest`.
  */
 @Tag("resource")
@@ -53,6 +58,70 @@ class ResourceTest {
             val copied = timed("copy") { client.images().copy(reference, target) }
             assertThat(copied.transferredBytes).isEqualTo(layerSizes.sum() + image.config.size)
             assertThat(client.images().manifestDigest(target)).isEqualTo(image.root.digest)
+        }
+    }
+
+    /**
+     * Archives with uncompressed layers (as kirc exports the synthetic image), in every compression: an uncompressed
+     * tar is read at its offsets in parallel (also after spooling an `InputStream`), a compressed one in one more
+     * pass; the import compresses the layers while it uploads them. Then an image with zstd layers is exported and
+     * imported again, its layers decompressed and hashed for the diff id check. Each step is held to the old
+     * generation limit on its own, steps that run aircompressor's zstd encoder or decoder with an allowance for it.
+     */
+    @Test
+    fun `export to archives and import back with a 48 MiB heap`() {
+        val image = SyntheticImage(layerSizes, seed = 400)
+        bounded(OLD_GEN_LIMIT + ZSTD_ALLOWANCE) { client, layout ->
+            val reference = SOURCE.repository("resource-archive").withTag("v1")
+            step("push") { client.images().push(reference, image) }
+            val targets = HashMap<Compression, de.cmdjulian.kirc.model.ImageReference>()
+            for (compression in Compression.entries) {
+                val zstd = compression == Compression.ZSTD
+                val file = layout.resolve("image.tar.${compression.name.lowercase()}")
+                val options = ExportOptions.builder().compression(compression).build()
+                val exported = step("export $compression", zstd) { client.images().export(reference, file, options) }
+                assertThat(exported.digest).isEqualTo(image.root.digest)
+                assertThat(Files.size(file)).isGreaterThan(layerSizes.sum())
+
+                val target = DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also { targets[compression] = it }
+                val layerCompression = PushOptions.builder().layerCompression(compression).build()
+                val imported = step("import $compression", zstd) {
+                    ImageArchive.open(file).use { archive ->
+                        assertThat(archive.compression).isEqualTo(compression)
+                        client.images().push(target, archive.source(), layerCompression)
+                    }
+                }
+                val manifest = ImageManifest.parse(client.manifest(target).bytes())
+                assertThat(manifest.config.digest).isEqualTo(Digest.of(image.config))
+                val mediaType = when (compression) {
+                    Compression.NONE -> MediaTypes.OCI_LAYER_TAR
+                    Compression.GZIP -> MediaTypes.OCI_LAYER_TAR_GZIP
+                    Compression.ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
+                }
+                assertThat(manifest.layers.map { it.mediaType }).containsOnly(mediaType)
+                assertThat(imported.blobs.filter { it.digest != manifest.config.digest }.map { it.digest }).isEqualTo(manifest.layers.map { it.digest })
+                if (compression == Compression.NONE) {
+                    // pushed as they are: the same image
+                    assertThat(imported.digest).isEqualTo(image.root.digest)
+                    val spooled = DESTINATION.repository("resource-import-stream").withTag("v1")
+                    val streamed = step("import NONE from an input stream") {
+                        Files.newInputStream(file).use { input -> ImageArchive.open(input).use { client.images().push(spooled, it.source(), layerCompression) } }
+                    }
+                    assertThat(streamed.digest).isEqualTo(image.root.digest)
+                    assertThat(tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }).describedAs("spool files left").isEmpty()
+                }
+                Files.delete(file)
+            }
+
+            // zstd layers, as the import above pushed them: verified against the diff ids (decompressed) before the push
+            val zstdImage = targets.getValue(Compression.ZSTD)
+            val file = layout.resolve("zstd-layers.tar")
+            val exported = step("export zstd layers") { client.images().export(zstdImage, file) }
+            val reimported = step("import zstd layers", zstd = true) {
+                ImageArchive.open(file).use { client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag("v1"), it.source()) }
+            }
+            assertThat(reimported.digest).isEqualTo(exported.digest)
+            Files.delete(file)
         }
     }
 
@@ -92,7 +161,7 @@ class ResourceTest {
      * Runs [block] with a client and a temporary layout directory (deleted afterwards), then checks the heap peaks,
      * that no temporary files are left and that the platform threads are back to where they were.
      */
-    private fun bounded(block: (RegistryClient, java.nio.file.Path) -> Unit) {
+    private fun bounded(oldGenLimit: Long = OLD_GEN_LIMIT, block: (RegistryClient, java.nio.file.Path) -> Unit) {
         IntegrationRegistries.assumeAvailable()
         val maxHeap = Runtime.getRuntime().maxMemory()
         println("max heap: ${maxHeap shr 20} MiB")
@@ -113,7 +182,7 @@ class ResourceTest {
         val oldGen = peaks.filterKeys { isOldGen(it) }
         if (oldGen.isNotEmpty()) {
             // the old generation holds what lives long: with blobs streamed, that is far less than one layer buffer
-            assertThat(oldGen.values.sum()).describedAs("peak old generation").isLessThan(OLD_GEN_LIMIT)
+            assertThat(oldGen.values.sum()).describedAs("peak old generation").isLessThan(oldGenLimit)
         } else {
             // a collector without generations (or other pool names): the heap as a whole
             assertThat(peaks.values.sum()).describedAs("peak heap, no old generation pool in ${peaks.keys}").isLessThan(HEAP_LIMIT)
@@ -211,9 +280,26 @@ class ResourceTest {
         }
     }
 
+    /**
+     * Runs [block] as a step of its own: the heap peaks are reset before and the old generation's peak is checked
+     * after it, against the limit plus [ZSTD_ALLOWANCE] if the step runs the zstd encoder or decoder ([zstd]).
+     */
+    private fun <T> step(name: String, zstd: Boolean = false, block: () -> T): T {
+        resetPeaks()
+        val result = timed(name, block)
+        val oldGen = peaks().filterKeys { isOldGen(it) }
+        if (oldGen.isNotEmpty()) {
+            assertThat(oldGen.values.sum()).describedAs("peak old generation of $name").isLessThan(OLD_GEN_LIMIT + if (zstd) ZSTD_ALLOWANCE else 0)
+        }
+        return result
+    }
+
     private fun <T> timed(name: String, block: () -> T): T {
         val start = System.nanoTime()
-        return block().also { println("$name: ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)} ms") }
+        return block().also {
+            val oldGen = peaks().filterKeys { isOldGen(it) }.values.sum() shr 20
+            println("$name: ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)} ms, peak old generation $oldGen MiB")
+        }
     }
 
     private fun heapPools() = ManagementFactory.getMemoryPoolMXBeans().filter { it.type == MemoryType.HEAP && it.isValid }
@@ -252,6 +338,14 @@ class ResourceTest {
 
         /** The old generation's peak; a single 2 GiB layer, or even one of 256 MiB, could never fit. */
         const val OLD_GEN_LIMIT: Long = 32L shl 20
+
+        /**
+         * Extra old generation for steps that run the zstd encoder or decoder: aircompressor's encoder grows its input
+         * buffer to four windows (8 MiB at level 3) in doubling steps, one encoder per layer, and its decoder holds a
+         * window (2 MiB) plus a block buffer. Arrays of half a G1 region (512 KiB here) or more are humongous and count
+         * as old generation until a collection reclaims them, so the peak includes some of that garbage.
+         */
+        const val ZSTD_ALLOWANCE: Long = 10L shl 20
 
         /** The whole heap's peak where there is no old generation pool. */
         const val HEAP_LIMIT: Long = 48L shl 20

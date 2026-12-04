@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Annotations
@@ -13,16 +14,16 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Date
 import java.util.zip.GZIPOutputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 
-/** A gzip compressed layer and the digest of its tar (the diff id). */
-class TestLayer(val bytes: ByteArray, val diffId: Digest, val mediaType: String) {
+/** A layer (compressed or not, as [mediaType] says), the digest of its tar (the diff id) and the [tar] itself. */
+class TestLayer(val bytes: ByteArray, val diffId: Digest, val mediaType: String, val tar: ByteArray = bytes) {
     val descriptor: Descriptor get() = Descriptor(mediaType, Digest.of(bytes), bytes.size.toLong())
 }
 
@@ -88,8 +89,11 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
 
 /** Builds small, deterministic test images. */
 object ImageBuilder {
-    /** A gzip compressed tar layer of [files] (path to content, executable if the path ends with `.sh`). */
-    fun layer(files: Map<String, String>, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP): TestLayer {
+    /**
+     * A tar layer of [files] (path to content, executable if the path ends with `.sh`), gzip compressed unless
+     * [compression] says otherwise ([mediaType] must fit).
+     */
+    fun layer(files: Map<String, String>, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP, compression: Compression = Compression.GZIP): TestLayer {
         val tar = ByteArrayOutputStream()
         TarArchiveOutputStream(tar).use { out ->
             out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
@@ -105,12 +109,20 @@ object ImageBuilder {
             }
         }
         val compressed = ByteArrayOutputStream()
-        GZIPOutputStream(compressed).use { it.write(tar.toByteArray()) }
-        return TestLayer(compressed.toByteArray(), Digest.of(tar.toByteArray()), mediaType)
+        if (compression == Compression.GZIP) {
+            GZIPOutputStream(compressed).use { it.write(tar.toByteArray()) }
+        } else {
+            compression.compress(compressed).use { it.write(tar.toByteArray()) }
+        }
+        return TestLayer(compressed.toByteArray(), Digest.of(tar.toByteArray()), mediaType, tar.toByteArray())
     }
 
     /** A layer with one file whose content names [name]. */
     fun layer(name: String, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP): TestLayer = layer(mapOf("$name.txt" to "layer $name\n"), mediaType)
+
+    /** A layer with one file whose content names [name], compressed with [compression] (OCI media type). */
+    fun layer(name: String, compression: Compression): TestLayer =
+        layer(mapOf("$name.txt" to "layer $name\n"), compression.layerMediaType(docker = false), compression)
 
     /** An image manifest for [platform] with [layers]; Docker schema 2 media types if [docker]. */
     fun image(
@@ -132,7 +144,8 @@ object ImageBuilder {
         ).encode()
         val configType = if (docker) MediaTypes.DOCKER_CONFIG else MediaTypes.OCI_CONFIG
         val manifestType = if (docker) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST
-        val layerDescriptors = layers.map { if (docker) it.descriptor.copy(mediaType = MediaTypes.DOCKER_LAYER_GZIP) else it.descriptor }
+        val dockerTypes = mapOf(MediaTypes.OCI_LAYER_TAR to MediaTypes.DOCKER_LAYER_TAR, MediaTypes.OCI_LAYER_TAR_GZIP to MediaTypes.DOCKER_LAYER_GZIP)
+        val layerDescriptors = layers.map { if (docker) it.descriptor.copy(mediaType = dockerTypes[it.mediaType] ?: it.mediaType) else it.descriptor }
         val manifest = ImageManifest(
             mediaType = manifestType,
             config = Descriptor(configType, Digest.of(config), config.size.toLong()),

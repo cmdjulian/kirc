@@ -24,7 +24,9 @@ public fun interface ProgressListener {
  * [Kind.MOUNTED]) unless the transfer fails; [Kind.STARTED] and [Kind.PROGRESS] only come when bytes are transferred.
  *
  * @property kind what happened
- * @property descriptor the blob
+ * @property descriptor the blob. For a layer of an image archive that is compressed while it is pushed (see
+ *   [PushOptions.layerCompression]) it is the uncompressed layer as the archive has it, [bytes] counts how much of it was
+ *   read (compressed and sent), and the [TransferResult] lists the compressed layer (another digest and size).
  * @property bytes the bytes transferred so far: the highest position reached (an upload sent again, e.g. after a
  *   401, is not reported until it gets beyond that), [total] for [Kind.COMPLETED], 0 for the other final kinds
  * @property total the size of the blob, `descriptor.size`

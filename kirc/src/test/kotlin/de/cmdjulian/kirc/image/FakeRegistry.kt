@@ -191,7 +191,7 @@ class FakeRegistry : AutoCloseable {
                     content.toByteArray()
                 }
                 val digest = Digest.parse(query.getValue("digest"))
-                if (Digest.of(bytes) != digest) {
+                if (Digest.of(bytes, digest.algorithm) != digest) {
                     return exchange.json(400, """{"errors":[{"code":"DIGEST_INVALID","message":"$digest"}]}""")
                 }
                 uploads.remove(id)
