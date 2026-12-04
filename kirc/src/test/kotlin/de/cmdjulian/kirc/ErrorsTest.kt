@@ -81,13 +81,14 @@ class ErrorsTest {
             PlatformNotFoundException(Platform.LINUX_ARM64, listOf(Platform.LINUX_AMD64)),
             InvalidReferenceException("UPPER", "repository name must be lowercase"),
             InvalidManifestException("broken"),
+            CredentialsException("helper failed"),
         )
 
         val described = exceptions.map { describe(it) }
 
         assertThat(described).containsExactly(
             "404 [MANIFEST_UNKNOWN]", "401 []", "403 []", "429 []", "502 []",
-            "network", "timeout", "digest", "archive", "platform", "reference", "manifest",
+            "network", "timeout", "digest", "archive", "platform", "reference", "manifest", "credentials",
         )
         assertThat((exceptions[3] as RateLimitedException).retryAfter).isEqualTo(Duration.ofSeconds(10))
         assertThat(exceptions[7].message).isEqualTo("digest mismatch: expected $digest, got null")
@@ -106,5 +107,6 @@ class ErrorsTest {
         is PlatformNotFoundException -> "platform"
         is InvalidReferenceException -> "reference"
         is InvalidManifestException -> "manifest"
+        is CredentialsException -> "credentials"
     }
 }

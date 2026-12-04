@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.AuthChallenge
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.CredentialProvider
+import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -875,6 +876,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
         /** Where credentials come from; anonymous by default. */
         public fun credentials(provider: CredentialProvider): Builder = apply { credentials = provider }
+
+        /** The same [credentials] for every registry. */
+        public fun credentials(credentials: Credentials): Builder = credentials(CredentialProvider.of(credentials))
+
+        /** [credentials] for [registry] (e.g. `ghcr.io`), anonymous for all others. */
+        public fun credentials(registry: String, credentials: Credentials): Builder =
+            credentials(CredentialProvider.of(registry, credentials))
+
+        /**
+         * Credentials like the Docker CLI finds them: `DOCKER_AUTH_CONFIG`, `config.json` and credential helpers, see
+         * [de.cmdjulian.kirc.docker.DockerConfigCredentialProvider].
+         */
+        public fun dockerCredentials(): Builder = credentials(CredentialProvider.dockerConfig())
 
         /**
          * Endpoints, insecure registries and mirrors (endpoint overrides), see [RegistryHosts]; by default only

@@ -28,7 +28,7 @@ class CredentialsJavaTest {
     }
 
     @Test
-    void providers() {
+    void providers() throws InterruptedException {
         Registry ghcr = new Registry("ghcr.io");
         Registry hub = Registry.DOCKER_HUB;
         Credentials basic = Credentials.basic("user", "pass");
