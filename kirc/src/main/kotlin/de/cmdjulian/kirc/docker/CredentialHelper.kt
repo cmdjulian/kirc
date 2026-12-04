@@ -172,9 +172,9 @@ public class CredentialHelper private constructor(builder: Builder) {
 
     private fun JsonObject.stringField(name: String, action: String): String? {
         val value = fieldKey(name)?.let { this[it] }
-        return when {
-            value == null || value == JsonNull -> null
-            value is JsonPrimitive && value.isString -> value.content
+        return when (value) {
+            null, JsonNull -> null
+            is JsonPrimitive if value.isString -> value.content
             else -> throw CredentialsException("$program $action returned an invalid answer: $name is not a string")
         }
     }

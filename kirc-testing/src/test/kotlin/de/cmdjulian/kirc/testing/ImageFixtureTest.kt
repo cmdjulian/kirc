@@ -74,8 +74,8 @@ class ImageFixtureTest {
         index.images().map { it.digest } shouldBe parsed.manifests.map { it.digest }
         index.images().forEach { image ->
             index.manifest(image.root()) shouldBe image.manifestBytes()
-            val manifest = ImageManifest.parse(image.manifestBytes())
-            image.blobDigests() shouldContainExactlyInAnyOrder manifest.layers.map { it.digest } + manifest.config.digest
+            (val layers, val config) = ImageManifest.parse(image.manifestBytes())
+            image.blobDigests() shouldContainExactlyInAnyOrder layers.map { it.digest } + config.digest
             index.blobDigests() shouldContainAll image.blobDigests()
         }
         index.blobDigests() shouldHaveSize 6

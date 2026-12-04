@@ -43,50 +43,50 @@ class FakeCredentialHelper(val dir: Path, val name: String = "kirctest") {
     }
 
     companion object {
-        private val SCRIPT = """
+        private const val SCRIPT = $$"""
             |#!/bin/sh
-            |dir=${'$'}(cd "${'$'}(dirname "${'$'}0")" && pwd)
-            |action=${'$'}1
-            |input=${'$'}(cat)
-            |printf '%s %s\n' "${'$'}action" "${'$'}input" >> "${'$'}dir/calls.log"
-            |key() { printf '%s' "${'$'}1" | tr '/:' '__'; }
+            |dir=$(cd "$(dirname "$0")" && pwd)
+            |action=$1
+            |input=$(cat)
+            |printf '%s %s\n' "$action" "$input" >> "$dir/calls.log"
+            |key() { printf '%s' "$1" | tr '/:' '__'; }
             |not_found() { echo "credentials not found in native keychain"; exit 1; }
-            |case "${'$'}action" in
+            |case "$action" in
             |  get)
-            |    case "${'$'}input" in
-            |      found.example|https://index.docker.io/v1/) printf '{"ServerURL":"%s","Username":"helper-user","Secret":"helper:secret"}\n' "${'$'}input" ;;
-            |      token.example) printf '{"ServerURL":"%s","Username":"<token>","Secret":"identity-secret"}\n' "${'$'}input" ;;
-            |      empty.example) printf '{"ServerURL":"%s","Username":"","Secret":""}\n' "${'$'}input" ;;
-            |      nouser.example) printf '{"ServerURL":"%s","Username":"","Secret":"only-secret"}\n' "${'$'}input" ;;
+            |    case "$input" in
+            |      found.example|https://index.docker.io/v1/) printf '{"ServerURL":"%s","Username":"helper-user","Secret":"helper:secret"}\n' "$input" ;;
+            |      token.example) printf '{"ServerURL":"%s","Username":"<token>","Secret":"identity-secret"}\n' "$input" ;;
+            |      empty.example) printf '{"ServerURL":"%s","Username":"","Secret":""}\n' "$input" ;;
+            |      nouser.example) printf '{"ServerURL":"%s","Username":"","Secret":"only-secret"}\n' "$input" ;;
             |      stderr-notfound.example) echo "credentials not found in native keychain" >&2; exit 1 ;;
             |      error.example) echo "keychain locked" >&2; exit 2 ;;
             |      noisy.example) head -c 1048576 /dev/zero | tr '\0' 'e' >&2; exit 3 ;;
             |      garbage.example) printf '{"Secret":"leaked-secret"' ; exit 0 ;;
             |      slow.example) sleep 60 ;;
             |      huge.example) head -c 6000000 /dev/zero | tr '\0' 'a' ;;
-            |      *) [ -f "${'$'}dir/store/${'$'}(key "${'$'}input")" ] || not_found; cat "${'$'}dir/store/${'$'}(key "${'$'}input")" ;;
+            |      *) [ -f "$dir/store/$(key "$input")" ] || not_found; cat "$dir/store/$(key "$input")" ;;
             |    esac ;;
             |  store)
-            |    url=${'$'}(printf '%s' "${'$'}input" | sed -n 's/.*"ServerURL":"\([^"]*\)".*/\1/p')
-            |    [ -n "${'$'}url" ] || { echo "no ServerURL in ${'$'}input" >&2; exit 4; }
-            |    [ "${'$'}url" != fail.example ] || { echo "read-only keychain" >&2; exit 6; }
-            |    printf '%s' "${'$'}input" > "${'$'}dir/store/${'$'}(key "${'$'}url")" ;;
+            |    url=$(printf '%s' "$input" | sed -n 's/.*"ServerURL":"\([^"]*\)".*/\1/p')
+            |    [ -n "$url" ] || { echo "no ServerURL in $input" >&2; exit 4; }
+            |    [ "$url" != fail.example ] || { echo "read-only keychain" >&2; exit 6; }
+            |    printf '%s' "$input" > "$dir/store/$(key "$url")" ;;
             |  erase)
-            |    [ -f "${'$'}dir/store/${'$'}(key "${'$'}input")" ] || not_found
-            |    rm "${'$'}dir/store/${'$'}(key "${'$'}input")" ;;
+            |    [ -f "$dir/store/$(key "$input")" ] || not_found
+            |    rm "$dir/store/$(key "$input")" ;;
             |  list)
-            |    [ ! -f "${'$'}dir/list.json" ] || { cat "${'$'}dir/list.json"; exit 0; }
+            |    [ ! -f "$dir/list.json" ] || { cat "$dir/list.json"; exit 0; }
             |    printf '{'
             |    sep=''
-            |    for f in "${'$'}dir"/store/*; do
-            |      [ -f "${'$'}f" ] || continue
-            |      url=${'$'}(sed -n 's/.*"ServerURL":"\([^"]*\)".*/\1/p' "${'$'}f")
-            |      user=${'$'}(sed -n 's/.*"Username":"\([^"]*\)".*/\1/p' "${'$'}f")
-            |      printf '%s"%s":"%s"' "${'$'}sep" "${'$'}url" "${'$'}user"
+            |    for f in "$dir"/store/*; do
+            |      [ -f "$f" ] || continue
+            |      url=$(sed -n 's/.*"ServerURL":"\([^"]*\)".*/\1/p' "$f")
+            |      user=$(sed -n 's/.*"Username":"\([^"]*\)".*/\1/p' "$f")
+            |      printf '%s"%s":"%s"' "$sep" "$url" "$user"
             |      sep=','
             |    done
             |    printf '}' ;;
-            |  *) echo "unknown action ${'$'}action" >&2; exit 5 ;;
+            |  *) echo "unknown action $action" >&2; exit 5 ;;
             |esac
             |
         """.trimMargin()

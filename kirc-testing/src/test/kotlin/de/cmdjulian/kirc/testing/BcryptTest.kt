@@ -24,16 +24,16 @@ class BcryptTest {
     @Test
     fun `verifies htpasswd entries written by htpasswd -B`() {
         // integration/htpasswd of kirc's own integration tests
-        Bcrypt.verify("kirc-secret", "\$2y\$05\$96aVxgtZZAHg2QEdP4mwg.lwaZ/LMo5WnrC1LbcbxKFeBSSrkK9FO").shouldBeTrue()
-        Bcrypt.verify("reader-secret", "\$2y\$05\$v38qXc6sO//Yc/r/odnEZOJh/BpAPmWz3xZXlzJN8RvHp.U0KlPB2").shouldBeTrue()
-        Bcrypt.verify("kirc-secreT", "\$2y\$05\$96aVxgtZZAHg2QEdP4mwg.lwaZ/LMo5WnrC1LbcbxKFeBSSrkK9FO").shouldBeFalse()
+        Bcrypt.verify("kirc-secret", $$"$2y$05$96aVxgtZZAHg2QEdP4mwg.lwaZ/LMo5WnrC1LbcbxKFeBSSrkK9FO").shouldBeTrue()
+        Bcrypt.verify("reader-secret", $$"$2y$05$v38qXc6sO//Yc/r/odnEZOJh/BpAPmWz3xZXlzJN8RvHp.U0KlPB2").shouldBeTrue()
+        Bcrypt.verify("kirc-secreT", $$"$2y$05$96aVxgtZZAHg2QEdP4mwg.lwaZ/LMo5WnrC1LbcbxKFeBSSrkK9FO").shouldBeFalse()
     }
 
     @Test
     fun `hashes verify and differ by salt`() {
         val first = Bcrypt.hash("p@ssw0rd ü")
         val second = Bcrypt.hash("p@ssw0rd ü")
-        first.shouldStartWith("\$2y\$05\$").shouldHaveLength(60) shouldNotBe second
+        first.shouldStartWith($$"$2y$05$").shouldHaveLength(60) shouldNotBe second
         Bcrypt.verify("p@ssw0rd ü", first).shouldBeTrue()
         Bcrypt.verify("p@ssw0rd u", first).shouldBeFalse()
         Bcrypt.verify("anything", "not a hash").shouldBeFalse()

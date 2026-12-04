@@ -18,13 +18,12 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RequestBody
-import reactor.core.Disposable
+import reactor.core.Disposables
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import java.io.OutputStream
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The [RegistryClient] for Reactor: every blocking method has a twin with the same name and parameters that returns a
@@ -194,21 +193,26 @@ public class ReactiveRegistryClient internal constructor(
     /**
      * The pages from [fetch], strictly on demand: a page is fetched only when the subscriber has requested one more
      * than it got, one at a time (each after the one before, which says where the next one starts).
+     *
+     * Hand-driven on purpose: `expand` and `concatMap` (even without prefetch) subscribe to the next fetch as soon as
+     * the previous page arrives, and a subscribed [fetch] starts its request right away, one page ahead of demand.
      */
     private fun pages(fetch: (last: String?) -> Mono<Page>): Flux<Page> = Flux.create { sink ->
         val seen = HashSet<String>()
         var last: String? = null
         val fetching = AtomicBoolean()
-        val current = AtomicReference<Disposable>()
+        // replacing the running fetch after the sink was disposed disposes it instead
+        val current = Disposables.swap()
 
         // called on a request and after each page; the flag lets only one of them fetch
         fun next() {
             if (sink.isCancelled || sink.requestedFromDownstream() == 0L || !fetching.compareAndSet(false, true)) return
-            current.set(
+            @Suppress("CallingSubscribeInNonBlockingScope") // deliberate, see above; nothing here blocks
+            current.replace(
                 fetch(last).subscribe({ page ->
                     sink.next(page)
                     last = page.last
-                    if (page.last == null || !seen.add(page.last!!)) {
+                    if (last.let { it == null || !seen.add(it) }) {
                         sink.complete()
                     } else {
                         fetching.set(false)
@@ -218,7 +222,7 @@ public class ReactiveRegistryClient internal constructor(
             )
         }
         sink.onRequest { next() }
-        sink.onDispose { current.get()?.dispose() }
+        sink.onDispose(current)
     }
 }
 

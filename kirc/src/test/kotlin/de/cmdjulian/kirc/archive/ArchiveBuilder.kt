@@ -66,7 +66,7 @@ object ArchiveBuilder {
 
     /**
      * What `docker save` wrote before Docker 25: `<config hex>.json`, a directory per layer (named by a v1 id, not a
-     * digest) with `VERSION`, `json` and `layer.tar` (uncompressed, or as stored in [image] with [compressedLayers]),
+     * digest) with `VERSION`, `json` and `layer.tar` (uncompressed, or as stored in the [Saved.image] with [compressedLayers]),
      * `manifest.json` and `repositories`. Single-manifest images only.
      */
     fun legacy(vararg images: Saved, compressedLayers: Boolean = false, layerSources: Boolean = false): LinkedHashMap<String, ByteArray> {

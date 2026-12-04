@@ -1,10 +1,7 @@
-@file:OptIn(ExperimentalSerializationApi::class)
-
 package de.cmdjulian.kirc.model
 
 import de.cmdjulian.kirc.InvalidManifestException
 import kotlinx.serialization.EncodeDefault
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject

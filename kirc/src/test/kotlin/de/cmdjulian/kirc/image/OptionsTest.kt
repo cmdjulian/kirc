@@ -58,7 +58,7 @@ class OptionsTest {
         val repository = RepositoryRef.parse("registry.example/team/base")
         val push =
             PushSettings.of(
-                arrayOf<PushOption>(Compression.ZSTD, PushOption.mountFrom("registry.example/team/base"), TransferOption.parallelism(2)),
+                arrayOf(Compression.ZSTD, PushOption.mountFrom("registry.example/team/base"), TransferOption.parallelism(2)),
             )
         push.layerCompression shouldBe Compression.ZSTD
         push.mountFrom shouldBe repository
@@ -67,7 +67,7 @@ class OptionsTest {
         RegistryClient.create().use { client ->
             val copy =
                 CopySettings.of(
-                    arrayOf<CopyOption>(CopyOption.INCLUDE_REFERRERS, CopyOption.NO_MOUNT, CopyOption.destinationClient(client)),
+                    arrayOf(CopyOption.INCLUDE_REFERRERS, CopyOption.NO_MOUNT, CopyOption.destinationClient(client)),
                 )
             copy.referrers.shouldBeTrue()
             copy.mount.shouldBeFalse()
@@ -76,7 +76,7 @@ class OptionsTest {
 
         val export =
             ExportSettings.of(
-                arrayOf<ExportOption>(ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.all(), TransferOption.progress(listener)),
+                arrayOf(ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.all(), TransferOption.progress(listener)),
             )
         export.format shouldBe ArchiveFormat.LEGACY
         export.compression shouldBe Compression.GZIP
@@ -84,7 +84,7 @@ class OptionsTest {
         export.progress shouldBeSameInstanceAs listener
 
         val archive = ArchiveSettings.of(
-            arrayOf<ArchiveOption>(
+            arrayOf(
                 ArchiveOption.NO_DIFF_ID_VERIFICATION,
                 ArchiveOption.maxEntries(10),
                 ArchiveOption.maxMetadata(2048),
@@ -110,17 +110,17 @@ class OptionsTest {
         shouldThrow<IllegalArgumentException> {
             ExportSettings.of(arrayOf<ExportOption>(TransferOption.progress(listener), TransferOption.progress(listener)))
         }
-        shouldThrow<IllegalArgumentException> { CopySettings.of(arrayOf<CopyOption>(CopyOption.NO_MOUNT, CopyOption.NO_MOUNT)) }
+        shouldThrow<IllegalArgumentException> { CopySettings.of(arrayOf(CopyOption.NO_MOUNT, CopyOption.NO_MOUNT)) }
             .message shouldContain "CopyOption.NO_MOUNT"
         shouldThrow<IllegalArgumentException> {
-            ArchiveSettings.of(arrayOf<ArchiveOption>(ArchiveOption.maxEntries(1), ArchiveOption.maxEntries(2)))
+            ArchiveSettings.of(arrayOf(ArchiveOption.maxEntries(1), ArchiveOption.maxEntries(2)))
         }
     }
 
     @Test
     fun `different kinds of one marker combine`() {
         // flags are kinds of their own, a Compression and an ArchiveFormat are different kinds
-        CopySettings.of(arrayOf<CopyOption>(CopyOption.NO_MOUNT, CopyOption.INCLUDE_REFERRERS)).referrers.shouldBeTrue()
+        CopySettings.of(arrayOf(CopyOption.NO_MOUNT, CopyOption.INCLUDE_REFERRERS)).referrers.shouldBeTrue()
         ExportSettings.of(arrayOf<ExportOption>(Compression.ZSTD, ArchiveFormat.OCI)).format shouldBe ArchiveFormat.OCI
     }
 

@@ -117,11 +117,11 @@ class ArchiveTransferTest {
         val [mediaType, bytes] = registry.manifest("app", "v1")!!
         mediaType shouldBe MediaTypes.DOCKER_MANIFEST
         Digest.of(bytes) shouldBe pushed.digest
-        val manifest = ImageManifest.parse(bytes)
-        manifest.config.digest shouldBe ImageManifest.parse(image.manifestBytes()).config.digest
-        manifest.layers.map { it.mediaType }.shouldContainOnly(MediaTypes.DOCKER_LAYER_GZIP)
+        (val config, val layers) = ImageManifest.parse(bytes)
+        config.digest shouldBe ImageManifest.parse(image.manifestBytes()).config.digest
+        layers.map { it.mediaType }.shouldContainOnly(MediaTypes.DOCKER_LAYER_GZIP)
         assertLayersMatchDiffIds("app", pushed.digest)
-        pushed.blobs.map { it.digest } shouldContainExactlyInAnyOrder listOf(manifest.config.digest) + manifest.layers.map { it.digest }
+        pushed.blobs.map { it.digest } shouldContainExactlyInAnyOrder listOf(config.digest) + layers.map { it.digest }
         pushed.manifests.single().digest shouldBe pushed.digest
         events.filter { it.kind == ProgressEvent.Kind.COMPLETED } shouldHaveSize 3
         // progress of a layer compressed while it is pushed counts the uncompressed layer.tar read for it
@@ -349,7 +349,7 @@ class ArchiveTransferTest {
         }
         val image = ImageBuilder.image(amd64, layers = layers)
         val archive = file(dir, ArchiveBuilder.oci(Saved(image, "app:v1")), Compression.GZIP)
-        val patches = java.util.concurrent.atomic.AtomicInteger()
+        val patches = AtomicInteger()
         registry.upload = { _, exchange ->
             if (exchange.requestMethod == "PATCH") patches.incrementAndGet()
             false
@@ -458,7 +458,7 @@ class ArchiveTransferTest {
     // ------------------------------------------------------------------------------------------------------- export
 
     private fun export(references: List<String>, options: Array<ExportOption>): ByteArray =
-        ByteArrayOutputStream().also { images.export(references.map { registry.reference(it) }, it, *options) }.toByteArray()
+        ByteArrayOutputStream().also { out -> images.export(references.map { registry.reference(it) }, out, *options) }.toByteArray()
 
     private fun names(archive: ByteArray): List<String> {
         val result = ArrayList<String>()
@@ -481,7 +481,7 @@ class ArchiveTransferTest {
     ) = arrayOf(format, compression, platforms)
 
     @Test
-    fun `Docker 25 export has the layout docker save writes`(@TempDir dir: Path) {
+    fun `Docker 25 export has the layout docker save writes`() {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app", Compression.ZSTD)))
         registry.put("app", image, "v1")
         val [listener, events] = events()

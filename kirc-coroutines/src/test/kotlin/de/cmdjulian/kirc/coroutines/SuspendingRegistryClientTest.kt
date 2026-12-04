@@ -4,7 +4,6 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
 import de.cmdjulian.kirc.image.ArchiveFormat
@@ -49,13 +48,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
@@ -70,6 +69,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 /** The coroutine facade against a mock registry: results, threads, cancellation and closing. */
 @Timeout(60)
@@ -99,7 +99,7 @@ class SuspendingRegistryClientTest {
     }
 
     @Test
-    fun `calls return what the blocking client returns`(@TempDir dir: Path) = runBlocking {
+    fun `calls return what the blocking client returns`(@TempDir dir: Path): Unit = runBlocking {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
@@ -137,10 +137,9 @@ class SuspendingRegistryClientTest {
     }
 
     @Test
-    fun `exceptions are thrown unchanged`() = runBlocking {
+    fun `exceptions are thrown unchanged`() {
         shouldThrowExactly<NotFoundException> { runBlocking { client.manifest(registry.reference("missing:v1")) } }
         shouldThrowExactly<InvalidReferenceException> { runBlocking { images.resolve("not a reference") } }
-        Unit
     }
 
     @Test
@@ -164,7 +163,7 @@ class SuspendingRegistryClientTest {
     }
 
     @Test
-    fun `100 concurrent resolves`() = runBlocking {
+    fun `100 concurrent resolves`(): Unit = runBlocking {
         val image = ImageBuilder.multiPlatform()
         registry.put("app", image, "v1")
 
@@ -196,7 +195,7 @@ class SuspendingRegistryClientTest {
             }
             waitUntil { registry.blobGetsInFlight.get() == 1 }
 
-            withTimeout(10_000) { job.cancelAndJoinQuietly() }
+            withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
         }
         failure.get().shouldBeInstanceOf<CancellationException>()
         withClue("the registry saw the connection closed") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
@@ -216,7 +215,7 @@ class SuspendingRegistryClientTest {
 
         shouldThrow<CancellationException> {
             runBlocking {
-                withTimeout(2_000) {
+                withTimeout(2.seconds) {
                     images.pull(registry.reference("app"), dir, parallelism = 4) {
                         if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest
                     }
@@ -257,7 +256,7 @@ class SuspendingRegistryClientTest {
         runBlocking {
             val job = launch(Dispatchers.Default) { images.push(registry.reference("app:v1"), image.source()) }
             withClue("the upload started") { withContext(Dispatchers.IO) { receiving.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
-            withTimeout(10_000) { job.cancelAndJoinQuietly() }
+            withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
         withClue("the registry saw the upload aborted") { aborted.await(15, TimeUnit.SECONDS).shouldBeTrue() }
@@ -303,7 +302,7 @@ class SuspendingRegistryClientTest {
     }
 
     @Test
-    fun `archives - open, metadata, verify and push suspend`(@TempDir dir: Path) = runBlocking {
+    fun `archives - open, metadata, verify and push suspend`(@TempDir dir: Path): Unit = runBlocking {
         val spooled = spoolFiles()
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
@@ -343,7 +342,7 @@ class SuspendingRegistryClientTest {
         // not a cancellation: a launched coroutine fails with it instead of ending quietly
         val failure = AtomicReference<Throwable>()
         runBlocking {
-            launch(CoroutineExceptionHandler { _, e -> failure.set(e) } + SupervisorJob()) { own.manifest(reference) }.join()
+            supervisorScope { launch(CoroutineExceptionHandler { _, e -> failure.set(e) }) { own.manifest(reference) } }
         }
         failure.get().shouldBeTypeOf<IllegalStateException>()
     }
@@ -374,7 +373,7 @@ class SuspendingRegistryClientTest {
             withClue("the layer download started") {
                 withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
             }
-            withTimeout(10_000) { job.cancelAndJoinQuietly() }
+            withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
         withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
@@ -402,7 +401,7 @@ class SuspendingRegistryClientTest {
                 reading.countDown()
                 try {
                     Thread.sleep(60_000)
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     interrupted.countDown()
                     throw java.io.InterruptedIOException("interrupted")
                 }
@@ -413,7 +412,7 @@ class SuspendingRegistryClientTest {
             val job = launch(Dispatchers.Default) { SuspendingImageArchive.open(input).close() }
             withClue("spooling started") { withContext(Dispatchers.IO) { reading.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
             withClue("the spool file") { (spoolFiles() - spooled).shouldNotBeEmpty() }
-            withTimeout(10_000) { job.cancelAndJoinQuietly() }
+            withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
         withClue("the spooling was interrupted") { interrupted.await(10, TimeUnit.SECONDS).shouldBeTrue() }

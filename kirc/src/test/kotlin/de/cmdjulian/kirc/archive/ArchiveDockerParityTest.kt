@@ -208,16 +208,15 @@ class ArchiveDockerParityTest(private val store: DockerImageStore) {
         } finally {
             dockerd.exec("buildx", "rm", "--force", builder)
         }
-        val source = zstd
-        val manifest = client.images().resolve(source).imageManifest
+        val manifest = client.images().resolve(zstd).imageManifest
         manifest.layers.map { it.mediaType } shouldContain MediaTypes.OCI_LAYER_TAR_ZSTD
 
         // kirc pull, export and import keep the zstd image as it is
         val layout = dir.resolve("layout")
-        val pulled = client.images().pull(source, layout, PlatformFilter.all())
+        val pulled = client.images().pull(zstd, layout, PlatformFilter.all())
         for (compression in Compression.entries) {
             val file = dir.resolve("zstd-$compression.tar")
-            client.images().export(listOf(source), file, compression, PlatformFilter.all())
+            client.images().export(listOf(zstd), file, compression, PlatformFilter.all())
             val copy = ImageReference.parse("$REGISTRY/parity/archive-zstd-copy:${unique()}")
             ImageArchive.open(file).use { archive ->
                 archive.verify()

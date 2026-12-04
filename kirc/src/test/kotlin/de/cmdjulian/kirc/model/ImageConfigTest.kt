@@ -62,16 +62,16 @@ class ImageConfigTest {
         config.platform shouldBe Platform("windows", "amd64", osVersion = "10.0.17763.1040")
         config.rootfs.diffIds.shouldContainExactly(Digest.parse("sha256:26fd2d9d4c64a4f965bbc77939a454a31b607470f430b5d69fc21ded301fa55e"))
         config.config!!.user shouldBe "ContainerUser"
-        config.config!!.cmd.shouldContainExactly("c:\\windows\\system32\\cmd.exe")
+        config.config.cmd.shouldContainExactly("c:\\windows\\system32\\cmd.exe")
         config.created shouldBe "2020-02-16T01:25:57.339+00:00"
     }
 
     @Test
     fun `exact keys win over case-insensitive matches`() {
-        val config = ImageConfig.parse("""{"OS":"windows","os":"linux","Architecture":"arm64"}""".encodeToByteArray())
+        (val os, val architecture) = ImageConfig.parse("""{"OS":"windows","os":"linux","Architecture":"arm64"}""".encodeToByteArray())
 
-        config.os shouldBe "linux"
-        config.architecture shouldBe "arm64"
+        os shouldBe "linux"
+        architecture shouldBe "arm64"
     }
 
     @Test

@@ -90,7 +90,7 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
          * followed by the end or a comma, otherwise it is the name of an auth parameter.
          */
         private fun isToken68(schemeEnd: Int, start: Int): Boolean {
-            if (schemeEnd < 0 || start <= schemeEnd || (schemeEnd until start).any { s[it] != ' ' && s[it] != '\t' }) return false
+            if (schemeEnd !in 0..<start || (schemeEnd until start).any { s[it] != ' ' && s[it] != '\t' }) return false
             var j = start
             while (j < s.length && (s[j] in 'A'..'Z' || s[j] in 'a'..'z' || s[j] in '0'..'9' || s[j] in "-._~+/")) j++
             if (j == start) return false

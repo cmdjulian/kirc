@@ -4,7 +4,6 @@ import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
-import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageBuilder

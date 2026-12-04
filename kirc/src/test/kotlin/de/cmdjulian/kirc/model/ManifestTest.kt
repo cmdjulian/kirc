@@ -52,7 +52,6 @@ class ManifestTest {
         val index = ManifestResponse(Fixtures.bytes("docker-manifest-list.json"), MediaTypes.DOCKER_MANIFEST_LIST).parsed
 
         index.shouldBeInstanceOf<ImageIndex>()
-        index as ImageIndex
         index.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
         index.manifests shouldHaveSize 7
         index.manifests.map { it.platform!!.format() }.shouldContainExactly(
@@ -227,10 +226,10 @@ class ManifestTest {
         """.trimIndent().encodeToByteArray()
 
         val response = ManifestResponse(body, MediaTypes.OCI_MANIFEST)
-        val manifest = response.parsed as ImageManifest
+        (val config, val layers) = response.parsed as ImageManifest
 
-        manifest.config.size shouldBe 7
-        manifest.layers.single().mediaType shouldBe MediaTypes.OCI_LAYER_TAR_ZSTD
+        config.size shouldBe 7
+        layers.single().mediaType shouldBe MediaTypes.OCI_LAYER_TAR_ZSTD
         response.bytes() shouldBe body
         response.digest shouldBe Digest.of(body)
     }

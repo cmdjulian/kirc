@@ -56,8 +56,8 @@ public class ImageFixture private constructor(
     public fun images(): List<ImageFixture> {
         if (!MediaTypes.isIndex(root.mediaType)) return listOf(this)
         return ImageIndex.parse(manifests.getValue(root.digest)).manifests.map { descriptor ->
-            val manifest = ImageManifest.parse(manifests.getValue(descriptor.digest))
-            val own = (manifest.layers + manifest.config).associate { it.digest to blobs.getValue(it.digest) }
+            (val layers, val config) = ImageManifest.parse(manifests.getValue(descriptor.digest))
+            val own = (layers + config).associate { it.digest to blobs.getValue(it.digest) }
             ImageFixture(descriptor, mapOf(descriptor.digest to manifests.getValue(descriptor.digest)), own)
         }
     }

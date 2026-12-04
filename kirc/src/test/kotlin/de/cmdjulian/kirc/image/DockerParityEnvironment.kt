@@ -112,7 +112,7 @@ object DockerParityEnvironment {
     }
 
     private class Environment(
-        val registry: GenericContainer<*>,
+        registry: GenericContainer<*>,
         val crane: GenericContainer<*>,
         val zstd: GenericContainer<*>,
         val daemons: Map<DockerImageStore, DockerDaemon>,

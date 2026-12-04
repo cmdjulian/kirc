@@ -184,7 +184,7 @@ class PlatformTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("only")
-    fun `only`(platform: String, matching: List<String>, notMatching: List<String>) {
+    fun only(platform: String, matching: List<String>, notMatching: List<String>) {
         assertMatches(PlatformMatcher.only(Platform.parse(platform)), platform, matching, notMatching)
     }
 

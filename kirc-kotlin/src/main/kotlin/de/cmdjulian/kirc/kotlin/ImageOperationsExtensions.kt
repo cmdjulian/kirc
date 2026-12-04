@@ -273,7 +273,7 @@ private fun pushOptions(
     layerCompression: Compression?,
     mountFrom: RepositoryRef?,
     progress: ProgressListener?,
-): Array<PushOption> = listOfNotNull<PushOption>(
+): Array<PushOption> = listOfNotNull(
     platforms,
     parallelism?.let(TransferOption::parallelism),
     layerCompression,
@@ -288,7 +288,7 @@ private fun copyOptions(
     mount: Boolean,
     destinationClient: RegistryClient?,
     progress: ProgressListener?,
-): Array<CopyOption> = listOfNotNull<CopyOption>(
+): Array<CopyOption> = listOfNotNull(
     platforms,
     parallelism?.let(TransferOption::parallelism),
     CopyOption.INCLUDE_REFERRERS.takeIf { referrers },
@@ -302,4 +302,4 @@ private fun exportOptions(
     compression: Compression?,
     platforms: PlatformFilter?,
     progress: ProgressListener?,
-): Array<ExportOption> = listOfNotNull<ExportOption>(format, compression, platforms, progress?.let(TransferOption::progress)).toTypedArray()
+): Array<ExportOption> = listOfNotNull(format, compression, platforms, progress?.let(TransferOption::progress)).toTypedArray()

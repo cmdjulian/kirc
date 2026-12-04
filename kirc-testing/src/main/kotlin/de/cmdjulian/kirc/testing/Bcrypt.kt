@@ -26,7 +26,8 @@ internal object Bcrypt {
         require(cost in 4..31) { "cost must be between 4 and 31: $cost" }
         require(salt.size == 16) { "salt must have 16 bytes" }
         val raw = crypt((password + "\u0000").encodeToByteArray(), salt, cost)
-        return "\$2y\$" + cost.toString().padStart(2, '0') + "$" + encode(salt, 16) + encode(raw, 23)
+        val rounds = cost.toString().padStart(2, '0')
+        return $$"$2y$$$rounds$$${encode(salt, 16)}$${encode(raw, 23)}"
     }
 
     /** Whether [password] matches [hash] (`$2a$`, `$2b$` or `$2y$`). */

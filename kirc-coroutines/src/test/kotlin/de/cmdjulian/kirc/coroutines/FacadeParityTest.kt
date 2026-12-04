@@ -60,7 +60,7 @@ class FacadeParityTest {
     }
 
     @Test
-    fun `ArchiveImage metadata as SuspendingImageArchive metadata(image, …)`() {
+    fun `ArchiveImage metadata as SuspendingImageArchive metadata with the image first`() {
         val metadata = publicMethods(ImageArchive.ArchiveImage::class.java, static = false).filter { it.name == "metadata" }
         metadata shouldHaveSize 3
         val missing = metadata.filter { method ->

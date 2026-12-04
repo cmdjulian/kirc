@@ -26,8 +26,9 @@ import java.io.OutputStream
 /** An image to export: what [reference] points to, restricted to the requested platforms, read by [resolver]. */
 internal class ExportImage(val reference: ImageReference, val graph: ImageGraph, val resolver: Resolver)
 
-/** Downloads blob [descriptor] of [image] and hands its verifying stream to [consumer]. */
+/** Downloads the blobs of images to export. */
 internal fun interface BlobDownloader {
+    /** Downloads blob [descriptor] of [image] and hands its verifying stream to [consumer]. */
     fun download(image: ExportImage, descriptor: Descriptor, consumer: (InputStream) -> Unit)
 }
 
@@ -177,11 +178,11 @@ internal class ArchiveWriter(private val options: ExportSettings) {
             repoTag(image.reference)?.let { if (it !in list) list += it }
         }
         return entries.values.map { platformImage ->
-            val manifest = platformImage.manifest
-            val sources = if (manifest.layers.size ==
+            (val config, val layers) = platformImage.manifest
+            val sources = if (layers.size ==
                 platformImage.diffIds.size
             ) {
-                platformImage.diffIds.zip(manifest.layers).toMap()
+                platformImage.diffIds.zip(layers).toMap()
             } else {
                 null
             }
@@ -189,12 +190,12 @@ internal class ArchiveWriter(private val options: ExportSettings) {
                 config = if (options.format ==
                     ArchiveFormat.LEGACY
                 ) {
-                    configPath(manifest.config.digest)
+                    configPath(config.digest)
                 } else {
-                    blobPath(manifest.config.digest)
+                    blobPath(config.digest)
                 },
                 repoTags = tags[platformImage.descriptor.digest]?.takeIf { it.isNotEmpty() },
-                layers = manifest.layers.map { if (options.format == ArchiveFormat.LEGACY) layerPath(it.digest) else blobPath(it.digest) },
+                layers = layers.map { if (options.format == ArchiveFormat.LEGACY) layerPath(it.digest) else blobPath(it.digest) },
                 layerSources =
                 sources?.mapValues { [_, layer] -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
             )

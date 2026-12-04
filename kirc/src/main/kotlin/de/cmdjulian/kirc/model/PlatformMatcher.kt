@@ -164,9 +164,9 @@ private fun platformVector(platform: Platform): List<Platform> {
             var variant = platform.variant ?: "v8"
             vector.clear()
             // unknown arm64 variants (e.g. v7, v10) match nothing, like upstream
-            val versions = ARM64_VERSIONS[variant] ?: return vector
-            versions.first.forEachIndexed { i, major ->
-                for (minor in versions.second[i] downTo 0) {
+            val [majors, minors] = ARM64_VERSIONS[variant] ?: return vector
+            majors.forEachIndexed { i, major ->
+                for (minor in minors[i] downTo 0) {
                     vector += variantOf(if (minor == 0) "v$major" else "v$major.$minor")
                 }
             }

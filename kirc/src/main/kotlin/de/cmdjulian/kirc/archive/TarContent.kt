@@ -324,7 +324,7 @@ internal class TarContent private constructor(
         }
     }
 
-    /** [length] bytes of [channel] from [start], read with positional reads. */
+    /** [remaining] bytes of [channel] from [position], read with positional reads. */
     private class ChannelStream(private val channel: FileChannel, private var position: Long, private var remaining: Long) : InputStream() {
         override fun read(): Int {
             val one = ByteArray(1)
