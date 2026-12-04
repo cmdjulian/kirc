@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.BlobProgress
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.ExportSettings
 import de.cmdjulian.kirc.image.ImageGraph
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.Resolver
@@ -30,14 +32,14 @@ internal fun interface BlobDownloader {
 }
 
 /**
- * Writes images as an archive in the [ExportOptions.format], streaming every blob from the registry straight into
+ * Writes images as an archive in the [ExportSettings.format], streaming every blob from the registry straight into
  * the tar (entries are sized by their descriptors, so nothing is buffered or written to temporary files). The output
  * is deterministic: fixed entry order (metadata first, then manifests, configs and layers in the order of the images),
  * modification time 0, owner 0:0.
  *
  * The small JSON files come first, so the archive can be read in one pass; Docker and containerd accept any order.
  */
-internal class ArchiveWriter(private val options: ExportOptions) {
+internal class ArchiveWriter(private val options: ExportSettings) {
     /** A platform image (an image manifest with an image config) of [image]. */
     private class PlatformImage(val image: ExportImage, val descriptor: Descriptor, val manifest: ImageManifest, val diffIds: List<Digest>, val platform: Platform)
 

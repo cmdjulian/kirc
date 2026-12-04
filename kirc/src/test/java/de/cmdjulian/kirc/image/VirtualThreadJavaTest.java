@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sun.net.httpserver.HttpExchange;
 import de.cmdjulian.kirc.TestThreads;
-import de.cmdjulian.kirc.archive.Compression;
 import de.cmdjulian.kirc.client.IntegrationRegistries;
 import de.cmdjulian.kirc.client.RegistryClient;
 import de.cmdjulian.kirc.model.Digest;
@@ -102,8 +101,7 @@ class VirtualThreadJavaTest {
                 return true;
             });
             Path target = dir.resolve("app.tar.gz");
-            ExportOptions options = ExportOptions.builder().compression(Compression.GZIP).build();
-            assertInterrupted(registry, 1, aborted, client -> client.images().export("%s/app:v1".formatted(registry.getRegistry()), target, options));
+            assertInterrupted(registry, 1, aborted, client -> client.images().export("%s/app:v1".formatted(registry.getRegistry()), target, Compression.GZIP));
             assertThat(target).doesNotExist();
             try (var files = Files.list(dir)) {
                 assertThat(files).describedAs("no partial archive").isEmpty();

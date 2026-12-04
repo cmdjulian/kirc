@@ -91,8 +91,8 @@ exchanges included) with a plain `InterruptedException`.
 
 ```java
 import de.cmdjulian.kirc.client.RegistryClient;
-import de.cmdjulian.kirc.image.PullOptions;
 import de.cmdjulian.kirc.image.PlatformFilter;
+import de.cmdjulian.kirc.image.TransferOption;
 import java.nio.file.Path;
 import java.util.concurrent.Executors;
 
@@ -100,13 +100,14 @@ try (RegistryClient client = RegistryClient.builder().dockerCredentials().build(
      var executor = Executors.newVirtualThreadPerTaskExecutor()) {
     var digest = executor.submit(() -> client.images().manifestDigest("nginx:1.27"));
     var pulled = executor.submit(() -> client.images().pull("nginx:1.27", Path.of("nginx"),
-        PullOptions.builder().platforms(PlatformFilter.all()).build()));
+        PlatformFilter.all(), TransferOption.parallelism(4)));
     System.out.println(digest.get() + " " + pulled.get().getTransferredBytes());
 }
 ```
 
 Every method that does I/O declares `InterruptedException` (and `IOException` where Java callers must handle it);
-options are builders, factories are static, and every reference parameter has a `String` overload.
+the client is built with a builder, operation options are trailing varargs like `Files.copy(…, REPLACE_EXISTING)`,
+factories and constants are static, and every reference parameter has a `String` overload.
 
 ### Kotlin coroutines (`kirc-coroutines`)
 
@@ -205,17 +206,20 @@ the same reference, `familiarString` is the short form Docker shows (`alpine:lat
 | `resolve(ref[, platform \| matcher])` | the manifest for a platform (default: this machine's, like `docker pull`), its index, config and platform; follows nested indexes, skips attestations, falls back to the config's platform |
 | `resolveAll(ref)` | every platform image of an index |
 | `exists(ref)`, `manifestDigest(ref)`, `config(ref[, platform])`, `deleteManifest(ref)` | `HEAD` / digest / config; `deleteManifest` resolves a tag to its digest first |
-| `pull(ref, layoutDir \| ImageSink[, PullOptions])` | into an OCI image layout directory (or a custom sink), blobs verified while they stream |
-| `push(ref, layoutDir \| archive \| ImageSource[, PushOptions])`, `push(archive)` | from an OCI layout, an image archive (`push(archive)` uses its saved name) or any `ImageSource` |
-| `copy(src, dst[, CopyOptions])` | registry to registry, streamed, with cross-repository mount; `CopyOptions.destination(otherClient)` for other credentials, `referrers(true)` copies signatures and attestations |
-| `export(ref(s), OutputStream \| Path[, ExportOptions])` | to an image archive, several images deduplicated in one archive |
+| `pull(ref, layoutDir \| ImageSink, PullOption...)` | into an OCI image layout directory (or a custom sink), blobs verified while they stream |
+| `push(ref, layoutDir \| archive \| ImageSource, PushOption...)`, `push(archive, PushOption...)` | from an OCI layout, an image archive (`push(archive)` uses its saved name) or any `ImageSource` |
+| `copy(src, dst, CopyOption...)` | registry to registry, streamed, with cross-repository mount; `CopyOption.destinationClient(otherClient)` for other credentials, `CopyOption.INCLUDE_REFERRERS` copies signatures and attestations |
+| `export(ref(s), OutputStream \| Path, ExportOption...)` | to an image archive, several images deduplicated in one archive |
 
-Options (all builders): `platforms(PlatformFilter)` – `current()` (pull/export default), `all()` (push/copy default,
-keeps the original index), `single(platform)` like `docker pull --platform`, `matching(platforms…)` (a new index with
-a subset); `parallelism(n)` (default 3 down, 5 up, like Docker, at most `RegistryClient.Builder.maxParallelTransfers`);
-`progress(listener)` (per-blob `STARTED`, `PROGRESS`, `COMPLETED`, `EXISTED`, `MOUNTED` events);
-`PushOptions.mountFrom(repository)` and `layerCompression(GZIP | ZSTD | NONE)`; `ExportOptions.format` and
-`compression`. Every transfer returns a `TransferResult` (root descriptor, manifests, blobs, transferred bytes).
+Options are typed values passed as trailing arguments (no options = the defaults, each kind at most once):
+a `PlatformFilter` – `current()` (pull/export default), `all()` (push/copy default, keeps the original index),
+`single(platform)` like `docker pull --platform`, `matching(platforms…)` (a new index with a subset);
+`TransferOption.parallelism(n)` (default 3 down, 5 up, like Docker, at most
+`RegistryClient.Builder.maxParallelTransfers`); `TransferOption.progress(listener)` (per-blob `STARTED`, `PROGRESS`,
+`COMPLETED`, `EXISTED`, `MOUNTED` events); for push `PushOption.mountFrom(repository)` and a `Compression` for the
+layers of archives (`GZIP` default, `ZSTD`, `NONE`); for copy `CopyOption.INCLUDE_REFERRERS`, `CopyOption.NO_MOUNT`
+and `CopyOption.destinationClient(client)`; for export an `ArchiveFormat` and a `Compression` of the whole archive.
+Every transfer returns a `TransferResult` (root descriptor, manifests, blobs, transferred bytes).
 
 Digests are always verified: a blob or manifest whose content does not match its digest fails with
 `DigestMismatchException`, and a partial download never ends up in a layout. Interrupting (or cancelling) a transfer
@@ -235,8 +239,7 @@ ImageArchive.open(Path.of("app.tar.gz")).use { archive ->              // tar, t
     client.images().push(ImageReference.parse("registry.example.com/app:1"), archive.image().source())
 }
 
-val options = ExportOptions.builder().compression(Compression.ZSTD).platforms(PlatformFilter.all()).build()
-client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), options)
+client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compression.ZSTD, PlatformFilter.all())
 ```
 
 - Reads `docker save` archives (legacy and Docker 25+ OCI-in-save), plain OCI layouts as tar, `docker save | gzip` and
@@ -262,7 +265,7 @@ the whole test suite runs as native image (`nativeTest`), a reflection guard run
 - Blobs always stream through a 64 KiB buffer per transfer: HTTP → digest check → destination. Manifests and configs
   are read fully only up to 4 MiB.
 - Peak memory ≈ parallel transfers × (buffer + compression window) + manifests. zstd windows are limited
-  (`ArchiveOptions.maxZstdWindow`, default 128 MiB) so a hostile layer cannot exhaust memory; a push compresses at most
+  (`ArchiveOption.maxZstdWindow(bytes)`, default 128 MiB) so a hostile layer cannot exhaust memory; a push compresses at most
   two layers with zstd at once (each encoder buffers about 8 MiB).
 - No temporary files for pull, export or push from a `Path`; one spooled copy for an `InputStream` archive (deleted on
   close).

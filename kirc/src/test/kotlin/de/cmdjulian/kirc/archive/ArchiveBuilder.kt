@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.TestImage
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest

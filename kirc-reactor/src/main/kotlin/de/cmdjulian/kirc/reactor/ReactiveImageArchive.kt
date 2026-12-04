@@ -1,12 +1,12 @@
 package de.cmdjulian.kirc.reactor
 
-import de.cmdjulian.kirc.archive.ArchiveFormat
 import de.cmdjulian.kirc.archive.ArchiveMetadata
-import de.cmdjulian.kirc.archive.ArchiveOptions
-import de.cmdjulian.kirc.archive.Compression
+import de.cmdjulian.kirc.archive.ArchiveOption
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage
 import de.cmdjulian.kirc.client.BlobReader
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Platform
@@ -88,21 +88,18 @@ public class ReactiveImageArchive private constructor(
     override fun toString(): String = "ReactiveImageArchive($blocking)"
 
     public companion object {
-        /** Opens the archive file [path], see [ImageArchive.open]. */
+        /** Opens the archive file [path] with [options] (none for the defaults), see [ImageArchive.open]. */
         @JvmStatic
-        public fun open(path: Path): Mono<ReactiveImageArchive> = open { ImageArchive.open(path) }
+        public fun open(path: Path, vararg options: ArchiveOption): Mono<ReactiveImageArchive> =
+            open { ImageArchive.open(path, *options) }
 
-        /** Opens the archive file [path] with [options], see [ImageArchive.open]. */
+        /**
+         * Opens the archive read from [input] (spooled to a temporary file on a virtual thread) with [options] (none
+         * for the defaults), see [ImageArchive.open].
+         */
         @JvmStatic
-        public fun open(path: Path, options: ArchiveOptions): Mono<ReactiveImageArchive> = open { ImageArchive.open(path, options) }
-
-        /** Opens the archive read from [input] (spooled to a temporary file on a virtual thread), see [ImageArchive.open]. */
-        @JvmStatic
-        public fun open(input: InputStream): Mono<ReactiveImageArchive> = open { ImageArchive.open(input) }
-
-        /** Opens the archive read from [input] with [options], see [ImageArchive.open]. */
-        @JvmStatic
-        public fun open(input: InputStream, options: ArchiveOptions): Mono<ReactiveImageArchive> = open { ImageArchive.open(input, options) }
+        public fun open(input: InputStream, vararg options: ArchiveOption): Mono<ReactiveImageArchive> =
+            open { ImageArchive.open(input, *options) }
 
         /**
          * Every subscription opens the archive on a scheduler of its own, which the archive owns from then on; if the

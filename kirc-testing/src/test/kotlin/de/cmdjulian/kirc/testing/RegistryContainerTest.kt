@@ -4,7 +4,6 @@ import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.image.PlatformFilter
-import de.cmdjulian.kirc.image.PullOptions
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -48,7 +47,7 @@ class RegistryContainerTest {
                 client.tags(registry.repository("fixtures/multi")).shouldContainExactly("1.0")
                 val arm = client.images().resolve(reference, Platform.LINUX_ARM64)
                 arm.manifestDigest shouldBe fixture.images()[1].digest
-                val pulled = client.images().pull(reference, target, PullOptions.builder().platforms(PlatformFilter.all()).build())
+                val pulled = client.images().pull(reference, target, PlatformFilter.all())
                 pulled.digest shouldBe fixture.digest
             }
 
@@ -124,7 +123,7 @@ class RegistryContainerTest {
             registry.client().use { client ->
                 fixture.push(client, reference).digest shouldBe fixture.digest
                 client.images().resolve(reference, Platform.LINUX_ARM64).manifestDigest shouldBe fixture.images()[1].digest
-                val pulled = client.images().pull(reference, target, PullOptions.builder().platforms(PlatformFilter.all()).build())
+                val pulled = client.images().pull(reference, target, PlatformFilter.all())
                 pulled.digest shouldBe fixture.digest
             }
         }

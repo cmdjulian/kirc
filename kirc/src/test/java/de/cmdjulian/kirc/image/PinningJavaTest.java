@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.image;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import de.cmdjulian.kirc.archive.Compression;
 import de.cmdjulian.kirc.archive.ImageArchive;
 import de.cmdjulian.kirc.client.IntegrationRegistries;
 import de.cmdjulian.kirc.client.RegistryClient;
@@ -81,12 +80,12 @@ class PinningJavaTest {
                 runs.add(() -> {
                     ImageReference reference = source.repository("pinning").withTag("v1");
                     ImageOperations images = sourceClient.images();
-                    images.push(reference, image.source(), PushOptions.builder().platforms(PlatformFilter.all()).build());
-                    images.pull(reference, work.resolve("layout"), PullOptions.builder().platforms(PlatformFilter.all()).build());
-                    images.copy(reference, destination.repository("pinning").withTag("v1"), CopyOptions.builder().destination(destinationClient).build());
+                    images.push(reference, image.source(), PlatformFilter.all());
+                    images.pull(reference, work.resolve("layout"), PlatformFilter.all());
+                    images.copy(reference, destination.repository("pinning").withTag("v1"), CopyOption.destinationClient(destinationClient));
                     Path gzip = work.resolve("image.tar.gz");
-                    images.export(reference, gzip, ExportOptions.builder().compression(Compression.GZIP).build());
-                    images.export(reference, work.resolve("image.tar.zst"), ExportOptions.builder().compression(Compression.ZSTD).build());
+                    images.export(reference, gzip, Compression.GZIP);
+                    images.export(reference, work.resolve("image.tar.zst"), Compression.ZSTD);
                     try (ImageArchive archive = ImageArchive.open(gzip)) {
                         archive.verify();
                         destinationClient.images().push(destination.repository("pinning-import").withTag("v1"), archive.source());

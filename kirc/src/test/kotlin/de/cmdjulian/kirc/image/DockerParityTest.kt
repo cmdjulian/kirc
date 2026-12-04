@@ -88,7 +88,7 @@ class DockerParityTest {
         resolved.digest shouldBe craneDigest
         client.manifest(base).bytes() shouldBe craneBytes(dir, "manifest", base.toString())
 
-        val pulled = client.images().pull(base, dir.resolve("layout"), PullOptions.builder().platforms(PlatformFilter.all()).build())
+        val pulled = client.images().pull(base, dir.resolve("layout"), PlatformFilter.all())
 
         pulled.digest shouldBe craneDigest
         for (blob in pulled.blobs) {
@@ -105,7 +105,7 @@ class DockerParityTest {
     fun `an image pushed by kirc is pulled and run by docker`(@TempDir dir: Path) {
         // the base as kirc pulls it, plus a layer with a script that becomes the command
         val layout = dir.resolve("base")
-        val pulled = client.images().pull(base, layout, PullOptions.builder().platforms(PlatformFilter.single(Platform.current())).build())
+        val pulled = client.images().pull(base, layout, PlatformFilter.single(Platform.current()))
         fun blob(digest: Digest) = Files.readAllBytes(layout.resolve("blobs/sha256/${digest.hex}"))
         val baseManifest = ImageManifest.parse(blob(pulled.digest))
         val docker = baseManifest.mediaType == MediaTypes.DOCKER_MANIFEST
@@ -153,7 +153,7 @@ class DockerParityTest {
         val armByCrane = "${target.registry}/parity/crane-copy:arm64-${unique()}"
         val armByKirc = ImageReference.parse("${target.registry}/parity/kirc-copy:arm64-${unique()}")
         crane("copy", "--platform", "linux/arm64", source.toString(), armByCrane)
-        client.images().copy(source, armByKirc, CopyOptions.builder().platforms(PlatformFilter.single(Platform("linux", "arm64"))).build())
+        client.images().copy(source, armByKirc, PlatformFilter.single(Platform("linux", "arm64")))
         val expected = ImageIndex.parse(image.manifestBytes()).manifests.first { it.platform == Platform("linux", "arm64") }.digest
         crane("digest", armByCrane).trim() shouldBe expected.toString()
         client.images().manifestDigest(armByKirc) shouldBe expected

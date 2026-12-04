@@ -1,12 +1,12 @@
 package de.cmdjulian.kirc.coroutines
 
-import de.cmdjulian.kirc.image.CopyOptions
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.CopyOption
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
+import de.cmdjulian.kirc.image.PullOption
+import de.cmdjulian.kirc.image.PushOption
 import de.cmdjulian.kirc.image.ResolvedImage
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ConfigResponse
@@ -81,102 +81,72 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
 
     /** See [ImageOperations.pull]. */
-    public suspend fun pull(reference: ImageReference, target: Path): TransferResult = threads.onVirtualThread { blocking.pull(reference, target) }
+    public suspend fun pull(reference: ImageReference, target: Path, vararg options: PullOption): TransferResult =
+        threads.onVirtualThread { blocking.pull(reference, target, *options) }
 
     /** See [ImageOperations.pull]. */
-    public suspend fun pull(reference: String, target: Path): TransferResult = threads.onVirtualThread { blocking.pull(reference, target) }
-
-    /** See [ImageOperations.pull]. */
-    public suspend fun pull(reference: ImageReference, target: Path, options: PullOptions): TransferResult =
-        threads.onVirtualThread { blocking.pull(reference, target, options) }
-
-    /** See [ImageOperations.pull]. */
-    public suspend fun pull(reference: String, target: Path, options: PullOptions): TransferResult =
-        threads.onVirtualThread { blocking.pull(reference, target, options) }
+    public suspend fun pull(reference: String, target: Path, vararg options: PullOption): TransferResult =
+        threads.onVirtualThread { blocking.pull(reference, target, *options) }
 
     /** See [ImageOperations.pull]; [sink] is called on virtual threads. */
-    public suspend fun pull(reference: ImageReference, sink: ImageSink): TransferResult = threads.onVirtualThread { blocking.pull(reference, sink) }
+    public suspend fun pull(reference: ImageReference, sink: ImageSink, vararg options: PullOption): TransferResult =
+        threads.onVirtualThread { blocking.pull(reference, sink, *options) }
 
     /** See [ImageOperations.pull]; [sink] is called on virtual threads. */
-    public suspend fun pull(reference: ImageReference, sink: ImageSink, options: PullOptions): TransferResult =
-        threads.onVirtualThread { blocking.pull(reference, sink, options) }
+    public suspend fun pull(reference: String, sink: ImageSink, vararg options: PullOption): TransferResult =
+        threads.onVirtualThread { blocking.pull(reference, sink, *options) }
 
     /** See [ImageOperations.push]. */
-    public suspend fun push(reference: ImageReference, source: Path): TransferResult = threads.onVirtualThread { blocking.push(reference, source) }
+    public suspend fun push(reference: ImageReference, source: Path, vararg options: PushOption): TransferResult =
+        threads.onVirtualThread { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]. */
-    public suspend fun push(reference: String, source: Path): TransferResult = threads.onVirtualThread { blocking.push(reference, source) }
+    public suspend fun push(reference: String, source: Path, vararg options: PushOption): TransferResult =
+        threads.onVirtualThread { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]. */
-    public suspend fun push(reference: ImageReference, source: Path, options: PushOptions): TransferResult =
-        threads.onVirtualThread { blocking.push(reference, source, options) }
-
-    /** See [ImageOperations.push]. */
-    public suspend fun push(reference: String, source: Path, options: PushOptions): TransferResult =
-        threads.onVirtualThread { blocking.push(reference, source, options) }
-
-    /** See [ImageOperations.push]. */
-    public suspend fun push(source: Path): TransferResult = threads.onVirtualThread { blocking.push(source) }
-
-    /** See [ImageOperations.push]. */
-    public suspend fun push(source: Path, options: PushOptions): TransferResult = threads.onVirtualThread { blocking.push(source, options) }
+    public suspend fun push(source: Path, vararg options: PushOption): TransferResult =
+        threads.onVirtualThread { blocking.push(source, *options) }
 
     /** See [ImageOperations.push]; [source] is read on virtual threads. */
-    public suspend fun push(reference: ImageReference, source: ImageSource): TransferResult = threads.onVirtualThread { blocking.push(reference, source) }
+    public suspend fun push(reference: ImageReference, source: ImageSource, vararg options: PushOption): TransferResult =
+        threads.onVirtualThread { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]; [source] is read on virtual threads. */
-    public suspend fun push(reference: ImageReference, source: ImageSource, options: PushOptions): TransferResult =
-        threads.onVirtualThread { blocking.push(reference, source, options) }
+    public suspend fun push(reference: String, source: ImageSource, vararg options: PushOption): TransferResult =
+        threads.onVirtualThread { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public suspend fun export(reference: ImageReference, output: OutputStream): TransferResult = threads.onVirtualThread { blocking.export(reference, output) }
+    public suspend fun export(reference: ImageReference, output: OutputStream, vararg options: ExportOption): TransferResult =
+        threads.onVirtualThread { blocking.export(reference, output, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public suspend fun export(reference: String, output: OutputStream): TransferResult = threads.onVirtualThread { blocking.export(reference, output) }
+    public suspend fun export(reference: String, output: OutputStream, vararg options: ExportOption): TransferResult =
+        threads.onVirtualThread { blocking.export(reference, output, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public suspend fun export(reference: ImageReference, output: OutputStream, options: ExportOptions): TransferResult =
-        threads.onVirtualThread { blocking.export(reference, output, options) }
-
-    /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public suspend fun export(reference: String, output: OutputStream, options: ExportOptions): TransferResult =
-        threads.onVirtualThread { blocking.export(reference, output, options) }
-
-    /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public suspend fun export(references: List<ImageReference>, output: OutputStream, options: ExportOptions): List<TransferResult> =
-        threads.onVirtualThread { blocking.export(references, output, options) }
+    public suspend fun export(references: List<ImageReference>, output: OutputStream, vararg options: ExportOption): List<TransferResult> =
+        threads.onVirtualThread { blocking.export(references, output, *options) }
 
     /** See [ImageOperations.export]. */
-    public suspend fun export(reference: ImageReference, target: Path): TransferResult = threads.onVirtualThread { blocking.export(reference, target) }
+    public suspend fun export(reference: ImageReference, target: Path, vararg options: ExportOption): TransferResult =
+        threads.onVirtualThread { blocking.export(reference, target, *options) }
 
     /** See [ImageOperations.export]. */
-    public suspend fun export(reference: String, target: Path): TransferResult = threads.onVirtualThread { blocking.export(reference, target) }
+    public suspend fun export(reference: String, target: Path, vararg options: ExportOption): TransferResult =
+        threads.onVirtualThread { blocking.export(reference, target, *options) }
 
     /** See [ImageOperations.export]. */
-    public suspend fun export(reference: ImageReference, target: Path, options: ExportOptions): TransferResult =
-        threads.onVirtualThread { blocking.export(reference, target, options) }
-
-    /** See [ImageOperations.export]. */
-    public suspend fun export(reference: String, target: Path, options: ExportOptions): TransferResult =
-        threads.onVirtualThread { blocking.export(reference, target, options) }
-
-    /** See [ImageOperations.export]. */
-    public suspend fun export(references: List<ImageReference>, target: Path, options: ExportOptions): List<TransferResult> =
-        threads.onVirtualThread { blocking.export(references, target, options) }
+    public suspend fun export(references: List<ImageReference>, target: Path, vararg options: ExportOption): List<TransferResult> =
+        threads.onVirtualThread { blocking.export(references, target, *options) }
 
     /** See [ImageOperations.copy]. */
-    public suspend fun copy(source: ImageReference, destination: ImageReference): TransferResult = threads.onVirtualThread { blocking.copy(source, destination) }
+    public suspend fun copy(source: ImageReference, destination: ImageReference, vararg options: CopyOption): TransferResult =
+        threads.onVirtualThread { blocking.copy(source, destination, *options) }
 
     /** See [ImageOperations.copy]. */
-    public suspend fun copy(source: String, destination: String): TransferResult = threads.onVirtualThread { blocking.copy(source, destination) }
-
-    /** See [ImageOperations.copy]. */
-    public suspend fun copy(source: String, destination: String, options: CopyOptions): TransferResult =
-        threads.onVirtualThread { blocking.copy(source, destination, options) }
-
-    /** See [ImageOperations.copy]. */
-    public suspend fun copy(source: ImageReference, destination: ImageReference, options: CopyOptions): TransferResult =
-        threads.onVirtualThread { blocking.copy(source, destination, options) }
+    public suspend fun copy(source: String, destination: String, vararg options: CopyOption): TransferResult =
+        threads.onVirtualThread { blocking.copy(source, destination, *options) }
 
     override fun toString(): String = "SuspendingImageOperations($blocking)"
 }

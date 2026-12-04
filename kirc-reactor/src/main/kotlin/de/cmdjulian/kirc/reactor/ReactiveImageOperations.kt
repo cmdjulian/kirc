@@ -1,12 +1,12 @@
 package de.cmdjulian.kirc.reactor
 
-import de.cmdjulian.kirc.image.CopyOptions
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.CopyOption
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
+import de.cmdjulian.kirc.image.PullOption
+import de.cmdjulian.kirc.image.PushOption
 import de.cmdjulian.kirc.image.ResolvedImage
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ConfigResponse
@@ -82,88 +82,72 @@ public class ReactiveImageOperations internal constructor(
     public fun deleteManifest(reference: ImageReference): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
 
     /** See [ImageOperations.pull]. */
-    public fun pull(reference: ImageReference, target: Path): Mono<TransferResult> = threads.mono { blocking.pull(reference, target) }
+    public fun pull(reference: ImageReference, target: Path, vararg options: PullOption): Mono<TransferResult> =
+        threads.mono { blocking.pull(reference, target, *options) }
 
     /** See [ImageOperations.pull]. */
-    public fun pull(reference: String, target: Path): Mono<TransferResult> = threads.mono { blocking.pull(reference, target) }
-
-    /** See [ImageOperations.pull]. */
-    public fun pull(reference: ImageReference, target: Path, options: PullOptions): Mono<TransferResult> = threads.mono { blocking.pull(reference, target, options) }
-
-    /** See [ImageOperations.pull]. */
-    public fun pull(reference: String, target: Path, options: PullOptions): Mono<TransferResult> = threads.mono { blocking.pull(reference, target, options) }
+    public fun pull(reference: String, target: Path, vararg options: PullOption): Mono<TransferResult> =
+        threads.mono { blocking.pull(reference, target, *options) }
 
     /** See [ImageOperations.pull]; [sink] is called on virtual threads. */
-    public fun pull(reference: ImageReference, sink: ImageSink): Mono<TransferResult> = threads.mono { blocking.pull(reference, sink) }
+    public fun pull(reference: ImageReference, sink: ImageSink, vararg options: PullOption): Mono<TransferResult> =
+        threads.mono { blocking.pull(reference, sink, *options) }
 
     /** See [ImageOperations.pull]; [sink] is called on virtual threads. */
-    public fun pull(reference: ImageReference, sink: ImageSink, options: PullOptions): Mono<TransferResult> = threads.mono { blocking.pull(reference, sink, options) }
+    public fun pull(reference: String, sink: ImageSink, vararg options: PullOption): Mono<TransferResult> =
+        threads.mono { blocking.pull(reference, sink, *options) }
 
     /** See [ImageOperations.push]. */
-    public fun push(reference: ImageReference, source: Path): Mono<TransferResult> = threads.mono { blocking.push(reference, source) }
+    public fun push(reference: ImageReference, source: Path, vararg options: PushOption): Mono<TransferResult> =
+        threads.mono { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]. */
-    public fun push(reference: String, source: Path): Mono<TransferResult> = threads.mono { blocking.push(reference, source) }
+    public fun push(reference: String, source: Path, vararg options: PushOption): Mono<TransferResult> =
+        threads.mono { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]. */
-    public fun push(reference: ImageReference, source: Path, options: PushOptions): Mono<TransferResult> = threads.mono { blocking.push(reference, source, options) }
-
-    /** See [ImageOperations.push]. */
-    public fun push(reference: String, source: Path, options: PushOptions): Mono<TransferResult> = threads.mono { blocking.push(reference, source, options) }
-
-    /** See [ImageOperations.push]. */
-    public fun push(source: Path): Mono<TransferResult> = threads.mono { blocking.push(source) }
-
-    /** See [ImageOperations.push]. */
-    public fun push(source: Path, options: PushOptions): Mono<TransferResult> = threads.mono { blocking.push(source, options) }
+    public fun push(source: Path, vararg options: PushOption): Mono<TransferResult> =
+        threads.mono { blocking.push(source, *options) }
 
     /** See [ImageOperations.push]; [source] is read on virtual threads. */
-    public fun push(reference: ImageReference, source: ImageSource): Mono<TransferResult> = threads.mono { blocking.push(reference, source) }
+    public fun push(reference: ImageReference, source: ImageSource, vararg options: PushOption): Mono<TransferResult> =
+        threads.mono { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]; [source] is read on virtual threads. */
-    public fun push(reference: ImageReference, source: ImageSource, options: PushOptions): Mono<TransferResult> = threads.mono { blocking.push(reference, source, options) }
+    public fun push(reference: String, source: ImageSource, vararg options: PushOption): Mono<TransferResult> =
+        threads.mono { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public fun export(reference: ImageReference, output: OutputStream): Mono<TransferResult> = threads.mono { blocking.export(reference, output) }
+    public fun export(reference: ImageReference, output: OutputStream, vararg options: ExportOption): Mono<TransferResult> =
+        threads.mono { blocking.export(reference, output, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public fun export(reference: String, output: OutputStream): Mono<TransferResult> = threads.mono { blocking.export(reference, output) }
+    public fun export(reference: String, output: OutputStream, vararg options: ExportOption): Mono<TransferResult> =
+        threads.mono { blocking.export(reference, output, *options) }
 
     /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public fun export(reference: ImageReference, output: OutputStream, options: ExportOptions): Mono<TransferResult> = threads.mono { blocking.export(reference, output, options) }
-
-    /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public fun export(reference: String, output: OutputStream, options: ExportOptions): Mono<TransferResult> = threads.mono { blocking.export(reference, output, options) }
-
-    /** See [ImageOperations.export]; [output] is written on a virtual thread. */
-    public fun export(references: List<ImageReference>, output: OutputStream, options: ExportOptions): Mono<List<TransferResult>> = threads.mono { blocking.export(references, output, options) }
+    public fun export(references: List<ImageReference>, output: OutputStream, vararg options: ExportOption): Mono<List<TransferResult>> =
+        threads.mono { blocking.export(references, output, *options) }
 
     /** See [ImageOperations.export]. */
-    public fun export(reference: ImageReference, target: Path): Mono<TransferResult> = threads.mono { blocking.export(reference, target) }
+    public fun export(reference: ImageReference, target: Path, vararg options: ExportOption): Mono<TransferResult> =
+        threads.mono { blocking.export(reference, target, *options) }
 
     /** See [ImageOperations.export]. */
-    public fun export(reference: String, target: Path): Mono<TransferResult> = threads.mono { blocking.export(reference, target) }
+    public fun export(reference: String, target: Path, vararg options: ExportOption): Mono<TransferResult> =
+        threads.mono { blocking.export(reference, target, *options) }
 
     /** See [ImageOperations.export]. */
-    public fun export(reference: ImageReference, target: Path, options: ExportOptions): Mono<TransferResult> = threads.mono { blocking.export(reference, target, options) }
-
-    /** See [ImageOperations.export]. */
-    public fun export(reference: String, target: Path, options: ExportOptions): Mono<TransferResult> = threads.mono { blocking.export(reference, target, options) }
-
-    /** See [ImageOperations.export]. */
-    public fun export(references: List<ImageReference>, target: Path, options: ExportOptions): Mono<List<TransferResult>> = threads.mono { blocking.export(references, target, options) }
+    public fun export(references: List<ImageReference>, target: Path, vararg options: ExportOption): Mono<List<TransferResult>> =
+        threads.mono { blocking.export(references, target, *options) }
 
     /** See [ImageOperations.copy]. */
-    public fun copy(source: ImageReference, destination: ImageReference): Mono<TransferResult> = threads.mono { blocking.copy(source, destination) }
+    public fun copy(source: ImageReference, destination: ImageReference, vararg options: CopyOption): Mono<TransferResult> =
+        threads.mono { blocking.copy(source, destination, *options) }
 
     /** See [ImageOperations.copy]. */
-    public fun copy(source: String, destination: String): Mono<TransferResult> = threads.mono { blocking.copy(source, destination) }
-
-    /** See [ImageOperations.copy]. */
-    public fun copy(source: String, destination: String, options: CopyOptions): Mono<TransferResult> = threads.mono { blocking.copy(source, destination, options) }
-
-    /** See [ImageOperations.copy]. */
-    public fun copy(source: ImageReference, destination: ImageReference, options: CopyOptions): Mono<TransferResult> = threads.mono { blocking.copy(source, destination, options) }
+    public fun copy(source: String, destination: String, vararg options: CopyOption): Mono<TransferResult> =
+        threads.mono { blocking.copy(source, destination, *options) }
 
     override fun toString(): String = "ReactiveImageOperations($blocking)"
 }

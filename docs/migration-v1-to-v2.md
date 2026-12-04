@@ -57,7 +57,7 @@ images and a `RepositoryRef` for repositories (`reference.repositoryRef`).
 | `initiateBlobUpload`, `uploadBlobChunks`, `uploadBlobStream`, `finishBlobUpload`, `uploadStatus`, `cancelBlobUpload` | `startUpload`, `uploadChunk`, `uploadStream`, `completeUpload`, `uploadStatus`, `cancelUpload`; or simply `pushBlob(repositoryRef, BlobSource.of(path))` |
 | `uploadManifest(repository, reference, manifest)` | `client.putManifest(reference, bytes, mediaType)` / `putManifest(reference, manifestResponse)` |
 | `upload(repository, reference, tar: Source, uploadMode): Digest` | `client.images().push(reference, archivePath).digest`, or from a stream: `ImageArchive.open(inputStream).use { client.images().push(reference, it.image().source()) }` |
-| `download(repository, reference): Source` / `download(…, destination: Sink)` | `client.images().export(reference, outputStream \| path[, ExportOptions])` (`docker save` format, Docker 25+) |
+| `download(repository, reference): Source` / `download(…, destination: Sink)` | `client.images().export(reference, outputStream \| path, ExportOption...)` (`docker save` format, Docker 25+) |
 
 | 1.x `*ContainerImageClient` | 2.0 |
 |---|---|
@@ -163,12 +163,12 @@ exports stream, and only `ImageArchive.open(InputStream)` spools to `java.io.tmp
   are wanted on a Mac. Resolution follows nested indexes, skips attestation manifests and falls back to the
   config's platform; a single-manifest image is accepted whatever its platform unless a platform is requested.
 - **Push of `docker save` archives** compresses uncompressed `layer.tar` files with gzip on the fly (like `docker
-  push`) instead of pushing them uncompressed, so digests now match `docker push`. `PushOptions.layerCompression(NONE)`
+  push`) instead of pushing them uncompressed, so digests now match `docker push`. A `Compression.NONE` push option
   restores the old behaviour, `ZSTD` gives zstd layers. Compressed layers (Docker 25+, containerd store) are pushed as
   they are.
 - **Export** (`download` in 1.x) writes the Docker 25 format (OCI layout + `manifest.json` + `repositories`) for the
-  current platform by default; `ExportOptions.platforms(PlatformFilter.all())` keeps every platform,
-  `format(ArchiveFormat.LEGACY)` the pre-25 layout, `compression(GZIP | ZSTD)` compresses the archive.
+  current platform by default; a `PlatformFilter.all()` export option keeps every platform,
+  `ArchiveFormat.LEGACY` the pre-25 layout, `Compression.GZIP` or `ZSTD` compresses the archive.
 - **Jackson is gone.** Model types have no Jackson annotations; JSON is kotlinx-serialization inside kirc. Bind
   `ImageReference` yourself (below). Spring's conversion service binds it from a `String` without help (public
   `ImageReference(String)` constructor), so `@ConfigurationProperties` and `@Value` keep working.

@@ -53,7 +53,7 @@ class ImageOperationsIntegrationTest {
             val reference = repository.withTag("v1")
             val events = CopyOnWriteArrayList<ProgressEvent>()
 
-            val pushed = images.push(reference, image.writeLayout(dir.resolve("source")), PushOptions.builder().progress { events += it }.build())
+            val pushed = images.push(reference, image.writeLayout(dir.resolve("source")), TransferOption.progress { events += it })
 
             pushed.digest shouldBe image.digest
             kinds(events).shouldContainExactly(ProgressEvent.Kind.COMPLETED)
@@ -72,23 +72,23 @@ class ImageOperationsIntegrationTest {
 
             // pull everything, then one platform
             val layout = dir.resolve("pulled")
-            val all = images.pull(reference, layout, PullOptions.builder().platforms(PlatformFilter.all()).build())
+            val all = images.pull(reference, layout, PlatformFilter.all())
             all.digest shouldBe image.digest
             (image.blobs + image.manifests.mapValues { it.value.second }).forEach { [digest, bytes] -> blob(layout, digest) shouldBe bytes }
-            val v7 = images.pull(reference, dir.resolve("v7"), PullOptions.builder().platforms(PlatformFilter.single(armV7)).build())
+            val v7 = images.pull(reference, dir.resolve("v7"), PlatformFilter.single(armV7))
             v7.root.platform shouldBe armV7
             blob(dir.resolve("v7"), v7.digest) shouldBe image.manifestBytes(v7.digest)
 
             // copy within the registry mounts every blob and keeps the digest
             events.clear()
             val copy = target.repository("multi-copy").withTag("v1")
-            val copied = images.copy(reference, copy, CopyOptions.builder().progress { events += it }.build())
+            val copied = images.copy(reference, copy, TransferOption.progress { events += it })
             copied.digest shouldBe image.digest
             kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
             images.manifestDigest(copy) shouldBe image.digest
 
             // a subset is a new index
-            val subset = images.copy(reference, copy.withTag("subset"), CopyOptions.builder().platforms(PlatformFilter.matching(amd64, arm64)).build())
+            val subset = images.copy(reference, copy.withTag("subset"), PlatformFilter.matching(amd64, arm64))
             subset.digest shouldNotBe image.digest
             val index = ImageIndex.parse(client.manifest(copy.withTag("subset")).bytes())
             index.manifests.mapNotNull { it.platform }.shouldContainExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
@@ -96,7 +96,7 @@ class ImageOperationsIntegrationTest {
 
             // pushing again finds everything
             events.clear()
-            images.push(reference, ImageSource.ociLayout(layout), PushOptions.builder().progress { events += it }.build())
+            images.push(reference, ImageSource.ociLayout(layout), TransferOption.progress { events += it })
             kinds(events).shouldContainExactly(ProgressEvent.Kind.EXISTED)
         }
     }
@@ -113,12 +113,12 @@ class ImageOperationsIntegrationTest {
             val resolved = images.resolve(first, amd64)
             resolved.manifest.mediaType shouldBe MediaTypes.DOCKER_MANIFEST
             resolved.index!!.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
-            val pulled = images.pull(first, dir, PullOptions.builder().platforms(PlatformFilter.all()).build())
+            val pulled = images.pull(first, dir, PlatformFilter.all())
             pulled.root.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
 
             val events = CopyOnWriteArrayList<ProgressEvent>()
             val second = target.repository("docker").withTag("v1")
-            images.push(second, dir, PushOptions.builder().mountFrom(first.repositoryRef).progress { events += it }.build())
+            images.push(second, dir, PushOption.mountFrom(first.repositoryRef), TransferOption.progress { events += it })
             kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
             client.manifest(second).bytes() shouldBe image.manifestBytes()
         }
@@ -138,7 +138,7 @@ class ImageOperationsIntegrationTest {
                 val events = CopyOnWriteArrayList<ProgressEvent>()
                 val target = destination.repository("cross").withTag("v1")
 
-                val copied = reader.images().copy(sourceRef, target, CopyOptions.builder().destination(writer).progress { events += it }.build())
+                val copied = reader.images().copy(sourceRef, target, CopyOption.destinationClient(writer), TransferOption.progress { events += it })
 
                 copied.digest shouldBe image.digest
                 kinds(events).shouldContainExactly(ProgressEvent.Kind.COMPLETED)
@@ -157,7 +157,7 @@ class ImageOperationsIntegrationTest {
         )
         RegistryClient.builder().credentials(credentials).build().use { client ->
             val target = destination.repository("cross-single").withTag("arm")
-            val copied = client.images().copy(sourceRef, target, CopyOptions.builder().platforms(PlatformFilter.single(arm64)).build())
+            val copied = client.images().copy(sourceRef, target, PlatformFilter.single(arm64))
             copied.root.platform shouldBe arm64
             client.images().resolve(target).platform shouldBe arm64
         }
@@ -178,7 +178,7 @@ class ImageOperationsIntegrationTest {
             client.referrers(sourceRepo, image.digest).map { it.digest }.shouldContainExactly(signature.digest)
 
             val target = destination.repository("referrers").withTag("v1")
-            client.images().copy(sourceRepo.withTag("v1"), target, CopyOptions.builder().referrers(true).build())
+            client.images().copy(sourceRepo.withTag("v1"), target, CopyOption.INCLUDE_REFERRERS)
 
             val referrers = client.referrers(target.repositoryRef, image.digest)
             referrers.map { it.digest }.shouldContainExactly(signature.digest)
@@ -200,7 +200,7 @@ class ImageOperationsIntegrationTest {
             second.push(client, b)
 
             client.images().pull(a, dir)
-            client.images().pull(b, dir, PullOptions.builder().platforms(PlatformFilter.single(arm64)).build())
+            client.images().pull(b, dir, PlatformFilter.single(arm64))
 
             val entries = ImageIndex.parse(Files.readAllBytes(dir.resolve("index.json"))).manifests
             entries.map { it.annotations[Annotations.REF_NAME] }.shouldContainExactly("a", "b")

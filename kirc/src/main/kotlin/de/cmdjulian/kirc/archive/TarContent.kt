@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.archive
 
 import de.cmdjulian.kirc.CorruptArchiveException
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.model.ManifestResponse
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -350,7 +351,7 @@ internal class TarContent private constructor(
         const val DEFAULT_MAX_ENTRIES: Int = 100_000
 
         /** Indexes [file], whose [compression] was sniffed already. */
-        fun open(file: Path, compression: Compression, options: ArchiveOptions, deleteOnClose: Boolean): TarContent {
+        fun open(file: Path, compression: Compression, options: ArchiveSettings, deleteOnClose: Boolean): TarContent {
             val content = TarContent(file, compression, options.maxZstdWindow, options.maxMetadata, options.maxEntries, deleteOnClose)
             try {
                 content.index()

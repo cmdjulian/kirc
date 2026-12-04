@@ -4,19 +4,17 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.Page
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.ProgressEvent
-import de.cmdjulian.kirc.image.ProgressListener
-import de.cmdjulian.kirc.image.PullOptions
 import de.cmdjulian.kirc.image.TestLayer
+import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -161,7 +159,7 @@ class ReactiveRegistryClientTest {
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
         val listenerThreads = CopyOnWriteArrayList<Thread>()
-        val options = PullOptions.builder().progress(ProgressListener { listenerThreads += Thread.currentThread() }).build()
+        val options = TransferOption.progress { listenerThreads += Thread.currentThread() }
 
         Mono.defer { images.pull(reference, dir.resolve("parallel"), options) }.subscribeOn(Schedulers.parallel()).block()
         Mono.defer { images.pull(reference, dir.resolve("elastic"), options) }.subscribeOn(Schedulers.boundedElastic()).block()
@@ -218,9 +216,9 @@ class ReactiveRegistryClientTest {
             digest in layers
         }
         val started = CopyOnWriteArrayList<Digest>()
-        val options = PullOptions.builder().parallelism(4).progress(ProgressListener { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }).build()
+        val progress = TransferOption.progress { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }
 
-        shouldThrowAny { images.pull(registry.reference("app"), dir, options).timeout(Duration.ofSeconds(2)).block() }.shouldHaveCauseInstanceOf<TimeoutException>()
+        shouldThrowAny { images.pull(registry.reference("app"), dir, TransferOption.parallelism(4), progress).timeout(Duration.ofSeconds(2)).block() }.shouldHaveCauseInstanceOf<TimeoutException>()
 
         started shouldContainAll layers
         withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
@@ -318,7 +316,7 @@ class ReactiveRegistryClientTest {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val file = dir.resolve("app.tar.zst")
-        images.export(registry.reference("app:v1"), file, ExportOptions.builder().compression(Compression.ZSTD).build()).block()
+        images.export(registry.reference("app:v1"), file, Compression.ZSTD).block()
 
         val opened = ReactiveImageArchive.open(file)
         ReactiveImageArchive.open(file).block()!!.use { archive ->
@@ -387,7 +385,7 @@ class ReactiveRegistryClientTest {
         }
         val target = dir.resolve("app.tar.gz")
 
-        val subscription = images.export(registry.reference("app:v1"), target, ExportOptions.builder().compression(Compression.GZIP).build()).subscribe()
+        val subscription = images.export(registry.reference("app:v1"), target, Compression.GZIP).subscribe()
         withClue("the layer download started") { layerRequested.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         subscription.dispose()
 
