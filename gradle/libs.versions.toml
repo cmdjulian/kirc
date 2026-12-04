@@ -12,6 +12,9 @@ kotest = "6.2.7"
 assertj = "3.27.7"
 graalvm-buildtools = "1.1.20"
 kover = "0.9.11"
+# ktlint 2.0 (alpha, new group io.github.ktlint.core) is the first release whose parser reads Kotlin 2.5 syntax (name-based
+# and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
+ktlint = "2.0.0-ALPHA-5"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -28,6 +31,7 @@ junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
 # Java tests only (src/test/java); the Kotlin tests use kotest assertions
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
+ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

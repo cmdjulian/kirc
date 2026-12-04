@@ -32,6 +32,9 @@ jobs:
         with:
           # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
           cache-read-only: false
+      - name: ktlint
+        # fails fast on formatting errors, before the long build
+        run: ./gradlew ktlintCheck --continue
       - name: Build and test
         # unit, protocol, integration and Docker parity tests, kirc-testing's Testcontainers tests, KDoc check. The Docker
         # parity tests need no tools on the runner: Docker (docker:dind, both image stores), crane and zstd run in
