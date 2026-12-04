@@ -71,18 +71,25 @@ case "$command" in
       chmod 644 "$state/certs/token.key"
     fi
 
-    # The realm contains the published port of the token service, so it has to run first.
-    compose up --detach --quiet-pull auth > /dev/null || failed "could not start the token service (see the output above)"
+    # registry:3 looks the signing key up by its JWK thumbprint (RFC 7638), registry:2 and zot by its libtrust key ID.
+    awk '{ print } /^token:$/ { print "  disable_legacy_key_id: true" }' "$here/auth_config.yml" > "$state/auth3_config.yml"
+    grep -q 'disable_legacy_key_id: true' "$state/auth3_config.yml" || failed "could not write auth3_config.yml"
+
+    # The realms contain the published ports of the token services, so they have to run first.
+    compose up --detach --quiet-pull auth auth3 > /dev/null || failed "could not start the token services (see the output above)"
     export KIRC_IT_REALM="http://127.0.0.1:$(published_port auth 5001)/auth"
+    export KIRC_IT_REALM3="http://127.0.0.1:$(published_port auth3 5001)/auth"
     sed "s#\${KIRC_IT_REALM}#$KIRC_IT_REALM#" "$here/zot-token.json" > "$state/zot-token.json"
     compose up --detach --quiet-pull > /dev/null || failed "could not start the registries (see the output above)"
-    # The token registries answer 401 without asking the token service, so it needs its own check.
-    wait_for "$KIRC_IT_REALM" || { compose logs auth >&2 || true; failed "token service did not become ready"; }
+    # The token registries answer 401 without asking the token services, so they need their own check.
+    for realm in "$KIRC_IT_REALM" "$KIRC_IT_REALM3"; do
+      wait_for "$realm" || { compose logs auth auth3 >&2 || true; failed "token service $realm did not become ready"; }
+    done
 
     tmp=$properties.tmp
-    printf 'realm=%s\n' "$KIRC_IT_REALM" > "$tmp"
+    printf 'realm=%s\nrealm3=%s\n' "$KIRC_IT_REALM" "$KIRC_IT_REALM3" > "$tmp"
     for service in $(compose config --services); do
-      [ "$service" = auth ] && continue
+      case "$service" in auth | auth3) continue ;; esac
       port=$(published_port "$service" 5000)
       # registry2-anonymous -> registry2.anonymous
       printf '%s=127.0.0.1:%s\n' "${service/-/.}" "$port" >> "$tmp"

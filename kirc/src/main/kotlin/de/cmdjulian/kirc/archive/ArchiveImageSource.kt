@@ -25,7 +25,7 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
      * Prepares the push of [graph] (built from this source by [resolver]): checks the diff ids of its layers (see
      * [ArchiveOptions.verifyDiffIds]) and returns the blobs, uncompressed layers compressed with [compression] unless
      * it is [Compression.NONE]. A compressed archive is read one blob after the other in archive order
-     * ([PushPlan.sequential]), so its blobs come in that order.
+     * ([PushPlan.maxParallel] 1), so its blobs come in that order.
      */
     fun plan(graph: ImageGraph, resolver: Resolver, compression: Compression): PushPlan {
         val layers = archive.diffIds(graph.manifests.map { it.descriptor })
@@ -54,11 +54,29 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
         }
         val sequential = !archive.randomAccess
         val ordered = if (sequential) ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archive.ordinal(it.digest) }) else graph
-        return PushPlan(ordered, blobs, sequential)
+        val maxParallel = when {
+            sequential -> 1
+            compression == Compression.ZSTD && graph.blobs.any(::converts) -> MAX_ZSTD_ENCODERS
+            else -> Int.MAX_VALUE
+        }
+        return PushPlan(ordered, blobs, maxParallel)
     }
 
     override fun toString(): String = "ArchiveImageSource($archive, $image)"
 
-    /** How to push an archive's image: the graph (blobs in reading order), the blobs, whether one at a time. */
-    class PushPlan(val graph: ImageGraph, val blobs: BlobProvider, val sequential: Boolean)
+    /**
+     * How to push an archive's image: the graph (blobs in reading order), the blobs and how many of them may be pushed
+     * at once at most: one for a compressed archive (read one blob after the other), [MAX_ZSTD_ENCODERS] if layers are
+     * compressed with zstd on the fly.
+     */
+    class PushPlan(val graph: ImageGraph, val blobs: BlobProvider, val maxParallel: Int)
 }
+
+/**
+ * The most layers compressed with zstd at once by one push (not per process: concurrent pushes each run up to this
+ * many). aircompressor's encoder buffers four windows of input (8 MiB at level 3), grown in doubling steps that are
+ * humongous (old generation) arrays in G1, so each running encoder costs about 15 MiB of old generation until a
+ * collection; more than two at once in one push would not fit a small heap (`resourceTest` runs one push at a time
+ * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip keeps a 32 KiB window and needs no limit.
+ */
+internal const val MAX_ZSTD_ENCODERS: Int = 2

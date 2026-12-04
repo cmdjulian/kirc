@@ -64,8 +64,10 @@ public class PullOptions private constructor(builder: Builder) {
  *   mounted from it (cross-repository mount) instead of uploaded, falling back to an upload if that fails
  * @property layerCompression how the uncompressed layers of an image archive ([de.cmdjulian.kirc.archive.ImageArchive],
  *   e.g. the `layer.tar` files of `docker save`) are compressed while they are pushed: [Compression.GZIP] (default,
- *   like `docker push`), [Compression.ZSTD] (the image gets an OCI manifest then) or [Compression.NONE] to push them
- *   uncompressed. Compressed layers and layers of other sources are pushed as they are.
+ *   like `docker push`), [Compression.ZSTD] (the image gets an OCI manifest then; at most two layers of a push are
+ *   compressed and pushed at once, because each zstd encoder buffers 8 MiB: plan about 30 MiB of heap per concurrent
+ *   zstd push) or [Compression.NONE] to push them uncompressed.
+ *   Compressed layers and layers of other sources are pushed as they are.
  */
 public class PushOptions private constructor(builder: Builder) {
     public val platforms: PlatformFilter = builder.platforms

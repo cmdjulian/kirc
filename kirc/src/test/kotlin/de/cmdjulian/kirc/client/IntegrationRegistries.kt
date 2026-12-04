@@ -55,6 +55,8 @@ object IntegrationRegistries {
         REGISTRY2_BASIC("registry2.basic", Kind.REGISTRY2, Auth.BASIC),
         REGISTRY2_TOKEN("registry2.token", Kind.REGISTRY2, Auth.TOKEN),
         REGISTRY3_ANONYMOUS("registry3.anonymous", Kind.REGISTRY3, Auth.ANONYMOUS),
+        REGISTRY3_BASIC("registry3.basic", Kind.REGISTRY3, Auth.BASIC),
+        REGISTRY3_TOKEN("registry3.token", Kind.REGISTRY3, Auth.TOKEN),
         ZOT_ANONYMOUS("zot.anonymous", Kind.ZOT, Auth.ANONYMOUS),
         ZOT_BASIC("zot.basic", Kind.ZOT, Auth.BASIC),
         ZOT_TOKEN("zot.token", Kind.ZOT, Auth.TOKEN),

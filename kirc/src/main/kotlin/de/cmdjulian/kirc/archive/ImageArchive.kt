@@ -25,6 +25,8 @@ import de.cmdjulian.kirc.model.PlatformMatcher
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.nio.channels.ClosedByInterruptException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -519,9 +521,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 val compression = Compression.sniff(buffered)
                 try {
                     Files.newOutputStream(spool).use { out -> compression.decompress(buffered, options.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE) }
-                } catch (e: ClosedByInterruptException) {
-                    throw interrupted(e)
                 } catch (e: IOException) {
+                    // the spool file's channel or [input] was interrupted (a socket timeout is no interrupt)
+                    if (e is ClosedByInterruptException || e is InterruptedIOException && e !is SocketTimeoutException) throw interrupted(e)
                     corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
                 return create(TarContent.open(spool, Compression.NONE, options, true), options)

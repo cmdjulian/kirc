@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.image
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.TestThreads
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
@@ -380,7 +381,7 @@ class TransferTest {
             if (digest in layers) hang(exchange, aborted)
             digest in layers
         }
-        val baseline = platformThreads()
+        val baseline = TestThreads.platformThreads()
         val (listener, events) = events()
         val failure = AtomicReference<Throwable>()
         registry.client().use { own ->
@@ -392,6 +393,7 @@ class TransferTest {
                 }
             }
             waitUntil { events.count { it.kind == ProgressEvent.Kind.STARTED } == image.blobs.size }
+            assertThat(TestThreads.kircPlatformThreads() - baseline).describedAs("the client's selector threads").isNotEmpty()
 
             caller.interrupt()
 
@@ -401,7 +403,7 @@ class TransferTest {
         assertThat(Transfers.alive.get()).isZero()
         assertThat(aborted.await(10, TimeUnit.SECONDS)).describedAs("the server saw every download aborted").isTrue()
         Files.walk(dir).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).isEmpty() }
-        waitUntil { platformThreads() <= baseline }
+        TestThreads.awaitEnded(baseline)
     }
 
     // -------------------------------------------------------------------------------------------------------- push
@@ -520,7 +522,7 @@ class TransferTest {
      * all [blobs] started and checks that it throws `InterruptedException` promptly and leaves no threads behind.
      */
     private fun interrupted(blobs: List<Digest>, vararg others: FakeRegistry, operation: (RegistryClient, ProgressListener) -> Unit) {
-        val baseline = platformThreads()
+        val baseline = TestThreads.platformThreads()
         val (listener, events) = events()
         val failure = AtomicReference<Throwable>()
         registry.client(*others).use { own ->
@@ -532,6 +534,7 @@ class TransferTest {
                 }
             }
             waitUntil { events.filter { it.kind == ProgressEvent.Kind.STARTED }.map { it.descriptor.digest }.containsAll(blobs) }
+            assertThat(TestThreads.kircPlatformThreads() - baseline).describedAs("the client's selector threads").isNotEmpty()
 
             caller.interrupt()
 
@@ -539,7 +542,7 @@ class TransferTest {
         }
         assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
         assertThat(Transfers.alive.get()).isZero()
-        waitUntil { platformThreads() <= baseline }
+        TestThreads.awaitEnded(baseline)
     }
 
     @Test
@@ -874,12 +877,5 @@ class TransferTest {
                 Thread.sleep(20)
             }
         }
-
-        /**
-         * Live platform threads, without the virtual thread scheduler's carriers (they come and go with load) and the
-         * JDK's timer thread for sleeping virtual threads (started once, on first use).
-         */
-        fun platformThreads(): Int = Thread.getAllStackTraces().keys
-            .count { it.isAlive && !it.isVirtual && !it.name.startsWith("ForkJoinPool") && it.name != "VirtualThread-unparker" }
     }
 }

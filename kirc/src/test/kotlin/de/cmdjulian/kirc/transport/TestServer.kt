@@ -29,10 +29,15 @@ class Recorded(val method: String, val uri: URI, val headers: Headers, val proto
 
 /**
  * A small HTTP(S) server on `com.sun.net.httpserver` for transport and protocol tests. Every request is recorded
- * (without its body) and handed to [handler] on a virtual thread.
+ * (without its body) and handed to [handler] on a daemon platform thread of a cached pool.
+ *
+ * Not on virtual threads: the JDK `HttpServer` serializes its exchanges on monitors (`synchronized`), and with many
+ * concurrent requests (the facades' 100 concurrent resolves) handlers contending on them pinned all carrier threads in
+ * native images (GraalVM for JDK 21), so the client's virtual threads, kirc's, could no longer run. The server is the
+ * test's infrastructure; kirc's own threads stay virtual.
  */
 class TestServer private constructor(private val server: HttpServer, val scheme: String) : AutoCloseable {
-    private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+    private val executor: ExecutorService = Executors.newCachedThreadPool(Thread.ofPlatform().name("test-server-", 0).daemon(true).factory())
     val requests: MutableList<Recorded> = CopyOnWriteArrayList()
 
     @Volatile

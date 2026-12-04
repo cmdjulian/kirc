@@ -23,6 +23,12 @@ kirc 2 is a rewrite and not compatible with 1.x. The 1.x line continues on `main
   registry `copy` (streamed, cross-repository mount, platform subsets, referrers); parallel transfers on virtual
   threads (3 down / 5 up like Docker), digest verification, `Range` resume, progress events, cancellation by interrupt;
   the referrers tag is maintained for manifests with `subject` on registries without referrers API
+- Facades with the same methods as the blocking client: `RegistryClient.suspending()` (`kirc-coroutines`:
+  `SuspendingRegistryClient`, `SuspendingImageOperations`, `SuspendingImageArchive`, pages as `Flow`) and
+  `RegistryClient.reactive()` (`kirc-reactor`: `ReactiveRegistryClient`, `ReactiveImageOperations`,
+  `ReactiveImageArchive`, `Mono`s, pages as `Flux`); calls run on virtual threads owned by the facade, cancelling a
+  coroutine or disposing a subscription aborts the HTTP exchanges
+- An archive push compresses at most two layers with zstd at once (each encoder buffers 8 MiB)
 
 ## [Unreleased] – 1.x
 

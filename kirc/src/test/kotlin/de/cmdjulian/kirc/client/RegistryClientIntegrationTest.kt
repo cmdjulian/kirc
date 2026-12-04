@@ -278,11 +278,11 @@ class RegistryClientIntegrationTest {
         target.client(target.credentials(IntegrationRegistries.USER, "wrong")).use { client ->
             assertThatThrownBy { client.manifest(repository.withTag("v1")) }.isInstanceOf(UnauthorizedException::class.java)
         }
-        // the reader may pull, but not push or delete; registry:2 with htpasswd has no permissions, every user may do
-        // everything
+        // the reader may pull, but not push or delete; registry:2 and registry:3 with htpasswd have no permissions,
+        // every user may do everything
         target.client(target.reader()).use { client ->
             assertThat(client.manifest(repository.withTag("v1")).bytes()).isEqualTo(image.bytes)
-            if (target != Target.REGISTRY2_BASIC) {
+            if (target.kind == Kind.ZOT || target.auth == Auth.TOKEN) {
                 // the token services leave out the actions the user may not do, so the registry answers 401
                 // insufficient_scope; zot checks its access control after authentication and answers 403
                 val denied = if (target == Target.ZOT_BASIC) DeniedException::class.java else UnauthorizedException::class.java
@@ -291,7 +291,7 @@ class RegistryClientIntegrationTest {
             }
         }
         // anonymous pull of a public repository through the token service
-        if (target.kind == Kind.REGISTRY2 && target.auth == Auth.TOKEN) {
+        if (target.kind != Kind.ZOT && target.auth == Auth.TOKEN) {
             val public = RepositoryRef(target.registry, Repository(IntegrationRegistries.uniqueName("public").replace("it/", "public/")))
             val publicImage = target.client().use { pushImage(it, public, "v1") }
             target.client(CredentialProvider.anonymous()).use { client ->

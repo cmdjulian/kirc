@@ -125,6 +125,7 @@ object ImageBuilder {
         layer(mapOf("$name.txt" to "layer $name\n"), compression.layerMediaType(docker = false), compression)
 
     /** An image manifest for [platform] with [layers]; Docker schema 2 media types if [docker]. */
+    @JvmOverloads
     fun image(
         platform: Platform,
         layers: List<TestLayer> = listOf(layer(platform.format())),
