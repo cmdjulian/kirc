@@ -9,8 +9,9 @@ import java.io.InputStream
 import java.nio.file.Path
 
 /**
- * Where [ImageOperations.push] takes an image from: an OCI image layout ([ociLayout]) or anything else that can name
- * its root manifest and serve manifests and blobs by descriptor.
+ * Where [ImageOperations.push] takes an image from: an OCI image layout ([ociLayout]), an image archive
+ * ([de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage.source]) or anything else that can name its root manifest and
+ * serve manifests and blobs by descriptor.
  *
  * Implementations are called from several threads at once (blobs are pushed in parallel) and must be thread-safe.
  */

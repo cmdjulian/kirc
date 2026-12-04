@@ -10,14 +10,19 @@ import de.cmdjulian.kirc.client.PushedBlob
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.client.UploadSession
 import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RepositoryRef
+import java.io.FilterInputStream
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Pushes an [ImageGraph] to [target] like `docker push`: the blobs in parallel (each `HEAD` first, mounted from
@@ -34,17 +39,25 @@ internal class Pusher(
 ) {
     private val repository = target.repositoryRef
 
-    /** Pushes [graph], taking the blob contents from [blobs]. */
+    /**
+     * Pushes [graph], taking the blob contents from [blobs]. Blobs the provider converts (see
+     * [BlobProvider.conversion]) are uploaded with the digest and size computed while streaming, and the
+     * manifests referring to them are rebuilt with the new descriptors before they are pushed.
+     */
     fun push(graph: ImageGraph, blobs: BlobProvider): TransferResult {
         val transferred = AtomicLong()
         val abandoned = ConcurrentLinkedQueue<UploadSession>()
+        val converted = ConcurrentHashMap<Digest, Descriptor>()
         try {
             Transfers.run(
                 parallelism,
                 graph.blobs.map { descriptor ->
                     {
                         try {
-                            transferred.addAndGet(pushBlob(descriptor, blobs.open(descriptor), abandoned))
+                            val conversion = blobs.conversion(descriptor)
+                            val pushed = pushBlob(descriptor, conversion, blobs, abandoned)
+                            transferred.addAndGet(if (pushed.outcome == PushedBlob.Outcome.UPLOADED) pushed.size else 0)
+                            if (conversion != null) converted[descriptor.digest] = Descriptor(conversion.mediaType, pushed.digest, pushed.size)
                         } catch (e: Throwable) {
                             throw blobs.failure(descriptor, e)
                         } finally {
@@ -58,34 +71,51 @@ internal class Pusher(
             if (e !is InterruptedException && !Thread.currentThread().isInterrupted) abandoned.forEach(::cancelQuietly)
             throw e
         }
-        graph.manifests.forEachIndexed { i, node ->
-            val reference = if (i == graph.manifests.lastIndex) target else repository.withDigest(node.descriptor.digest)
+        val pushed = if (converted.isEmpty()) graph else ManifestRewriter.rewrite(graph, converted)
+        pushed.manifests.forEachIndexed { i, node ->
+            val reference = if (i == pushed.manifests.lastIndex) target else repository.withDigest(node.descriptor.digest)
             putManifest(reference, node)
         }
-        return TransferResult(target, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.get())
+        return TransferResult(target, pushed.root, pushed.manifests.map { it.descriptor }, pushed.blobs, transferred.get())
     }
 
-    /** Pushes one blob; returns the number of bytes uploaded. */
-    private fun pushBlob(descriptor: Descriptor, source: BlobSource, abandoned: ConcurrentLinkedQueue<UploadSession>): Long {
+    /**
+     * Pushes one blob. A blob with a [conversion] differs from [descriptor] (e.g. a layer compressed on the fly): it
+     * is streamed with unknown size and digest, which the result reports; its progress counts the bytes of
+     * [descriptor] read for it.
+     */
+    private fun pushBlob(descriptor: Descriptor, conversion: Conversion?, blobs: BlobProvider, abandoned: ConcurrentLinkedQueue<UploadSession>): PushedBlob {
         val blobProgress = BlobProgress(progress, descriptor)
-        // keeps the source seekable: a chunked upload or a retry opens it at the offset it sends from
-        val tracked = BlobSource.ranged(
-            { offset, length -> blobProgress.track(source.open(offset, length), offset) },
-            descriptor.size,
-            descriptor.digest,
-        )
+        val sourceFailure = AtomicReference<Throwable>()
+        val tracked = if (conversion != null) {
+            BlobSource.of { SourceFailures(conversion.open { blobProgress.track(it) }, sourceFailure) }
+        } else {
+            val source = blobs.open(descriptor)
+            // keeps the source seekable: a chunked upload or a retry opens it at the offset it sends from
+            BlobSource.ranged({ offset, length -> SourceFailures(blobProgress.track(source.open(offset, length), offset), sourceFailure) }, descriptor.size, descriptor.digest)
+        }
         val pushed = try {
-            client.pushBlob(repository, tracked, mountFrom, abandoned::add)
-        } catch (e: KircException) {
-            // a mount the credentials do not allow (no pull on the source) falls back to an upload, like docker
-            if (mountFrom == null || (e !is DeniedException && e !is UnauthorizedException)) throw e
-            client.pushBlob(repository, tracked, null, abandoned::add)
+            try {
+                client.pushBlob(repository, tracked, mountFrom, abandoned::add)
+            } catch (e: KircException) {
+                // a mount the credentials do not allow (no pull on the source) falls back to an upload, like docker
+                if (mountFrom == null || (e !is DeniedException && e !is UnauthorizedException)) throw e
+                client.pushBlob(repository, tracked, null, abandoned::add)
+            }
+        } catch (e: Exception) {
+            // the transport reports a failing body read (e.g. a digest mismatch of the source) as a network error
+            val cause = sourceFailure.get()
+            if (cause == null || cause === e || e is InterruptedException) throw e
+            throw cause.apply { addSuppressed(e) }
         }
-        return when (pushed.outcome) {
-            PushedBlob.Outcome.EXISTED -> 0L.also { blobProgress.finished(ProgressEvent.Kind.EXISTED) }
-            PushedBlob.Outcome.MOUNTED -> 0L.also { blobProgress.finished(ProgressEvent.Kind.MOUNTED) }
-            PushedBlob.Outcome.UPLOADED -> descriptor.size.also { blobProgress.finished(ProgressEvent.Kind.COMPLETED) }
-        }
+        blobProgress.finished(
+            when (pushed.outcome) {
+                PushedBlob.Outcome.EXISTED -> ProgressEvent.Kind.EXISTED
+                PushedBlob.Outcome.MOUNTED -> ProgressEvent.Kind.MOUNTED
+                PushedBlob.Outcome.UPLOADED -> ProgressEvent.Kind.COMPLETED
+            },
+        )
+        return if (pushed.size < 0) PushedBlob(pushed.digest, descriptor.size, pushed.outcome) else pushed
     }
 
     private fun putManifest(reference: ImageReference, node: ManifestNode) {
@@ -129,6 +159,24 @@ internal class Pusher(
     }
 }
 
+/** Records the first exception reading [input] throws (but an interrupt) in [failure]. */
+private class SourceFailures(input: InputStream, private val failure: AtomicReference<Throwable>) : FilterInputStream(input) {
+    override fun read(): Int = recorded { super.read() }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = recorded { super.read(b, off, len) }
+
+    override fun skip(n: Long): Long = recorded { super.skip(n) }
+
+    override fun markSupported(): Boolean = false
+
+    private inline fun <T> recorded(block: () -> T): T = try {
+        block()
+    } catch (e: Exception) {
+        if (e !is InterruptedException && e !is java.io.InterruptedIOException) failure.compareAndSet(null, e)
+        throw e
+    }
+}
+
 /** The blob contents of a push. */
 internal interface BlobProvider {
     /** The content of [descriptor]. */
@@ -139,4 +187,16 @@ internal interface BlobProvider {
 
     /** The exception to throw when the push of [descriptor] failed with [error]. */
     fun failure(descriptor: Descriptor, error: Throwable): Throwable = error
+
+    /**
+     * How blob [descriptor] is converted while it is pushed (e.g. an uncompressed layer compressed on the fly, its
+     * digest and size unknown until it was uploaded), `null` to push the content of [open] as it is.
+     */
+    fun conversion(descriptor: Descriptor): Conversion? = null
 }
+
+/**
+ * A blob converted while it is pushed: [open] returns the converted content of the media type [mediaType], reading
+ * the original content through the `track` function it is given (which reports the progress).
+ */
+internal class Conversion(val mediaType: String, val open: (track: (InputStream) -> InputStream) -> InputStream)

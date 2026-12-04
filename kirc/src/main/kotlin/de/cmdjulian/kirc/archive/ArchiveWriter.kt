@@ -1,0 +1,243 @@
+package de.cmdjulian.kirc.archive
+
+import de.cmdjulian.kirc.image.BlobProgress
+import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.ImageGraph
+import de.cmdjulian.kirc.image.ProgressEvent
+import de.cmdjulian.kirc.image.Resolver
+import de.cmdjulian.kirc.model.Annotations
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.PlatformMatcher
+import java.io.BufferedOutputStream
+import java.io.FilterOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+
+/** An image to export: what [reference] points to, restricted to the requested platforms, read by [resolver]. */
+internal class ExportImage(val reference: ImageReference, val graph: ImageGraph, val resolver: Resolver)
+
+/** Downloads blob [descriptor] of [image] and hands its verifying stream to [consumer]. */
+internal fun interface BlobDownloader {
+    fun download(image: ExportImage, descriptor: Descriptor, consumer: (InputStream) -> Unit)
+}
+
+/**
+ * Writes images as an archive in the [ExportOptions.format], streaming every blob from the registry straight into
+ * the tar (entries are sized by their descriptors, so nothing is buffered or written to temporary files). The output
+ * is deterministic: fixed entry order (metadata first, then manifests, configs and layers in the order of the images),
+ * modification time 0, owner 0:0.
+ *
+ * The small JSON files come first, so the archive can be read in one pass; Docker and containerd accept any order.
+ */
+internal class ArchiveWriter(private val options: ExportOptions) {
+    /** A platform image (an image manifest with an image config) of [image]. */
+    private class PlatformImage(val image: ExportImage, val descriptor: Descriptor, val manifest: ImageManifest, val diffIds: List<Digest>, val platform: Platform)
+
+    /** Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image. */
+    fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
+        val platformImages = images.associateWith { platformImages(it) }
+        val compressed = options.compression.compress(BufferedOutputStream(NonClosing(output), Compression.BUFFER_SIZE))
+        try {
+            return write(TarArchiveOutputStream(compressed), images, platformImages, downloader)
+        } catch (e: Throwable) {
+            // the archive is incomplete: nothing more is written, but the compressor's resources are freed
+            options.compression.abort(compressed)
+            throw e
+        }
+    }
+
+    private fun write(tar: TarArchiveOutputStream, images: List<ExportImage>, platformImages: Map<ExportImage, List<PlatformImage>>, downloader: BlobDownloader): List<Long> {
+        tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+        tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
+        val written = HashSet<String>()
+        fun file(name: String, bytes: ByteArray) {
+            if (written.add(name)) entry(tar, name, bytes.size.toLong()) { it.write(bytes) }
+        }
+
+        // metadata
+        if (options.format != ArchiveFormat.LEGACY) {
+            file("oci-layout", """{"imageLayoutVersion":"1.0.0"}""".encodeToByteArray())
+            file("index.json", index(images))
+        }
+        if (options.format != ArchiveFormat.OCI) {
+            file("manifest.json", ArchiveJson.encodeManifest(manifestJson(images, platformImages)))
+            file("repositories", ArchiveJson.encodeRepositories(repositories(images, platformImages)))
+        }
+
+        // blobs: manifests, configs, layers, each once
+        val transferred = LongArray(images.size)
+        if (options.format != ArchiveFormat.LEGACY) {
+            directory(tar, "blobs/")
+            directory(tar, "blobs/sha256/")
+            images.forEach { image -> image.graph.manifests.forEach { file(blobPath(it.descriptor.digest), it.bytes) } }
+        }
+        val blobs = LinkedHashMap<String, Pair<Int, Descriptor>>()
+        images.forEachIndexed { i, image ->
+            if (options.format == ArchiveFormat.LEGACY) {
+                platformImages.getValue(image).forEach { platformImage ->
+                    blobs.putIfAbsent(configPath(platformImage.manifest.config.digest), i to platformImage.manifest.config)
+                    platformImage.manifest.layers.filterNot { MediaTypes.isNonDistributable(it.mediaType) }.forEach { blobs.putIfAbsent(layerPath(it.digest), i to it) }
+                }
+            } else {
+                image.graph.blobs.sortedBy { if (isConfig(it)) 0 else 1 }.forEach { blobs.putIfAbsent(blobPath(it.digest), i to it) }
+            }
+        }
+        for ((path, owner) in blobs) {
+            if (path in written) continue
+            val (i, descriptor) = owner
+            val image = images[i]
+            if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
+            written += path
+            val progress = BlobProgress(options.progress, descriptor)
+            val cached = image.resolver.cachedConfig(descriptor.digest)
+            entry(tar, path, descriptor.size) { out ->
+                if (cached != null) {
+                    out.write(cached.bytes())
+                } else {
+                    downloader.download(image, descriptor) { input -> progress.track(input).copyTo(out, Compression.BUFFER_SIZE) }
+                    transferred[i] += descriptor.size
+                }
+            }
+            progress.finished(ProgressEvent.Kind.COMPLETED)
+        }
+        tar.finish()
+        tar.close()
+        return transferred.toList()
+    }
+
+    // ---------------------------------------------------------------------------------------------------- metadata
+
+    /** The platform images of [image]: its image manifests with image configs, without attestations. */
+    private fun platformImages(image: ExportImage): List<PlatformImage> {
+        val attestations = image.graph.manifests.flatMap { node ->
+            (image.resolver.manifest(node.descriptor).parsed as? ImageIndex)?.manifests.orEmpty()
+                .filter { it.isAttestation || (it.platform?.os == "unknown" && it.platform.architecture == "unknown") }
+                .map { it.digest }
+        }.toSet()
+        return image.graph.manifests.mapNotNull { node ->
+            if (node.descriptor.digest in attestations) return@mapNotNull null
+            val manifest = image.resolver.manifest(node.descriptor).parsed as? ImageManifest ?: return@mapNotNull null
+            if (!isConfig(manifest.config)) return@mapNotNull null
+            val config = image.resolver.config(manifest.config).parsed
+            if (config.os == "unknown" && config.architecture == "unknown") return@mapNotNull null
+            PlatformImage(image, node.descriptor, manifest, config.rootfs.diffIds, config.platform)
+        }
+    }
+
+    /** `index.json`: one entry per reference, named like `docker save` names them. */
+    private fun index(images: List<ExportImage>): ByteArray {
+        val entries = images.map { image ->
+            val reference = image.reference
+            val annotations = buildMap {
+                putAll(image.graph.root.annotations)
+                put(Annotations.CONTAINERD_IMAGE_NAME, reference.toString())
+                reference.tag?.let { put(Annotations.REF_NAME, it.value) }
+            }
+            image.graph.root.copy(annotations = annotations)
+        }
+        // a reference exported twice is listed once
+        return ImageIndex(MediaTypes.OCI_INDEX, entries.distinct()).encode()
+    }
+
+    /**
+     * `manifest.json`: one entry per platform image, the tags of each reference on its image for this machine (the
+     * only one unless several platforms are exported), images exported for several references listed once.
+     */
+    private fun manifestJson(images: List<ExportImage>, platformImages: Map<ExportImage, List<PlatformImage>>): List<ManifestJsonEntry> {
+        val tags = LinkedHashMap<Digest, MutableList<String>>()
+        val entries = LinkedHashMap<Digest, PlatformImage>()
+        for (image in images) {
+            val candidates = platformImages.getValue(image)
+            candidates.forEach { entries.putIfAbsent(it.descriptor.digest, it) }
+            val tagged = main(candidates) ?: continue
+            val list = tags.getOrPut(tagged.descriptor.digest) { ArrayList() }
+            repoTag(image.reference)?.let { if (it !in list) list += it }
+        }
+        return entries.values.map { platformImage ->
+            val manifest = platformImage.manifest
+            val sources = if (manifest.layers.size == platformImage.diffIds.size) platformImage.diffIds.zip(manifest.layers).toMap() else null
+            ManifestJsonEntry(
+                config = if (options.format == ArchiveFormat.LEGACY) configPath(manifest.config.digest) else blobPath(manifest.config.digest),
+                repoTags = tags[platformImage.descriptor.digest]?.takeIf { it.isNotEmpty() },
+                layers = manifest.layers.map { if (options.format == ArchiveFormat.LEGACY) layerPath(it.digest) else blobPath(it.digest) },
+                layerSources = sources?.mapValues { (_, layer) -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
+            )
+        }
+    }
+
+    /** `repositories`: the top layer of every tagged image by repository and tag. */
+    private fun repositories(images: List<ExportImage>, platformImages: Map<ExportImage, List<PlatformImage>>): Map<String, Map<String, String>> {
+        val result = LinkedHashMap<String, MutableMap<String, String>>()
+        for (image in images) {
+            val tag = image.reference.tag ?: continue
+            val top = main(platformImages.getValue(image))?.manifest?.layers?.lastOrNull() ?: continue
+            result.getOrPut(image.reference.familiarName) { LinkedHashMap() }[tag.value] = top.digest.hex
+        }
+        return result
+    }
+
+    /** The platform image tags go to: the only one, else the best for this machine, else the first. */
+    private fun main(candidates: List<PlatformImage>): PlatformImage? {
+        if (candidates.size <= 1) return candidates.firstOrNull()
+        val best = PlatformMatcher.current().select(candidates.map { it.platform })
+        return candidates.firstOrNull { it.platform == best } ?: candidates.first()
+    }
+
+    private fun repoTag(reference: ImageReference): String? = reference.tag?.let { "${reference.familiarName}:${it.value}" }
+
+    private fun isConfig(descriptor: Descriptor) = descriptor.mediaType == MediaTypes.OCI_CONFIG || descriptor.mediaType == MediaTypes.DOCKER_CONFIG
+
+    private fun blobPath(digest: Digest) = "blobs/${digest.algorithm.value}/${digest.hex}"
+
+    private fun configPath(digest: Digest) = "${digest.hex}.json"
+
+    private fun layerPath(digest: Digest) = "${digest.hex}/layer.tar"
+
+    // --------------------------------------------------------------------------------------------------------- tar
+
+    private fun entry(tar: TarArchiveOutputStream, name: String, size: Long, write: (OutputStream) -> Unit) {
+        val entry = TarArchiveEntry(name)
+        entry.size = size
+        entry.mode = FILE_MODE
+        normalize(entry)
+        tar.putArchiveEntry(entry)
+        write(tar)
+        tar.closeArchiveEntry()
+    }
+
+    private fun directory(tar: TarArchiveOutputStream, name: String) {
+        val entry = TarArchiveEntry(name)
+        entry.mode = DIRECTORY_MODE
+        normalize(entry)
+        tar.putArchiveEntry(entry)
+        tar.closeArchiveEntry()
+    }
+
+    private fun normalize(entry: TarArchiveEntry) {
+        entry.setModTime(0)
+        entry.userId = 0
+        entry.groupId = 0
+        entry.userName = ""
+        entry.groupName = ""
+    }
+
+    /** Passes everything to [output] but does not close it: the caller owns it. */
+    private class NonClosing(output: OutputStream) : FilterOutputStream(output) {
+        override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+
+        override fun close() = out.flush()
+    }
+
+    private companion object {
+        const val FILE_MODE = 0x81a4 // 0100644
+        const val DIRECTORY_MODE = 0x41ed // 040755
+    }
+}
