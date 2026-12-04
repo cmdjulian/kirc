@@ -35,7 +35,7 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
         fun parseAll(value: String): List<Scope> = value.split(' ').filter { it.isNotBlank() }.mapNotNull { scope ->
             val typeEnd = scope.indexOf(':')
             val nameEnd = scope.lastIndexOf(':')
-            if (typeEnd <= 0 || nameEnd <= typeEnd) {
+            if (typeEnd !in 1..<nameEnd) {
                 null
             } else {
                 Scope(scope.substring(0, typeEnd), scope.substring(typeEnd + 1, nameEnd), scope.substring(nameEnd + 1).split(',').filter { it.isNotEmpty() })
@@ -45,7 +45,7 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
         /** Merges scopes for the same resource into one with the union of their actions, sorted by text. */
         fun merge(scopes: Collection<Scope>): Set<Scope> = scopes
             .groupBy { it.type to it.name }
-            .map { (resource, group) -> Scope(resource.first, resource.second, group.flatMap { it.actions }) }
+            .map { [resource, group] -> Scope(resource.first, resource.second, group.flatMap { it.actions }) }
             .sortedBy { it.toString() }
             .toCollection(LinkedHashSet())
     }

@@ -22,14 +22,12 @@ import kotlinx.serialization.encoding.Encoder
  */
 @Serializable(with = PlatformSerializer::class)
 public class Platform @JvmOverloads constructor(
-    os: String,
-    architecture: String,
+    public val os: String,
+    public val architecture: String,
     variant: String? = null,
     osVersion: String? = null,
     osFeatures: List<String> = emptyList(),
 ) {
-    public val os: String = os
-    public val architecture: String = architecture
     public val variant: String? = variant?.ifEmpty { null }
     public val osVersion: String? = osVersion?.ifEmpty { null }
     public val osFeatures: List<String> = osFeatures.toList()
@@ -41,7 +39,7 @@ public class Platform @JvmOverloads constructor(
      * added (`arm` → `arm/v7`), os features sorted and deduplicated. An empty os becomes the host os.
      */
     public fun normalize(): Platform {
-        val (arch, normalizedVariant) = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
+        val [arch, normalizedVariant] = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
         val features = if (osFeatures.isEmpty()) osFeatures else osFeatures.sorted().distinct()
         return Platform(PlatformNormalization.normalizeOs(os), arch, normalizedVariant, osVersion, features)
     }
@@ -125,7 +123,7 @@ public class Platform @JvmOverloads constructor(
                         val variant = if (HostPlatform.arch == "arm" && hostVariant != "v7") hostVariant else ""
                         Platform(os, HostPlatform.arch, variant, osVersion, osFeatures)
                     } else {
-                        var (arch, variant) = PlatformNormalization.normalizeArch(parts[0], "")
+                        var [arch, variant] = PlatformNormalization.normalizeArch(parts[0], "")
                         if (arch == "arm" && variant == "v7") variant = ""
                         require(PlatformNormalization.isKnownArch(arch)) {
                             "\"$specifier\": unknown operating system or architecture"
@@ -135,13 +133,13 @@ public class Platform @JvmOverloads constructor(
                 }
 
                 2 -> {
-                    var (arch, variant) = PlatformNormalization.normalizeArch(parts[1], "")
+                    var [arch, variant] = PlatformNormalization.normalizeArch(parts[1], "")
                     if (arch == "arm" && variant == "v7") variant = ""
                     Platform(os, arch, variant, osVersion, osFeatures)
                 }
 
                 3 -> {
-                    var (arch, variant) = PlatformNormalization.normalizeArch(parts[1], parts[2])
+                    var [arch, variant] = PlatformNormalization.normalizeArch(parts[1], parts[2])
                     if (arch == "arm64" && variant.isEmpty()) variant = "v8"
                     Platform(os, arch, variant, osVersion, osFeatures)
                 }

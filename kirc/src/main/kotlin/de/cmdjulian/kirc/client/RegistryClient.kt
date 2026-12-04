@@ -6,7 +6,6 @@ import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
-import de.cmdjulian.kirc.RequestTimeoutException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.AuthChallenge
@@ -203,7 +202,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     private fun fetchPage(registry: Registry, scopes: Set<Scope>, uri: URI, field: String): RawPage {
         val request = HttpRequest("GET", uri, Headers.of("Accept", "application/json"))
         http.send(registry, scopes, request).use { response ->
-            val bytes = readLimited(request, response, MAX_LIST_SIZE) { size ->
+            val bytes = readLimited(response, MAX_LIST_SIZE) { size ->
                 UnexpectedStatusException("$request: invalid response, list too large: $size bytes", response.status)
             }
             val json = try {
@@ -266,7 +265,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val repository = reference.repositoryRef
         val request = request("GET", repository, "manifests/${reference.manifestReference}", Headers.of("Accept", MANIFEST_ACCEPT))
         http.send(repository.registry, pull(repository), request).use { response ->
-            val bytes = readLimited(request, response, ManifestResponse.MAX_SIZE) { size ->
+            val bytes = readLimited(response, ManifestResponse.MAX_SIZE) { size ->
                 InvalidManifestException("$request: manifest too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
             }
             val contentType = response.headers["Content-Type"]
@@ -401,7 +400,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest, output: OutputStream): Long =
-        blob(repository, digest, BlobReader { input -> copy(input, output) })
+        blob(repository, digest) { input -> copy(input, output) }
 
     /**
      * Calls [reader] with the verifying stream of blob [digest] of [repository] (see [blob]). After [reader] returns,
@@ -769,7 +768,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             }
             if (response.status !in 200..299) throw executor.errorOf(request, response)
             response.use {
-                val bytes = readLimited(request, it, ManifestResponse.MAX_SIZE) { size ->
+                val bytes = readLimited(it, ManifestResponse.MAX_SIZE) { size ->
                     InvalidManifestException("$request: referrers index too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
                 }
                 val index = parseIndex(bytes)
@@ -852,7 +851,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     }
 
     /** Reads the body of [response], at most [limit] bytes; a larger body throws what [tooLarge] returns. */
-    private fun readLimited(request: HttpRequest, response: HttpResponse, limit: Int, tooLarge: (size: String) -> KircException): ByteArray {
+    private fun readLimited(response: HttpResponse, limit: Int, tooLarge: (size: String) -> KircException): ByteArray {
         val length = response.headers["Content-Length"]?.toLongOrNull()
         if (length != null && length > limit) throw tooLarge(length.toString())
         val bytes = response.body.readNBytes(limit + 1)

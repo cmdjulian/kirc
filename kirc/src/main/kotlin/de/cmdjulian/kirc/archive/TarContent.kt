@@ -165,7 +165,9 @@ internal class TarContent private constructor(
                         entry.isFile -> {
                             if (entry.dataOffset + entry.size > fileSize) corrupt("$file is truncated: entry $name ends after the end of the file")
                             val head = ByteBuffer.allocate(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
-                            while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) Unit
+                            while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) {
+                                // skip
+                            }
                             entries[name] = TarEntry(name, entry.size, ordinal, entry.dataOffset, null, head.array())
                         }
                     }

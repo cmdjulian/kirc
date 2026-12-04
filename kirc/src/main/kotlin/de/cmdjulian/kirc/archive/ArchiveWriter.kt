@@ -90,9 +90,9 @@ internal class ArchiveWriter(private val options: ExportOptions) {
                 image.graph.blobs.sortedBy { if (isConfig(it)) 0 else 1 }.forEach { blobs.putIfAbsent(blobPath(it.digest), i to it) }
             }
         }
-        for ((path, owner) in blobs) {
+        for ([path, owner] in blobs) {
             if (path in written) continue
-            val (i, descriptor) = owner
+            val [i, descriptor] = owner
             val image = images[i]
             if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
             written += path

@@ -38,7 +38,7 @@ public sealed class Credentials {
 
         override fun equals(other: Any?): Boolean = other is IdentityToken && other.token == token && other.username == username
 
-        override fun hashCode(): Int = 31 * token.hashCode() + (username?.hashCode() ?: 0)
+        override fun hashCode(): Int = 31 * token.hashCode() + username.hashCode()
 
         override fun toString(): String = if (username == null) "IdentityToken(****)" else "IdentityToken(username=$username, token=****)"
     }

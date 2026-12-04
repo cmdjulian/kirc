@@ -81,7 +81,7 @@ private class Ordered(platforms: List<Platform>) : LessMatcher() {
             val p2m = m.matches(p2)
             if (p1m && !p2m) return true
             if (p1m || p2m) {
-                if (p1m && p2m && p1.osFeatures.size != p2.osFeatures.size) return p1.osFeatures.size > p2.osFeatures.size
+                if (p1m && p1.osFeatures.size != p2.osFeatures.size) return p1.osFeatures.size > p2.osFeatures.size
                 return false
             }
         }
@@ -100,7 +100,7 @@ private class WindowsHost(private val matcher: ExactMatcher) : LessMatcher() {
         val m1 = matches(p1)
         val m2 = matches(p2)
         if (m1 && m2) return p1.osVersion.orEmpty() > p2.osVersion.orEmpty()
-        return m1 && !m2
+        return m1
     }
 }
 

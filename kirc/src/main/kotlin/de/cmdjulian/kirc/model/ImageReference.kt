@@ -158,7 +158,7 @@ public class ImageReference private constructor(parts: Parts) {
             if (ReferenceGrammar.anchoredIdentifier.matches(input)) {
                 fail("invalid repository name ($input), cannot specify 64-byte hexadecimal strings")
             }
-            val (domain, remainder) = splitDockerDomain(input)
+            val [domain, remainder] = splitDockerDomain(input)
             val remote = remainder.substringBefore(':')
             if (remote.lowercase() != remote) fail("repository name ($remote) must be lowercase")
 
@@ -200,7 +200,7 @@ public class ImageReference private constructor(parts: Parts) {
 
             val maybeDomain = name.substring(0, slash)
             val maybeRemote = name.substring(slash + 1)
-            var (domain, remote) = when {
+            var [domain, remote] = when {
                 maybeDomain == LOCALHOST -> maybeDomain to maybeRemote
                 maybeDomain == Registry.LEGACY_DOCKER_HUB -> Registry.DOCKER_HUB_NAME to maybeRemote
                 maybeDomain.any { it == '.' || it == ':' } -> maybeDomain to maybeRemote

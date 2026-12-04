@@ -342,7 +342,7 @@ internal class Authorizer(
         fun basic(credentials: Credentials.Basic): String =
             "Basic " + Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".encodeToByteArray())
 
-        fun formEncode(fields: List<Pair<String, String>>): String = fields.joinToString("&") { (name, value) ->
+        fun formEncode(fields: List<Pair<String, String>>): String = fields.joinToString("&") { [name, value] ->
             URLEncoder.encode(name, Charsets.UTF_8) + "=" + URLEncoder.encode(value, Charsets.UTF_8)
         }
 

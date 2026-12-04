@@ -2,8 +2,6 @@ package de.cmdjulian.kirc.image
 
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.PlatformNotFoundException
-import de.cmdjulian.kirc.platformNotFound
-import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Annotations
@@ -17,6 +15,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.platformNotFound
 import java.util.concurrent.ConcurrentHashMap
 
 /** A manifest or index of an [ImageGraph] with its original bytes. */
@@ -36,24 +35,30 @@ internal interface ContentReader {
 }
 
 /** Reads from [repository] through [client]. */
-internal class RegistryReader(private val client: RegistryClient, private val repository: RepositoryRef) : ContentReader {
+internal class RegistryReader(private val client: RegistryClient, private val repository: RepositoryRef) :
+    ContentReader {
     override fun manifest(descriptor: Descriptor): ManifestResponse {
         val response = client.manifest(repository.withDigest(descriptor.digest))
         // the registry's Content-Type may be missing or generic; the descriptor knows the type
-        return if (isKnownManifestType(response.contentType)) response else ManifestResponse(response.rawBytes, descriptor.mediaType, descriptor.digest)
+        return if (isKnownManifestType(response.contentType)) response else ManifestResponse(
+            response.rawBytes,
+            descriptor.mediaType,
+            descriptor.digest,
+        )
     }
 
     override fun config(descriptor: Descriptor): ConfigResponse {
         descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
         checkConfigSize(descriptor)
-        val bytes = client.blob(repository, descriptor.digest, BlobReader { it.readNBytes(ManifestResponse.MAX_SIZE + 1) })
+        val bytes = client.blob(repository, descriptor.digest) { it.readNBytes(ManifestResponse.MAX_SIZE + 1) }
         return ConfigResponse(bytes, descriptor.digest)
     }
 }
 
 /** Reads from an [ImageSource]. */
 internal class SourceReader(private val source: ImageSource) : ContentReader {
-    override fun manifest(descriptor: Descriptor): ManifestResponse = ManifestResponse(source.manifest(descriptor), descriptor.mediaType, descriptor.digest)
+    override fun manifest(descriptor: Descriptor): ManifestResponse =
+        ManifestResponse(source.manifest(descriptor), descriptor.mediaType, descriptor.digest)
 
     override fun config(descriptor: Descriptor): ConfigResponse {
         descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
@@ -83,9 +88,11 @@ internal class Resolver(private val reader: ContentReader) {
     private val manifests = ConcurrentHashMap<Digest, ManifestResponse>()
     private val configs = ConcurrentHashMap<Digest, ConfigResponse>()
 
-    fun manifest(descriptor: Descriptor): ManifestResponse = manifests.getOrPut(descriptor.digest) { reader.manifest(descriptor) }
+    fun manifest(descriptor: Descriptor): ManifestResponse =
+        manifests.getOrPut(descriptor.digest) { reader.manifest(descriptor) }
 
-    fun config(descriptor: Descriptor): ConfigResponse = configs.getOrPut(descriptor.digest) { reader.config(descriptor) }
+    fun config(descriptor: Descriptor): ConfigResponse =
+        configs.getOrPut(descriptor.digest) { reader.config(descriptor) }
 
     /** The config read so far for [digest], `null` if it was not read. */
     fun cachedConfig(digest: Digest): ConfigResponse? = configs[digest]
@@ -105,12 +112,19 @@ internal class Resolver(private val reader: ContentReader) {
      * `vnd.docker.reference.type`, `unknown/unknown`) and artifacts. Entries without platform get the platform of
      * their config, like containerd does.
      */
-    fun candidates(index: ManifestResponse): List<Candidate> = ArrayList<Candidate>().also { collect(index, 0, it, null) }
+    fun candidates(index: ManifestResponse): List<Candidate> =
+        ArrayList<Candidate>().also { collect(index, 0, it, null) }
 
     /** Like [candidates], also collecting the attestation manifests of every level into [attestations]. */
-    private fun collect(index: ManifestResponse, depth: Int, into: MutableList<Candidate>, attestations: MutableList<Descriptor>?) {
+    private fun collect(
+        index: ManifestResponse,
+        depth: Int,
+        into: MutableList<Candidate>,
+        attestations: MutableList<Descriptor>?,
+    ) {
         if (depth > MAX_DEPTH) throw InvalidManifestException("image indexes nested deeper than $MAX_DEPTH levels at ${index.digest}")
-        val parsed = index.parsed as? ImageIndex ?: throw InvalidManifestException("${index.digest} is not an image index")
+        val parsed =
+            index.parsed as? ImageIndex ?: throw InvalidManifestException("${index.digest} is not an image index")
         for (entry in parsed.manifests) {
             val platform = entry.platform
             when {
@@ -130,7 +144,8 @@ internal class Resolver(private val reader: ContentReader) {
         }
     }
 
-    private fun isAttestation(entry: Descriptor): Boolean = entry.isAttestation || entry.platform?.let(::isUnknown) == true
+    private fun isAttestation(entry: Descriptor): Boolean =
+        entry.isAttestation || entry.platform?.let(::isUnknown) == true
 
     private fun isUnknown(platform: Platform): Boolean = platform.os == UNKNOWN && platform.architecture == UNKNOWN
 
@@ -146,7 +161,8 @@ internal class Resolver(private val reader: ContentReader) {
     /** The candidate of [candidates] [filter] prefers; throws [PlatformNotFoundException] if none matches. */
     fun select(candidates: List<Candidate>, filter: PlatformFilter): Candidate {
         val matcher = filter.matcher!!
-        val best = matcher.select(candidates.map { it.platform }) ?: throw notFound(filter, candidates.map { it.platform })
+        val best =
+            matcher.select(candidates.map { it.platform }) ?: throw notFound(filter, candidates.map { it.platform })
         return candidates.first { it.platform == best }
     }
 
@@ -175,7 +191,8 @@ internal class Resolver(private val reader: ContentReader) {
     }
 
     private fun imageOf(manifest: ManifestResponse): ImageManifest =
-        manifest.parsed as? ImageManifest ?: throw InvalidManifestException("${manifest.digest} is not an image manifest")
+        manifest.parsed as? ImageManifest
+            ?: throw InvalidManifestException("${manifest.digest} is not an image manifest")
 
     // ------------------------------------------------------------------------------------------------------- graphs
 
@@ -205,10 +222,10 @@ internal class Resolver(private val reader: ContentReader) {
         // A subset: a new index of the selected images and the attestations that belong to them.
         val digests = selected.map { it.descriptor.digest.toString() }.toSet()
         val kept = attestations.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in digests }
-        val original = root.parsed as ImageIndex
+        (val artifactType, val annotations) = root.parsed as ImageIndex
         val entries = (selected.map { it.descriptor } + kept).distinctBy { it.digest }
         entries.forEach { builder.addAll(it, 0) }
-        val bytes = ImageIndex(2, root.mediaType, original.artifactType, entries, null, original.annotations).encode()
+        val bytes = ImageIndex(2, root.mediaType, artifactType, entries, null, annotations).encode()
         val descriptor = Descriptor(root.mediaType, Digest.of(bytes), bytes.size.toLong())
         builder.add(ManifestNode(descriptor, bytes))
         return builder.build(descriptor)
@@ -234,13 +251,33 @@ internal class Resolver(private val reader: ContentReader) {
                     .forEach { blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null)) }
             }
             // the descriptor's media type wins over a missing or generic Content-Type
-            add(ManifestNode(Descriptor(manifest.mediaType, descriptor.digest, manifest.size.toLong(), platform = descriptor.platform), manifest.rawBytes))
+            add(
+                ManifestNode(
+                    Descriptor(
+                        manifest.mediaType,
+                        descriptor.digest,
+                        manifest.size.toLong(),
+                        platform = descriptor.platform,
+                    ),
+                    manifest.rawBytes,
+                ),
+            )
         }
 
         fun build(root: Descriptor): ImageGraph {
             val rootNode = nodes.remove(root.digest) ?: error("root ${root.digest} not in the graph")
-            val rootDescriptor = Descriptor(rootNode.descriptor.mediaType, root.digest, rootNode.bytes.size.toLong(), annotations = root.annotations, platform = root.platform)
-            return ImageGraph(rootDescriptor, nodes.values.toList() + ManifestNode(rootDescriptor, rootNode.bytes), blobs.values.toList())
+            val rootDescriptor = Descriptor(
+                rootNode.descriptor.mediaType,
+                root.digest,
+                rootNode.bytes.size.toLong(),
+                annotations = root.annotations,
+                platform = root.platform,
+            )
+            return ImageGraph(
+                rootDescriptor,
+                nodes.values.toList() + ManifestNode(rootDescriptor, rootNode.bytes),
+                blobs.values.toList(),
+            )
         }
     }
 
@@ -249,6 +286,10 @@ internal class Resolver(private val reader: ContentReader) {
         private const val UNKNOWN = "unknown"
 
         fun notFound(filter: PlatformFilter, available: List<Platform>): PlatformNotFoundException =
-            PlatformNotFoundException(filter.requested, available, platformNotFound(filter.requested ?: filter.matcher!!, available))
+            PlatformNotFoundException(
+                filter.requested,
+                available,
+                platformNotFound(filter.requested ?: filter.matcher!!, available),
+            )
     }
 }
