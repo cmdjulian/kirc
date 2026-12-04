@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.client
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.RequestTimeoutException
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.transport.HttpResponse
 import java.io.FilterInputStream
@@ -101,6 +102,12 @@ internal object Protocol {
 
     /** The media type of a `Content-Type` header without parameters, `null` if absent or empty. */
     fun mediaType(contentType: String?): String? = contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * The referrers tag of [subject] for registries without referrers API: `<alg>-<ref>`, the algorithm truncated to
+     * 32 and the hex to 64 characters, as the distribution spec defines it (e.g. `sha256-<hex>`).
+     */
+    fun referrersTag(subject: Digest): String = "${subject.algorithm.value.take(32)}-${subject.hex.take(64)}"
 }
 
 /**

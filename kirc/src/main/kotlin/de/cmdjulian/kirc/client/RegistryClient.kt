@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.auth.Scope
+import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
@@ -80,6 +81,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     /** The maximum number of parallel blob transfers of high-level operations. */
     public val maxParallelTransfers: Int = builder.maxParallelTransfers
 
+    private val images = ImageOperations(this)
+
     init {
         val transport = builder.transport
         ownedTransport = if (transport == null) {
@@ -94,6 +97,12 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         executor = HttpExecutor(transport ?: ownedTransport!!, builder.settings)
         http = RegistryHttp(executor, Authorizer(executor, builder.credentials), builder.hosts)
     }
+
+    /**
+     * The high-level operations (resolve, pull, push, copy) on top of this client. They share its connections,
+     * credentials and settings, and stop working when it is closed.
+     */
+    public fun images(): ImageOperations = images
 
     // ---------------------------------------------------------------------------------------------------- registry
 
@@ -639,7 +648,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * @throws IOException if [source] cannot be read
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun pushBlob(repository: RepositoryRef, source: BlobSource, mountFrom: RepositoryRef?): PushedBlob {
+    public fun pushBlob(repository: RepositoryRef, source: BlobSource, mountFrom: RepositoryRef?): PushedBlob =
+        pushBlob(repository, source, mountFrom, null)
+
+    /**
+     * [pushBlob], handing an upload session that could not be cancelled because the thread was interrupted to
+     * [abandoned] (which may cancel it later from another thread) instead of leaving it to expire.
+     */
+    internal fun pushBlob(
+        repository: RepositoryRef,
+        source: BlobSource,
+        mountFrom: RepositoryRef?,
+        abandoned: ((UploadSession) -> Unit)?,
+    ): PushedBlob {
         val known = source.digest
         var session: UploadSession? = null
         if (known != null) {
@@ -662,10 +683,13 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             session = null
             return pushed
         } finally {
-            // An interrupted thread cannot send the DELETE; the registry expires the session.
-            session?.takeUnless { Thread.currentThread().isInterrupted }?.let { abandoned ->
+            // An interrupted thread cannot send the DELETE; the registry expires the session unless [abandoned] cancels it.
+            val open = session
+            if (open != null && Thread.currentThread().isInterrupted) {
+                abandoned?.invoke(open)
+            } else if (open != null) {
                 try {
-                    cancelUpload(abandoned)
+                    cancelUpload(open)
                 } catch (_: KircException) {
                     // best effort, the original failure matters
                 }
@@ -758,7 +782,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     }
 
     private fun referrersFromTag(repository: RepositoryRef, subject: Digest, artifactType: String?): List<Descriptor> {
-        val tag = "${subject.algorithm.value}-${subject.hex.take(REFERRERS_TAG_HEX_LENGTH)}"
+        val tag = Protocol.referrersTag(subject)
         val manifest = try {
             manifest(repository.withTag(tag))
         } catch (_: NotFoundException) {
@@ -957,7 +981,6 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         private const val MAX_LIST_SIZE = 16 * 1024 * 1024
         private const val MONOLITHIC_MAX = 1024L * 1024
         private const val MAX_STALLED_CHUNKS = 3
-        private const val REFERRERS_TAG_HEX_LENGTH = 64
         private val CATALOG = setOf(Scope.CATALOG)
 
         private fun pull(repository: RepositoryRef) = setOf(Scope.pull(repository.path))

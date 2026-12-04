@@ -1,0 +1,142 @@
+package de.cmdjulian.kirc.image
+
+import de.cmdjulian.kirc.DeniedException
+import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.NotFoundException
+import de.cmdjulian.kirc.UnauthorizedException
+import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.client.Protocol
+import de.cmdjulian.kirc.client.PushedBlob
+import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.client.UploadSession
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.Manifest
+import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.RepositoryRef
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Pushes an [ImageGraph] to [target] like `docker push`: the blobs in parallel (each `HEAD` first, mounted from
+ * [mountFrom] if given, else uploaded), then the manifests children first by digest and the root by the tag (or digest)
+ * of [target], byte-exact. For a manifest with a `subject` the registry did not process (no `OCI-Subject` header, no
+ * referrers API), the referrers tag of the distribution spec is maintained.
+ */
+internal class Pusher(
+    private val client: RegistryClient,
+    private val target: ImageReference,
+    private val parallelism: Int,
+    private val progress: ProgressListener,
+    private val mountFrom: RepositoryRef?,
+) {
+    private val repository = target.repositoryRef
+
+    /** Pushes [graph], taking the blob contents from [blobs]. */
+    fun push(graph: ImageGraph, blobs: BlobProvider): TransferResult {
+        val transferred = AtomicLong()
+        val abandoned = ConcurrentLinkedQueue<UploadSession>()
+        try {
+            Transfers.run(
+                parallelism,
+                graph.blobs.map { descriptor ->
+                    {
+                        try {
+                            transferred.addAndGet(pushBlob(descriptor, blobs.open(descriptor), abandoned))
+                        } catch (e: Throwable) {
+                            throw blobs.failure(descriptor, e)
+                        } finally {
+                            blobs.release(descriptor)
+                        }
+                    }
+                },
+            )
+        } catch (e: Throwable) {
+            // sessions of cancelled uploads; an interrupted caller leaves them to expire
+            if (e !is InterruptedException && !Thread.currentThread().isInterrupted) abandoned.forEach(::cancelQuietly)
+            throw e
+        }
+        graph.manifests.forEachIndexed { i, node ->
+            val reference = if (i == graph.manifests.lastIndex) target else repository.withDigest(node.descriptor.digest)
+            putManifest(reference, node)
+        }
+        return TransferResult(target, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.get())
+    }
+
+    /** Pushes one blob; returns the number of bytes uploaded. */
+    private fun pushBlob(descriptor: Descriptor, source: BlobSource, abandoned: ConcurrentLinkedQueue<UploadSession>): Long {
+        val blobProgress = BlobProgress(progress, descriptor)
+        // keeps the source seekable: a chunked upload or a retry opens it at the offset it sends from
+        val tracked = BlobSource.ranged(
+            { offset, length -> blobProgress.track(source.open(offset, length), offset) },
+            descriptor.size,
+            descriptor.digest,
+        )
+        val pushed = try {
+            client.pushBlob(repository, tracked, mountFrom, abandoned::add)
+        } catch (e: KircException) {
+            // a mount the credentials do not allow (no pull on the source) falls back to an upload, like docker
+            if (mountFrom == null || (e !is DeniedException && e !is UnauthorizedException)) throw e
+            client.pushBlob(repository, tracked, null, abandoned::add)
+        }
+        return when (pushed.outcome) {
+            PushedBlob.Outcome.EXISTED -> 0L.also { blobProgress.finished(ProgressEvent.Kind.EXISTED) }
+            PushedBlob.Outcome.MOUNTED -> 0L.also { blobProgress.finished(ProgressEvent.Kind.MOUNTED) }
+            PushedBlob.Outcome.UPLOADED -> descriptor.size.also { blobProgress.finished(ProgressEvent.Kind.COMPLETED) }
+        }
+    }
+
+    private fun putManifest(reference: ImageReference, node: ManifestNode) {
+        val pushed = client.putManifest(reference, node.bytes, node.descriptor.mediaType)
+        if (pushed.subject != null) return
+        val manifest = Manifest.parse(node.bytes, node.descriptor.mediaType)
+        val subject = manifest.subject ?: return
+        updateReferrersTag(subject, node, manifest)
+    }
+
+    /**
+     * Adds [node] to the referrers tag ([Protocol.referrersTag]) of [subject] (an image index listing the referrers), for
+     * registries without referrers API. Concurrent updates by other clients can be lost, as the spec warns.
+     */
+    private fun updateReferrersTag(subject: Descriptor, node: ManifestNode, manifest: Manifest) {
+        val tag = repository.withTag(Protocol.referrersTag(subject.digest))
+        val existing = try {
+            ImageIndex.parse(client.manifest(tag).bytes()).manifests
+        } catch (_: NotFoundException) {
+            emptyList()
+        }
+        if (existing.any { it.digest == node.descriptor.digest }) return
+        val artifactType = manifest.artifactType ?: (manifest as? ImageManifest)?.config?.mediaType
+        val entry = Descriptor(
+            node.descriptor.mediaType,
+            node.descriptor.digest,
+            node.bytes.size.toLong(),
+            annotations = manifest.annotations,
+            artifactType = artifactType,
+        )
+        val index = ImageIndex(MediaTypes.OCI_INDEX, existing + entry).encode()
+        client.putManifest(tag, index, MediaTypes.OCI_INDEX)
+    }
+
+    private fun cancelQuietly(session: UploadSession) {
+        try {
+            client.cancelUpload(session)
+        } catch (_: KircException) {
+            // best effort, the original failure matters
+        }
+    }
+}
+
+/** The blob contents of a push. */
+internal interface BlobProvider {
+    /** The content of [descriptor]. */
+    fun open(descriptor: Descriptor): BlobSource
+
+    /** Called after the push of [descriptor] ended, also on failure, to release what [open] opened. */
+    fun release(descriptor: Descriptor) {}
+
+    /** The exception to throw when the push of [descriptor] failed with [error]. */
+    fun failure(descriptor: Descriptor, error: Throwable): Throwable = error
+}

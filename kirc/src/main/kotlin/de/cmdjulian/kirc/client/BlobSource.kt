@@ -24,6 +24,7 @@ public class BlobSource private constructor(
     private val bytes: ByteArray?,
     private val path: Path?,
     private val opener: InputStreamOpener?,
+    private val ranged: RangeOpener?,
     public val size: Long?,
     public val digest: Digest?,
 ) {
@@ -32,7 +33,14 @@ public class BlobSource private constructor(
     }
 
     /** Opens the content, skipping the first [offset] bytes. */
-    internal fun open(offset: Long): InputStream = when {
+    internal fun open(offset: Long): InputStream = open(offset, null)
+
+    /**
+     * Opens the content from [offset]; [length] (`null` for all) is how much the caller reads at most, so a ranged
+     * source can request no more. The stream may return more than [length] bytes.
+     */
+    internal fun open(offset: Long, length: Long?): InputStream = when {
+        ranged != null -> ranged.open(offset, length)
         bytes != null -> ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
         path != null -> {
             val channel = FileChannel.open(path, StandardOpenOption.READ)
@@ -61,10 +69,11 @@ public class BlobSource private constructor(
             return when {
                 bytes != null -> RequestBody.Bytes(bytes, OCTET_STREAM)
                 path != null -> RequestBody.File(path, OCTET_STREAM)
+                ranged != null -> RequestBody.Stream(size, { ranged.open(0, null) }, OCTET_STREAM)
                 else -> RequestBody.Stream(size, opener!!, OCTET_STREAM)
             }
         }
-        return RequestBody.Stream(length, { open(offset).let { if (length == null) it else LimitedInputStream(it, length) } }, OCTET_STREAM)
+        return RequestBody.Stream(length, { open(offset, length).let { if (length == null) it else LimitedInputStream(it, length) } }, OCTET_STREAM)
     }
 
     override fun toString(): String = "BlobSource(${path ?: if (bytes != null) "bytes" else "stream"}, size=$size, digest=$digest)"
@@ -75,7 +84,7 @@ public class BlobSource private constructor(
         /** The blob [bytes]; the digest is computed now. The array must not be modified afterwards. */
         @JvmStatic
         public fun of(bytes: ByteArray): BlobSource =
-            BlobSource(bytes, null, null, bytes.size.toLong(), Digest.of(bytes))
+            BlobSource(bytes, null, null, null, bytes.size.toLong(), Digest.of(bytes))
 
         /**
          * The content of [path], digest unknown. The file must not change until the push is done.
@@ -84,7 +93,7 @@ public class BlobSource private constructor(
          */
         @JvmStatic
         @Throws(IOException::class)
-        public fun of(path: Path): BlobSource = BlobSource(null, path, null, Files.size(path), null)
+        public fun of(path: Path): BlobSource = BlobSource(null, path, null, null, Files.size(path), null)
 
         /**
          * The content of [path] with its known [digest]. The file must not change until the push is done.
@@ -93,14 +102,14 @@ public class BlobSource private constructor(
          */
         @JvmStatic
         @Throws(IOException::class)
-        public fun of(path: Path, digest: Digest): BlobSource = BlobSource(null, path, null, Files.size(path), digest)
+        public fun of(path: Path, digest: Digest): BlobSource = BlobSource(null, path, null, null, Files.size(path), digest)
 
         /**
          * The content [opener] opens; it may be called several times (retries, resumed chunks) and must return the
          * same content each time. Size and digest unknown.
          */
         @JvmStatic
-        public fun of(opener: InputStreamOpener): BlobSource = BlobSource(null, null, opener, null, null)
+        public fun of(opener: InputStreamOpener): BlobSource = BlobSource(null, null, opener, null, null, null)
 
         /**
          * The content [opener] opens; it may be called several times (retries, resumed chunks) and must return the
@@ -111,8 +120,21 @@ public class BlobSource private constructor(
          */
         @JvmStatic
         public fun of(opener: InputStreamOpener, size: Long?, digest: Digest?): BlobSource =
-            BlobSource(null, null, opener, size, digest)
+            BlobSource(null, null, opener, null, size, digest)
+
+        /**
+         * The content [opener] opens at any offset, so chunked uploads and retries read only what they send (a file
+         * seeks, a registry blob is requested with `Range`).
+         */
+        internal fun ranged(opener: RangeOpener, size: Long?, digest: Digest?): BlobSource =
+            BlobSource(null, null, null, opener, size, digest)
     }
+}
+
+/** Opens a blob's content from an offset, see [BlobSource.ranged]. */
+internal fun interface RangeOpener {
+    /** Opens the content from [offset]; the caller reads at most [length] bytes (`null` for all) and closes it. */
+    fun open(offset: Long, length: Long?): InputStream
 }
 
 /** Reads at most [limit] bytes of [input]. */

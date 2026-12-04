@@ -153,6 +153,25 @@ Rules:
 - `resolve(ref, platform)` → digest, manifest, config; follows nested indexes, skips attestation manifests, falls back to config os/arch.
 - `pull(ref, target)`, `push(ref, source)`, `copy(src, dst)`: layer parallelism like Docker (3 down / 5 up, configurable), HEAD-before-upload, cross-repo mount, digest verification always on, progress listener.
 - `exists`, `deleteManifest` (resolves tag → digest), `manifestDigest` (HEAD, fallback GET + sha256).
+- Decided in phase 5: entry point `RegistryClient.images()` → `ImageOperations`. Platforms are chosen with a
+  `PlatformFilter`: `all()` (original index bytes and digest), `single(platform|matcher)` (one image manifest, like
+  `docker pull --platform` / `crane copy --platform`), `matching(...)` (a subset becomes a **new index** encoded by the
+  model, with the attestations of the kept images, so its digest changes), `current()` (pull default; a single-manifest
+  image is accepted whatever its platform, like `docker pull` without `--platform`). Reusable streaming pieces for
+  phase 6: `ImageSource` (root descriptor, manifest bytes, `BlobSource` per blob) feeds `push`, `ImageSink`
+  (`contains`/`writeBlob` from the verifying download stream/`writeManifest`/`finish`) receives `pull`; both have OCI
+  layout implementations (`ImageSource.ociLayout`, `ImageSink.ociLayout`). Results are one `TransferResult` type;
+  progress is a `ProgressListener` with per-blob `STARTED`/`PROGRESS`/`COMPLETED`/`EXISTED`/`MOUNTED` events. Blob
+  transfers run one virtual thread each behind a `Semaphore`; the first failure interrupts the rest, upload sessions
+  they leave are cancelled afterwards (unless the caller itself was interrupted). `copy` takes an optional destination
+  client for other credentials; a failed mount (401/403) falls back to an upload. `JdkHttpTransport` checks the
+  caller's interrupt while reading request bodies, because the JDK client may pull an always-readable body on the
+  calling thread before it waits for the response (found by the cancellation tests). Blob sources stay seekable through
+  the push (`BlobSource.ranged`, internal): a chunked upload or retry opens a file at its offset and a copy requests
+  each chunk from the source with `Range` (the destination verifies the whole digest on completion). The referrers
+  tag follows the spec's truncation (`<alg:32>-<hex:64>`) in reader and writer. `ImageSink.ociLayout` touches the disk
+  only on the first write; concurrent pulls into one layout directory share an in-JVM `index.json` lock (other
+  processes are not coordinated). `deleteManifest` stays on `ImageOperations` as listed above.
 
 ### Archives (`archive`)
 

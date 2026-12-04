@@ -17,6 +17,12 @@ kirc 2 is a rewrite and not compatible with 1.x. The 1.x line continues on `main
 - New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
   verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
   `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
+- High-level image operations in `de.cmdjulian.kirc.image` (`RegistryClient.images()`): `resolve` (nested indexes,
+  attestations skipped, config platform fallback, containerd matching), `resolveAll`, `exists`, `manifestDigest`,
+  `config`, `pull` into an OCI layout or an `ImageSink`, `push` from an OCI layout or an `ImageSource`, registry to
+  registry `copy` (streamed, cross-repository mount, platform subsets, referrers); parallel transfers on virtual
+  threads (3 down / 5 up like Docker), digest verification, `Range` resume, progress events, cancellation by interrupt;
+  the referrers tag is maintained for manifests with `subject` on registries without referrers API
 
 ## [Unreleased] – 1.x
 
