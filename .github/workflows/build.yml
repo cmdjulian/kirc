@@ -33,7 +33,8 @@ jobs:
           # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
           cache-read-only: false
       - name: Install crane
-        # The Docker parity tests compare kirc with the Docker CLI and crane.
+        # The Docker parity tests compare kirc with the Docker CLI (and buildx, compose: on the runner) and crane. They
+        # use the zstd CLI if present and compress in-process otherwise.
         run: |
           curl -sSfL https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz \
             | sudo tar -xz -C /usr/local/bin crane
@@ -78,8 +79,16 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: false
+      - name: Install crane
+        # same as the JVM job, so every JVM test can run here too (the step below leaves out the Docker parity tests)
+        run: |
+          curl -sSfL https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_x86_64.tar.gz \
+            | sudo tar -xz -C /usr/local/bin crane
+          crane version
       - name: Native tests
-        run: ./gradlew nativeTest
+        # nativeTest runs the JVM tests first (to list the tests for the native image); the Docker parity tests run on
+        # the JVM only and the JVM job already runs them, so -Pkirc.dockerParity=false leaves them out here
+        run: ./gradlew nativeTest -Pkirc.dockerParity=false
       - name: Reflection guard
         # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code
         run: ./gradlew reflectionGuard

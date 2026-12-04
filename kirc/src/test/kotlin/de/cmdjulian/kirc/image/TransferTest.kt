@@ -348,14 +348,19 @@ class TransferTest {
         val layers = manifestOf(image).layers.map { it.digest }
         val broken = layers.first()
         val aborted = CountDownLatch(layers.size - 1)
+        val reached = AtomicInteger()
         registry.blobGet = { _, digest, exchange ->
             if (digest !in layers) {
                 false
             } else if (digest == broken) {
-                Thread.sleep(300)
+                // fails only once every layer download reached the server, so each of the others must be aborted (a
+                // fixed sleep let a download start after the failure on a slow runner, which then never counted down)
+                reached.incrementAndGet()
+                waitUntil { reached.get() == layers.size }
                 exchange.respond(500, "broken")
                 true
             } else {
+                reached.incrementAndGet()
                 hang(exchange, aborted)
                 true
             }
@@ -750,8 +755,12 @@ class TransferTest {
             registry.client(other) { maxAttempts(3) }.use { it.images().copy(registry.reference("src:v1"), other.reference("dst:v1")) }
 
             assertThat(other.blob("dst", layer)).isEqualTo(random)
-            assertThat(registry.server.requests.filter { it.path.endsWith(layer.toString()) }.mapNotNull { it.headers["Range"] })
-                .containsExactly("bytes=${random.size / 2}-")
+            // one resume from where the download broke, not a restart. The offset is what the client received, which
+            // can be a few bytes short of what the server sent: the JDK HttpClient can drop the tail of the last read
+            // when the connection closes (seen on slow CI runners), so the test cannot expect exactly half.
+            val ranges = registry.server.requests.filter { it.path.endsWith(layer.toString()) }.mapNotNull { it.headers["Range"] }
+            assertThat(ranges).hasSize(1).allSatisfy { assertThat(it).matches("bytes=\\d+-") }
+            assertThat(ranges.single().removePrefix("bytes=").removeSuffix("-").toLong()).isBetween(1L, random.size / 2L)
         }
     }
 

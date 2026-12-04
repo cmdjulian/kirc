@@ -325,8 +325,14 @@ class SuspendingRegistryClientTest {
         registry.put("app", image, "v1")
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
         val aborted = CountDownLatch(1)
+        // the layer's GET, not just any blob GET: cancelled while the config is fetched, the layer would never be
+        // requested, and so never aborted (seen with a slow CPU)
+        val layerRequested = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest == layer.digest) dribble(exchange, layer.size, aborted)
+            if (digest == layer.digest) {
+                layerRequested.countDown()
+                dribble(exchange, layer.size, aborted)
+            }
             digest == layer.digest
         }
         val target = dir.resolve("app.tar.gz")
@@ -334,7 +340,7 @@ class SuspendingRegistryClientTest {
             val job = launch(Dispatchers.Default) {
                 images.export(registry.reference("app:v1"), target, ExportOptions.builder().compression(Compression.GZIP).build())
             }
-            withContext(Dispatchers.IO) { waitUntil { registry.blobGetsInFlight.get() >= 1 } }
+            assertThat(withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }).describedAs("the layer download started").isTrue()
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
             assertThat(job.isCancelled).isTrue()
         }

@@ -9,7 +9,6 @@ import de.cmdjulian.kirc.image.PullOptions
 import de.cmdjulian.kirc.image.PushOptions
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
-import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
@@ -68,6 +67,10 @@ class ArchiveDockerParityTest {
         containerdStore = "io.containerd.snapshotter" in docker("info", "--format", "{{json .DriverStatus}}")
         client = target.client()
 
+        // BuildKit does not add the images it builds from to the image store, so busybox is pulled first: the
+        // multi-platform test saves it (with the containerd image store: the index with only this platform)
+        val pulled = exec("docker", "pull", "--quiet", "busybox:1.37.0")
+        requireTool("busybox:1.37.0", pulled.exit == 0) { "cannot pull it (Docker Hub unreachable?): ${pulled.error}${pulled.output}" }
         base = ImageReference.parse("${target.registry}/parity/archive-base:${unique()}")
         val built = exec("docker", "build", "--quiet", "-t", base.toString(), "-", input = "FROM busybox:1.37.0\nRUN echo kirc > /kirc.txt\nCMD [\"cat\", \"/kirc.txt\"]\n")
         requireTool("busybox:1.37.0", built.exit == 0) { "cannot build the base image (Docker Hub unreachable?): ${built.error}${built.output}" }
@@ -90,7 +93,7 @@ class ArchiveDockerParityTest {
 
     @Test
     fun `docker save of a pulled multi-platform image is imported like docker push`(@TempDir dir: Path) {
-        // busybox:1.37.0 was pulled from Docker Hub for this machine only (by the build in setUp)
+        // busybox:1.37.0 was pulled from Docker Hub for this machine only (in setUp)
         val tagged = "${target.registry}/parity/busybox:${unique()}"
         docker("tag", "busybox:1.37.0", tagged)
         createdImages += tagged
@@ -125,7 +128,8 @@ class ArchiveDockerParityTest {
             Files.write(dir.resolve("saved.tar.gz"), ArchiveBuilder.compress(bytes, Compression.GZIP)),
             zstdCli(saved) ?: Files.write(dir.resolve("saved.tar.zst"), ArchiveBuilder.compress(bytes, Compression.ZSTD)),
         )
-        val dockerManifest = ImageManifest.parse(client.manifest(base).bytes())
+        // with the containerd image store, docker build and push give an index with the image and its attestation
+        val dockerManifest = client.images().resolve(base).imageManifest
         val digests = files.map { file ->
             val reference = ImageReference.parse("${target.registry}/parity/archive-import:${unique()}")
             val pushed = ImageArchive.open(file).use { archive ->
@@ -136,7 +140,7 @@ class ArchiveDockerParityTest {
             }
             createdImages += reference.toString()
             assertThat(crane("digest", reference.toString()).trim()).isEqualTo(pushed.digest.toString())
-            val manifest = ImageManifest.parse(client.manifest(reference).bytes())
+            val manifest = client.images().resolve(reference).imageManifest
             assertThat(manifest.config.digest).describedAs("config = image ID").isEqualTo(dockerManifest.config.digest)
             if (containerdStore) assertThat(pushed.digest).describedAs("containerd store: blobs as pulled").isEqualTo(pushedByDocker)
 
@@ -154,7 +158,7 @@ class ArchiveDockerParityTest {
      */
     @Test
     fun `kirc exports are loaded by docker with the same image ID`(@TempDir dir: Path) {
-        val manifest = ImageManifest.parse(client.manifest(base).bytes())
+        val manifest = client.images().resolve(base).imageManifest
         for (format in ArchiveFormat.entries) {
             for (compression in Compression.entries) {
                 val name = "${target.registry}/parity/archive-export:${format.name.lowercase()}-${compression.name.lowercase()}-${unique()}"
@@ -168,12 +172,13 @@ class ArchiveDockerParityTest {
                     assertThat(exec("docker", "load", "-i", file.toString()).error).contains("manifest.json")
                     continue
                 }
-                // the containerd image store's ID is the manifest digest: a legacy archive has none, containerd generates
-                // the same Docker schema 2 manifest kirc does
+                // the containerd image store's ID is the digest of the exported root: the manifest of this platform
+                // (taken from base's index if it has one, see ExportOptions.platforms); a legacy archive has none,
+                // containerd generates the same Docker schema 2 manifest kirc does
                 val expectedId = when {
                     !containerdStore -> manifest.config.digest.toString()
                     format == ArchiveFormat.LEGACY -> ImageArchive.open(file).use { it.metadata().manifest.digest.toString() }
-                    else -> client.images().manifestDigest(base).toString()
+                    else -> client.images().resolve(base).manifestDigest.toString()
                 }
                 val loaded = docker("load", "-i", file.toString())
                 createdImages += name
@@ -207,7 +212,7 @@ class ArchiveDockerParityTest {
         // no BuildKit container (e.g. its image cannot be pulled) skips the test, CI fails
         requireTool("docker buildx with a docker-container builder", built.exit == 0) { built.error.lines().lastOrNull { it.isNotBlank() }.orEmpty() }
         val source = zstd
-        val manifest = ImageManifest.parse(client.manifest(client.images().resolve(source).let { source.repositoryRef.withDigest(it.manifestDigest) }).bytes())
+        val manifest = client.images().resolve(source).imageManifest
         assertThat(manifest.layers.map { it.mediaType }).contains(MediaTypes.OCI_LAYER_TAR_ZSTD)
 
         // kirc pull, export and import keep the zstd image as it is
@@ -224,15 +229,23 @@ class ArchiveDockerParityTest {
             assertThat(crane("digest", copy.toString()).trim()).isEqualTo(pulled.digest.toString())
         }
 
-        // kirc pushes a docker save with zstd layers: docker pulls and runs it
+        // kirc pushes a docker save with zstd layers: docker pulls and runs it. layerCompression applies to uncompressed
+        // layers only: the graphdriver's docker save has them, the containerd image store's has the pulled gzip blobs,
+        // which are pushed as they are (the image docker push gives)
         val saved = dir.resolve("saved.tar")
         docker("save", "-o", saved.toString(), base.toString())
         val pushedZstd = ImageReference.parse("${target.registry}/parity/archive-kirc-zstd:${unique()}")
         val pushed = ImageArchive.open(saved).use { client.images().push(pushedZstd, it.source(), PushOptions.builder().layerCompression(Compression.ZSTD).build()) }
         createdImages += pushedZstd.toString()
-        val pushedManifest = ImageManifest.parse(client.manifest(pushedZstd).bytes())
-        assertThat(pushedManifest.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-        assertThat(pushedManifest.layers.map { it.mediaType }).containsOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
+        // the docker save of base keeps its index (with the containerd image store: the image and its attestation)
+        val pushedManifest = client.images().resolve(pushedZstd).imageManifest
+        if (containerdStore) {
+            assertThat(pushed.digest).isEqualTo(Digest.parse(crane("digest", base.toString()).trim()))
+            assertThat(pushedManifest.layers.map { it.mediaType }).doesNotContain(MediaTypes.OCI_LAYER_TAR_ZSTD)
+        } else {
+            assertThat(pushedManifest.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
+            assertThat(pushedManifest.layers.map { it.mediaType }).containsOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
+        }
         docker("pull", pushedZstd.toString())
         assertThat(docker("image", "inspect", "--format", "{{json .RepoDigests}}", pushedZstd.toString())).contains(pushed.digest.toString())
         assertThat(docker("run", "--rm", pushedZstd.toString()).trim()).isEqualTo("kirc")
