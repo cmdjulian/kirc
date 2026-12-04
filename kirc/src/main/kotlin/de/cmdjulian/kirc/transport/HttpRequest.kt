@@ -55,10 +55,7 @@ public sealed interface RequestBody {
     }
 
     /** A body held in memory. Use it for small payloads such as manifests only. */
-    public class Bytes @JvmOverloads constructor(
-        public val bytes: ByteArray,
-        override val contentType: String? = null,
-    ) : RequestBody {
+    public class Bytes @JvmOverloads constructor(public val bytes: ByteArray, override val contentType: String? = null) : RequestBody {
         override val length: Long get() = bytes.size.toLong()
 
         override fun toString(): String = "Bytes(${bytes.size} bytes, $contentType)"
@@ -70,7 +67,10 @@ public sealed interface RequestBody {
      *
      * @throws IOException if the size of the file cannot be read, e.g. because it does not exist
      */
-    public class File @Throws(IOException::class) @JvmOverloads constructor(
+    public class File
+    @Throws(IOException::class)
+    @JvmOverloads
+    constructor(
         public val path: Path,
         override val contentType: String? = null,
     ) : RequestBody {
@@ -127,8 +127,7 @@ public sealed interface RequestBody {
 
         /** A [Stream] body; a `null` [length] sends it chunked. */
         @JvmStatic
-        public fun stream(length: Long?, opener: InputStreamOpener, contentType: String?): RequestBody =
-            Stream(length, opener, contentType)
+        public fun stream(length: Long?, opener: InputStreamOpener, contentType: String?): RequestBody = Stream(length, opener, contentType)
     }
 }
 

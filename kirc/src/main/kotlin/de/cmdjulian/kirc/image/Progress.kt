@@ -31,11 +31,7 @@ public fun interface ProgressListener {
  *   401, is not reported until it gets beyond that), [total] for [Kind.COMPLETED], 0 for the other final kinds
  * @property total the size of the blob, `descriptor.size`
  */
-public class ProgressEvent internal constructor(
-    public val kind: Kind,
-    public val descriptor: Descriptor,
-    public val bytes: Long,
-) {
+public class ProgressEvent internal constructor(public val kind: Kind, public val descriptor: Descriptor, public val bytes: Long) {
     public val total: Long get() = descriptor.size
 
     /** What happened to a blob. */

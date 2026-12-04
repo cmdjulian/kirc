@@ -13,13 +13,13 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Date
 import java.util.zip.GZIPOutputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 
 /** A layer (compressed or not, as [mediaType] says), the digest of its tar (the diff id) and the [tar] itself. */
 class TestLayer(val bytes: ByteArray, val diffId: Digest, val mediaType: String, val tar: ByteArray = bytes) {
@@ -92,7 +92,11 @@ object ImageBuilder {
      * A tar layer of [files] (path to content, executable if the path ends with `.sh`), gzip compressed unless
      * [compression] says otherwise ([mediaType] must fit).
      */
-    fun layer(files: Map<String, String>, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP, compression: Compression = Compression.GZIP): TestLayer {
+    fun layer(
+        files: Map<String, String>,
+        mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP,
+        compression: Compression = Compression.GZIP,
+    ): TestLayer {
         val tar = ByteArrayOutputStream()
         TarArchiveOutputStream(tar).use { out ->
             out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
@@ -117,7 +121,8 @@ object ImageBuilder {
     }
 
     /** A layer with one file whose content names [name]. */
-    fun layer(name: String, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP): TestLayer = layer(mapOf("$name.txt" to "layer $name\n"), mediaType)
+    fun layer(name: String, mediaType: String = MediaTypes.OCI_LAYER_TAR_GZIP): TestLayer =
+        layer(mapOf("$name.txt" to "layer $name\n"), mediaType)
 
     /** A layer with one file whose content names [name], compressed with [compression] (OCI media type). */
     fun layer(name: String, compression: Compression): TestLayer =
@@ -144,8 +149,10 @@ object ImageBuilder {
         ).encode()
         val configType = if (docker) MediaTypes.DOCKER_CONFIG else MediaTypes.OCI_CONFIG
         val manifestType = if (docker) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST
-        val dockerTypes = mapOf(MediaTypes.OCI_LAYER_TAR to MediaTypes.DOCKER_LAYER_TAR, MediaTypes.OCI_LAYER_TAR_GZIP to MediaTypes.DOCKER_LAYER_GZIP)
-        val layerDescriptors = layers.map { if (docker) it.descriptor.copy(mediaType = dockerTypes[it.mediaType] ?: it.mediaType) else it.descriptor }
+        val dockerTypes =
+            mapOf(MediaTypes.OCI_LAYER_TAR to MediaTypes.DOCKER_LAYER_TAR, MediaTypes.OCI_LAYER_TAR_GZIP to MediaTypes.DOCKER_LAYER_GZIP)
+        val layerDescriptors =
+            layers.map { if (docker) it.descriptor.copy(mediaType = dockerTypes[it.mediaType] ?: it.mediaType) else it.descriptor }
         val manifest = ImageManifest(
             mediaType = manifestType,
             config = Descriptor(configType, Digest.of(config), config.size.toLong()),
@@ -159,30 +166,49 @@ object ImageBuilder {
 
     /** A BuildKit style attestation manifest for [image]: an in-toto layer, listed as `unknown/unknown` in indexes. */
     fun attestation(image: TestImage): TestImage {
-        val statement = """{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"digest":{"sha256":"${image.digest.hex}"}}]}""".encodeToByteArray()
-        val config = """{"architecture":"unknown","os":"unknown","config":{},"rootfs":{"type":"layers","diff_ids":["${Digest.of(statement)}"]}}""".encodeToByteArray()
+        val statement =
+            """{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"digest":{"sha256":"${image.digest.hex}"}}]}""".encodeToByteArray()
+        val rootfs = """{"type":"layers","diff_ids":["${Digest.of(statement)}"]}"""
+        val config = """{"architecture":"unknown","os":"unknown","config":{},"rootfs":$rootfs}""".encodeToByteArray()
         val manifest = ImageManifest(
             mediaType = MediaTypes.OCI_MANIFEST,
             config = Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
             layers = listOf(
-                Descriptor(MediaTypes.IN_TOTO, Digest.of(statement), statement.size.toLong(), annotations = mapOf("in-toto.io/predicate-type" to "https://slsa.dev/provenance/v0.2")),
+                Descriptor(
+                    MediaTypes.IN_TOTO,
+                    Digest.of(statement),
+                    statement.size.toLong(),
+                    annotations = mapOf("in-toto.io/predicate-type" to "https://slsa.dev/provenance/v0.2"),
+                ),
             ),
         ).encode()
         val root = Descriptor(
             MediaTypes.OCI_MANIFEST,
             Digest.of(manifest),
             manifest.size.toLong(),
-            annotations = mapOf(Annotations.DOCKER_REFERENCE_TYPE to Annotations.ATTESTATION_MANIFEST, Annotations.DOCKER_REFERENCE_DIGEST to image.digest.toString()),
+            annotations = mapOf(
+                Annotations.DOCKER_REFERENCE_TYPE to Annotations.ATTESTATION_MANIFEST,
+                Annotations.DOCKER_REFERENCE_DIGEST to image.digest.toString(),
+            ),
             platform = Platform("unknown", "unknown"),
         )
-        return TestImage(root, mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)), mapOf(Digest.of(statement) to statement, Digest.of(config) to config))
+        return TestImage(
+            root,
+            mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)),
+            mapOf(Digest.of(statement) to statement, Digest.of(config) to config),
+        )
     }
 
     /**
      * An index of [entries] (their roots, with platform unless [withPlatforms] is false); Docker manifest list if
      * [docker].
      */
-    fun index(entries: List<TestImage>, docker: Boolean = false, withPlatforms: Boolean = true, annotations: Map<String, String> = emptyMap()): TestImage {
+    fun index(
+        entries: List<TestImage>,
+        docker: Boolean = false,
+        withPlatforms: Boolean = true,
+        annotations: Map<String, String> = emptyMap(),
+    ): TestImage {
         val mediaType = if (docker) MediaTypes.DOCKER_MANIFEST_LIST else MediaTypes.OCI_INDEX
         val descriptors = entries.map { if (withPlatforms || it.root.platform?.os == "unknown") it.root else it.root.copy(platform = null) }
         val bytes = ImageIndex(2, mediaType, null, descriptors, null, annotations).encode()
@@ -210,6 +236,10 @@ object ImageBuilder {
             annotations = mapOf("org.opencontainers.image.created" to "1970-01-01T00:00:00Z"),
         ).encode()
         val root = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong(), artifactType = artifactType)
-        return TestImage(root, mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)), mapOf(Digest.of(payload) to payload, Descriptor.EMPTY.digest to "{}".encodeToByteArray()))
+        return TestImage(
+            root,
+            mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)),
+            mapOf(Digest.of(payload) to payload, Descriptor.EMPTY.digest to "{}".encodeToByteArray()),
+        )
     }
 }

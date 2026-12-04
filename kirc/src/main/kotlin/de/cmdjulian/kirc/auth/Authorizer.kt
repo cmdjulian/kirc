@@ -4,9 +4,9 @@ import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.transport.Headers
 import de.cmdjulian.kirc.transport.HttpExecutor
 import de.cmdjulian.kirc.transport.HttpExecutor.Origin
-import de.cmdjulian.kirc.transport.Headers
 import de.cmdjulian.kirc.transport.HttpRequest
 import de.cmdjulian.kirc.transport.HttpResponse
 import de.cmdjulian.kirc.transport.RequestBody
@@ -111,7 +111,7 @@ internal class Authorizer(
         val sentAuthorization = sent.headers["Authorization"]
         if (sentAuthorization != null && sentAuthorization.startsWith("Bearer ")) {
             val token = sentAuthorization.removePrefix("Bearer ")
-            tokens.entries.removeIf { (_, future) -> future.isDone && !future.isCompletedExceptionally && future.join().value == token }
+            tokens.entries.removeIf { [_, future] -> future.isDone && !future.isCompletedExceptionally && future.join().value == token }
         }
         val challenge = select(fresh.ifEmpty { challenges(sent.uri) }) ?: return null
         return when (challenge.scheme) {
@@ -163,7 +163,7 @@ internal class Authorizer(
 
     private fun pruneExpired() {
         val now = clock.instant()
-        tokens.entries.removeIf { (_, future) ->
+        tokens.entries.removeIf { [_, future] ->
             future.isDone && (future.isCompletedExceptionally || now >= future.join().refreshAt)
         }
     }
@@ -180,16 +180,12 @@ internal class Authorizer(
         return uri
     }
 
-    private fun fetchToken(
-        realm: URI,
-        service: String?,
-        scopes: List<String>,
-        credentials: Credentials,
-        refreshToken: String?,
-    ): Token =
+    private fun fetchToken(realm: URI, service: String?, scopes: List<String>, credentials: Credentials, refreshToken: String?): Token =
         when (credentials) {
             is Credentials.IdentityToken -> oauthWithFallback(
-                realm, service, scopes,
+                realm,
+                service,
+                scopes,
                 form = listOf("grant_type" to "refresh_token", "refresh_token" to (refreshToken ?: credentials.token)),
                 fallbackAuthorization = basic(Credentials.Basic("", refreshToken ?: credentials.token)),
                 account = null,
@@ -197,7 +193,9 @@ internal class Authorizer(
 
             is Credentials.Basic -> if (oauthPasswordGrant) {
                 oauthWithFallback(
-                    realm, service, scopes,
+                    realm,
+                    service,
+                    scopes,
                     form = listOf(
                         "grant_type" to "password",
                         "username" to credentials.username,
@@ -263,7 +261,7 @@ internal class Authorizer(
             null
         } ?: throw invalid("not a JSON object")
         fun field(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString || it.contentOrNull != null }
-        // access_token is the OAuth2 name and wins over the Docker name `token`, like Docker does.
+            // access_token is the OAuth2 name and wins over the Docker name `token`, like Docker does.
         val value = field("access_token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: field("token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: throw invalid("no token")

@@ -8,13 +8,13 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPOutputStream
 import kotlin.random.Random
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 
 /**
  * Builds image archives the way Docker, containerd and skopeo write them, independently of kirc's writer: the entries
@@ -30,14 +30,22 @@ object ArchiveBuilder {
         entries["oci-layout"] = """{"imageLayoutVersion":"1.0.0"}""".encodeToByteArray()
         val index = images.map { saved ->
             val reference = saved.name?.let { ImageReference.parse(it) }
-            val annotations = if (reference == null) emptyMap() else mapOf(Annotations.CONTAINERD_IMAGE_NAME to reference.toString(), Annotations.REF_NAME to reference.tag!!.value)
+            val annotations = if (reference ==
+                null
+            ) {
+                emptyMap()
+            } else {
+                mapOf(Annotations.CONTAINERD_IMAGE_NAME to reference.toString(), Annotations.REF_NAME to reference.tag!!.value)
+            }
             saved.image.root.copy(annotations = annotations, platform = null)
         }
         entries["index.json"] = ImageIndex(MediaTypes.OCI_INDEX, index).encode()
         entries["blobs/"] = DIRECTORY
         entries["blobs/sha256/"] = DIRECTORY
         for (saved in images) {
-            (saved.image.manifests.mapValues { it.value.second } + saved.image.blobs).forEach { [digest, bytes] -> entries[blob(digest)] = bytes }
+            (saved.image.manifests.mapValues { it.value.second } + saved.image.blobs).forEach { [digest, bytes] ->
+                entries[blob(digest)] = bytes
+            }
         }
         return entries
     }
@@ -92,7 +100,11 @@ object ArchiveBuilder {
      * attestations of the saved index) and the blobs only they use (not those of [kept]), `manifest.json` listing
      * only the images that are there.
      */
-    fun partial(entries: LinkedHashMap<String, ByteArray>, missing: List<TestImage>, kept: List<TestImage>): LinkedHashMap<String, ByteArray> {
+    fun partial(
+        entries: LinkedHashMap<String, ByteArray>,
+        missing: List<TestImage>,
+        kept: List<TestImage>,
+    ): LinkedHashMap<String, ByteArray> {
         val keep = kept.flatMap { it.blobs.keys + it.manifests.keys }.toSet()
         missing.flatMap { it.blobs.keys + it.manifests.keys }.filter { it !in keep }.forEach { entries.remove(blob(it)) }
         entries["manifest.json"]?.let { bytes ->
@@ -142,13 +154,13 @@ object ArchiveBuilder {
     }
 
     /** [bytes] compressed with zstd in a frame after a skippable frame, as `pzstd` and the seekable format write. */
-    fun pzstd(bytes: ByteArray): ByteArray =
-        byteArrayOf(0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 1, 2, 3, 4) + compress(bytes, Compression.ZSTD)
+    fun pzstd(bytes: ByteArray): ByteArray = byteArrayOf(0x50, 0x2a, 0x4d, 0x18, 4, 0, 0, 0, 1, 2, 3, 4) + compress(bytes, Compression.ZSTD)
 
-    private fun repositories(vararg images: Saved): Map<String, Map<String, String>> = images.filter { it.name != null }.associate { saved ->
-        val reference = ImageReference.parse(saved.name!!)
-        reference.familiarName to mapOf(reference.tag!!.value to "0".repeat(64))
-    }
+    private fun repositories(vararg images: Saved): Map<String, Map<String, String>> =
+        images.filter { it.name != null }.associate { saved ->
+            val reference = ImageReference.parse(saved.name!!)
+            reference.familiarName to mapOf(reference.tag!!.value to "0".repeat(64))
+        }
 
     /** The image manifests of [image] (the root or the entries of its indexes), without attestations. */
     fun imageManifests(image: TestImage): List<ImageManifest> = image.manifests.values
@@ -158,7 +170,8 @@ object ArchiveBuilder {
 
     fun blob(digest: Digest) = "blobs/${digest.algorithm.value}/${digest.hex}"
 
-    fun decompress(bytes: ByteArray): ByteArray = Compression.sniff(bytes).decompress(bytes.inputStream(), Compression.DEFAULT_MAX_ZSTD_WINDOW).readAllBytes()
+    fun decompress(bytes: ByteArray): ByteArray =
+        Compression.sniff(bytes).decompress(bytes.inputStream(), Compression.DEFAULT_MAX_ZSTD_WINDOW).readAllBytes()
 
     /**
      * A tar of [entries] (names ending with `/` are directories), in their order or shuffled with [shuffle], with

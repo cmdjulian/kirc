@@ -53,8 +53,7 @@ class AuthChallengeTest {
     }
 
     companion object {
-        private fun bearerOrBasic(scheme: String, vararg parameters: Pair<String, String>) =
-            AuthChallenge(scheme, linkedMapOf(*parameters))
+        private fun bearerOrBasic(scheme: String, vararg parameters: Pair<String, String>) = AuthChallenge(scheme, linkedMapOf(*parameters))
 
         private fun bearer(vararg parameters: Pair<String, String>) = bearerOrBasic("bearer", *parameters)
 
@@ -140,9 +139,15 @@ class AuthChallengeTest {
             // whitespace around '=' and ','
             case("Bearer realm = \"r\" ,  service = \"s\"", bearer("realm" to "r", "service" to "s")),
             // escapes in quoted strings
-            case("Bearer realm=\"https://auth/\\\"quoted\\\"\",service=\"back\\\\slash\"", bearer("realm" to "https://auth/\"quoted\"", "service" to "back\\slash")),
+            case(
+                "Bearer realm=\"https://auth/\\\"quoted\\\"\",service=\"back\\\\slash\"",
+                bearer("realm" to "https://auth/\"quoted\"", "service" to "back\\slash"),
+            ),
             // quoted values may contain ',' and spaces
-            case("Bearer realm=\"r\",scope=\"repository:a:pull repository:b:pull,push\"", bearer("realm" to "r", "scope" to "repository:a:pull repository:b:pull,push")),
+            case(
+                "Bearer realm=\"r\",scope=\"repository:a:pull repository:b:pull,push\"",
+                bearer("realm" to "r", "scope" to "repository:a:pull repository:b:pull,push"),
+            ),
             // empty values
             case("Bearer realm=\"\",service=\"\"", bearer("realm" to "", "service" to "")),
             case("Bearer realm=,service=s", bearer("realm" to "", "service" to "s")),
@@ -189,7 +194,8 @@ class ScopeTest {
 
     @Test
     fun `parses space separated scopes, names may contain colons`() {
-        Scope.parseAll("repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y repository::pull").shouldContainExactly(
+        val scopes = "repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y repository::pull"
+        Scope.parseAll(scopes).shouldContainExactly(
             Scope.pull("a/b"),
             Scope.push("host:5000/c"),
             Scope.CATALOG,

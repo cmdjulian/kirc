@@ -32,7 +32,7 @@ internal object Bcrypt {
     /** Whether [password] matches [hash] (`$2a$`, `$2b$` or `$2y$`). */
     fun verify(password: String, hash: String): Boolean {
         val match = Regex("""^\$2[aby]\$(\d\d)\$([./A-Za-z0-9]{22})([./A-Za-z0-9]{31})$""").matchEntire(hash) ?: return false
-        val (cost, salt) = match.destructured
+        val [cost, salt] = match.destructured
         return hash(password, cost.toInt(), decode(salt, 16)).substring(3) == hash.substring(3)
     }
 

@@ -142,5 +142,6 @@ private fun JsonObject.isIndex(): Boolean = bodyMediaType()?.takeIf { it in Medi
     ?: (this["manifests"] is JsonArray && this["config"] == null)
 
 /** An image manifest by its `mediaType`, or without a known one by structure: `config` and no `manifests`. */
-private fun JsonObject.isImageManifest(): Boolean = bodyMediaType()?.takeIf { it in MediaTypes.MANIFEST_TYPES }?.let(MediaTypes::isImageManifest)
-    ?: (this["config"] is JsonObject && this["manifests"] == null)
+private fun JsonObject.isImageManifest(): Boolean =
+    bodyMediaType()?.takeIf { it in MediaTypes.MANIFEST_TYPES }?.let(MediaTypes::isImageManifest)
+        ?: (this["config"] is JsonObject && this["manifests"] == null)

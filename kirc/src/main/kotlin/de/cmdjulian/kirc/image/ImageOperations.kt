@@ -81,8 +81,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
      * @throws PlatformNotFoundException if there is no manifest for [platform]; it lists the available ones
      */
     @Throws(InterruptedException::class)
-    public fun resolve(reference: ImageReference, platform: Platform): ResolvedImage =
-        resolve(reference, PlatformFilter.single(platform))
+    public fun resolve(reference: ImageReference, platform: Platform): ResolvedImage = resolve(reference, PlatformFilter.single(platform))
 
     /** The image of [reference] [matcher] prefers, see [resolve]. */
     @Throws(InterruptedException::class)
@@ -91,8 +90,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
 
     /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(InterruptedException::class)
-    public fun resolve(reference: String, platform: Platform): ResolvedImage =
-        resolve(ImageReference.parse(reference), platform)
+    public fun resolve(reference: String, platform: Platform): ResolvedImage = resolve(ImageReference.parse(reference), platform)
 
     private fun resolve(reference: ImageReference, filter: PlatformFilter): ResolvedImage {
         val root = client.manifest(reference)
@@ -149,18 +147,15 @@ public class ImageOperations internal constructor(private val client: RegistryCl
 
     /** The config of the image of [reference] for [platform], see [resolve]. */
     @Throws(InterruptedException::class)
-    public fun config(reference: ImageReference, platform: Platform): ConfigResponse =
-        resolve(reference, platform).config
+    public fun config(reference: ImageReference, platform: Platform): ConfigResponse = resolve(reference, platform).config
 
     /** See [config]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(InterruptedException::class)
-    public fun config(reference: String, platform: Platform): ConfigResponse =
-        config(ImageReference.parse(reference), platform)
+    public fun config(reference: String, platform: Platform): ConfigResponse = config(ImageReference.parse(reference), platform)
 
     /** The config of the image of [reference] [matcher] prefers, see [resolve]. */
     @Throws(InterruptedException::class)
-    public fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse =
-        resolve(reference, matcher).config
+    public fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse = resolve(reference, matcher).config
 
     /** Deletes the manifest [reference] points to; a tag is resolved to its digest first, see [RegistryClient.deleteManifest]. */
     @Throws(InterruptedException::class)
@@ -287,7 +282,9 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         if (!Files.isRegularFile(source)) {
             val layout = ImageSource.ociLayout(source)
             val name = layout.root().annotations[Annotations.CONTAINERD_IMAGE_NAME]
-                ?: throw IllegalArgumentException("the image of $source has no ${Annotations.CONTAINERD_IMAGE_NAME} annotation, pass a reference")
+                ?: throw IllegalArgumentException(
+                    "the image of $source has no ${Annotations.CONTAINERD_IMAGE_NAME} annotation, pass a reference",
+                )
             return push(ImageReference.parse(name), layout, settings)
         }
         return ImageArchive.open(source).use { archive ->
@@ -331,8 +328,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         return pusher.push(
             graph,
             object : BlobProvider {
-                override fun open(descriptor: Descriptor): BlobSource =
-                    resolver.cachedBlob(descriptor) ?: source.blob(descriptor)
+                override fun open(descriptor: Descriptor): BlobSource = resolver.cachedBlob(descriptor) ?: source.blob(descriptor)
             },
         )
     }
@@ -376,11 +372,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
      * @throws IllegalArgumentException if [references] is empty or [options] holds an option kind twice
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(
-        references: List<ImageReference>,
-        output: OutputStream,
-        vararg options: ExportOption,
-    ): List<TransferResult> = export(references, output, ExportSettings.of(options))
+    public fun export(references: List<ImageReference>, output: OutputStream, vararg options: ExportOption): List<TransferResult> =
+        export(references, output, ExportSettings.of(options))
 
     private fun export(references: List<ImageReference>, output: OutputStream, settings: ExportSettings): List<TransferResult> {
         require(references.isNotEmpty()) { "no references to export" }
@@ -472,12 +465,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     public fun copy(source: String, destination: String, vararg options: CopyOption): TransferResult =
         copy(ImageReference.parse(source), ImageReference.parse(destination), *options)
 
-    private fun copyGraph(
-        graph: ImageGraph,
-        resolver: Resolver,
-        repository: RepositoryRef,
-        pusher: Pusher,
-    ): TransferResult =
+    private fun copyGraph(graph: ImageGraph, resolver: Resolver, repository: RepositoryRef, pusher: Pusher): TransferResult =
         pusher.push(graph, SourceStreams(client, repository, resolver))
 
     /** Copies the referrers of every manifest of [graph], and theirs, to the repository of [destination]. */
@@ -516,8 +504,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     private fun resolver(repository: RepositoryRef, root: ManifestResponse): Resolver =
         Resolver(RegistryReader(client, repository)).also { it.remember(root) }
 
-    private fun descriptorOf(manifest: ManifestResponse) =
-        Descriptor(manifest.mediaType, manifest.digest, manifest.size.toLong())
+    private fun descriptorOf(manifest: ManifestResponse) = Descriptor(manifest.mediaType, manifest.digest, manifest.size.toLong())
 
     override fun toString(): String = "ImageOperations($client)"
 
@@ -532,11 +519,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
  * registry. Remembers the failure a source stream threw, so the copy reports it instead of the broken upload it
  * caused, and closes what is left open after each blob.
  */
-private class SourceStreams(
-    private val client: RegistryClient,
-    private val repository: RepositoryRef,
-    private val resolver: Resolver,
-) : BlobProvider {
+private class SourceStreams(private val client: RegistryClient, private val repository: RepositoryRef, private val resolver: Resolver) :
+    BlobProvider {
     private val open = ConcurrentHashMap<Digest, ConcurrentLinkedQueue<InputStream>>()
     private val failures = ConcurrentHashMap<Digest, KircException>()
 
@@ -556,7 +540,8 @@ private class SourceStreams(
             open.computeIfAbsent(descriptor.digest) { ConcurrentLinkedQueue() } += stream
             stream
         },
-        descriptor.size, descriptor.digest,
+        descriptor.size,
+        descriptor.digest,
     )
 
     override fun release(descriptor: Descriptor) {

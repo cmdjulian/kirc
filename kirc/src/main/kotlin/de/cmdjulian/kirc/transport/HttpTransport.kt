@@ -39,11 +39,7 @@ public interface HttpTransport : AutoCloseable {
  * @property headers the response headers
  * @property body the streamed response body, empty for `HEAD` requests and bodiless responses
  */
-public class HttpResponse(
-    public val status: Int,
-    public val headers: Headers,
-    public val body: InputStream,
-) : AutoCloseable {
+public class HttpResponse(public val status: Int, public val headers: Headers, public val body: InputStream) : AutoCloseable {
     /** Closes [body], aborting the exchange if the body has not been read completely. */
     override fun close() {
         try {

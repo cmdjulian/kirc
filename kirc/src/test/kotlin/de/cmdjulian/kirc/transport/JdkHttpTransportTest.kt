@@ -42,7 +42,12 @@ class JdkHttpTransportTest : HttpTransportContract() {
         }
 
         Executors.newVirtualThreadPerTaskExecutor().use { threads ->
-            val results = List(4) { threads.submit<String> { transport.execute(HttpRequest("GET", server.uri("/$it"))).use { r -> r.body.readAllBytes().decodeToString() } } }
+            val results =
+                List(4) {
+                    threads.submit<String> {
+                        transport.execute(HttpRequest("GET", server.uri("/$it"))).use { r -> r.body.readAllBytes().decodeToString() }
+                    }
+                }
             arrived.await(20, TimeUnit.SECONDS).shouldBeTrue()
             transport.load().shouldContainExactly(1, 1, 1, 1)
             release.countDown()

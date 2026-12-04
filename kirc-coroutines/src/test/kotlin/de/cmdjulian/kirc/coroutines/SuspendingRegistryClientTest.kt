@@ -115,10 +115,10 @@ class SuspendingRegistryClientTest {
         client.blob(registry.repository("app"), layer.digest, output)
         output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
         val readerThread = AtomicReference<Thread>()
-        val read = client.blob(registry.repository("app"), layer.digest, BlobReader { input ->
+        val read = client.blob(registry.repository("app"), layer.digest) { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
-        })
+        }
         read shouldBe image.blobs.getValue(layer.digest)
         withClue("the reader runs on a virtual thread") { readerThread.get().isVirtual.shouldBeTrue() }
 
@@ -282,8 +282,18 @@ class SuspendingRegistryClientTest {
             RegistryClient.builder().registryHosts(hosts).build().suspending().use { own ->
                 val repository = RepositoryRef(Registry(server.authority), de.cmdjulian.kirc.model.Repository("a/b"))
                 runBlocking {
-                    own.tagPages(repository, 2).toList().map { it.items }.shouldContainExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
-                    own.catalogPages(Registry(server.authority), 2).toList().flatMap { it.items }.shouldContainExactly("a", "b", "c", "d", "e")
+                    own.tagPages(repository, 2).toList().map { it.items }.shouldContainExactly(
+                        listOf("a", "b"),
+                        listOf("c", "d"),
+                        listOf("e"),
+                    )
+                    own.catalogPages(Registry(server.authority), 2).toList().flatMap { it.items }.shouldContainExactly(
+                        "a",
+                        "b",
+                        "c",
+                        "d",
+                        "e",
+                    )
                     server.requests.clear()
                     own.tagPages(repository, 2).first().items.shouldContainExactly("a", "b")
                     server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 1
@@ -307,7 +317,7 @@ class SuspendingRegistryClientTest {
             archive.metadata(archive.image(), amd64).platform shouldBe amd64
             archive.verify()
             val config = ImageManifest.parse(image.manifestBytes()).config.digest
-            archive.blob(config, BlobReader { it.readAllBytes() }) shouldBe image.blobs.getValue(config)
+            archive.blob(config) { it.readAllBytes() } shouldBe image.blobs.getValue(config)
             images.push(registry.reference("imported:v1"), archive.source()).digest shouldBe image.digest
         }
         Files.newInputStream(file).use { input ->
@@ -361,7 +371,9 @@ class SuspendingRegistryClientTest {
             val job = launch(Dispatchers.Default) {
                 images.export(registry.reference("app:v1"), target, compression = Compression.GZIP)
             }
-            withClue("the layer download started") { withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
+            withClue("the layer download started") {
+                withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+            }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
@@ -433,7 +445,9 @@ class SuspendingRegistryClientTest {
                 ops.export(listOf("$reference"), dir.resolve("a.tar.zst"), compression = Compression.ZSTD) shouldHaveSize 1
                 ops.export(reference, dir.resolve("b.tar"), format = ArchiveFormat.OCI, platforms = PlatformFilter.all())
                 ops.export(listOf(reference), ByteArrayOutputStream()) { events += it } shouldHaveSize 1
-                SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = false).use { it.compression shouldBe Compression.ZSTD }
+                SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = false).use {
+                    it.compression shouldBe Compression.ZSTD
+                }
                 SuspendingImageArchive.open(dir.resolve("b.tar")).use { it.format shouldBe ArchiveFormat.OCI }
                 shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { SuspendingImageArchive.open(dir.resolve("b.tar"), maxEntries = 1) }
                 // the archive was exported for all platforms, without its layout (a.tar.zst) this machine's only

@@ -37,7 +37,8 @@ class Recorded(val method: String, val uri: URI, val headers: Headers, val proto
  * test's infrastructure; kirc's own threads stay virtual.
  */
 class TestServer private constructor(private val server: HttpServer, val scheme: String) : AutoCloseable {
-    private val executor: ExecutorService = Executors.newCachedThreadPool(Thread.ofPlatform().name("test-server-", 0).daemon(true).factory())
+    private val executor: ExecutorService =
+        Executors.newCachedThreadPool(Thread.ofPlatform().name("test-server-", 0).daemon(true).factory())
     val requests: MutableList<Recorded> = CopyOnWriteArrayList()
 
     @Volatile
@@ -48,7 +49,7 @@ class TestServer private constructor(private val server: HttpServer, val scheme:
         server.createContext("/") { exchange ->
             try {
                 val headers = Headers.builder()
-                exchange.requestHeaders.forEach { (name, values) -> values.forEach { headers.add(name, it) } }
+                exchange.requestHeaders.forEach { [name, values] -> values.forEach { headers.add(name, it) } }
                 requests += Recorded(exchange.requestMethod, exchange.requestURI, headers.build(), exchange.protocol)
                 handler(exchange)
             } catch (_: IOException) {
@@ -86,8 +87,7 @@ class TestServer private constructor(private val server: HttpServer, val scheme:
     }
 
     companion object {
-        fun http(): TestServer =
-            TestServer(HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0), "http")
+        fun http(): TestServer = TestServer(HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0), "http")
 
         fun https(keyStore: KeyStore): TestServer {
             val keyManagers = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
@@ -116,9 +116,18 @@ fun HttpExchange.respond(status: Int, body: String = "", vararg headers: Pair<St
     respond(status, body.encodeToByteArray(), *headers)
 
 fun HttpExchange.respond(status: Int, body: ByteArray, vararg headers: Pair<String, String>) {
-    headers.forEach { (name, value) -> responseHeaders.add(name, value) }
+    headers.forEach { [name, value] -> responseHeaders.add(name, value) }
     val noBody = requestMethod == "HEAD" || status == 204 || status == 304
-    sendResponseHeaders(status, if (noBody) -1 else if (body.isEmpty()) -1 else body.size.toLong())
+    sendResponseHeaders(
+        status,
+        if (noBody) {
+            -1
+        } else if (body.isEmpty()) {
+            -1
+        } else {
+            body.size.toLong()
+        },
+    )
     if (!noBody && body.isNotEmpty()) responseBody.use { it.write(body) }
 }
 

@@ -32,7 +32,9 @@ class RecordingTransport : HttpTransport {
         val deadline = System.nanoTime() + timeout.toNanos()
         threads.toSet().forEach { it.join(Duration.ofNanos(maxOf(1, deadline - System.nanoTime()))) }
         val alive = threads.toSet().filter { it.isAlive }
-        check(alive.isEmpty()) { "threads still running after $timeout: ${alive.joinToString { "$it at ${it.stackTrace.take(6).joinToString(" <- ")}" }}" }
+        check(alive.isEmpty()) {
+            "threads still running after $timeout: ${alive.joinToString { "$it at ${it.stackTrace.take(6).joinToString(" <- ")}" }}"
+        }
     }
 
     override fun close() = delegate.close()

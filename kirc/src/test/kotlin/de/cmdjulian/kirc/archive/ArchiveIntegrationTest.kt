@@ -58,7 +58,10 @@ class ArchiveIntegrationTest {
             // one platform in the pre-25 format: the generated manifest has the same config and layers
             val legacy = dir.resolve("arm64-legacy.tar.gz")
             images.export(listOf(reference), legacy, ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.single(arm64))
-            val original = ImageManifest.parse(client.manifest(reference.repositoryRef.withDigest(images.resolve(reference, arm64).manifestDigest)).bytes())
+            val original =
+                ImageManifest.parse(
+                    client.manifest(reference.repositoryRef.withDigest(images.resolve(reference, arm64).manifestDigest)).bytes(),
+                )
             val copy = target.repository("archive-legacy").withTag("v1")
             val pushed = images.push(copy, legacy)
             val generated = ImageManifest.parse(client.manifest(copy).bytes())
@@ -73,18 +76,31 @@ class ArchiveIntegrationTest {
     fun `uncompressed docker save layers are compressed on push and pull back`(target: Target, @TempDir dir: Path) {
         target.client().use { client ->
             val images = client.images()
-            val image = ImageBuilder.image(Platform("linux", "amd64"), layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app")), docker = true)
-            val archive = Files.write(dir.resolve("legacy.tar.zst"), ArchiveBuilder.tar(ArchiveBuilder.legacy(Saved(image, "app:v1")), Compression.ZSTD))
+            val image =
+                ImageBuilder.image(
+                    Platform("linux", "amd64"),
+                    layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app")),
+                    docker = true,
+                )
+            val archive =
+                Files.write(
+                    dir.resolve("legacy.tar.zst"),
+                    ArchiveBuilder.tar(ArchiveBuilder.legacy(Saved(image, "app:v1")), Compression.ZSTD),
+                )
             for (compression in listOf(Compression.GZIP, Compression.ZSTD)) {
                 val reference = target.repository("legacy-${compression.name.lowercase()}").withTag("v1")
                 val pushed = images.push(reference, archive, compression)
                 val layout = dir.resolve("pulled-$compression")
                 val pulled = images.pull(reference, layout, PlatformFilter.all())
                 pulled.digest shouldBe pushed.digest
-                (val mediaType, val config, val layers) = ImageManifest.parse(Files.readAllBytes(layout.resolve("blobs/sha256/${pushed.digest.hex}")))
+                (val mediaType, val config, val layers) = ImageManifest.parse(
+                    Files.readAllBytes(layout.resolve("blobs/sha256/${pushed.digest.hex}")),
+                )
                 mediaType shouldBe (if (compression == Compression.GZIP) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST)
-                val diffIdsOfConfig = ImageConfig.parse(Files.readAllBytes(layout.resolve("blobs/sha256/${config.digest.hex}"))).rootfs.diffIds
-                val diffIds = layers.map { Digest.of(ArchiveBuilder.decompress(Files.readAllBytes(layout.resolve("blobs/sha256/${it.digest.hex}")))) }
+                val diffIdsOfConfig =
+                    ImageConfig.parse(Files.readAllBytes(layout.resolve("blobs/sha256/${config.digest.hex}"))).rootfs.diffIds
+                val diffIds =
+                    layers.map { Digest.of(ArchiveBuilder.decompress(Files.readAllBytes(layout.resolve("blobs/sha256/${it.digest.hex}")))) }
                 diffIds shouldBe diffIdsOfConfig
 
                 // pushed again: compressed again (deterministically), so the digest stays

@@ -15,11 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
  * `/v2/` answers, so insecure registries fall back from `https` to `http`) and runs requests through [http] with
  * [authorizer]. The low-level client builds on it.
  */
-internal class RegistryHttp(
-    val http: HttpExecutor,
-    val authorizer: Authorizer,
-    val hosts: RegistryHosts = RegistryHosts.DEFAULT,
-) {
+internal class RegistryHttp(val http: HttpExecutor, val authorizer: Authorizer, val hosts: RegistryHosts = RegistryHosts.DEFAULT) {
     private val endpoints = ConcurrentHashMap<Registry, URI>()
 
     /**

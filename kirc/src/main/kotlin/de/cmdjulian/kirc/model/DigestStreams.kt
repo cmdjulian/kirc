@@ -178,11 +178,8 @@ public class DigestingInputStream private constructor(
  * An [OutputStream] that hashes everything written through it and, when an expected digest is given, verifies it on
  * [close]. The digest is available via [digest] after [close] ([isComplete]), or at any time via [currentDigest].
  */
-public class DigestingOutputStream private constructor(
-    output: OutputStream,
-    private val expected: Digest?,
-    algorithm: Digest.Algorithm,
-) : FilterOutputStream(output) {
+public class DigestingOutputStream private constructor(output: OutputStream, private val expected: Digest?, algorithm: Digest.Algorithm) :
+    FilterOutputStream(output) {
     private val messageDigest: MessageDigest = algorithm.newMessageDigest()
     private val algorithm = algorithm
     private var result: Digest? = null

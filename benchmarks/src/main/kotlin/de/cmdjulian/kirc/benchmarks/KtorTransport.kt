@@ -100,11 +100,9 @@ class KtorTransport(private val registry: URI) : AutoCloseable {
     }
 
     /** Blocking entry points used by the benchmark harness, called from a platform thread. */
-    fun pullAllBlocking(repository: String, layers: List<Layer>) =
-        runBlocking(Dispatchers.Default) { pullAll(repository, layers) }
+    fun pullAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pullAll(repository, layers) }
 
-    fun pushAllBlocking(repository: String, layers: List<Layer>) =
-        runBlocking(Dispatchers.Default) { pushAll(repository, layers) }
+    fun pushAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pushAll(repository, layers) }
 
     override fun close() = client.close()
 }

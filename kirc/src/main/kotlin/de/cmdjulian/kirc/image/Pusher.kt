@@ -57,7 +57,11 @@ internal class Pusher(
                             val conversion = blobs.conversion(descriptor)
                             val pushed = pushBlob(descriptor, conversion, blobs, abandoned)
                             transferred.addAndGet(if (pushed.outcome == PushedBlob.Outcome.UPLOADED) pushed.size else 0)
-                            if (conversion != null) converted[descriptor.digest] = Descriptor(conversion.mediaType, pushed.digest, pushed.size)
+                            if (conversion !=
+                                null
+                            ) {
+                                converted[descriptor.digest] = Descriptor(conversion.mediaType, pushed.digest, pushed.size)
+                            }
                         } catch (e: Throwable) {
                             throw blobs.failure(descriptor, e)
                         } finally {
@@ -84,7 +88,12 @@ internal class Pusher(
      * is streamed with unknown size and digest, which the result reports; its progress counts the bytes of
      * [descriptor] read for it.
      */
-    private fun pushBlob(descriptor: Descriptor, conversion: Conversion?, blobs: BlobProvider, abandoned: ConcurrentLinkedQueue<UploadSession>): PushedBlob {
+    private fun pushBlob(
+        descriptor: Descriptor,
+        conversion: Conversion?,
+        blobs: BlobProvider,
+        abandoned: ConcurrentLinkedQueue<UploadSession>,
+    ): PushedBlob {
         val blobProgress = BlobProgress(progress, descriptor)
         val sourceFailure = AtomicReference<Throwable>()
         val tracked = if (conversion != null) {
@@ -92,7 +101,11 @@ internal class Pusher(
         } else {
             val source = blobs.open(descriptor)
             // keeps the source seekable: a chunked upload or a retry opens it at the offset it sends from
-            BlobSource.ranged({ offset, length -> SourceFailures(blobProgress.track(source.open(offset, length), offset), sourceFailure) }, descriptor.size, descriptor.digest)
+            BlobSource.ranged(
+                { offset, length -> SourceFailures(blobProgress.track(source.open(offset, length), offset), sourceFailure) },
+                descriptor.size,
+                descriptor.digest,
+            )
         }
         val pushed = try {
             try {

@@ -40,13 +40,7 @@ import java.util.*
  * @property registryToken a bearer token sent to the registry as is (`registrytoken`), `null` if none
  * @property email the legacy `email` field, `null` if none
  */
-public class AuthEntry(
-    username: String?,
-    password: String?,
-    identityToken: String?,
-    registryToken: String?,
-    email: String?,
-) {
+public class AuthEntry(username: String?, password: String?, identityToken: String?, registryToken: String?, email: String?) {
     // Like Docker's omitempty fields, an empty string is the same as no value.
     public val username: String? = username?.ifEmpty { null }
     public val password: String? = password?.ifEmpty { null }
@@ -189,7 +183,9 @@ public class DockerConfig private constructor(
         // Entries already under their canonical key win over legacy spellings of the same registry.
         auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, entry] -> builder.auths[canonicalKey(key)] = entry }
         builder.credsStore(credsStore)
-        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, helper] -> builder.credHelpers[canonicalKey(key)] = helper }
+        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, helper] ->
+            builder.credHelpers[canonicalKey(key)] = helper
+        }
         builder.extra.putAll(extra)
     }
 
@@ -197,8 +193,7 @@ public class DockerConfig private constructor(
     public fun toJson(): String = toJson(false)
 
     /** The canonical JSON, indented with tabs like Docker writes it if [pretty]. */
-    public fun toJson(pretty: Boolean): String =
-        (if (pretty) PRETTY else COMPACT).encodeToString(JsonObject.serializer(), toJsonObject())
+    public fun toJson(pretty: Boolean): String = (if (pretty) PRETTY else COMPACT).encodeToString(JsonObject.serializer(), toJsonObject())
 
     /** The canonical JSON as a JSON object. */
     public fun toJsonObject(): JsonObject = JsonObject(
@@ -206,7 +201,7 @@ public class DockerConfig private constructor(
             put(AUTHS, JsonObject(auths.toSortedMap().mapValues { [_, entry] -> entry.toJson() }))
             credsStore?.let { put(CREDS_STORE, JsonPrimitive(it)) }
             if (credHelpers.isNotEmpty()) put(CRED_HELPERS, JsonObject(credHelpers.toSortedMap().mapValues { JsonPrimitive(it.value) }))
-            extra.forEach { (key, value) -> if (key !in this) put(key, value) }
+            extra.forEach { [key, value] -> if (key !in this) put(key, value) }
         },
     )
 
@@ -233,7 +228,12 @@ public class DockerConfig private constructor(
         val temp = if (permissions == null) {
             Files.createTempFile(target.parent, ".${target.fileName}", ".tmp")
         } else {
-            Files.createTempFile(target.parent, ".${target.fileName}", ".tmp", PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+            Files.createTempFile(
+                target.parent,
+                ".${target.fileName}",
+                ".tmp",
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")),
+            )
         }
         try {
             Files.write(temp, (toJson(true) + "\n").encodeToByteArray())
@@ -300,7 +300,8 @@ public class DockerConfig private constructor(
 
     /** Reads and writes [DockerConfig] as JSON with kotlinx.serialization (JSON formats only). */
     internal object Serializer : KSerializer<DockerConfig> {
-        override val descriptor: SerialDescriptor = SerialDescriptor("de.cmdjulian.kirc.docker.DockerConfig", JsonObject.serializer().descriptor)
+        override val descriptor: SerialDescriptor =
+            SerialDescriptor("de.cmdjulian.kirc.docker.DockerConfig", JsonObject.serializer().descriptor)
 
         override fun deserialize(decoder: Decoder): DockerConfig {
             val json = decoder as? JsonDecoder ?: throw SerializationException("DockerConfig can only be read from JSON")
@@ -505,9 +506,11 @@ public class DockerConfig private constructor(
             val credsStore = credsStoreKey?.let { root[it] }?.let { string(it) { invalid("credsStore is not a string") } }
             val credHelpers = when (val value = credHelpersKey?.let { root[it] }) {
                 null, JsonNull -> emptyMap()
-                is JsonObject -> value.mapValues { (key, helper) ->
+
+                is JsonObject -> value.mapValues { [key, helper] ->
                     string(helper) { invalid("credHelpers[\"$key\"] is not a string") }.orEmpty()
                 }
+
                 else -> invalid("credHelpers is not an object")
             }
             val known = setOfNotNull(authsKey, credsStoreKey, credHelpersKey)

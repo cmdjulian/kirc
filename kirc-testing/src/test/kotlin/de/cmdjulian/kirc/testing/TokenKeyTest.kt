@@ -12,7 +12,8 @@ class TokenKeyTest {
     @Test
     fun `certificate is a valid self-signed X_509 certificate of the key`() {
         val key = TokenKey.generate("kirc-testing")
-        val certificate = CertificateFactory.getInstance("X.509").generateCertificate(key.certificatePem.byteInputStream()) as X509Certificate
+        val certificate =
+            CertificateFactory.getInstance("X.509").generateCertificate(key.certificatePem.byteInputStream()) as X509Certificate
 
         certificate.verify(key.keyPair.public)
         certificate.checkValidity(Date())

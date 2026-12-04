@@ -216,7 +216,8 @@ class PlatformTest {
 
         PlatformMatcher.only(Platform.parse("linux/amd64")).select(candidates) shouldBe Platform.parse("linux/amd64")
         PlatformMatcher.only(Platform.parse("linux/amd64/v3")).select(candidates.drop(2)) shouldBe Platform.parse("linux/amd64")
-        PlatformMatcher.only(Platform.parse("linux/arm64")).select(candidates.filter { it.architecture == "arm" }) shouldBe Platform.parse("linux/arm/v7")
+        PlatformMatcher.only(Platform.parse("linux/arm64")).select(candidates.filter { it.architecture == "arm" }) shouldBe
+            Platform.parse("linux/arm/v7")
         PlatformMatcher.only(Platform.parse("linux/arm/v7")).select(candidates) shouldBe Platform.parse("linux/arm/v7")
         PlatformMatcher.only(Platform.parse("linux/s390x")).select(candidates).shouldBeNull()
     }
@@ -503,8 +504,7 @@ class PlatformTest {
             )
         }
 
-        private fun case(platform: String, matching: List<String>, notMatching: List<String>) =
-            arguments(platform, matching, notMatching)
+        private fun case(platform: String, matching: List<String>, notMatching: List<String>) = arguments(platform, matching, notMatching)
 
         @JvmStatic
         fun only(): List<Arguments> = listOf(
@@ -542,8 +542,14 @@ class PlatformTest {
                 "linux/arm/v6",
                 listOf("linux/arm/v5", "linux/arm/v6"),
                 listOf(
-                    "linux/amd64", "linux/arm", "linux/arm/v4", "linux/arm/v7", "linux/arm/v8", "linux/arm64",
-                    "windows/amd64", "windows/arm",
+                    "linux/amd64",
+                    "linux/arm",
+                    "linux/arm/v4",
+                    "linux/arm/v7",
+                    "linux/arm/v8",
+                    "linux/arm64",
+                    "windows/amd64",
+                    "windows/arm",
                 ),
             ),
             case(
@@ -585,8 +591,14 @@ class PlatformTest {
             case(
                 "linux/arm64/v8.1",
                 listOf(
-                    "linux/arm", "linux/arm/v5", "linux/arm/v6", "linux/arm/v7", "linux/arm/v8", "linux/arm64",
-                    "linux/arm64/v8", "linux/arm64/v8.1",
+                    "linux/arm",
+                    "linux/arm/v5",
+                    "linux/arm/v6",
+                    "linux/arm/v7",
+                    "linux/arm/v8",
+                    "linux/arm64",
+                    "linux/arm64/v8",
+                    "linux/arm64/v8.1",
                 ),
                 listOf("linux/amd64", "linux/arm/v4", "linux/arm/v9", "linux/arm64/v9", "windows/amd64", "windows/arm"),
             ),
@@ -631,8 +643,14 @@ class PlatformTest {
                 "linux/arm/v7",
                 listOf("linux/arm", "linux/arm/v7"),
                 listOf(
-                    "linux/arm/v5", "linux/arm/v6", "linux/amd64", "linux/arm/v4", "linux/arm/v8", "linux/arm64",
-                    "windows/amd64", "windows/arm",
+                    "linux/arm/v5",
+                    "linux/arm/v6",
+                    "linux/amd64",
+                    "linux/arm/v4",
+                    "linux/arm/v8",
+                    "linux/arm64",
+                    "windows/amd64",
+                    "windows/arm",
                 ),
             ),
             case(

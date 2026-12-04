@@ -129,10 +129,10 @@ class ReactiveRegistryClientTest {
         client.blob(registry.repository("app"), layer.digest, output).block()
         output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
         val readerThread = AtomicReference<Thread>()
-        val read = client.blob(registry.repository("app"), layer.digest, BlobReader { input ->
+        val read = client.blob(registry.repository("app"), layer.digest) { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
-        }).block()
+        }.block()
         read shouldBe image.blobs.getValue(layer.digest)
         readerThread.get().isVirtual.shouldBeTrue()
 
@@ -218,7 +218,9 @@ class ReactiveRegistryClientTest {
         val started = CopyOnWriteArrayList<Digest>()
         val progress = TransferOption.progress { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }
 
-        shouldThrowAny { images.pull(registry.reference("app"), dir, TransferOption.parallelism(4), progress).timeout(Duration.ofSeconds(2)).block() }.shouldHaveCauseInstanceOf<TimeoutException>()
+        shouldThrowAny {
+            images.pull(registry.reference("app"), dir, TransferOption.parallelism(4), progress).timeout(Duration.ofSeconds(2)).block()
+        }.shouldHaveCauseInstanceOf<TimeoutException>()
 
         started shouldContainAll layers
         withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
@@ -278,8 +280,14 @@ class ReactiveRegistryClientTest {
             val hosts = RegistryHosts.builder().endpoint(server.authority, server.base).build()
             RegistryClient.builder().registryHosts(hosts).build().reactive().use { own ->
                 val repository = RepositoryRef(Registry(server.authority), Repository("a/b"))
-                own.tagPages(repository, 2).map { it.items }.collectList().block().shouldContainExactly(listOf("a", "b"), listOf("c", "d"), listOf("e"))
-                own.catalogPages(Registry(server.authority), 2).flatMapIterable { it.items }.collectList().block().shouldContainExactly("a", "b", "c", "d", "e")
+                own.tagPages(repository, 2).map { it.items }.collectList().block().shouldContainExactly(
+                    listOf("a", "b"),
+                    listOf("c", "d"),
+                    listOf("e"),
+                )
+                own.catalogPages(Registry(server.authority), 2).flatMapIterable {
+                    it.items
+                }.collectList().block().shouldContainExactly("a", "b", "c", "d", "e")
                 server.requests.clear()
                 own.tagPages(repository, 2).blockFirst()!!.items.shouldContainExactly("a", "b")
                 server.requests.filter { it.path.endsWith("/tags/list") } shouldHaveSize 1
@@ -326,11 +334,16 @@ class ReactiveRegistryClientTest {
             archive.metadata(archive.image(), amd64).block()!!.platform shouldBe amd64
             archive.verify().block()
             val config = ImageManifest.parse(image.manifestBytes()).config.digest
-            archive.blob(config, BlobReader { it.readAllBytes() }).block() shouldBe image.blobs.getValue(config)
+            archive.blob(config) { it.readAllBytes() }.block() shouldBe image.blobs.getValue(config)
             images.push(registry.reference("imported:v1"), archive.source()).block()!!.digest shouldBe image.digest
         }
         // with Reactor's resource handling: closed when the pipeline ends
-        val digest = Mono.usingWhen(opened, { archive -> archive.metadata().map { it.manifest.digest } }, { archive -> Mono.fromRunnable<Void>(archive::close) }).block()
+        val digest =
+            Mono.usingWhen(
+                opened,
+                { archive -> archive.metadata().map { it.manifest.digest } },
+                { archive -> Mono.fromRunnable<Void>(archive::close) },
+            ).block()
         digest shouldBe image.digest
         Files.newInputStream(file).use { input ->
             ReactiveImageArchive.open(input).block()!!.use { archive -> archive.metadata().block()!!.manifest.digest shouldBe image.digest }
@@ -347,9 +360,15 @@ class ReactiveRegistryClientTest {
         val written = dir.resolve("written")
 
         // the cleanup runs on the archive's thread, which emitted the result; what follows runs there too
-        val result = Mono.usingWhen(ReactiveImageArchive.open(file), { it.metadata() }, { archive -> Mono.fromRunnable<Void>(archive::close) })
+        val result = Mono.usingWhen(
+            ReactiveImageArchive.open(file),
+            { it.metadata() },
+            { archive -> Mono.fromRunnable<Void>(archive::close) },
+        )
             .map { metadata ->
-                FileChannel.open(written, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(metadata.manifest.digest.toString().toByteArray())) }
+                FileChannel.open(written, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use {
+                    it.write(ByteBuffer.wrap(metadata.manifest.digest.toString().toByteArray()))
+                }
                 Thread.currentThread()
             }
             .block()!!
@@ -360,7 +379,12 @@ class ReactiveRegistryClientTest {
         val notAnArchive = Files.writeString(dir.resolve("not-an-archive.tar"), "no tar")
         val fallback = ReactiveImageArchive.open(notAnArchive)
             .map { "opened" }
-            .onErrorResume { Mono.fromCallable { FileChannel.open(written, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(byteArrayOf(1))) }; "fallback" } }
+            .onErrorResume {
+                Mono.fromCallable {
+                    FileChannel.open(written, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(byteArrayOf(1))) }
+                    "fallback"
+                }
+            }
             .block()
         fallback shouldBe "fallback"
     }
@@ -423,7 +447,10 @@ class ReactiveRegistryClientTest {
         }
         val signals = CopyOnWriteArrayList<String>()
 
-        val subscription = ReactiveImageArchive.open(input).subscribe({ signals += "next"; it.close() }, { signals += "error $it" })
+        val subscription = ReactiveImageArchive.open(input).subscribe({
+            signals += "next"
+            it.close()
+        }, { signals += "error $it" })
         withClue("spooling started") { reading.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         withClue("the spool file in $tempFileDirectory") { (spoolFiles() - spooled).shouldNotBeEmpty() }
         subscription.dispose()

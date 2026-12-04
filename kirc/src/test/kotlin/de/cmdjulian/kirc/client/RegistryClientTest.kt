@@ -141,9 +141,20 @@ class RegistryClientTest {
     fun `tags follow relative and absolute Link headers`() {
         route("GET", "/v2/foo/bar/tags/list") { exchange ->
             when (exchange.requestURI.rawQuery) {
-                null -> exchange.json(200, """{"name":"foo/bar","tags":["a","b"]}""", "Link" to "</v2/foo/bar/tags/list?n=2&last=b>; rel=\"next\"")
-                "n=2&last=b" -> exchange.json(200, """{"name":"foo/bar","tags":["c","d"]}""", "Link" to "<${server.base}/v2/foo/bar/tags/list?n=2&last=d>; rel=next")
+                null -> exchange.json(
+                    200,
+                    """{"name":"foo/bar","tags":["a","b"]}""",
+                    "Link" to "</v2/foo/bar/tags/list?n=2&last=b>; rel=\"next\"",
+                )
+
+                "n=2&last=b" -> exchange.json(
+                    200,
+                    """{"name":"foo/bar","tags":["c","d"]}""",
+                    "Link" to "<${server.base}/v2/foo/bar/tags/list?n=2&last=d>; rel=next",
+                )
+
                 "n=2&last=d" -> exchange.json(200, """{"name":"foo/bar","tags":["e"]}""")
+
                 else -> exchange.respond(400)
             }
         }
@@ -156,8 +167,14 @@ class RegistryClientTest {
     fun `tag pages send n and last and return the last of the next link`() {
         route("GET", "/v2/foo/bar/tags/list") { exchange ->
             when (exchange.requestURI.rawQuery) {
-                "n=2" -> exchange.json(200, """{"name":"foo/bar","tags":["a","b"]}""", "Link" to "</v2/foo/bar/tags/list?last=b&n=2>; rel=\"next\"")
+                "n=2" -> exchange.json(
+                    200,
+                    """{"name":"foo/bar","tags":["a","b"]}""",
+                    "Link" to "</v2/foo/bar/tags/list?last=b&n=2>; rel=\"next\"",
+                )
+
                 "n=2&last=b" -> exchange.json(200, """{"name":"foo/bar","tags":["c"]}""")
+
                 else -> exchange.respond(400)
             }
         }
@@ -229,17 +246,33 @@ class RegistryClientTest {
 
     // ------------------------------------------------------------------------------------------------- manifests
 
-    private val manifestBytes = """{"schemaVersion":2,"mediaType":"${MediaTypes.OCI_MANIFEST}","config":{"mediaType":"${MediaTypes.OCI_CONFIG}","digest":"${Digest.of(byteArrayOf())}","size":0},"layers":[]}"""
-        .encodeToByteArray()
+    private val manifestBytes =
+        """{"schemaVersion":2,"mediaType":"${MediaTypes.OCI_MANIFEST}","config":{"mediaType":"${MediaTypes.OCI_CONFIG}","digest":"${Digest.of(
+            byteArrayOf(),
+        )}","size":0},"layers":[]}"""
+            .encodeToByteArray()
     private val manifestDigest = Digest.of(manifestBytes)
 
-    private fun serveManifest(reference: String, bytes: ByteArray = manifestBytes, withDigest: Boolean = true, digest: Digest = Digest.of(bytes)) {
+    private fun serveManifest(
+        reference: String,
+        bytes: ByteArray = manifestBytes,
+        withDigest: Boolean = true,
+        digest: Digest = Digest.of(bytes),
+    ) {
         route("GET", manifestPath(reference)) {
-            val headers = listOfNotNull("Content-Type" to MediaTypes.OCI_MANIFEST, if (withDigest) "Docker-Content-Digest" to digest.toString() else null)
+            val headers =
+                listOfNotNull(
+                    "Content-Type" to MediaTypes.OCI_MANIFEST,
+                    if (withDigest) "Docker-Content-Digest" to digest.toString() else null,
+                )
             it.respond(200, bytes, *headers.toTypedArray())
         }
         route("HEAD", manifestPath(reference)) {
-            val headers = listOfNotNull("Content-Type" to MediaTypes.OCI_MANIFEST, if (withDigest) "Docker-Content-Digest" to digest.toString() else null)
+            val headers =
+                listOfNotNull(
+                    "Content-Type" to MediaTypes.OCI_MANIFEST,
+                    if (withDigest) "Docker-Content-Digest" to digest.toString() else null,
+                )
             headers.forEach { [name, value] -> it.responseHeaders.add(name, value) }
             it.responseHeaders.add("Content-Length", bytes.size.toString())
             it.sendResponseHeaders(200, -1)
@@ -406,7 +439,7 @@ class RegistryClientTest {
         val target = dir.resolve("blob")
         shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest, target) }
         target.shouldNotExist()
-        shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest, BlobReader { it.readNBytes(3) }) }
+        shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest) { it.readNBytes(3) } }
     }
 
     @Test
@@ -418,7 +451,7 @@ class RegistryClientTest {
         val output = ByteArrayOutputStream()
         client.blob(repository, blobDigest, output) shouldBe blobContent.size.toLong()
         output.toByteArray() shouldBe blobContent
-        client.blob(repository, blobDigest, BlobReader { it.readNBytes(4) }) shouldBe blobContent.copyOf(4)
+        client.blob(repository, blobDigest) { it.readNBytes(4) } shouldBe blobContent.copyOf(4)
     }
 
     @Test
@@ -529,7 +562,9 @@ class RegistryClientTest {
                     val status = onPatch(id, body)
                     when {
                         status != null -> exchange.respond(status)
+
                         start != null && start != session.size() -> exchange.respond(416)
+
                         else -> {
                             session.write(body)
                             exchange.respond(202, "", "Location" to "$prefix$id?_state=p${session.size()}", "Range" to range())
@@ -548,6 +583,7 @@ class RegistryClientTest {
                 }
 
                 "GET" -> exchange.respond(204, "", "Range" to range(), "Location" to "$prefix$id?_state=g${session.size()}")
+
                 "DELETE" -> {
                     sessions.remove(id)
                     exchange.respond(204)
@@ -587,7 +623,9 @@ class RegistryClientTest {
                     otherBlobs += exchange.requestBody.readAllBytes()
                     exchange.respond(202, "", "Location" to "/next?token=abc&x=1")
                 }
+
                 "PUT" -> exchange.respond(201)
+
                 else -> exchange.respond(405)
             }
         }
@@ -773,8 +811,15 @@ class RegistryClientTest {
         val path = "/v2/foo/bar/referrers/$manifestDigest"
         route("GET", path) { exchange ->
             when (exchange.requestURI.rawQuery) {
-                null -> exchange.respond(200, index(signature), "Content-Type" to MediaTypes.OCI_INDEX, "Link" to "<$path?page=2>; rel=\"next\"")
+                null -> exchange.respond(
+                    200,
+                    index(signature),
+                    "Content-Type" to MediaTypes.OCI_INDEX,
+                    "Link" to "<$path?page=2>; rel=\"next\"",
+                )
+
                 "page=2" -> exchange.respond(200, index(sbom), "Content-Type" to MediaTypes.OCI_INDEX)
+
                 // ignores the filter and does not claim to apply it
                 else -> exchange.respond(200, index(signature, sbom), "Content-Type" to MediaTypes.OCI_INDEX)
             }
@@ -886,7 +931,9 @@ class RegistryClientTest {
                 when {
                     exchange.requestHeaders.getFirst("Authorization") != basic ->
                         exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"test\"")
+
                     exchange.requestURI.rawPath == "/v2/foo/bar/tags/list" -> exchange.json(200, """{"name":"foo/bar","tags":["a"]}""")
+
                     else -> previous(exchange)
                 }
             }
@@ -917,7 +964,9 @@ class RegistryClientTest {
                 else -> exchange.respond(405)
             }
         }
-        route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(202, "", "Location" to other.uri("/v2/foo/bar/blobs/uploads/x").toString()) }
+        route("POST", "/v2/foo/bar/blobs/uploads/") {
+            it.respond(202, "", "Location" to other.uri("/v2/foo/bar/blobs/uploads/x").toString())
+        }
         val client = basicAuthRegistry()
 
         client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(Random.nextBytes(1000)) })
@@ -931,7 +980,11 @@ class RegistryClientTest {
     fun `credentials are not sent to a Link on another host`() {
         val other = foreignRegistry { it.json(200, """{"name":"foo/bar","tags":["c"]}""") }
         route("GET", "/v2/foo/bar/tags/list") {
-            it.json(200, """{"name":"foo/bar","tags":["a","b"]}""", "Link" to "<${other.uri("/v2/foo/bar/tags/list?last=b")}>; rel=\"next\"")
+            it.json(
+                200,
+                """{"name":"foo/bar","tags":["a","b"]}""",
+                "Link" to "<${other.uri("/v2/foo/bar/tags/list?last=b")}>; rel=\"next\"",
+            )
         }
         val client = basicAuthRegistry()
 
@@ -987,12 +1040,15 @@ class RegistryClientTest {
         client.blob(repository, wrong).use { it.read() shouldBe (blobContent[0].toInt() and 0xff) }
         val failure = IllegalStateException("reader failed")
         shouldThrowAny {
-            client.blob(repository, wrong, BlobReader { input -> input.readNBytes(10); throw failure })
+            client.blob(repository, wrong) { input ->
+                input.readNBytes(10)
+                throw failure
+            }
         } shouldBeSameInstanceAs failure
         // reading to the end verifies
         shouldThrow<DigestMismatchException> { client.blob(repository, wrong).use { it.readAllBytes() } }
         // a reader stopping early gets the rest verified
-        shouldThrow<DigestMismatchException> { client.blob(repository, wrong, BlobReader { it.readNBytes(10) }) }
+        shouldThrow<DigestMismatchException> { client.blob(repository, wrong) { it.readNBytes(10) } }
     }
 
     @Test
@@ -1108,7 +1164,12 @@ class RegistryClientTest {
         val path = "/v2/foo/bar/referrers/$manifestDigest"
         route("GET", path) { exchange ->
             if (exchange.requestURI.rawQuery == null) {
-                exchange.respond(200, index(descriptor(null)), "Content-Type" to MediaTypes.OCI_INDEX, "Link" to "<$path?page=2>; rel=\"next\"")
+                exchange.respond(
+                    200,
+                    index(descriptor(null)),
+                    "Content-Type" to MediaTypes.OCI_INDEX,
+                    "Link" to "<$path?page=2>; rel=\"next\"",
+                )
             } else {
                 exchange.json(500, """{"errors":[{"code":"UNKNOWN"}]}""")
             }

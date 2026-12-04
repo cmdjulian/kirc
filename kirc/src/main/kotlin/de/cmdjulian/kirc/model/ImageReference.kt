@@ -169,7 +169,7 @@ public class ImageReference private constructor(parts: Parts) {
                 if (lower != full && ReferenceGrammar.reference.matches(lower)) fail("repository name must be lowercase")
                 fail("invalid reference format")
             }
-            val (name, tag, digest) = match.destructured
+            val [name, tag, digest] = match.destructured
             val nameMatch = checkNotNull(ReferenceGrammar.anchoredName.matchEntire(name))
             val path = nameMatch.groupValues[2]
             if (path.length > ReferenceGrammar.NAME_TOTAL_LENGTH_MAX) {
@@ -187,7 +187,13 @@ public class ImageReference private constructor(parts: Parts) {
             return Parts(
                 Registry(nameMatch.groupValues[1]),
                 Repository(path),
-                if (tag.isNotEmpty()) Tag(tag) else if (parsedDigest == null) Tag.LATEST else null,
+                if (tag.isNotEmpty()) {
+                    Tag(tag)
+                } else if (parsedDigest == null) {
+                    Tag.LATEST
+                } else {
+                    null
+                },
                 parsedDigest,
                 tag.isEmpty() && parsedDigest == null,
             )

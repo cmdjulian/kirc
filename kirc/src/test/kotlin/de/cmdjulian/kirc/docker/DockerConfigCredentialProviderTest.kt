@@ -157,7 +157,8 @@ class DockerConfigCredentialProviderTest {
         writeHome(DockerConfig.builder().credHelper("found.example", fake.name).build())
         val found = Credentials.Basic("helper-user", "helper:secret")
 
-        val windowsCase = DockerConfigCredentialProvider.builder().environment(mapOf("Path" to fake.dir.toString())).homeDirectory(home).build()
+        val windowsCase =
+            DockerConfigCredentialProvider.builder().environment(mapOf("Path" to fake.dir.toString())).homeDirectory(home).build()
         windowsCase.credentials(Registry("found.example")) shouldBe found
         // an explicit search path wins over the environment
         val explicit = provider { helperSearchPath(dir.resolve("nowhere").toString()) }
@@ -208,9 +209,15 @@ class DockerConfigCredentialProviderTest {
         on.credentials(Registry.DOCKER_HUB) shouldBe Credentials.Basic("hub", "x")
         on.credentials(Registry("quay.io")) shouldBe basic("runtime")
 
-        val authFile = provider(mapOf("REGISTRY_AUTH_FILE" to home.resolve(".config/containers/auth.json").toString(), "XDG_RUNTIME_DIR" to runtime.toString())) {
-            containersAuth(true)
-        }
+        val authFile =
+            provider(
+                mapOf(
+                    "REGISTRY_AUTH_FILE" to home.resolve(".config/containers/auth.json").toString(),
+                    "XDG_RUNTIME_DIR" to runtime.toString(),
+                ),
+            ) {
+                containersAuth(true)
+            }
         authFile.credentials(Registry("quay.io")) shouldBe Credentials.Basic("quay", "x")
     }
 
@@ -223,7 +230,8 @@ class DockerConfigCredentialProviderTest {
         provider { configFile(file) }.credentials(Registry("a.io")) shouldBe basic("kaniko")
         provider { configFile(dir.resolve("missing.json")) }.credentials(Registry("a.io")) shouldBe Credentials.Anonymous
         provider { config(DockerConfig.of("a.io", basic("static"))) }.credentials(Registry("a.io")) shouldBe basic("static")
-        provider { config(DockerConfig.builder().credHelper("a.io", fake.name).build()) }.credentials(Registry("found.example")) shouldBe Credentials.Anonymous
+        provider { config(DockerConfig.builder().credHelper("a.io", fake.name).build()) }.credentials(Registry("found.example")) shouldBe
+            Credentials.Anonymous
     }
 
     @Test

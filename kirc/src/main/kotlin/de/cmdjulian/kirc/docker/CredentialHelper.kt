@@ -50,7 +50,9 @@ public class CredentialHelper private constructor(builder: Builder) {
     /** The program on the search path, `null` if it is not installed. */
     public fun executable(): Path? {
         val names = if (windows) {
-            (pathExt?.takeIf { it.isNotBlank() } ?: ".COM;.EXE;.BAT;.CMD").split(';').filter { it.isNotBlank() }.map { program + it.lowercase() }
+            (pathExt?.takeIf { it.isNotBlank() } ?: ".COM;.EXE;.BAT;.CMD").split(';').filter { it.isNotBlank() }.map {
+                program + it.lowercase()
+            }
         } else {
             listOf(program)
         }
@@ -138,7 +140,7 @@ public class CredentialHelper private constructor(builder: Builder) {
     public fun list(): Map<String, String> {
         val result = run("list", "unused".encodeToByteArray(), secret = null)
         if (result.exitCode != 0) throw result.failure("list")
-        return parseObject(result.stdout, "list").mapValues { (_, value) ->
+        return parseObject(result.stdout, "list").mapValues { [_, value] ->
             (value as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: throw CredentialsException("$program list returned an invalid answer: not an object of strings")
         }

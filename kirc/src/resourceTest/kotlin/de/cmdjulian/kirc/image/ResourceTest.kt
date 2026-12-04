@@ -100,7 +100,10 @@ class ResourceTest {
                 exported.digest shouldBe image.root.digest
                 Files.size(file) shouldBeGreaterThan layerSizes.sum()
 
-                val target = DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also { targets[compression] = it }
+                val target =
+                    DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also {
+                        targets[compression] = it
+                    }
                 val imported = step("import $compression", zstd) {
                     ImageArchive.open(file).use { archive ->
                         archive.compression shouldBe compression
@@ -121,7 +124,9 @@ class ResourceTest {
                     imported.digest shouldBe image.root.digest
                     val spooled = DESTINATION.repository("resource-import-stream").withTag("v1")
                     val streamed = step("import NONE from an input stream") {
-                        Files.newInputStream(file).use { input -> ImageArchive.open(input).use { client.images().push(spooled, it.source(), compression) } }
+                        Files.newInputStream(file).use { input ->
+                            ImageArchive.open(input).use { client.images().push(spooled, it.source(), compression) }
+                        }
                     }
                     streamed.digest shouldBe image.root.digest
                     withClue("spool files left") { tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }.shouldBeEmpty() }
@@ -134,7 +139,9 @@ class ResourceTest {
             val file = layout.resolve("zstd-layers.tar")
             val exported = step("export zstd layers") { client.images().export(zstdImage, file) }
             val reimported = step("import zstd layers", zstd = true) {
-                ImageArchive.open(file).use { client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag("v1"), it.source()) }
+                ImageArchive.open(file).use {
+                    client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag("v1"), it.source())
+                }
             }
             reimported.digest shouldBe exported.digest
             Files.delete(file)
@@ -179,10 +186,17 @@ class ResourceTest {
             interruptMidway("pull x8", pulledImage.layers.map { it.digest }) { listener ->
                 client.images().pull(reference, layout, TransferOption.parallelism(8), TransferOption.progress(listener))
             }
-            Files.walk(layout).use { files -> withClue("partial files") { files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() } }
+            Files.walk(layout).use { files ->
+                withClue("partial files") { files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
+            }
 
             interruptMidway("push x4", pushedImage.layers.map { it.digest }) { listener ->
-                client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, TransferOption.parallelism(4), TransferOption.progress(listener))
+                client.images().push(
+                    SOURCE.repository("resource-cancel-push").withTag("v1"),
+                    pushedImage,
+                    TransferOption.parallelism(4),
+                    TransferOption.progress(listener),
+                )
             }
         }
     }
@@ -274,7 +288,11 @@ class ResourceTest {
                 failure.set(e)
             }
         }
-        waitUntil({ "$name transferred ${transferred.values.sum()} bytes, ${layers.count { (transferred[it] ?: 0) > 0 }} of ${layers.size} layers" }) {
+        waitUntil(
+            {
+                "$name transferred ${transferred.values.sum()} bytes, ${layers.count { (transferred[it] ?: 0) > 0 }} of ${layers.size} layers"
+            },
+        ) {
             (layers.all { (transferred[it] ?: 0) > 0 } && transferred.values.sum() >= 64L shl 20) || !caller.isAlive
         }
         caller.interrupt()
@@ -294,7 +312,8 @@ class ResourceTest {
         }
 
         val layers = sizes.mapIndexed { i, size -> Layer(seed + i, size) }
-        val config: ByteArray = ImageConfig(architecture = "amd64", os = "linux", rootfs = RootFs(diffIds = layers.map { it.digest })).encode()
+        val config: ByteArray =
+            ImageConfig(architecture = "amd64", os = "linux", rootfs = RootFs(diffIds = layers.map { it.digest })).encode()
         val manifest: ByteArray = ImageManifest(
             MediaTypes.OCI_MANIFEST,
             Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
@@ -363,7 +382,9 @@ class ResourceTest {
         val result = timed(name, block)
         val oldGen = peaks().filterKeys { isOldGen(it) }
         if (oldGen.isNotEmpty()) {
-            withClue("peak old generation of $name") { oldGen.values.sum() shouldBeLessThan (OLD_GEN_LIMIT + if (zstd) ZSTD_ALLOWANCE else 0) }
+            withClue("peak old generation of $name") {
+                oldGen.values.sum() shouldBeLessThan (OLD_GEN_LIMIT + if (zstd) ZSTD_ALLOWANCE else 0)
+            }
         }
         return result
     }

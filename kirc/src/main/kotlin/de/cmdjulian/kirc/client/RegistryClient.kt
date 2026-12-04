@@ -292,7 +292,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         if (expected != null && digest != expected) throw DigestMismatchException(expected, digest)
         val repository = reference.repositoryRef
         val target = reference.tag?.value ?: digest.toString()
-        val request = request("PUT", repository, "manifests/$target", Headers.of("Content-Type", mediaType), RequestBody.Bytes(bytes, mediaType))
+        val request =
+            request("PUT", repository, "manifests/$target", Headers.of("Content-Type", mediaType), RequestBody.Bytes(bytes, mediaType))
         val response = http.send(repository.registry, push(repository), request)
         HttpExecutor.discard(response)
         verifyRegistryDigest(response, digest)
@@ -435,8 +436,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * @throws NotFoundException if the blob does not exist
      */
     @Throws(InterruptedException::class)
-    public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long): InputStream =
-        blobRange(repository, digest, offset, null)
+    public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long): InputStream = blobRange(repository, digest, offset, null)
 
     /**
      * Opens [length] bytes (to the end if `null`) of blob [digest] of [repository] from [offset], see [blobRange].
@@ -590,7 +590,14 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun completeUpload(session: UploadSession, digest: Digest, body: RequestBody): Digest {
         val uri = Protocol.withQueryParameter(session.location, "digest", digest.toString())
-        val headers = if (body is RequestBody.Empty) Headers.EMPTY else Headers.of("Content-Type", body.contentType ?: BlobSource.OCTET_STREAM)
+        val headers = if (body is RequestBody.Empty) {
+            Headers.EMPTY
+        } else {
+            Headers.of(
+                "Content-Type",
+                body.contentType ?: BlobSource.OCTET_STREAM,
+            )
+        }
         val request = HttpRequest("PUT", uri, headers, body)
         val response = http.execute(session.repository.registry, push(session.repository), request)
         if (response.status !in 200..299) {
@@ -676,7 +683,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             val pushed = when {
                 known != null && size != null && size <= MONOLITHIC_MAX ->
                     PushedBlob(completeUpload(session, known, source.body(0, size)), size, PushedBlob.Outcome.UPLOADED)
+
                 chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
+
                 else -> uploadStreamed(session, source)
             }
             session = null
@@ -704,7 +713,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             val offset = session.offset
             val next = uploadChunk(session, source.body(offset, minOf(chunkSize, size - offset)))
             if (next.offset > size) {
-                throw UnexpectedStatusException("upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes", 416)
+                throw UnexpectedStatusException(
+                    "upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes",
+                    416,
+                )
             }
             if (next.offset <= offset && ++stalled > MAX_STALLED_CHUNKS) {
                 throw UnexpectedStatusException("upload of $digest to ${session.repository} makes no progress at offset $offset", 416)
@@ -769,11 +781,21 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             if (response.status !in 200..299) throw executor.errorOf(request, response)
             response.use {
                 val bytes = readLimited(it, ManifestResponse.MAX_SIZE) { size ->
-                    InvalidManifestException("$request: referrers index too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
+                    InvalidManifestException(
+                        "$request: referrers index too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
+                    )
                 }
                 val index = parseIndex(bytes)
-                val filtered = it.headers.values("OCI-Filters-Applied").flatMap { v -> v.split(',') }.any { f -> f.trim() == "artifactType" }
-                result += if (artifactType != null && !filtered) index.manifests.filter { d -> d.artifactType == artifactType } else index.manifests
+                val filtered =
+                    it.headers.values("OCI-Filters-Applied").flatMap { v -> v.split(',') }.any { f -> f.trim() == "artifactType" }
+                result +=
+                    if (artifactType != null &&
+                        !filtered
+                    ) {
+                        index.manifests.filter { d -> d.artifactType == artifactType }
+                    } else {
+                        index.manifests
+                    }
                 uri = Protocol.nextLink(it.headers.values("Link"))?.let { link -> Protocol.resolve(request.uri, link) }
             }
         }
@@ -942,8 +964,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          * How long to wait for response headers after the request body made progress (default 5 min); `null`
          * disables it. Registries may take a while to commit large uploads.
          */
-        public fun responseTimeout(timeout: Duration?): Builder =
-            apply { settings = settings.copy(responseTimeout = timeout) }
+        public fun responseTimeout(timeout: Duration?): Builder = apply { settings = settings.copy(responseTimeout = timeout) }
 
         /**
          * The maximum number of parallel blob transfers of high-level operations (default 5); also the size of the

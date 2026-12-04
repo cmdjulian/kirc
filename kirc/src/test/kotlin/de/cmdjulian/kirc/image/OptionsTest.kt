@@ -56,26 +56,40 @@ class OptionsTest {
         pull.progress shouldBeSameInstanceAs listener
 
         val repository = RepositoryRef.parse("registry.example/team/base")
-        val push = PushSettings.of(arrayOf<PushOption>(Compression.ZSTD, PushOption.mountFrom("registry.example/team/base"), TransferOption.parallelism(2)))
+        val push =
+            PushSettings.of(
+                arrayOf<PushOption>(Compression.ZSTD, PushOption.mountFrom("registry.example/team/base"), TransferOption.parallelism(2)),
+            )
         push.layerCompression shouldBe Compression.ZSTD
         push.mountFrom shouldBe repository
         push.parallelism shouldBe 2
 
         RegistryClient.create().use { client ->
-            val copy = CopySettings.of(arrayOf<CopyOption>(CopyOption.INCLUDE_REFERRERS, CopyOption.NO_MOUNT, CopyOption.destinationClient(client)))
+            val copy =
+                CopySettings.of(
+                    arrayOf<CopyOption>(CopyOption.INCLUDE_REFERRERS, CopyOption.NO_MOUNT, CopyOption.destinationClient(client)),
+                )
             copy.referrers.shouldBeTrue()
             copy.mount.shouldBeFalse()
             copy.destination shouldBeSameInstanceAs client
         }
 
-        val export = ExportSettings.of(arrayOf<ExportOption>(ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.all(), TransferOption.progress(listener)))
+        val export =
+            ExportSettings.of(
+                arrayOf<ExportOption>(ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.all(), TransferOption.progress(listener)),
+            )
         export.format shouldBe ArchiveFormat.LEGACY
         export.compression shouldBe Compression.GZIP
         export.platforms shouldBeSameInstanceAs PlatformFilter.all()
         export.progress shouldBeSameInstanceAs listener
 
         val archive = ArchiveSettings.of(
-            arrayOf<ArchiveOption>(ArchiveOption.NO_DIFF_ID_VERIFICATION, ArchiveOption.maxEntries(10), ArchiveOption.maxMetadata(2048), ArchiveOption.maxZstdWindow(4096)),
+            arrayOf<ArchiveOption>(
+                ArchiveOption.NO_DIFF_ID_VERIFICATION,
+                ArchiveOption.maxEntries(10),
+                ArchiveOption.maxMetadata(2048),
+                ArchiveOption.maxZstdWindow(4096),
+            ),
         )
         archive.verifyDiffIds.shouldBeFalse()
         archive.maxEntries shouldBe 10
@@ -89,12 +103,18 @@ class OptionsTest {
             .message shouldContain "conflicting options PlatformFilter(all) and PlatformFilter(single"
         shouldThrow<IllegalArgumentException> { PushSettings.of(arrayOf<PushOption>(Compression.GZIP, Compression.ZSTD)) }
             .message shouldContain "conflicting options GZIP and ZSTD"
-        shouldThrow<IllegalArgumentException> { CopySettings.of(arrayOf<CopyOption>(TransferOption.parallelism(1), TransferOption.parallelism(2))) }
+        shouldThrow<IllegalArgumentException> {
+            CopySettings.of(arrayOf<CopyOption>(TransferOption.parallelism(1), TransferOption.parallelism(2)))
+        }
             .message shouldContain "TransferOption.parallelism(1) and TransferOption.parallelism(2)"
-        shouldThrow<IllegalArgumentException> { ExportSettings.of(arrayOf<ExportOption>(TransferOption.progress(listener), TransferOption.progress(listener))) }
+        shouldThrow<IllegalArgumentException> {
+            ExportSettings.of(arrayOf<ExportOption>(TransferOption.progress(listener), TransferOption.progress(listener)))
+        }
         shouldThrow<IllegalArgumentException> { CopySettings.of(arrayOf<CopyOption>(CopyOption.NO_MOUNT, CopyOption.NO_MOUNT)) }
             .message shouldContain "CopyOption.NO_MOUNT"
-        shouldThrow<IllegalArgumentException> { ArchiveSettings.of(arrayOf<ArchiveOption>(ArchiveOption.maxEntries(1), ArchiveOption.maxEntries(2))) }
+        shouldThrow<IllegalArgumentException> {
+            ArchiveSettings.of(arrayOf<ArchiveOption>(ArchiveOption.maxEntries(1), ArchiveOption.maxEntries(2)))
+        }
     }
 
     @Test

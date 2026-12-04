@@ -31,8 +31,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
     public fun with(name: String, value: String): Headers = toBuilder().set(name, value).build()
 
     /** Returns a copy without the header [name]. */
-    public fun without(name: String): Headers =
-        if (name in this) toBuilder().remove(name).build() else this
+    public fun without(name: String): Headers = if (name in this) toBuilder().remove(name).build() else this
 
     /** Returns a builder initialized with these headers. */
     public fun toBuilder(): Builder = Builder().also { builder ->
@@ -75,7 +74,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
 
         /** Builds the headers. */
         public fun build(): Headers =
-            Headers(entries.mapValuesTo(LinkedHashMap()) { (_, entry) -> Entry(entry.first, entry.second.toList()) })
+            Headers(entries.mapValuesTo(LinkedHashMap()) { [_, entry] -> Entry(entry.first, entry.second.toList()) })
     }
 
     public companion object {

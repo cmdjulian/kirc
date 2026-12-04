@@ -25,7 +25,10 @@ import java.util.zip.GZIPInputStream
 class ImageFixtureTest {
     @Test
     fun `layers are gzip compressed tars whose digests are the config's diff ids`() {
-        val image = ImageFixture.builder().platform("linux/arm64").layers(2).layerSize(3000).file("etc/motd", "hello\n").label("a", "b").cmd("/bin/sh").build()
+        val image =
+            ImageFixture.builder().platform("linux/arm64").layers(2).layerSize(3000).file("etc/motd", "hello\n").label("a", "b").cmd(
+                "/bin/sh",
+            ).build()
         val manifest = ImageManifest.parse(image.manifestBytes())
         val config = ImageConfig.parse(image.blobBytes(manifest.config.digest))
 
@@ -77,9 +80,15 @@ class ImageFixtureTest {
         }
         index.blobDigests() shouldHaveSize 6
 
-        val docker = ImageFixture.index(ImageFixture.builder().docker(true).build(), ImageFixture.builder().docker(true).platform(Platform.LINUX_ARM64).build())
+        val docker =
+            ImageFixture.index(
+                ImageFixture.builder().docker(true).build(),
+                ImageFixture.builder().docker(true).platform(Platform.LINUX_ARM64).build(),
+            )
         docker.root().mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
-        ImageManifest.parse(docker.images().first().manifestBytes()).layers.map { it.mediaType }.shouldContainOnly(MediaTypes.DOCKER_LAYER_GZIP)
+        ImageManifest.parse(docker.images().first().manifestBytes()).layers.map { it.mediaType }.shouldContainOnly(
+            MediaTypes.DOCKER_LAYER_GZIP,
+        )
     }
 
     @Test

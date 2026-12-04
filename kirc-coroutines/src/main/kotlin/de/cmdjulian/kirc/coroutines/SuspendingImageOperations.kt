@@ -57,16 +57,20 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun resolve(reference: String): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference) }
 
     /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: ImageReference, platform: Platform): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference, platform) }
+    public suspend fun resolve(reference: ImageReference, platform: Platform): ResolvedImage =
+        threads.onVirtualThread { blocking.resolve(reference, platform) }
 
     /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: ImageReference, matcher: PlatformMatcher): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference, matcher) }
+    public suspend fun resolve(reference: ImageReference, matcher: PlatformMatcher): ResolvedImage =
+        threads.onVirtualThread { blocking.resolve(reference, matcher) }
 
     /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: String, platform: Platform): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference, platform) }
+    public suspend fun resolve(reference: String, platform: Platform): ResolvedImage =
+        threads.onVirtualThread { blocking.resolve(reference, platform) }
 
     /** See [ImageOperations.resolveAll]. */
-    public suspend fun resolveAll(reference: ImageReference): List<ResolvedImage> = threads.onVirtualThread { blocking.resolveAll(reference) }
+    public suspend fun resolveAll(reference: ImageReference): List<ResolvedImage> =
+        threads.onVirtualThread { blocking.resolveAll(reference) }
 
     /** See [ImageOperations.resolveAll]. */
     public suspend fun resolveAll(reference: String): List<ResolvedImage> = threads.onVirtualThread { blocking.resolveAll(reference) }
@@ -90,13 +94,16 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun config(reference: String): ConfigResponse = threads.onVirtualThread { blocking.config(reference) }
 
     /** See [ImageOperations.config]. */
-    public suspend fun config(reference: ImageReference, platform: Platform): ConfigResponse = threads.onVirtualThread { blocking.config(reference, platform) }
+    public suspend fun config(reference: ImageReference, platform: Platform): ConfigResponse =
+        threads.onVirtualThread { blocking.config(reference, platform) }
 
     /** See [ImageOperations.config]. */
-    public suspend fun config(reference: String, platform: Platform): ConfigResponse = threads.onVirtualThread { blocking.config(reference, platform) }
+    public suspend fun config(reference: String, platform: Platform): ConfigResponse =
+        threads.onVirtualThread { blocking.config(reference, platform) }
 
     /** See [ImageOperations.config]. */
-    public suspend fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse = threads.onVirtualThread { blocking.config(reference, matcher) }
+    public suspend fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse =
+        threads.onVirtualThread { blocking.config(reference, matcher) }
 
     /** See [ImageOperations.deleteManifest]. */
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }

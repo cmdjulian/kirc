@@ -80,7 +80,9 @@ class DockerConfigIntegrationTest {
     fun `config json auths with a legacy key against Basic registries`(target: Target) {
         val file = dir.resolve("config.json")
         DockerConfig.parse(
-            """{"auths":{"http://${target.registry}/v2/":{"auth":"${Base64.getEncoder().encodeToString("kirc:kirc-secret".encodeToByteArray())}"}}}""",
+            """{"auths":{"http://${target.registry}/v2/":{"auth":"${Base64.getEncoder().encodeToString(
+                "kirc:kirc-secret".encodeToByteArray(),
+            )}"}}}""",
         ).write(file)
 
         pushAndPull(client(CredentialProvider.fromDockerConfig(file)), target)
@@ -159,10 +161,8 @@ class DockerConfigIntegrationTest {
     }
 
     /** Records every request; optionally points auth challenges from one realm to another. */
-    private class RecordingTransport(
-        private val delegate: HttpTransport,
-        private val realmReplacement: Pair<String, String>? = null,
-    ) : HttpTransport {
+    private class RecordingTransport(private val delegate: HttpTransport, private val realmReplacement: Pair<String, String>? = null) :
+        HttpTransport {
         val requests: MutableList<HttpRequest> = CopyOnWriteArrayList()
 
         override fun execute(request: HttpRequest): HttpResponse {
@@ -191,7 +191,8 @@ class DockerConfigIntegrationTest {
         init {
             server.handler = { exchange ->
                 val form = exchange.requestBody.readAllBytes().decodeToString().split('&').filter { it.isNotEmpty() }.associate {
-                    URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) to URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8)
+                    URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) to
+                        URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8)
                 }
                 forms += form
                 if (exchange.requestMethod != "POST" || form["grant_type"] != "refresh_token" || form["refresh_token"] !in validTokens) {
@@ -199,7 +200,9 @@ class DockerConfigIntegrationTest {
                 } else {
                     val query = buildList {
                         form["service"]?.let { add("service=" + URLEncoder.encode(it, Charsets.UTF_8)) }
-                        form["scope"]?.split(' ')?.filter { it.isNotEmpty() }?.forEach { add("scope=" + URLEncoder.encode(it, Charsets.UTF_8)) }
+                        form["scope"]?.split(' ')?.filter { it.isNotEmpty() }?.forEach {
+                            add("scope=" + URLEncoder.encode(it, Charsets.UTF_8))
+                        }
                         add("account=" + user.username)
                     }.joinToString("&")
                     val basic = Base64.getEncoder().encodeToString("${user.username}:${user.password}".encodeToByteArray())

@@ -74,10 +74,7 @@ internal class AuthContext(val authorizer: Authorizer, val registry: Registry, v
  *
  * Thread-safe. Closing it stops the watchdog; the transport belongs to the caller.
  */
-internal class HttpExecutor(
-    private val transport: HttpTransport,
-    val settings: HttpSettings = HttpSettings(),
-) : AutoCloseable {
+internal class HttpExecutor(private val transport: HttpTransport, val settings: HttpSettings = HttpSettings()) : AutoCloseable {
     private val watchdog = listOfNotNull(settings.idleTimeout, settings.responseTimeout).minOrNull()
         ?.let { Watchdog(Watchdog.periodFor(it)) }
 
@@ -233,14 +230,26 @@ internal class HttpExecutor(
     /** [body] reporting its read progress to [pending]; in-memory bodies are sent at once and need no tracking. */
     private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
         is RequestBody.Empty, is RequestBody.Bytes -> body
-        is RequestBody.File -> RequestBody.Stream(body.length, { ProgressInputStream(Files.newInputStream(body.path), pending::touch) }, body.contentType)
-        is RequestBody.Stream -> RequestBody.Stream(body.length, { ProgressInputStream(body.opener.open(), pending::touch) }, body.contentType)
+
+        is RequestBody.File -> RequestBody.Stream(
+            body.length,
+            { ProgressInputStream(Files.newInputStream(body.path), pending::touch) },
+            body.contentType,
+        )
+
+        is RequestBody.Stream -> RequestBody.Stream(
+            body.length,
+            { ProgressInputStream(body.opener.open(), pending::touch) },
+            body.contentType,
+        )
     }
 
     private fun isRetryable(request: HttpRequest, e: IOException): Boolean = when (e) {
         is SSLException -> false
+
         // Nothing was sent, so even non-idempotent requests can be repeated.
         is ConnectException, is HttpConnectTimeoutException -> true
+
         else -> request.isIdempotent()
     }
 
@@ -282,12 +291,11 @@ internal class HttpExecutor(
         }
     }
 
-    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse =
-        HttpResponse(
-            response.status,
-            response.headers,
-            ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout),
-        )
+    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse = HttpResponse(
+        response.status,
+        response.headers,
+        ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout),
+    )
 
     private inline fun log(request: HttpRequest, attempt: Int, started: Long, outcome: () -> String) {
         if (LOGGER.isLoggable(System.Logger.Level.DEBUG)) {
@@ -308,7 +316,13 @@ internal class HttpExecutor(
         companion object {
             fun of(uri: URI): Origin {
                 val scheme = uri.scheme.lowercase()
-                val port = if (uri.port >= 0) uri.port else if (scheme == "https") 443 else 80
+                val port = if (uri.port >= 0) {
+                    uri.port
+                } else if (scheme == "https") {
+                    443
+                } else {
+                    80
+                }
                 return Origin(scheme, uri.host.lowercase(), port)
             }
         }

@@ -3,6 +3,9 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.model.ManifestResponse
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarFile
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.IOException
@@ -16,9 +19,6 @@ import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.archivers.tar.TarFile
 
 /**
  * A file entry of a tar archive.
@@ -99,7 +99,9 @@ internal class TarContent private constructor(
             check(!closed) { "archive $file is closed" }
             cursor.also { cursor = null }
         }
-        val pass = if (previous != null && (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))) {
+        val pass = if (previous != null &&
+            (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
+        ) {
             previous
         } else {
             // the wanted data is behind the cursor: start over
@@ -162,9 +164,15 @@ internal class TarContent private constructor(
                     val name = normalize(entry.name)
                     if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
                     when {
-                        entry.isSymbolicLink || entry.isLink -> entries[name] = TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
+                        entry.isSymbolicLink || entry.isLink -> entries[name] =
+                            TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
+
                         entry.isFile -> {
-                            if (entry.dataOffset + entry.size > fileSize) corrupt("$file is truncated: entry $name ends after the end of the file")
+                            if (entry.dataOffset + entry.size >
+                                fileSize
+                            ) {
+                                corrupt("$file is truncated: entry $name ends after the end of the file")
+                            }
                             val head = ByteBuffer.allocate(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
                             while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) {
                                 // skip
@@ -185,7 +193,9 @@ internal class TarContent private constructor(
                 val name = normalize(entry.name)
                 if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
                 when {
-                    entry.isSymbolicLink || entry.isLink -> entries[name] = TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
+                    entry.isSymbolicLink || entry.isLink -> entries[name] =
+                        TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
+
                     entry.isFile -> {
                         val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
                         if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) corrupt("$file is truncated in entry $name")
@@ -225,9 +235,15 @@ internal class TarContent private constructor(
 
     private fun readError(e: Throwable): Throwable = when (e) {
         is CorruptArchiveException, is NoSuchFileException, is InterruptedException, is Error -> e
+
         // reading a file channel on an interrupted thread closes it: that is an interrupt, not a broken archive
         is ClosedByInterruptException -> interrupted(e)
-        is IOException, is IllegalArgumentException, is IllegalStateException -> CorruptArchiveException("cannot read archive $file: ${e.message}", e)
+
+        is IOException, is IllegalArgumentException, is IllegalStateException -> CorruptArchiveException(
+            "cannot read archive $file: ${e.message}",
+            e,
+        )
+
         else -> e
     }
 
@@ -235,7 +251,10 @@ internal class TarContent private constructor(
 
     /** One sequential read of a compressed archive from its start. */
     private inner class Pass : Closeable {
-        val tar = TarArchiveInputStream(compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow))
+        val tar =
+            TarArchiveInputStream(
+                compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow),
+            )
 
         /** The ordinal of the current entry, `-1` before the first one. */
         var ordinal = -1
@@ -370,7 +389,10 @@ internal class TarContent private constructor(
 
         /** Whether [head] starts (after whitespace) like a JSON object or array. */
         private fun looksLikeJson(head: ByteArray): Boolean {
-            val first = head.firstOrNull { it != ' '.code.toByte() && it != '\n'.code.toByte() && it != '\r'.code.toByte() && it != '\t'.code.toByte() }
+            val first =
+                head.firstOrNull {
+                    it != ' '.code.toByte() && it != '\n'.code.toByte() && it != '\r'.code.toByte() && it != '\t'.code.toByte()
+                }
             return first == '{'.code.toByte() || first == '['.code.toByte()
         }
     }

@@ -14,10 +14,10 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
-import kotlinx.coroutines.runBlocking
 
 /**
  * `kirc`, a small registry CLI built on kirc and kirc-coroutines, compiled to a native image. It shows the published
@@ -90,8 +90,16 @@ private class Arguments(arguments: List<String>) {
                     if (!iterator.hasNext()) throw UsageException("$argument needs a value")
                     options[if (argument == "--output") "-o" else argument] = iterator.next()
                 }
+
                 "--all", "--all-platforms", "--zstd", "-q", "--quiet", "-h", "--help" -> flags += argument
-                else -> if (argument.startsWith("-") && argument.length > 1) throw UsageException("unknown option $argument") else positional += argument
+
+                else -> if (argument.startsWith("-") &&
+                    argument.length > 1
+                ) {
+                    throw UsageException("unknown option $argument")
+                } else {
+                    positional += argument
+                }
             }
         }
     }
@@ -103,8 +111,12 @@ private class Arguments(arguments: List<String>) {
     fun positional(index: Int, name: String): String = positional.getOrNull(index) ?: throw UsageException("missing $name")
 
     fun platforms(): PlatformFilter? = when {
-        flag("--all-platforms", "--all") && option("--platform") != null -> throw UsageException("--platform and --all-platforms exclude each other")
+        flag("--all-platforms", "--all") && option("--platform") != null -> throw UsageException(
+            "--platform and --all-platforms exclude each other",
+        )
+
         flag("--all-platforms", "--all") -> PlatformFilter.all()
+
         else -> option("--platform")?.let { PlatformFilter.single(platform(it)) }
     }
 
@@ -115,7 +127,8 @@ private class Arguments(arguments: List<String>) {
 
 private fun platform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageException("invalid platform $value")
 
-private fun reference(value: String): ImageReference = ImageReference.parseOrNull(value) ?: throw UsageException("invalid image reference $value")
+private fun reference(value: String): ImageReference =
+    ImageReference.parseOrNull(value) ?: throw UsageException("invalid image reference $value")
 
 private fun run(argumentList: List<String>): Int {
     val arguments = Arguments(argumentList)
@@ -198,7 +211,9 @@ private suspend fun import(client: SuspendingRegistryClient, arguments: Argument
     arguments.expect(1..2)
     val path = existing(arguments.positional(1, "archive"))
     SuspendingImageArchive.open(path).use { archive ->
-        System.err.println("archive: ${archive.format}, ${archive.compression}, images ${archive.repoTags().ifEmpty { listOf("(unnamed)") }}")
+        System.err.println(
+            "archive: ${archive.format}, ${archive.compression}, images ${archive.repoTags().ifEmpty { listOf("(unnamed)") }}",
+        )
         // verifies the layers against the config's diff ids before anything is pushed
         archive.verify()
     }
@@ -220,7 +235,9 @@ private suspend fun export(client: SuspendingRegistryClient, arguments: Argument
             name.endsWith(".zst") || name.endsWith(".zstd") -> Compression.ZSTD
             else -> Compression.NONE
         }
-        else -> Compression.entries.firstOrNull { it.name.equals(value, ignoreCase = true) } ?: throw UsageException("unknown compression $value")
+
+        else -> Compression.entries.firstOrNull { it.name.equals(value, ignoreCase = true) }
+            ?: throw UsageException("unknown compression $value")
     }
     val format = when (val value = arguments.option("--format")?.lowercase()) {
         null, "docker25", "docker" -> ArchiveFormat.DOCKER_25
@@ -228,7 +245,14 @@ private suspend fun export(client: SuspendingRegistryClient, arguments: Argument
         "legacy" -> ArchiveFormat.LEGACY
         else -> throw UsageException("unknown format $value")
     }
-    client.images().export(references, output, format = format, compression = compression, platforms = arguments.platforms(), progress = progress)
+    client.images().export(
+        references,
+        output,
+        format = format,
+        compression = compression,
+        platforms = arguments.platforms(),
+        progress = progress,
+    )
         .forEach { report("exported", it) }
     System.err.println("wrote $output ($format, $compression, ${Files.size(output)} bytes)")
     return 0

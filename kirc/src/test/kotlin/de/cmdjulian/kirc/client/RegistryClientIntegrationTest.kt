@@ -88,7 +88,12 @@ class RegistryClientIntegrationTest {
             client.putManifest(repository.withDigest(image.pushed.digest), byDigest).digest shouldBe image.pushed.digest
             val list = ImageIndex(
                 MediaTypes.DOCKER_MANIFEST_LIST,
-                listOf(image.pushed.toDescriptor().copy(mediaType = MediaTypes.OCI_MANIFEST, platform = de.cmdjulian.kirc.model.Platform("linux", "amd64"))),
+                listOf(
+                    image.pushed.toDescriptor().copy(
+                        mediaType = MediaTypes.OCI_MANIFEST,
+                        platform = de.cmdjulian.kirc.model.Platform("linux", "amd64"),
+                    ),
+                ),
             ).encode()
             val pushedList = client.putManifest(repository.withTag("list"), list, MediaTypes.DOCKER_MANIFEST_LIST)
             client.manifest(repository.withTag("list")).mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
@@ -214,7 +219,7 @@ class RegistryClientIntegrationTest {
             val out = ByteArrayOutputStream()
             client.blob(repository, digest, out)
             out.toByteArray() shouldBe content
-            client.blob(repository, digest, BlobReader { it.readNBytes(10) }) shouldBe content.copyOf(10)
+            client.blob(repository, digest) { it.readNBytes(10) } shouldBe content.copyOf(10)
             client.blobRange(repository, digest, 1000).use { it.readAllBytes() shouldBe content.copyOfRange(1000, content.size) }
             client.blobRange(repository, digest, 10, 20).use { it.readAllBytes() shouldBe content.copyOfRange(10, 30) }
 
@@ -329,8 +334,9 @@ class RegistryClientIntegrationTest {
 
         /** Pushes a small random image (OCI manifest, config, one layer) to [tag]. */
         fun pushImage(client: RegistryClient, repository: RepositoryRef, tag: String): Image {
-            val config = """{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["${Digest.of(Random.nextBytes(8))}"]}}"""
-                .encodeToByteArray()
+            val config =
+                """{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["${Digest.of(Random.nextBytes(8))}"]}}"""
+                    .encodeToByteArray()
             val layer = Random.nextBytes(2048)
             client.pushBlob(repository, BlobSource.of(config))
             client.pushBlob(repository, BlobSource.of(layer))

@@ -1,8 +1,8 @@
 package de.cmdjulian.kirc.benchmarks
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
@@ -107,8 +107,7 @@ class JdkTransport(private val registry: URI, clients: Int = 1) : AutoCloseable 
     private fun HttpResponse<*>.expect(status: Int) =
         check(statusCode() == status) { "${request().method()} ${request().uri()}: ${statusCode()} ${body()}" }
 
-    private fun HttpResponse<*>.location(): URI =
-        request().uri().resolve(headers().firstValue("Location").orElseThrow())
+    private fun HttpResponse<*>.location(): URI = request().uri().resolve(headers().firstValue("Location").orElseThrow())
 
     private fun parallel(layers: List<Layer>, action: (Layer) -> Unit) {
         // Each layer on its own virtual thread; close() waits for all of them.
@@ -132,11 +131,9 @@ class CoroutineFacade(registry: URI) : AutoCloseable {
     private val blocking = JdkTransport(registry)
     private val virtualThreads = Executors.newVirtualThreadPerTaskExecutor().asCoroutineDispatcher()
 
-    suspend fun pullAll(repository: String, layers: List<Layer>) =
-        parallel(layers) { blocking.pull(repository, it) }
+    suspend fun pullAll(repository: String, layers: List<Layer>) = parallel(layers) { blocking.pull(repository, it) }
 
-    suspend fun pushAll(repository: String, layers: List<Layer>) =
-        parallel(layers) { blocking.push(repository, it) }
+    suspend fun pushAll(repository: String, layers: List<Layer>) = parallel(layers) { blocking.push(repository, it) }
 
     private suspend fun parallel(layers: List<Layer>, action: (Layer) -> Unit) = coroutineScope {
         layers.map { layer ->
@@ -146,11 +143,9 @@ class CoroutineFacade(registry: URI) : AutoCloseable {
     }
 
     /** Blocking entry points used by the benchmark harness, called from a platform thread. */
-    fun pullAllBlocking(repository: String, layers: List<Layer>) =
-        runBlocking(Dispatchers.Default) { pullAll(repository, layers) }
+    fun pullAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pullAll(repository, layers) }
 
-    fun pushAllBlocking(repository: String, layers: List<Layer>) =
-        runBlocking(Dispatchers.Default) { pushAll(repository, layers) }
+    fun pushAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pushAll(repository, layers) }
 
     override fun close() {
         virtualThreads.close()

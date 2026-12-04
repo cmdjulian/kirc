@@ -74,6 +74,7 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
                     emit(chunk, i, len - i)
                     i = len
                 }
+
                 State.SKIP, State.DROP -> {
                     val n = minOf(skip, (len - i).toLong()).toInt()
                     if (state == State.SKIP) emit(chunk, i, n)
@@ -81,6 +82,7 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
                     skip -= n
                     if (skip == 0L) next(afterSkip)
                 }
+
                 else -> {
                     val b = chunk[i++]
                     header[have++] = b
@@ -117,17 +119,21 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
                 val magic = le(0, 4)
                 when {
                     magic and 0xFFFFFFF0L == SKIPPABLE_MAGIC -> next(State.SKIPPABLE_SIZE, 4)
+
                     magic == ZSTD_MAGIC -> {
                         emit(header, 0, 4)
                         next(State.DESCRIPTOR, 1)
                     }
+
                     else -> {
                         emit(header, 0, 4)
                         next(State.PASS)
                     }
                 }
             }
+
             State.SKIPPABLE_SIZE -> skipThen(le(0, 4), true, State.MAGIC, 4)
+
             State.DESCRIPTOR -> {
                 descriptor = header[0].toInt() and 0xff
                 checksum = descriptor and 0x04 != 0
@@ -142,7 +148,9 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
                 val rest = (if (singleSegment) 0 else 1) + dictionary + contentSize
                 if (rest == 0) frameHeader() else next(State.HEADER, rest)
             }
+
             State.HEADER -> frameHeader()
+
             State.BLOCK -> {
                 val block = le(0, 3).toInt()
                 val last = block and 1 != 0
@@ -158,7 +166,9 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
                     else -> skipThen(content, false, State.MAGIC, 4)
                 }
             }
+
             State.CHECKSUM -> next(State.MAGIC, 4)
+
             State.SKIP, State.DROP, State.PASS -> Unit
         }
     }
