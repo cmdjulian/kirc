@@ -359,12 +359,13 @@ class HttpExecutorTest {
     @Test
     fun `a slow but steady body does not time out`() {
         server.handler = { exchange ->
-            exchange.sendResponseHeaders(200, 10)
-            exchange.responseBody.use { out -> repeat(10) { out.write(it); out.flush(); Thread.sleep(100) } }
+            exchange.sendResponseHeaders(200, 20)
+            exchange.responseBody.use { out -> repeat(20) { out.write(it); out.flush(); Thread.sleep(100) } }
         }
-        val idle = executor(FAST.copy(idleTimeout = Duration.ofMillis(400)))
+        // 2 s in all, longer than the timeout, but each gap a tenth of it, so a slow CI runner cannot stretch one past it
+        val idle = executor(FAST.copy(idleTimeout = Duration.ofSeconds(1)))
 
-        idle.execute(get("/x")).use { assertThat(it.body.readAllBytes()).hasSize(10) }
+        idle.execute(get("/x")).use { assertThat(it.body.readAllBytes()).hasSize(20) }
     }
 
     @Test
@@ -392,7 +393,8 @@ class HttpExecutorTest {
             exchange.requestBody.readAllBytes()
             exchange.respond(201)
         }
-        val waiting = executor(FAST.copy(responseTimeout = Duration.ofMillis(400)))
+        // 2 s of body, longer than the timeout, but each gap a tenth of it, so a slow CI runner cannot stretch one past it
+        val waiting = executor(FAST.copy(responseTimeout = Duration.ofSeconds(1)))
         val body = RequestBody.Stream(null, {
             object : InputStream() {
                 var sent = 0
@@ -400,8 +402,8 @@ class HttpExecutorTest {
                 override fun read(): Int = throw UnsupportedOperationException()
 
                 override fun read(b: ByteArray, off: Int, len: Int): Int {
-                    if (sent == 10) return -1
-                    Thread.sleep(150)
+                    if (sent == 20) return -1
+                    Thread.sleep(100)
                     b[off] = sent++.toByte()
                     return 1
                 }

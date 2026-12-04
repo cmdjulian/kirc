@@ -92,9 +92,14 @@ fun Task.usesFreshRegistries() {
     }
 }
 
+// -Pkirc.dockerParity=false leaves out the Docker parity tests (@Tag("docker-parity"), JVM only). CI's native job sets
+// it: nativeTest runs this task first (to list the tests for the native image), and the JVM job already runs them.
+val dockerParityEnabled = providers.gradleProperty("kirc.dockerParity").map { it.toBoolean() }.getOrElse(true)
+
 tasks.test {
     usesRegistries()
     if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
+    if (!dockerParityEnabled) useJUnitPlatform { excludeTags("docker-parity") }
 }
 
 // the reflection guard (root build.gradle.kts) runs the tests, the integration tests included, under the tracing agent

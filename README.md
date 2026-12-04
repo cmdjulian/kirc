@@ -327,7 +327,8 @@ ids), multi-platform indexes and Docker media types, and pushes them. JVM only.
 ```
 
 Integration tests need Docker; without it they are skipped (`-Pkirc.integration=false` skips them explicitly). See
-[integration/README.md](integration/README.md).
+[integration/README.md](integration/README.md). The Docker parity tests (JVM only) also need `crane`; `-Pkirc.dockerParity=false`
+leaves them out, as CI's native job does, since `nativeTest` runs the JVM tests first.
 
 ## License
 

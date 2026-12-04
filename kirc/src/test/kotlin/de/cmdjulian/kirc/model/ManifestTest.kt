@@ -2,6 +2,9 @@ package de.cmdjulian.kirc.model
 
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
@@ -257,7 +260,7 @@ class ManifestTest {
 
         assertThatThrownBy { ImageIndex.parse(manifest) }
             .isInstanceOf(InvalidManifestException::class.java)
-            .hasMessageContaining("manifests")
+            .hasMessageContaining("it is an image manifest")
         assertThatThrownBy { ManifestResponse(manifest, MediaTypes.OCI_INDEX).parsed }
             .isInstanceOf(InvalidManifestException::class.java)
         assertThatThrownBy { Manifest.parse(manifest, MediaTypes.DOCKER_MANIFEST_LIST) }
@@ -266,6 +269,38 @@ class ManifestTest {
         val lying = """{"schemaVersion":2,"mediaType":"${MediaTypes.OCI_INDEX}","config":{"mediaType":"x","digest":"$D","size":1}}"""
         assertThatThrownBy { ManifestResponse(lying.encodeToByteArray(), null).parsed }
             .isInstanceOf(InvalidManifestException::class.java)
+    }
+
+    /**
+     * What `docker push` of an image built with the containerd image store (the default of Docker 29) gives: an index
+     * of the image and its attestation. Parsing it as an image manifest says what it is instead of "Field 'config' is
+     * required", with or without a `mediaType` in the body.
+     */
+    @Test
+    fun `an index is not parsed as an image manifest and the other way round`() {
+        val index = Fixtures.bytes("oci-index-attestations.json")
+        // as OCI allows it: no mediaType in the body (the manifests keep theirs)
+        val withoutMediaType = JsonObject(Json.parseToJsonElement(index.decodeToString()).jsonObject - "mediaType").toString().encodeToByteArray()
+
+        assertThatThrownBy { ImageManifest.parse(index) }
+            .isInstanceOf(InvalidManifestException::class.java)
+            .hasMessage("invalid image manifest: it is an image index (${MediaTypes.OCI_INDEX}), not an image manifest")
+        assertThatThrownBy { ImageManifest.parse(withoutMediaType) }
+            .isInstanceOf(InvalidManifestException::class.java)
+            .hasMessage("invalid image manifest: it is an image index (no mediaType), not an image manifest")
+        assertThatThrownBy { ImageManifest.parse(Fixtures.bytes("docker-manifest-list.json")) }
+            .isInstanceOf(InvalidManifestException::class.java)
+            .hasMessageContaining("it is an image index (${MediaTypes.DOCKER_MANIFEST_LIST})")
+        assertThat(ImageIndex.parse(withoutMediaType).manifests).hasSize(16)
+        assertThat(Manifest.parse(withoutMediaType, null)).isInstanceOf(ImageIndex::class.java)
+
+        assertThatThrownBy { ImageIndex.parse(Fixtures.bytes("oci-attestation-manifest.json")) }
+            .isInstanceOf(InvalidManifestException::class.java)
+            .hasMessageContaining("it is an image manifest")
+        // neither kind: the missing field is reported as before
+        assertThatThrownBy { ImageManifest.parse("{\"schemaVersion\":2}".encodeToByteArray()) }
+            .isInstanceOf(InvalidManifestException::class.java)
+            .hasMessageContaining("config")
     }
 
     @Test
