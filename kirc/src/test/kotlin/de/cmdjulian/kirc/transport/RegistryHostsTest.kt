@@ -5,8 +5,17 @@ import de.cmdjulian.kirc.RequestTimeoutException
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.model.Registry
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.or
+import io.kotest.matchers.should
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.beInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -30,18 +39,18 @@ class RegistryHostsTest {
     fun `Docker Hub is served at registry-1 and never insecure`() {
         val hosts = RegistryHosts.builder().insecure("docker.io").build()
 
-        assertThat(hosts.endpoints(Registry("docker.io"))).containsExactly(URI("https://registry-1.docker.io"))
-        assertThat(hosts.endpoints(Registry("index.docker.io"))).containsExactly(URI("https://registry-1.docker.io"))
-        assertThat(hosts.isInsecure(Registry("docker.io"))).isFalse()
+        hosts.endpoints(Registry("docker.io")).shouldContainExactly(URI("https://registry-1.docker.io"))
+        hosts.endpoints(Registry("index.docker.io")).shouldContainExactly(URI("https://registry-1.docker.io"))
+        hosts.isInsecure(Registry("docker.io")).shouldBeFalse()
     }
 
     @Test
     fun `secure registries are reached over https only`() {
-        assertThat(RegistryHosts.DEFAULT.endpoints(Registry("ghcr.io"))).containsExactly(URI("https://ghcr.io"))
-        assertThat(RegistryHosts.DEFAULT.endpoints(Registry("myregistry:5000"))).containsExactly(URI("https://myregistry:5000"))
-        assertThat(RegistryHosts.DEFAULT.isInsecure(Registry("myregistry:5000"))).isFalse()
-        assertThat(RegistryHosts.DEFAULT.isInsecure(Registry("128.0.0.1"))).isFalse()
-        assertThat(RegistryHosts.DEFAULT.isInsecure(Registry("localhost.example.com"))).isFalse()
+        RegistryHosts.DEFAULT.endpoints(Registry("ghcr.io")).shouldContainExactly(URI("https://ghcr.io"))
+        RegistryHosts.DEFAULT.endpoints(Registry("myregistry:5000")).shouldContainExactly(URI("https://myregistry:5000"))
+        RegistryHosts.DEFAULT.isInsecure(Registry("myregistry:5000")).shouldBeFalse()
+        RegistryHosts.DEFAULT.isInsecure(Registry("128.0.0.1")).shouldBeFalse()
+        RegistryHosts.DEFAULT.isInsecure(Registry("localhost.example.com")).shouldBeFalse()
     }
 
     @ParameterizedTest
@@ -49,34 +58,34 @@ class RegistryHostsTest {
     fun `loopback registries are insecure and fall back to http`(name: String) {
         val registry = Registry(name)
 
-        assertThat(RegistryHosts.DEFAULT.isInsecure(registry)).isTrue()
-        assertThat(RegistryHosts.DEFAULT.endpoints(registry)).containsExactly(URI("https://${registry.value}"), URI("http://${registry.value}"))
+        RegistryHosts.DEFAULT.isInsecure(registry).shouldBeTrue()
+        RegistryHosts.DEFAULT.endpoints(registry).shouldContainExactly(URI("https://${registry.value}"), URI("http://${registry.value}"))
     }
 
     @Test
     fun `configured insecure registries match exactly, case-insensitively`() {
         val hosts = RegistryHosts.builder().insecure("MyRegistry:5000").insecure(Registry("plain.example")).build()
 
-        assertThat(hosts.isInsecure(Registry("myregistry:5000"))).isTrue()
-        assertThat(hosts.isInsecure(Registry("myregistry"))).isFalse()
-        assertThat(hosts.isInsecure(Registry("myregistry:5001"))).isFalse()
-        assertThat(hosts.endpoints(Registry("plain.example"))).containsExactly(URI("https://plain.example"), URI("http://plain.example"))
+        hosts.isInsecure(Registry("myregistry:5000")).shouldBeTrue()
+        hosts.isInsecure(Registry("myregistry")).shouldBeFalse()
+        hosts.isInsecure(Registry("myregistry:5001")).shouldBeFalse()
+        hosts.endpoints(Registry("plain.example")).shouldContainExactly(URI("https://plain.example"), URI("http://plain.example"))
     }
 
     @Test
     fun `TLS peers are matched against insecure registries`() {
         val hosts = RegistryHosts.builder().insecure("myregistry:5000").insecure("plain.example").build()
 
-        assertThat(hosts.isInsecure("myregistry", 5000)).isTrue()
-        assertThat(hosts.isInsecure("MYREGISTRY", 5000)).isTrue()
-        assertThat(hosts.isInsecure("myregistry", 443)).isFalse()
-        assertThat(hosts.isInsecure("plain.example", 443)).isTrue()
-        assertThat(hosts.isInsecure("plain.example", 8443)).isFalse()
-        assertThat(hosts.isInsecure("127.0.0.1", 1234)).isTrue()
-        assertThat(hosts.isInsecure("::1", 1234)).isTrue()
-        assertThat(hosts.isInsecure("localhost", 443)).isTrue()
-        assertThat(hosts.isInsecure("ghcr.io", 443)).isFalse()
-        assertThat(hosts.isInsecure(null, 443)).isFalse()
+        hosts.isInsecure("myregistry", 5000).shouldBeTrue()
+        hosts.isInsecure("MYREGISTRY", 5000).shouldBeTrue()
+        hosts.isInsecure("myregistry", 443).shouldBeFalse()
+        hosts.isInsecure("plain.example", 443).shouldBeTrue()
+        hosts.isInsecure("plain.example", 8443).shouldBeFalse()
+        hosts.isInsecure("127.0.0.1", 1234).shouldBeTrue()
+        hosts.isInsecure("::1", 1234).shouldBeTrue()
+        hosts.isInsecure("localhost", 443).shouldBeTrue()
+        hosts.isInsecure("ghcr.io", 443).shouldBeFalse()
+        hosts.isInsecure(null, 443).shouldBeFalse()
     }
 
     @Test
@@ -86,16 +95,16 @@ class RegistryHostsTest {
             .endpoint(Registry("docker.io"), URI("HTTP://backup.example:8080"))
             .build()
 
-        assertThat(hosts.endpoints(Registry("docker.io"))).containsExactly(URI("https://mirror.example"), URI("http://backup.example:8080"))
-        assertThat(hosts.endpoints(Registry("ghcr.io"))).containsExactly(URI("https://ghcr.io"))
+        hosts.endpoints(Registry("docker.io")).shouldContainExactly(URI("https://mirror.example"), URI("http://backup.example:8080"))
+        hosts.endpoints(Registry("ghcr.io")).shouldContainExactly(URI("https://ghcr.io"))
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["ftp://host", "https://host/path", "https://host?q=1", "https://user:pw@host", "host:5000", "https:///x"])
     fun `invalid endpoint URIs are rejected`(uri: String) {
-        assertThatThrownBy { RegistryHosts.builder().endpoint("ghcr.io", URI(uri)) }
-            .isInstanceOf(IllegalArgumentException::class.java)
-            .satisfies({ assertThat(it.message).doesNotContain("pw") })
+        shouldThrow<IllegalArgumentException> {
+            RegistryHosts.builder().endpoint("ghcr.io", URI(uri))
+        }.message shouldNotContain "pw"
     }
 
     private fun registryHttp(transport: HttpTransport, hosts: RegistryHosts): RegistryHttp {
@@ -111,12 +120,12 @@ class RegistryHostsTest {
         val registryHttp = registryHttp(transport, RegistryHosts.DEFAULT)
         val registry = Registry(server.authority)
 
-        assertThat(registryHttp.endpoint(registry)).isEqualTo(server.base)
-        assertThat(registryHttp.endpoint(registry)).isEqualTo(server.base)
-        assertThat(registryHttp.uri(registry, "/v2/a/tags/list")).isEqualTo(server.uri("/v2/a/tags/list"))
+        registryHttp.endpoint(registry) shouldBe server.base
+        registryHttp.endpoint(registry) shouldBe server.base
+        registryHttp.uri(registry, "/v2/a/tags/list") shouldBe server.uri("/v2/a/tags/list")
 
         // the TLS attempt never reached the handler; the http ping did, once
-        assertThat(server.requests.map { it.path }).containsExactly("/v2/")
+        server.requests.map { it.path }.shouldContainExactly("/v2/")
     }
 
     @Test
@@ -128,9 +137,10 @@ class RegistryHostsTest {
         val hosts = RegistryHosts.builder().endpoint("secure.example", URI("https://127.0.0.1:${server.port}")).build()
 
         // the TLS handshake with a plain http server fails or times out, depending on what the server makes of it
-        assertThatThrownBy { registryHttp(transport, hosts).endpoint(Registry("secure.example")) }
-            .isInstanceOfAny(NetworkException::class.java, RequestTimeoutException::class.java)
-        assertThat(server.requests).isEmpty()
+        shouldThrowAny {
+            registryHttp(transport, hosts).endpoint(Registry("secure.example"))
+        } should (beInstanceOf<NetworkException>() or beInstanceOf<RequestTimeoutException>())
+        server.requests.shouldBeEmpty()
     }
 
     @Test
@@ -142,17 +152,18 @@ class RegistryHostsTest {
         val skipping = JdkHttpTransport.builder().insecureRegistries(RegistryHosts.DEFAULT).build().closeLater()
 
         // without it, the self-signed certificate fails and the http fallback finds no plain http server
-        assertThatThrownBy { registryHttp(verifying, RegistryHosts.DEFAULT).endpoint(registry) }
-            .isInstanceOfAny(NetworkException::class.java, RequestTimeoutException::class.java)
+        shouldThrowAny {
+            registryHttp(verifying, RegistryHosts.DEFAULT).endpoint(registry)
+        } should (beInstanceOf<NetworkException>() or beInstanceOf<RequestTimeoutException>())
 
-        assertThat(registryHttp(skipping, RegistryHosts.DEFAULT).endpoint(registry)).isEqualTo(tls.base)
-        assertThat(tls.requests.map { it.path }).containsExactly("/v2/")
+        registryHttp(skipping, RegistryHosts.DEFAULT).endpoint(registry) shouldBe tls.base
+        tls.requests.map { it.path }.shouldContainExactly("/v2/")
     }
 
     @Test
     fun `insecureRegistries cannot be combined with a custom SSLContext`() {
-        assertThatThrownBy {
+        shouldThrow<IllegalStateException> {
             JdkHttpTransport.builder().sslContext(javax.net.ssl.SSLContext.getDefault()).insecureRegistries(RegistryHosts.DEFAULT).build()
-        }.isInstanceOf(IllegalStateException::class.java)
+        }
     }
 }

@@ -14,16 +14,28 @@ import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
+import io.kotest.assertions.withClue
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.comparables.shouldBeGreaterThan
+import io.kotest.matchers.comparables.shouldBeLessThan
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
+import io.kotest.matchers.ints.shouldBeZero
+import io.kotest.matchers.longs.shouldBeZero
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldBeEmpty
+import io.kotest.matchers.types.shouldBeInstanceOf
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.io.File
 import java.io.InputStream
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
-import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.Tag
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 
 /**
  * Bounded resource usage (docs/v2-plan.md, "Resources"): a synthetic image with one 2 GiB and three 256 MiB layers,
@@ -51,20 +63,20 @@ class ResourceTest {
         bounded { client, layout ->
             val reference = SOURCE.repository("resource").withTag("v1")
             val pushed = timed("push") { client.images().push(reference, image) }
-            assertThat(pushed.digest).isEqualTo(image.root.digest)
-            assertThat(pushed.transferredBytes).isEqualTo(layerSizes.sum() + image.config.size)
+            pushed.digest shouldBe image.root.digest
+            pushed.transferredBytes shouldBe layerSizes.sum() + image.config.size
 
             // the download stream verifies every digest; the sizes show the files are complete
             val pulled = timed("pull") { client.images().pull(reference, layout) }
-            assertThat(pulled.digest).isEqualTo(image.root.digest)
+            pulled.digest shouldBe image.root.digest
             image.layers.forEach { layer ->
-                assertThat(Files.size(layout.resolve("blobs/sha256/${layer.digest.hex}"))).isEqualTo(layer.size)
+                Files.size(layout.resolve("blobs/sha256/${layer.digest.hex}")) shouldBe layer.size
             }
 
             val target = DESTINATION.repository("resource").withTag("v1")
             val copied = timed("copy") { client.images().copy(reference, target) }
-            assertThat(copied.transferredBytes).isEqualTo(layerSizes.sum() + image.config.size)
-            assertThat(client.images().manifestDigest(target)).isEqualTo(image.root.digest)
+            copied.transferredBytes shouldBe layerSizes.sum() + image.config.size
+            client.images().manifestDigest(target) shouldBe image.root.digest
         }
     }
 
@@ -88,35 +100,35 @@ class ResourceTest {
                 val file = layout.resolve("image.tar.${compression.name.lowercase()}")
                 val options = ExportOptions.builder().compression(compression).build()
                 val exported = step("export $compression", zstd) { client.images().export(reference, file, options) }
-                assertThat(exported.digest).isEqualTo(image.root.digest)
-                assertThat(Files.size(file)).isGreaterThan(layerSizes.sum())
+                exported.digest shouldBe image.root.digest
+                Files.size(file) shouldBeGreaterThan layerSizes.sum()
 
                 val target = DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also { targets[compression] = it }
                 val layerCompression = PushOptions.builder().layerCompression(compression).build()
                 val imported = step("import $compression", zstd) {
                     ImageArchive.open(file).use { archive ->
-                        assertThat(archive.compression).isEqualTo(compression)
+                        archive.compression shouldBe compression
                         client.images().push(target, archive.source(), layerCompression)
                     }
                 }
                 val manifest = ImageManifest.parse(client.manifest(target).bytes())
-                assertThat(manifest.config.digest).isEqualTo(Digest.of(image.config))
+                manifest.config.digest shouldBe Digest.of(image.config)
                 val mediaType = when (compression) {
                     Compression.NONE -> MediaTypes.OCI_LAYER_TAR
                     Compression.GZIP -> MediaTypes.OCI_LAYER_TAR_GZIP
                     Compression.ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
                 }
-                assertThat(manifest.layers.map { it.mediaType }).containsOnly(mediaType)
-                assertThat(imported.blobs.filter { it.digest != manifest.config.digest }.map { it.digest }).isEqualTo(manifest.layers.map { it.digest })
+                manifest.layers.map { it.mediaType }.shouldContainOnly(mediaType)
+                imported.blobs.filter { it.digest != manifest.config.digest }.map { it.digest } shouldBe manifest.layers.map { it.digest }
                 if (compression == Compression.NONE) {
                     // pushed as they are: the same image
-                    assertThat(imported.digest).isEqualTo(image.root.digest)
+                    imported.digest shouldBe image.root.digest
                     val spooled = DESTINATION.repository("resource-import-stream").withTag("v1")
                     val streamed = step("import NONE from an input stream") {
                         Files.newInputStream(file).use { input -> ImageArchive.open(input).use { client.images().push(spooled, it.source(), layerCompression) } }
                     }
-                    assertThat(streamed.digest).isEqualTo(image.root.digest)
-                    assertThat(tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }).describedAs("spool files left").isEmpty()
+                    streamed.digest shouldBe image.root.digest
+                    withClue("spool files left") { tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }.shouldBeEmpty() }
                 }
                 Files.delete(file)
             }
@@ -128,7 +140,7 @@ class ResourceTest {
             val reimported = step("import zstd layers", zstd = true) {
                 ImageArchive.open(file).use { client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag("v1"), it.source()) }
             }
-            assertThat(reimported.digest).isEqualTo(exported.digest)
+            reimported.digest shouldBe exported.digest
             Files.delete(file)
         }
     }
@@ -147,16 +159,16 @@ class ResourceTest {
             fun pushAndPull(image: SyntheticImage, name: String): Long = measured("push and pull $name") {
                 val reference = PARALLEL.repository("resource-parallel").withTag(name)
                 val pushed = client.images().push(reference, image, PushOptions.builder().parallelism(8).build())
-                assertThat(pushed.digest).isEqualTo(image.root.digest)
+                pushed.digest shouldBe image.root.digest
                 val pulled = client.images().pull(reference, layout.resolve(name), PullOptions.builder().parallelism(8).build())
-                assertThat(pulled.transferredBytes).isEqualTo(image.layers.sumOf { it.size } + image.config.size)
+                pulled.transferredBytes shouldBe image.layers.sumOf { it.size } + image.config.size
             }
 
             val one = pushAndPull(single, "one")
             val all = pushAndPull(eight, "eight")
 
             println("peak old generation: ${one shr 10} KiB for one layer, ${all shr 10} KiB for eight at once")
-            assertThat(all).describedAs("peak of eight parallel transfers vs one").isLessThanOrEqualTo(one + 7 * PER_TRANSFER_ALLOWANCE)
+            withClue("peak of eight parallel transfers vs one") { all shouldBeLessThanOrEqualTo one + 7 * PER_TRANSFER_ALLOWANCE }
         }
     }
 
@@ -171,7 +183,7 @@ class ResourceTest {
             interruptMidway("pull x8", pulledImage.layers.map { it.digest }) { listener ->
                 client.images().pull(reference, layout, PullOptions.builder().parallelism(8).progress(listener).build())
             }
-            Files.walk(layout).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).describedAs("partial files").isEmpty() }
+            Files.walk(layout).use { files -> withClue("partial files") { files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() } }
 
             interruptMidway("push x4", pushedImage.layers.map { it.digest }) { listener ->
                 client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, PushOptions.builder().parallelism(4).progress(listener).build())
@@ -187,7 +199,7 @@ class ResourceTest {
         IntegrationRegistries.assumeAvailable()
         val maxHeap = Runtime.getRuntime().maxMemory()
         println("max heap: ${maxHeap shr 20} MiB")
-        assertThat(maxHeap).describedAs("run with -Xmx48m").isLessThanOrEqualTo(64L shl 20)
+        withClue("run with -Xmx48m") { maxHeap shouldBeLessThanOrEqualTo (64L shl 20) }
         val tempEntries = tempDirectoryEntries()
         val threads = TestThreads.platformThreads()
         val descriptors = openFileDescriptors()
@@ -204,13 +216,13 @@ class ResourceTest {
         val oldGen = peaks.filterKeys { isOldGen(it) }
         if (oldGen.isNotEmpty()) {
             // the old generation holds what lives long: with blobs streamed, that is far less than one layer buffer
-            assertThat(oldGen.values.sum()).describedAs("peak old generation").isLessThan(oldGenLimit)
+            withClue("peak old generation") { oldGen.values.sum() shouldBeLessThan oldGenLimit }
         } else {
             // a collector without generations (or other pool names): the heap as a whole
-            assertThat(peaks.values.sum()).describedAs("peak heap, no old generation pool in ${peaks.keys}").isLessThan(HEAP_LIMIT)
+            withClue("peak heap, no old generation pool in ${peaks.keys}") { peaks.values.sum() shouldBeLessThan HEAP_LIMIT }
         }
-        assertThat(Files.exists(layout)).isFalse()
-        assertThat(tempDirectoryEntries()).describedAs("temporary files left").isSubsetOf(tempEntries)
+        Files.exists(layout).shouldBeFalse()
+        withClue("temporary files left") { (tempDirectoryEntries() - tempEntries).shouldBeEmpty() }
         TestThreads.awaitEnded(threads)
         if (descriptors != null) {
             // closed connections and files release their descriptors at once; give the JDK's cleaners a moment
@@ -230,7 +242,7 @@ class ResourceTest {
         val peaks = peaks()
         val oldGen = peaks.filterKeys { isOldGen(it) }
         val peak = if (oldGen.isNotEmpty()) oldGen.values.sum() else peaks.values.sum()
-        assertThat(peak).describedAs("peak of $name").isLessThan(if (oldGen.isNotEmpty()) OLD_GEN_LIMIT else HEAP_LIMIT)
+        withClue("peak of $name") { peak shouldBeLessThan (if (oldGen.isNotEmpty()) OLD_GEN_LIMIT else HEAP_LIMIT) }
         return peak
     }
 
@@ -270,10 +282,10 @@ class ResourceTest {
             (layers.all { (transferred[it] ?: 0) > 0 } && transferred.values.sum() >= 64L shl 20) || !caller.isAlive
         }
         caller.interrupt()
-        assertThat(caller.join(java.time.Duration.ofSeconds(30))).describedAs("$name stopped").isTrue()
-        assertThat(failure.get()).describedAs("$name failure").isInstanceOf(InterruptedException::class.java)
+        withClue("$name stopped") { caller.join(java.time.Duration.ofSeconds(30)).shouldBeTrue() }
+        withClue("$name failure") { failure.get().shouldBeInstanceOf<InterruptedException>() }
         // the operation returns only after all of its transfer threads ended
-        assertThat(Transfers.alive.get()).describedAs("$name: transfer threads alive").isZero()
+        withClue("$name: transfer threads alive") { Transfers.alive.get().shouldBeZero() }
         println("$name interrupted after ${transferred.values.sum() shr 20} MiB")
     }
 
@@ -355,7 +367,7 @@ class ResourceTest {
         val result = timed(name, block)
         val oldGen = peaks().filterKeys { isOldGen(it) }
         if (oldGen.isNotEmpty()) {
-            assertThat(oldGen.values.sum()).describedAs("peak old generation of $name").isLessThan(OLD_GEN_LIMIT + if (zstd) ZSTD_ALLOWANCE else 0)
+            withClue("peak old generation of $name") { oldGen.values.sum() shouldBeLessThan (OLD_GEN_LIMIT + if (zstd) ZSTD_ALLOWANCE else 0) }
         }
         return result
     }

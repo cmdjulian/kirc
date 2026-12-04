@@ -11,6 +11,8 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     implementation(libs.aircompressor)
     implementation(libs.commons.compress)
+    // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
+    testImplementation(libs.assertj)
 }
 
 val generateVersionSource = tasks.register("generateVersionSource") {

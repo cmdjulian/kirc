@@ -3,10 +3,18 @@ package de.cmdjulian.kirc.docker
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -55,9 +63,9 @@ class DockerConfigTest {
         val entry = configWithKey(key).authEntry(Registry(registry))
 
         if (matches) {
-            assertThat(entry?.credentials()).isEqualTo(Credentials.Basic("user", "pass"))
+            entry?.credentials() shouldBe Credentials.Basic("user", "pass")
         } else {
-            assertThat(entry).isNull()
+            entry.shouldBeNull()
         }
     }
 
@@ -72,8 +80,8 @@ class DockerConfigTest {
                }}""",
         )
 
-        assertThat(config.authEntry(Registry("ghcr.io"))!!.username).isEqualTo("exact")
-        assertThat(config.authEntry(Registry.DOCKER_HUB)!!.username).isEqualTo("hub")
+        config.authEntry(Registry("ghcr.io"))!!.username shouldBe "exact"
+        config.authEntry(Registry.DOCKER_HUB)!!.username shouldBe "hub"
     }
 
     @Test
@@ -86,25 +94,25 @@ class DockerConfigTest {
                }""",
         )
 
-        assertThat(config.credentialHelper(Registry("a.io"))).isEqualTo("ecr-login")
-        assertThat(config.credentialHelper(Registry.DOCKER_HUB)).isEqualTo("hub")
-        assertThat(config.credentialHelper(Registry("c.io"))).isEqualTo("legacy")
-        assertThat(config.credentialHelper(Registry("b.io"))).isEqualTo("desktop")
-        assertThat(config.credentialHelper(Registry("other.io"))).isEqualTo("desktop")
+        config.credentialHelper(Registry("a.io")) shouldBe "ecr-login"
+        config.credentialHelper(Registry.DOCKER_HUB) shouldBe "hub"
+        config.credentialHelper(Registry("c.io")) shouldBe "legacy"
+        config.credentialHelper(Registry("b.io")) shouldBe "desktop"
+        config.credentialHelper(Registry("other.io")) shouldBe "desktop"
         // an empty helper selects auths explicitly
-        assertThat(config.credentialHelper(Registry("d.io"))).isNull()
+        config.credentialHelper(Registry("d.io")).shouldBeNull()
 
         val withoutStore = DockerConfig.parse("""{"credsStore":"","credHelpers":{"a.io":"x"}}""")
-        assertThat(withoutStore.credentialHelper(Registry("b.io"))).isNull()
-        assertThat(DockerConfig.empty().credentialHelper(Registry("b.io"))).isNull()
+        withoutStore.credentialHelper(Registry("b.io")).shouldBeNull()
+        DockerConfig.empty().credentialHelper(Registry("b.io")).shouldBeNull()
     }
 
     @Test
     fun `registry keys are like Docker's`() {
-        assertThat(DockerConfig.registryKey(Registry.DOCKER_HUB)).isEqualTo("https://index.docker.io/v1/")
-        assertThat(DockerConfig.registryKey(Registry("index.docker.io"))).isEqualTo("https://index.docker.io/v1/")
-        assertThat(DockerConfig.registryKey(Registry("localhost:5000"))).isEqualTo("localhost:5000")
-        assertThat(DockerConfig.registryKey(Registry("[::1]:5000"))).isEqualTo("[::1]:5000")
+        DockerConfig.registryKey(Registry.DOCKER_HUB) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("index.docker.io")) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("localhost:5000")) shouldBe "localhost:5000"
+        DockerConfig.registryKey(Registry("[::1]:5000")) shouldBe "[::1]:5000"
     }
 
     // ------------------------------------------------------------------------------------------------- entries
@@ -121,11 +129,11 @@ class DockerConfigTest {
                }}""",
         )
 
-        assertThat(config.authEntry(Registry("a.io"))!!.credentials()).isEqualTo(Credentials.Basic("user", "pa:ss:word"))
-        assertThat(config.authEntry(Registry("b.io"))!!.credentials()).isEqualTo(Credentials.Basic("user", ""))
-        assertThat(config.authEntry(Registry("c.io"))!!.credentials()).isEqualTo(Credentials.Basic("user", "secret"))
-        assertThat(config.authEntry(Registry("d.io"))!!.credentials()).isEqualTo(Credentials.Basic("user", "päss"))
-        assertThat(config.authEntry(Registry("e.io"))!!.credentials()).isEqualTo(Credentials.Basic("user", "pw!"))
+        config.authEntry(Registry("a.io"))!!.credentials() shouldBe Credentials.Basic("user", "pa:ss:word")
+        config.authEntry(Registry("b.io"))!!.credentials() shouldBe Credentials.Basic("user", "")
+        config.authEntry(Registry("c.io"))!!.credentials() shouldBe Credentials.Basic("user", "secret")
+        config.authEntry(Registry("d.io"))!!.credentials() shouldBe Credentials.Basic("user", "päss")
+        config.authEntry(Registry("e.io"))!!.credentials() shouldBe Credentials.Basic("user", "pw!")
     }
 
     @Test
@@ -139,30 +147,29 @@ class DockerConfigTest {
                }}""",
         )
 
-        assertThat(config.authEntry(Registry("a.io"))!!.credentials()).isEqualTo(Credentials.Basic("from-auth", "x"))
-        assertThat(config.authEntry(Registry("b.io"))!!.credentials()).isEqualTo(Credentials.Basic("field", "y"))
-        assertThat(config.authEntry(Registry("c.io"))!!.credentials()).isEqualTo(Credentials.Basic("field", "y"))
-        assertThat(config.authEntry(Registry("d.io"))!!.credentials()).isEqualTo(Credentials.Basic("go-style", "z"))
+        config.authEntry(Registry("a.io"))!!.credentials() shouldBe Credentials.Basic("from-auth", "x")
+        config.authEntry(Registry("b.io"))!!.credentials() shouldBe Credentials.Basic("field", "y")
+        config.authEntry(Registry("c.io"))!!.credentials() shouldBe Credentials.Basic("field", "y")
+        config.authEntry(Registry("d.io"))!!.credentials() shouldBe Credentials.Basic("go-style", "z")
     }
 
     @Test
     fun `invalid auth fields are clear exceptions without the secret`() {
-        assertThatThrownBy { DockerConfig.parse("""{"auths":{"a.io":{"auth":"not base64!secret"}}}""") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("invalid Docker config: auths[\"a.io\"]: auth is not valid base64")
-        assertThatThrownBy { DockerConfig.parse("""{"auths":{"a.io":{"auth":"${b64("no-colon-secret")}"}}}""") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageContaining("auths[\"a.io\"]: auth must be base64 of \"username:password\"")
-            .hasMessageNotContaining("secret")
-        assertThatThrownBy { DockerConfig.parse("""{"auths":{"a.io":{"auth":"${b64(":secret")}"}}}""") }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageNotContaining("secret")
+        shouldThrow<CredentialsException> {
+            DockerConfig.parse("""{"auths":{"a.io":{"auth":"not base64!secret"}}}""")
+        }.message shouldBe "invalid Docker config: auths[\"a.io\"]: auth is not valid base64"
+        shouldThrow<CredentialsException> {
+            DockerConfig.parse("""{"auths":{"a.io":{"auth":"${b64("no-colon-secret")}"}}}""")
+        }.message.shouldContain("auths[\"a.io\"]: auth must be base64 of \"username:password\"") shouldNotContain "secret"
+        shouldThrow<CredentialsException> {
+            DockerConfig.parse("""{"auths":{"a.io":{"auth":"${b64(":secret")}"}}}""")
+        }.message shouldNotContain "secret"
     }
 
     @Test
     fun `malformed configs are clear exceptions without the content`() {
         fun fails(json: String, message: String) =
-            assertThatThrownBy { DockerConfig.parse(json) }.isInstanceOf(CredentialsException::class.java).hasMessage(message)
+            shouldThrow<CredentialsException> { DockerConfig.parse(json) }.message shouldBe message
 
         fails("""{"auths":{"a.io":{"auth":"secret""", "Docker config is not valid JSON")
         fails("[]", "invalid Docker config: not a JSON object")
@@ -178,19 +185,18 @@ class DockerConfigTest {
     fun `null entries are empty, like Go decodes them`() {
         val config = DockerConfig.parse("""{"auths":{"ghcr.io":null,"a.io":{"auth":"${b64("u:p")}"}}}""")
 
-        assertThat(config.authEntry(Registry("ghcr.io"))!!.credentials()).isEqualTo(Credentials.Anonymous)
-        assertThat(config.authEntry(Registry("a.io"))!!.credentials()).isEqualTo(Credentials.Basic("u", "p"))
+        config.authEntry(Registry("ghcr.io"))!!.credentials() shouldBe Credentials.Anonymous
+        config.authEntry(Registry("a.io"))!!.credentials() shouldBe Credentials.Basic("u", "p")
     }
 
     @Test
     fun `a password needs a user name`() {
-        assertThatThrownBy { DockerConfig.of("ghcr.io", Credentials.Basic("", "tok")) }
-            .isInstanceOf(IllegalArgumentException::class.java)
-            .hasMessage("a password needs a user name")
-        assertThatThrownBy { AuthEntry(null, "tok", null, null, null) }.isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> {
+            DockerConfig.of("ghcr.io", Credentials.Basic("", "tok"))
+        }.message shouldBe "a password needs a user name"
+        shouldThrow<IllegalArgumentException> { AuthEntry(null, "tok", null, null, null) }
         // separate fields: the unusable password is dropped
-        assertThat(DockerConfig.parse("""{"auths":{"a.io":{"password":"tok"}}}""").auths.getValue("a.io"))
-            .isEqualTo(AuthEntry(null, null, null, null, null))
+        DockerConfig.parse("""{"auths":{"a.io":{"password":"tok"}}}""").auths.getValue("a.io") shouldBe AuthEntry(null, null, null, null, null)
     }
 
     @Test
@@ -206,12 +212,12 @@ class DockerConfigTest {
                }}""",
         )
 
-        assertThat(config.authEntry(Registry("a.io"))!!.credentials()).isEqualTo(Credentials.IdentityToken("user", "refresh"))
-        assertThat(config.authEntry(Registry("b.io"))!!.credentials()).isEqualTo(Credentials.IdentityToken("refresh"))
-        assertThat(config.authEntry(Registry("c.io"))!!.credentials()).isEqualTo(Credentials.RegistryToken("bearer"))
-        assertThat(config.authEntry(Registry("d.io"))!!.credentials()).isEqualTo(Credentials.Anonymous)
-        assertThat(config.authEntry(Registry("e.io"))!!.credentials()).isEqualTo(Credentials.Anonymous)
-        assertThat(config.authEntry(Registry("f.io"))!!.credentials()).isEqualTo(Credentials.Anonymous)
+        config.authEntry(Registry("a.io"))!!.credentials() shouldBe Credentials.IdentityToken("user", "refresh")
+        config.authEntry(Registry("b.io"))!!.credentials() shouldBe Credentials.IdentityToken("refresh")
+        config.authEntry(Registry("c.io"))!!.credentials() shouldBe Credentials.RegistryToken("bearer")
+        config.authEntry(Registry("d.io"))!!.credentials() shouldBe Credentials.Anonymous
+        config.authEntry(Registry("e.io"))!!.credentials() shouldBe Credentials.Anonymous
+        config.authEntry(Registry("f.io"))!!.credentials() shouldBe Credentials.Anonymous
     }
 
     @Test
@@ -219,17 +225,17 @@ class DockerConfigTest {
         val entry = AuthEntry("user", "s3cret", "id-s3cret", "reg-s3cret", "me@example.com")
         val config = DockerConfig.of("ghcr.io", Credentials.Basic("user", "s3cret"))
 
-        assertThat(entry.toString()).doesNotContain("s3cret").contains("user", "me@example.com")
-        assertThat(config.toString()).doesNotContain("s3cret").contains("ghcr.io")
-        assertThat(Credentials.IdentityToken("user", "s3cret").toString()).isEqualTo("IdentityToken(username=user, token=****)")
+        entry.toString().shouldNotContain("s3cret").shouldContain("user") shouldContain "me@example.com"
+        config.toString().shouldNotContain("s3cret") shouldContain "ghcr.io"
+        Credentials.IdentityToken("user", "s3cret").toString() shouldBe "IdentityToken(username=user, token=****)"
     }
 
     @Test
     fun `empty input is an empty config`() {
-        assertThat(DockerConfig.parse("")).isEqualTo(DockerConfig.empty())
-        assertThat(DockerConfig.parse("{}")).isEqualTo(DockerConfig.empty())
-        assertThat(DockerConfig.parse("""{"auths":null}""").isEmpty).isTrue()
-        assertThat(DockerConfig.empty().authEntry(Registry.DOCKER_HUB)).isNull()
+        DockerConfig.parse("") shouldBe DockerConfig.empty()
+        DockerConfig.parse("{}") shouldBe DockerConfig.empty()
+        DockerConfig.parse("""{"auths":null}""").isEmpty.shouldBeTrue()
+        DockerConfig.empty().authEntry(Registry.DOCKER_HUB).shouldBeNull()
     }
 
     // ------------------------------------------------------------------------------------------------- writer
@@ -247,16 +253,14 @@ class DockerConfigTest {
             .credsStore("pass")
             .build()
 
-        assertThat(config.toJson()).isEqualTo(
-            """{"auths":{""" +
-                """"anon.io":{},""" +
-                """"ghcr.io":{"auth":"${b64("gh-user:")}","identitytoken":"refresh"},""" +
-                """"https://index.docker.io/v1/":{"auth":"${b64("hub-user:hub:pass")}"},""" +
-                """"localhost:5000":{"registrytoken":"bearer"},""" +
-                """"quay.io":{"auth":"${b64("q:p")}","email":"me@example.com"}},""" +
-                """"credsStore":"pass",""" +
-                """"credHelpers":{"123.dkr.ecr.eu-central-1.amazonaws.com":"ecr-login","https://index.docker.io/v1/":"desktop"}}""",
-        )
+        config.toJson() shouldBe """{"auths":{""" +
+            """"anon.io":{},""" +
+            """"ghcr.io":{"auth":"${b64("gh-user:")}","identitytoken":"refresh"},""" +
+            """"https://index.docker.io/v1/":{"auth":"${b64("hub-user:hub:pass")}"},""" +
+            """"localhost:5000":{"registrytoken":"bearer"},""" +
+            """"quay.io":{"auth":"${b64("q:p")}","email":"me@example.com"}},""" +
+            """"credsStore":"pass",""" +
+            """"credHelpers":{"123.dkr.ecr.eu-central-1.amazonaws.com":"ecr-login","https://index.docker.io/v1/":"desktop"}}"""
     }
 
     @Test
@@ -268,10 +272,8 @@ class DockerConfigTest {
             ),
         )
 
-        assertThat(config.toJson()).isEqualTo(
-            """{"auths":{"https://index.docker.io/v1/":{"auth":"dXNlcjpwYXNz"},"registry.example.com:8443":{"auth":"Y2k6dG9rZW4="}}}""",
-        )
-        assertThat(config.toJson(true)).isEqualTo(
+        config.toJson() shouldBe """{"auths":{"https://index.docker.io/v1/":{"auth":"dXNlcjpwYXNz"},"registry.example.com:8443":{"auth":"Y2k6dG9rZW4="}}}"""
+        config.toJson(true) shouldBe
             """
             {
             	"auths": {
@@ -283,9 +285,8 @@ class DockerConfigTest {
             		}
             	}
             }
-            """.trimIndent(),
-        )
-        assertThat(DockerConfig.empty().toJson()).isEqualTo("""{"auths":{}}""")
+            """.trimIndent()
+        DockerConfig.empty().toJson() shouldBe """{"auths":{}}"""
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
@@ -304,13 +305,13 @@ class DockerConfigTest {
         "' ghcr.io ', ghcr.io",
     )
     fun `keys are normalized`(key: String, normalized: String) {
-        assertThat(DockerConfig.normalizeKey(key)).isEqualTo(normalized)
+        DockerConfig.normalizeKey(key) shouldBe normalized
     }
 
     @Test
     fun `keys without host are rejected`() {
-        assertThatThrownBy { DockerConfig.normalizeKey("https://") }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { DockerConfig.normalizeKey("") }.isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> { DockerConfig.normalizeKey("https://") }
+        shouldThrow<IllegalArgumentException> { DockerConfig.normalizeKey("") }
     }
 
     @Test
@@ -332,11 +333,11 @@ class DockerConfigTest {
         val config = DockerConfig.parse(original)
         val written = config.toJson()
 
-        assertThat(config.extra.keys).containsExactly("currentContext", "proxies", "plugins")
-        assertThat(DockerConfig.parse(written)).isEqualTo(config)
-        assertThat(Json.parseToJsonElement(written)).isEqualTo(Json.parseToJsonElement(original))
-        assertThat(DockerConfig.parse(config.toJson(true))).isEqualTo(config)
-        assertThat(config.toBuilder().build()).isEqualTo(config)
+        config.extra.keys.toList().shouldContainExactly("currentContext", "proxies", "plugins")
+        DockerConfig.parse(written) shouldBe config
+        Json.parseToJsonElement(written) shouldBe Json.parseToJsonElement(original)
+        DockerConfig.parse(config.toJson(true)) shouldBe config
+        config.toBuilder().build() shouldBe config
     }
 
     @Test
@@ -351,12 +352,11 @@ class DockerConfigTest {
 
         val rewritten = config.toBuilder().removeAuth("nothing.io").extra("experimental", JsonPrimitive("enabled")).build()
 
-        assertThat(rewritten.auths.keys).containsExactlyInAnyOrder("https://index.docker.io/v1/", "quay.io")
-        assertThat(rewritten.auths.getValue("https://index.docker.io/v1/").username).isEqualTo("canonical")
-        assertThat(rewritten.credHelpers).containsExactly(java.util.Map.entry("gcr.io", "gcloud"))
-        assertThat(rewritten.extra.keys).containsExactly("currentContext", "experimental")
-        assertThat(rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build().extra.keys)
-            .containsExactly("experimental")
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/", "quay.io")
+        rewritten.auths.getValue("https://index.docker.io/v1/").username shouldBe "canonical"
+        rewritten.credHelpers shouldBe mapOf("gcr.io" to "gcloud")
+        rewritten.extra.keys.toList().shouldContainExactly("currentContext", "experimental")
+        rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build().extra.keys.shouldContainExactly("experimental")
     }
 
     @Test
@@ -365,9 +365,9 @@ class DockerConfigTest {
 
         val rewritten = config.toBuilder().build()
 
-        assertThat(rewritten.auths.keys).containsExactlyInAnyOrder("", "https://", "https://index.docker.io/v1/")
-        assertThat(rewritten.credHelpers).containsExactly(java.util.Map.entry("", "x"))
-        assertThat(DockerConfig.parse(rewritten.toJson())).isEqualTo(rewritten)
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("", "https://", "https://index.docker.io/v1/")
+        rewritten.credHelpers shouldBe mapOf("" to "x")
+        DockerConfig.parse(rewritten.toJson()) shouldBe rewritten
     }
 
     @Test
@@ -376,8 +376,8 @@ class DockerConfigTest {
 
         val json = Json.encodeToString(DockerConfig.serializer(), config)
 
-        assertThat(json).isEqualTo(config.toJson())
-        assertThat(Json.decodeFromString(DockerConfig.serializer(), json)).isEqualTo(config)
+        json shouldBe config.toJson()
+        Json.decodeFromString(DockerConfig.serializer(), json) shouldBe config
     }
 
     @Test
@@ -388,11 +388,11 @@ class DockerConfigTest {
         config.write(path)
         DockerConfig.of("quay.io", Credentials.Basic("q", "p")).write(path)
 
-        assertThat(DockerConfig.load(path).auths.keys).containsExactly("quay.io")
-        assertThat(Files.readString(path)).startsWith("{\n\t\"auths\": {").endsWith("}\n")
-        assertThat(Files.list(path.parent).use { it.map { p -> p.fileName.toString() }.toList() }).containsExactly("config.json")
+        DockerConfig.load(path).auths.keys.shouldContainExactly("quay.io")
+        Files.readString(path).shouldStartWith("{\n\t\"auths\": {") shouldEndWith "}\n"
+        Files.list(path.parent).use { it.map { p -> p.fileName.toString() }.toList() }.shouldContainExactly("config.json")
         if (path.fileSystem.supportedFileAttributeViews().contains("posix")) {
-            assertThat(java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path))).isEqualTo("rw-------")
+            java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)) shouldBe "rw-------"
         }
     }
 
@@ -407,22 +407,22 @@ class DockerConfigTest {
 
         DockerConfig.of("b.io", Credentials.Basic("b", "p")).write(link)
 
-        assertThat(Files.isSymbolicLink(link)).isTrue()
-        assertThat(DockerConfig.load(real).auths.keys).containsExactly("b.io")
-        assertThat(java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(real))).isEqualTo("rw-r-----")
-        assertThat(Files.list(link.parent).use { it.count() }).isEqualTo(1)
+        Files.isSymbolicLink(link).shouldBeTrue()
+        DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
+        java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(real)) shouldBe "rw-r-----"
+        Files.list(link.parent).use { it.count() } shouldBe 1
     }
 
     // ------------------------------------------------------------------------------------------------- locations
 
     @Test
     fun `missing files are empty configs, unreadable ones fail`(@TempDir dir: Path) {
-        assertThat(DockerConfig.load(dir.resolve("missing.json"))).isEqualTo(DockerConfig.empty())
-        assertThatThrownBy { DockerConfig.load(dir) }.isInstanceOf(CredentialsException::class.java)
+        DockerConfig.load(dir.resolve("missing.json")) shouldBe DockerConfig.empty()
+        shouldThrow<CredentialsException> { DockerConfig.load(dir) }
         Files.writeString(dir.resolve("broken.json"), "{secret")
-        assertThatThrownBy { DockerConfig.load(dir.resolve("broken.json")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("${dir.resolve("broken.json")} is not valid JSON")
+        shouldThrow<CredentialsException> {
+            DockerConfig.load(dir.resolve("broken.json"))
+        }.message shouldBe "${dir.resolve("broken.json")} is not valid JSON"
     }
 
     @Test
@@ -432,32 +432,29 @@ class DockerConfigTest {
         DockerConfig.of("custom.io", Credentials.Basic("c", "p")).write(dir.resolve("custom/config.json"))
         val envJson = DockerConfig.of("env.io", Credentials.Basic("e", "p")).toJson()
 
-        assertThat(DockerConfig.load(emptyMap(), home).auths.keys).containsExactly("home.io")
-        assertThat(DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString()), home).auths.keys)
-            .containsExactly("custom.io")
-        assertThat(DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("missing").toString()), home))
-            .isEqualTo(DockerConfig.empty())
-        assertThat(DockerConfig.load(mapOf("DOCKER_CONFIG" to "", "DOCKER_AUTH_CONFIG" to " "), home).auths.keys)
-            .containsExactly("home.io")
-        assertThat(DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString(), "DOCKER_AUTH_CONFIG" to envJson), home).auths.keys)
-            .containsExactly("env.io")
-        assertThatThrownBy { DockerConfig.load(mapOf("DOCKER_AUTH_CONFIG" to "{secret"), home) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("DOCKER_AUTH_CONFIG is not valid JSON")
+        DockerConfig.load(emptyMap(), home).auths.keys.shouldContainExactly("home.io")
+        DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString()), home).auths.keys.shouldContainExactly("custom.io")
+        DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("missing").toString()), home) shouldBe DockerConfig.empty()
+        DockerConfig.load(mapOf("DOCKER_CONFIG" to "", "DOCKER_AUTH_CONFIG" to " "), home).auths.keys.shouldContainExactly("home.io")
+        DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString(), "DOCKER_AUTH_CONFIG" to envJson), home).auths.keys.shouldContainExactly("env.io")
+        shouldThrow<CredentialsException> {
+            DockerConfig.load(mapOf("DOCKER_AUTH_CONFIG" to "{secret"), home)
+        }.message shouldBe "DOCKER_AUTH_CONFIG is not valid JSON"
     }
 
     @Test
     fun `config locations`() {
         val home = Path.of("/home/u")
 
-        assertThat(DockerConfig.configFile(emptyMap(), home)).isEqualTo(Path.of("/home/u/.docker/config.json"))
-        assertThat(DockerConfig.configFile(mapOf("DOCKER_CONFIG" to "/etc/docker-ci"), home)).isEqualTo(Path.of("/etc/docker-ci/config.json"))
-        assertThat(DockerConfig.containersAuthFiles(emptyMap(), home)).containsExactly(Path.of("/home/u/.config/containers/auth.json"))
-        assertThat(DockerConfig.containersAuthFiles(mapOf("XDG_RUNTIME_DIR" to "/run/user/1000"), home))
-            .containsExactly(Path.of("/run/user/1000/containers/auth.json"), Path.of("/home/u/.config/containers/auth.json"))
-        assertThat(DockerConfig.containersAuthFiles(mapOf("XDG_RUNTIME_DIR" to "/run/user/1000", "REGISTRY_AUTH_FILE" to "/tmp/auth.json"), home))
-            .containsExactly(Path.of("/tmp/auth.json"))
-        assertThat(DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to "/xdg"), home)).containsExactly(Path.of("/xdg/containers/auth.json"))
-        assertThat(DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to ""), home)).containsExactly(Path.of("/home/u/.config/containers/auth.json"))
+        DockerConfig.configFile(emptyMap(), home) shouldBe Path.of("/home/u/.docker/config.json")
+        DockerConfig.configFile(mapOf("DOCKER_CONFIG" to "/etc/docker-ci"), home) shouldBe Path.of("/etc/docker-ci/config.json")
+        DockerConfig.containersAuthFiles(emptyMap(), home) shouldBe listOf(Path.of("/home/u/.config/containers/auth.json"))
+        DockerConfig.containersAuthFiles(mapOf("XDG_RUNTIME_DIR" to "/run/user/1000"), home) shouldBe listOf(
+            Path.of("/run/user/1000/containers/auth.json"),
+            Path.of("/home/u/.config/containers/auth.json"),
+        )
+        DockerConfig.containersAuthFiles(mapOf("XDG_RUNTIME_DIR" to "/run/user/1000", "REGISTRY_AUTH_FILE" to "/tmp/auth.json"), home) shouldBe listOf(Path.of("/tmp/auth.json"))
+        DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to "/xdg"), home) shouldBe listOf(Path.of("/xdg/containers/auth.json"))
+        DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to ""), home) shouldBe listOf(Path.of("/home/u/.config/containers/auth.json"))
     }
 }

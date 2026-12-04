@@ -1,7 +1,13 @@
 package de.cmdjulian.kirc.model
 
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotBeEmpty
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -21,16 +27,16 @@ class PlatformTest {
     fun `parse selector`(input: String, expected: Platform, matches: List<Platform>, formatted: String, formatAll: Boolean) {
         val platform = Platform.parse(input)
 
-        assertThat(platform).isEqualTo(expected)
+        platform shouldBe expected
         val matcher = PlatformMatcher.onlyStrict(platform)
-        assertThat(matcher.matches(expected)).isTrue()
+        matcher.matches(expected).shouldBeTrue()
         for (candidate in matches) {
-            assertThat(matcher.matches(candidate)).describedAs("%s matches %s", input, candidate).isTrue()
+            withClue("$input matches $candidate") { matcher.matches(candidate).shouldBeTrue() }
         }
         val actual = if (formatAll) platform.formatAll() else platform.format()
-        assertThat(actual).isEqualTo(formatted)
+        actual shouldBe formatted
         val reparsed = Platform.parse(actual)
-        assertThat(if (formatAll) reparsed.formatAll() else reparsed.format()).isEqualTo(formatted)
+        (if (formatAll) reparsed.formatAll() else reparsed.format()) shouldBe formatted
     }
 
     @ParameterizedTest(name = "{1}")
@@ -38,35 +44,35 @@ class PlatformTest {
     fun `format all encoding`(platform: Platform, expected: String) {
         val formatted = platform.formatAll()
 
-        assertThat(formatted).isEqualTo(expected)
+        formatted shouldBe expected
         val reparsed = Platform.parse(formatted)
-        assertThat(reparsed.osVersion).isEqualTo(platform.osVersion)
-        assertThat(reparsed.osFeatures).isEqualTo(platform.osFeatures)
+        reparsed.osVersion shouldBe platform.osVersion
+        reparsed.osFeatures shouldBe platform.osFeatures
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["", "/linux/arm", "linux/arm/", "linux /arm", "linux/&arm", "linux/arm/foo/bar", "*", "linux/*"])
     fun `parse selector invalid`(input: String) {
-        assertThatThrownBy { Platform.parse(input) }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(Platform.parseOrNull(input)).isNull()
+        shouldThrow<IllegalArgumentException> { Platform.parse(input) }
+        Platform.parseOrNull(input).shouldBeNull()
     }
 
     @Test
     fun `parse rejects invalid escapes`() {
-        assertThatThrownBy { Platform.parse("windows(50%zz)/amd64") }.isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> { Platform.parse("windows(50%zz)/amd64") }
     }
 
     @Test
     fun `format all skips empty os features`() {
         val platform = Platform("linux", "amd64", osFeatures = listOf("", "gpu", "", "simd"))
 
-        assertThat(platform.formatAll()).isEqualTo("linux(+gpu+simd)/amd64")
+        platform.formatAll() shouldBe "linux(+gpu+simd)/amd64"
     }
 
     @Test
     fun `format without os`() {
-        assertThat(Platform("", "amd64").format()).isEqualTo("unknown")
-        assertThat(Platform("", "amd64").formatAll()).isEqualTo("unknown")
+        Platform("", "amd64").format() shouldBe "unknown"
+        Platform("", "amd64").formatAll() shouldBe "unknown"
     }
 
     // ---- database.go: normalizeArch / normalizeOS ----
@@ -76,17 +82,16 @@ class PlatformTest {
     fun `normalize architecture`(arch: String, variant: String, expectedArch: String, expectedVariant: String?) {
         val normalized = Platform("linux", arch, variant).normalize()
 
-        assertThat(normalized.architecture).isEqualTo(expectedArch)
-        assertThat(normalized.variant).isEqualTo(expectedVariant)
+        normalized.architecture shouldBe expectedArch
+        normalized.variant shouldBe expectedVariant
     }
 
     @Test
     fun `normalize os`() {
-        assertThat(Platform("macOS", "arm64").normalize().os).isEqualTo("darwin")
-        assertThat(Platform("Linux", "amd64").normalize().os).isEqualTo("linux")
-        assertThat(Platform("", "amd64").normalize().os).isEqualTo(Platform.current().os)
-        assertThat(Platform("linux", "amd64", osFeatures = listOf("b", "a", "b")).normalize().osFeatures)
-            .containsExactly("a", "b")
+        Platform("macOS", "arm64").normalize().os shouldBe "darwin"
+        Platform("Linux", "amd64").normalize().os shouldBe "linux"
+        Platform("", "amd64").normalize().os shouldBe Platform.current().os
+        Platform("linux", "amd64", osFeatures = listOf("b", "a", "b")).normalize().osFeatures.shouldContainExactly("a", "b")
     }
 
     // ---- defaults_test.go / defaults_unix_test.go ----
@@ -95,22 +100,22 @@ class PlatformTest {
     fun `current platform is normalized`() {
         val current = Platform.current()
 
-        assertThat(current.normalize()).isEqualTo(current)
-        assertThat(current.os).isNotEmpty()
-        assertThat(current.architecture).isNotEmpty()
-        assertThat(PlatformMatcher.current().matches(current)).isTrue()
+        current.normalize() shouldBe current
+        current.os.shouldNotBeEmpty()
+        current.architecture.shouldNotBeEmpty()
+        PlatformMatcher.current().matches(current).shouldBeTrue()
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
     @MethodSource("javaOsNames")
     fun `host os from os name`(osName: String, expected: String) {
-        assertThat(HostPlatform.goOs(osName)).isEqualTo(expected)
+        HostPlatform.goOs(osName) shouldBe expected
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
     @MethodSource("javaOsArchs")
     fun `host architecture from os arch`(osArch: String, expected: String) {
-        assertThat(HostPlatform.goArch(osArch)).isEqualTo(expected)
+        HostPlatform.goArch(osArch) shouldBe expected
     }
 
     // cpuinfo_linux_test.go: TestCPUVariant / TestGetCPUVariantFromArch
@@ -119,32 +124,31 @@ class PlatformTest {
     fun `arm variant from cpuinfo`(cpuArchitecture: String, expected: String) {
         val lines = listOf("processor\t: 0", "BogoMIPS\t: 38.40", "CPU architecture: $cpuArchitecture", "CPU variant\t: 0x0")
 
-        assertThat(HostPlatform.armVariant(lines)).isEqualTo(expected)
+        HostPlatform.armVariant(lines) shouldBe expected
     }
 
     @Test
     fun `arm variant edge cases`() {
         val raspberryPiZero = listOf("model name\t: ARMv6-compatible processor rev 7 (v6l)", "CPU architecture: 7")
 
-        assertThat(HostPlatform.armVariant(raspberryPiZero)).isEqualTo("v6")
-        assertThat(HostPlatform.armVariant(listOf("model name\t: ARMv7 Processor rev 4 (v7l)", "CPU architecture: 7")))
-            .isEqualTo("v7")
-        assertThat(HostPlatform.armVariant(null)).isEqualTo("v7")
-        assertThat(HostPlatform.armVariant(listOf("processor\t: 0"))).isEqualTo("v7")
+        HostPlatform.armVariant(raspberryPiZero) shouldBe "v6"
+        HostPlatform.armVariant(listOf("model name\t: ARMv7 Processor rev 4 (v7l)", "CPU architecture: 7")) shouldBe "v7"
+        HostPlatform.armVariant(null) shouldBe "v7"
+        HostPlatform.armVariant(listOf("processor\t: 0")) shouldBe "v7"
     }
 
     @Test
     fun `fallback on os version`() {
         val platform = Platform("windows", "amd64", osVersion = "99.99.99.99")
 
-        assertThat(PlatformMatcher.onlyStrict(platform).matches(Platform("windows", "amd64"))).isTrue()
+        PlatformMatcher.onlyStrict(platform).matches(Platform("windows", "amd64")).shouldBeTrue()
     }
 
     @ParameterizedTest(name = "host {0} runs {1}: {2}")
     @MethodSource("wcowAbi")
     fun `match comparer match ABI check WCOW`(host: Platform, candidate: Platform, match: Boolean) {
-        assertThat(PlatformMatcher.onlyStrict(host).matches(candidate)).isEqualTo(match)
-        assertThat(PlatformMatcher.host(host).matches(candidate)).isEqualTo(match)
+        PlatformMatcher.onlyStrict(host).matches(candidate) shouldBe match
+        PlatformMatcher.host(host).matches(candidate) shouldBe match
     }
 
     @Test
@@ -155,7 +159,7 @@ class PlatformTest {
 
         val sorted = platforms.sortedWith(PlatformMatcher.host(host)).map { it.osVersion.orEmpty() }
 
-        assertThat(sorted).containsExactly("10.0.17763.2", "10.0.17763.1", "", "10.0.17764.1", "10.0.17762.1")
+        sorted.shouldContainExactly("10.0.17763.2", "10.0.17763.1", "", "10.0.17764.1", "10.0.17762.1")
     }
 
     // ---- platform_windows_compat_test.go ----
@@ -163,7 +167,7 @@ class PlatformTest {
     @ParameterizedTest(name = "host {0} runs {1}: {2}")
     @MethodSource("windowsCompat")
     fun `windows platform compat`(hostBuild: Int, containerBuild: Int, shouldRun: Boolean) {
-        assertThat(windowsHostRunsContainer(hostBuild, containerBuild)).isEqualTo(shouldRun)
+        windowsHostRunsContainer(hostBuild, containerBuild) shouldBe shouldRun
     }
 
     @ParameterizedTest(name = "{0}")
@@ -171,9 +175,9 @@ class PlatformTest {
     fun `windows platform order`(name: String, host: Platform, platforms: List<Platform>, expected: Platform) {
         val best = platforms.sortedWith(PlatformMatcher.host(host)).first()
 
-        assertThat(best.os).isEqualTo(expected.os)
-        assertThat(best.osVersion).isEqualTo(expected.osVersion)
-        assertThat(PlatformMatcher.host(host).select(platforms)).isEqualTo(expected)
+        best.os shouldBe expected.os
+        best.osVersion shouldBe expected.osVersion
+        PlatformMatcher.host(host).select(platforms) shouldBe expected
     }
 
     // ---- compare_test.go ----
@@ -198,10 +202,10 @@ class PlatformTest {
             "only" to PlatformMatcher.only(p),
             "only strict" to PlatformMatcher.onlyStrict(p),
         )
-        for ((name, matcher) in matchers) {
+        for ([name, matcher] in matchers) {
             val sorted = platforms.map(Platform::parse).sortedWith(matcher).map { it.formatAll() }
 
-            assertThat(sorted).describedAs(name).containsExactlyElementsOf(expected)
+            withClue(name) { sorted shouldContainExactly expected }
         }
     }
 
@@ -210,15 +214,11 @@ class PlatformTest {
         val candidates = listOf("linux/386", "linux/arm/v6", "linux/amd64", "linux/arm64", "linux/arm/v7", "windows/amd64")
             .map(Platform::parse)
 
-        assertThat(PlatformMatcher.only(Platform.parse("linux/amd64")).select(candidates))
-            .isEqualTo(Platform.parse("linux/amd64"))
-        assertThat(PlatformMatcher.only(Platform.parse("linux/amd64/v3")).select(candidates.drop(2)))
-            .isEqualTo(Platform.parse("linux/amd64"))
-        assertThat(PlatformMatcher.only(Platform.parse("linux/arm64")).select(candidates.filter { it.architecture == "arm" }))
-            .isEqualTo(Platform.parse("linux/arm/v7"))
-        assertThat(PlatformMatcher.only(Platform.parse("linux/arm/v7")).select(candidates))
-            .isEqualTo(Platform.parse("linux/arm/v7"))
-        assertThat(PlatformMatcher.only(Platform.parse("linux/s390x")).select(candidates)).isNull()
+        PlatformMatcher.only(Platform.parse("linux/amd64")).select(candidates) shouldBe Platform.parse("linux/amd64")
+        PlatformMatcher.only(Platform.parse("linux/amd64/v3")).select(candidates.drop(2)) shouldBe Platform.parse("linux/amd64")
+        PlatformMatcher.only(Platform.parse("linux/arm64")).select(candidates.filter { it.architecture == "arm" }) shouldBe Platform.parse("linux/arm/v7")
+        PlatformMatcher.only(Platform.parse("linux/arm/v7")).select(candidates) shouldBe Platform.parse("linux/arm/v7")
+        PlatformMatcher.only(Platform.parse("linux/s390x")).select(candidates).shouldBeNull()
     }
 
     @ParameterizedTest(name = "{0}")
@@ -227,23 +227,23 @@ class PlatformTest {
         val matcher = PlatformMatcher.only(Platform.parse(platform))
 
         for (candidate in listOf("linux/arm/v7", "linux/arm/v6", "linux/arm/v5", "linux/arm/v8", "linux/arm64", "linux/arm64/v9")) {
-            assertThat(matcher.matches(Platform.parse(candidate))).describedAs("%s matches %s", platform, candidate).isFalse()
+            withClue("$platform matches $candidate") { matcher.matches(Platform.parse(candidate)).shouldBeFalse() }
         }
     }
 
     @Test
     fun `equality and empty values`() {
-        assertThat(Platform("linux", "amd64", "", "")).isEqualTo(Platform("linux", "amd64"))
-        assertThat(Platform("linux", "amd64").hashCode()).isEqualTo(Platform("linux", "amd64", null, null).hashCode())
-        assertThat(Platform("linux", "arm", "v7").toString()).isEqualTo("linux/arm/v7")
+        Platform("linux", "amd64", "", "") shouldBe Platform("linux", "amd64")
+        Platform("linux", "amd64").hashCode() shouldBe Platform("linux", "amd64", null, null).hashCode()
+        Platform("linux", "arm", "v7").toString() shouldBe "linux/arm/v7"
     }
 
     private fun assertMatches(matcher: PlatformMatcher, platform: String, matching: List<String>, notMatching: List<String>) {
         for (candidate in matching) {
-            assertThat(matcher.matches(Platform.parse(candidate))).describedAs("%s matches %s", platform, candidate).isTrue()
+            withClue("$platform matches $candidate") { matcher.matches(Platform.parse(candidate)).shouldBeTrue() }
         }
         for (candidate in notMatching) {
-            assertThat(matcher.matches(Platform.parse(candidate))).describedAs("%s matches %s", platform, candidate).isFalse()
+            withClue("$platform matches $candidate") { matcher.matches(Platform.parse(candidate)).shouldBeFalse() }
         }
     }
 
@@ -729,7 +729,7 @@ class PlatformTest {
             "?(14)" to "v7", "?(15)" to "v7", "?(16)" to "v7", "?(17)" to "v7", "6" to "v6", "6TEJ" to "v6",
             "5" to "v5", "5T" to "v5", "5TE" to "v5", "5TEJ" to "v5", "4" to "v4", "4T" to "v4", "3" to "v3",
             "foo" to "unknown",
-        ).map { (input, expected) -> arguments(input, expected) }
+        ).map { [input, expected] -> arguments(input, expected) }
 
         @JvmStatic
         fun compareOsFeatures(): List<Arguments> = listOf(

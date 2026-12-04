@@ -12,7 +12,9 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import org.assertj.core.api.Assertions.assertThat
+import io.kotest.assertions.withClue
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.BeforeAll
@@ -80,22 +82,22 @@ class DockerParityTest {
     fun `an image pushed by docker is pulled by kirc with the same digests and bytes`(@TempDir dir: Path) {
         val craneDigest = Digest.parse(crane("digest", base.toString()).trim())
 
-        assertThat(client.images().manifestDigest(base)).isEqualTo(craneDigest)
-        assertThat(docker("image", "inspect", "--format", "{{json .RepoDigests}}", base.toString())).contains(craneDigest.toString())
+        client.images().manifestDigest(base) shouldBe craneDigest
+        docker("image", "inspect", "--format", "{{json .RepoDigests}}", base.toString()) shouldContain craneDigest.toString()
         val resolved = client.images().resolve(base)
-        assertThat(resolved.digest).isEqualTo(craneDigest)
-        assertThat(client.manifest(base).bytes()).isEqualTo(craneBytes(dir, "manifest", base.toString()))
+        resolved.digest shouldBe craneDigest
+        client.manifest(base).bytes() shouldBe craneBytes(dir, "manifest", base.toString())
 
         val pulled = client.images().pull(base, dir.resolve("layout"), PullOptions.builder().platforms(PlatformFilter.all()).build())
 
-        assertThat(pulled.digest).isEqualTo(craneDigest)
+        pulled.digest shouldBe craneDigest
         for (blob in pulled.blobs) {
             val kirc = Files.readAllBytes(dir.resolve("layout/blobs/sha256/${blob.digest.hex}"))
-            assertThat(kirc).describedAs("${blob.digest}").isEqualTo(craneBytes(dir, "blob", "${base.registry}/${base.path}@${blob.digest}"))
+            withClue("${blob.digest}") { kirc shouldBe craneBytes(dir, "blob", "${base.registry}/${base.path}@${blob.digest}") }
         }
         for (manifest in pulled.manifests) {
             val kirc = Files.readAllBytes(dir.resolve("layout/blobs/sha256/${manifest.digest.hex}"))
-            assertThat(kirc).isEqualTo(craneBytes(dir, "manifest", "${base.registry}/${base.path}@${manifest.digest}"))
+            kirc shouldBe craneBytes(dir, "manifest", "${base.registry}/${base.path}@${manifest.digest}")
         }
     }
 
@@ -128,9 +130,9 @@ class DockerParityTest {
         createdImages += reference.toString()
 
         docker("pull", reference.toString())
-        assertThat(docker("image", "inspect", "--format", "{{json .RepoDigests}}", reference.toString())).contains(pushed.digest.toString())
-        assertThat(docker("run", "--rm", reference.toString()).trim()).isEqualTo("hello from kirc")
-        assertThat(crane("digest", reference.toString()).trim()).isEqualTo(pushed.digest.toString())
+        docker("image", "inspect", "--format", "{{json .RepoDigests}}", reference.toString()) shouldContain pushed.digest.toString()
+        docker("run", "--rm", reference.toString()).trim() shouldBe "hello from kirc"
+        crane("digest", reference.toString()).trim() shouldBe pushed.digest.toString()
     }
 
     @Test
@@ -143,9 +145,9 @@ class DockerParityTest {
         val byKirc = ImageReference.parse("${target.registry}/parity/kirc-copy:${unique()}")
         crane("copy", source.toString(), byCrane)
         client.images().copy(source, byKirc)
-        assertThat(crane("digest", byCrane).trim()).isEqualTo(image.digest.toString())
-        assertThat(client.images().manifestDigest(byKirc)).isEqualTo(image.digest)
-        assertThat(crane("digest", byKirc.toString()).trim()).isEqualTo(image.digest.toString())
+        crane("digest", byCrane).trim() shouldBe image.digest.toString()
+        client.images().manifestDigest(byKirc) shouldBe image.digest
+        crane("digest", byKirc.toString()).trim() shouldBe image.digest.toString()
 
         // one platform: crane copies the platform's manifest, so does kirc with a single platform
         val armByCrane = "${target.registry}/parity/crane-copy:arm64-${unique()}"
@@ -153,15 +155,15 @@ class DockerParityTest {
         crane("copy", "--platform", "linux/arm64", source.toString(), armByCrane)
         client.images().copy(source, armByKirc, CopyOptions.builder().platforms(PlatformFilter.single(Platform("linux", "arm64"))).build())
         val expected = ImageIndex.parse(image.manifestBytes()).manifests.first { it.platform == Platform("linux", "arm64") }.digest
-        assertThat(crane("digest", armByCrane).trim()).isEqualTo(expected.toString())
-        assertThat(client.images().manifestDigest(armByKirc)).isEqualTo(expected)
+        crane("digest", armByCrane).trim() shouldBe expected.toString()
+        client.images().manifestDigest(armByKirc) shouldBe expected
 
         // and an image docker pushed
         val baseByCrane = "${target.registry}/parity/crane-copy:base-${unique()}"
         val baseByKirc = ImageReference.parse("${target.registry}/parity/kirc-copy:base-${unique()}")
         crane("copy", base.toString(), baseByCrane)
         client.images().copy(base, baseByKirc)
-        assertThat(client.images().manifestDigest(baseByKirc).toString()).isEqualTo(crane("digest", baseByCrane).trim())
+        client.images().manifestDigest(baseByKirc).toString() shouldBe crane("digest", baseByCrane).trim()
     }
 
     private fun unique() = UUID.randomUUID().toString().take(8)

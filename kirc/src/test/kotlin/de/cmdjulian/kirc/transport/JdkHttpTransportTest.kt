@@ -1,7 +1,16 @@
 package de.cmdjulian.kirc.transport
 
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.inspectors.forAll
+import io.kotest.inspectors.forNone
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
 import org.junit.jupiter.api.Test
 import java.net.InetSocketAddress
 import java.net.ProxySelector
@@ -34,12 +43,12 @@ class JdkHttpTransportTest : HttpTransportContract() {
 
         Executors.newVirtualThreadPerTaskExecutor().use { threads ->
             val results = List(4) { threads.submit<String> { transport.execute(HttpRequest("GET", server.uri("/$it"))).use { r -> r.body.readAllBytes().decodeToString() } } }
-            assertThat(arrived.await(20, TimeUnit.SECONDS)).isTrue()
-            assertThat(transport.load()).containsExactly(1, 1, 1, 1)
+            arrived.await(20, TimeUnit.SECONDS).shouldBeTrue()
+            transport.load().shouldContainExactly(1, 1, 1, 1)
             release.countDown()
-            assertThat(results.map { it.get() }).containsOnly("ok")
+            results.map { it.get() }.shouldContainOnly("ok")
         }
-        assertThat(transport.load()).containsExactly(0, 0, 0, 0)
+        transport.load().shouldContainExactly(0, 0, 0, 0)
     }
 
     @Test
@@ -50,7 +59,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
 
         repeat(5) { transport.execute(HttpRequest("GET", server.uri("/"))).use { it.body.readAllBytes() } }
 
-        assertThat(transport.load()).containsExactly(0)
+        transport.load().shouldContainExactly(0)
     }
 
     @Test
@@ -60,9 +69,9 @@ class JdkHttpTransportTest : HttpTransportContract() {
         val transport = JdkHttpTransport.builder().clients(2).build().closeLater()
 
         val open = List(3) { transport.execute(HttpRequest("GET", server.uri("/$it"))) }
-        assertThat(transport.load()).containsExactlyInAnyOrder(2, 1)
+        transport.load().shouldContainExactlyInAnyOrder(2, 1)
         open.forEach { it.close() }
-        assertThat(transport.load()).containsExactly(0, 0)
+        transport.load().shouldContainExactly(0, 0)
     }
 
     @Test
@@ -82,10 +91,10 @@ class JdkHttpTransportTest : HttpTransportContract() {
             .build().closeLater()
 
         transport.execute(HttpRequest("GET", URI("http://registry.invalid/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(200)
-            assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("via proxy")
+            response.status shouldBe 200
+            response.body.readAllBytes().decodeToString() shouldBe "via proxy"
         }
-        assertThat(proxy.requests.last().uri.toString()).isEqualTo("http://registry.invalid/v2/")
+        proxy.requests.last().uri.toString() shouldBe "http://registry.invalid/v2/"
     }
 
     @Test
@@ -104,10 +113,10 @@ class JdkHttpTransportTest : HttpTransportContract() {
             .build().closeLater()
 
         transport.execute(HttpRequest("GET", URI("http://registry.invalid/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(401)
-            assertThat(response.headers["WWW-Authenticate"]).isEqualTo("Basic realm=\"registry\"")
+            response.status shouldBe 401
+            response.headers["WWW-Authenticate"] shouldBe "Basic realm=\"registry\""
         }
-        assertThat(proxy.requests).hasSize(1)
+        proxy.requests shouldHaveSize 1
     }
 
     @Test
@@ -121,10 +130,10 @@ class JdkHttpTransportTest : HttpTransportContract() {
             .build().closeLater()
 
         transport.execute(HttpRequest("GET", URI("https://localhost:${tls.port}/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(200)
-            assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("tunneled")
+            response.status shouldBe 200
+            response.body.readAllBytes().decodeToString() shouldBe "tunneled"
         }
-        assertThat(proxy.requests.single().first()).isEqualTo("CONNECT localhost:${tls.port} HTTP/1.1")
+        proxy.requests.single().first() shouldBe "CONNECT localhost:${tls.port} HTTP/1.1"
     }
 
     /**
@@ -145,9 +154,9 @@ class JdkHttpTransportTest : HttpTransportContract() {
         org.junit.jupiter.api.Assumptions.assumeTrue(disabled.split(',').any { it.trim().equals("Basic", ignoreCase = true) })
 
         transport.execute(HttpRequest("GET", URI("https://registry.invalid/v2/"))).use { response ->
-            assertThat(response.status).isEqualTo(407)
+            response.status shouldBe 407
         }
-        assertThat(proxy.requests.first()).noneMatch { it.startsWith("Proxy-Authorization", ignoreCase = true) }
+        proxy.requests.first().forNone { it.lowercase() shouldStartWith "proxy-authorization" }
     }
 
     @Test
@@ -165,7 +174,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
         withoutProxy.execute(HttpRequest("GET", server.uri("/v2/"))).close()
         directSelector.execute(HttpRequest("GET", server.uri("/v2/"))).close()
 
-        assertThat(server.requests).hasSize(2).allSatisfy { assertThat(it.headers["Proxy-Authorization"]).isNull() }
+        server.requests.shouldHaveSize(2).forAll { it.headers["Proxy-Authorization"].shouldBeNull() }
     }
 
     @Test
@@ -175,7 +184,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
         val certificate = TestServer.keyStore("server.p12").getCertificate("server") as java.security.cert.X509Certificate
         val transport = JdkHttpTransport.builder().trustedCertificates(listOf(certificate)).build().closeLater()
 
-        transport.execute(HttpRequest("GET", tls.uri("/v2/"))).use { assertThat(it.status).isEqualTo(200) }
+        transport.execute(HttpRequest("GET", tls.uri("/v2/"))).use { it.status shouldBe 200 }
     }
 
     @Test
@@ -183,14 +192,12 @@ class JdkHttpTransportTest : HttpTransportContract() {
         val transport = JdkHttpTransport.builder().connectTimeout(Duration.ofSeconds(1)).build()
         transport.close()
 
-        assertThatThrownBy { transport.execute(HttpRequest("GET", URI("http://127.0.0.1:1/"))) }
-            .isInstanceOf(IllegalStateException::class.java)
+        shouldThrow<IllegalStateException> { transport.execute(HttpRequest("GET", URI("http://127.0.0.1:1/"))) }
     }
 
     @Test
     fun `invalid settings are rejected`() {
-        assertThatThrownBy { JdkHttpTransport.builder().clients(0) }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThatThrownBy { JdkHttpTransport.builder().connectTimeout(Duration.ZERO) }
-            .isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> { JdkHttpTransport.builder().clients(0) }
+        shouldThrow<IllegalArgumentException> { JdkHttpTransport.builder().connectTimeout(Duration.ZERO) }
     }
 }

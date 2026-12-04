@@ -77,8 +77,8 @@ class FakeRegistry : AutoCloseable {
 
     /** Stores [image] in [repository]: blobs, manifests by digest and the root by [tag]. */
     fun put(repository: String, image: TestImage, tag: String? = "latest") {
-        image.blobs.forEach { (digest, bytes) -> blobs(repository)[digest] = bytes }
-        image.manifests.forEach { (digest, manifest) -> manifests(repository)[digest.toString()] = manifest }
+        image.blobs.forEach { [digest, bytes] -> blobs(repository)[digest] = bytes }
+        image.manifests.forEach { [digest, manifest] -> manifests(repository)[digest.toString()] = manifest }
         if (tag != null) manifests(repository)[tag] = image.manifests.getValue(image.digest)
     }
 
@@ -115,7 +115,7 @@ class FakeRegistry : AutoCloseable {
     private fun manifest(exchange: HttpExchange, method: String, repository: String, reference: String) {
         when (method) {
             "GET", "HEAD" -> {
-                val (mediaType, bytes) = manifests[repository]?.get(reference)
+                val [mediaType, bytes] = manifests[repository]?.get(reference)
                     ?: return exchange.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN","message":"$reference"}]}""")
                 val headers = listOfNotNull("Content-Type" to mediaType, ("Docker-Content-Digest" to Digest.of(bytes).toString()).takeIf { sendDigest })
                 if (method == "HEAD") head(exchange, bytes.size, headers) else exchange.respond(200, bytes, *headers.toTypedArray())
@@ -176,7 +176,7 @@ class FakeRegistry : AutoCloseable {
             return exchange.respond(202, "", "Location" to "/v2/$repository/blobs/uploads/$session", "Range" to "0-0")
         }
         if (upload(id, exchange)) return
-        val (_, content) = uploads[id] ?: return exchange.json(404, """{"errors":[{"code":"BLOB_UPLOAD_UNKNOWN","message":"$id"}]}""")
+        val [_, content] = uploads[id] ?: return exchange.json(404, """{"errors":[{"code":"BLOB_UPLOAD_UNKNOWN","message":"$id"}]}""")
         when (method) {
             "PATCH" -> {
                 val size = synchronized(content) {
@@ -209,7 +209,7 @@ class FakeRegistry : AutoCloseable {
 
     private fun referrers(exchange: HttpExchange, repository: String, subject: Digest) {
         if (!referrersApi) return exchange.json(404, """{"errors":[{"code":"UNSUPPORTED","message":"no referrers API"}]}""")
-        val referrers = manifests(repository).filterKeys { it.startsWith("sha256:") }.values.distinctBy { Digest.of(it.second) }.mapNotNull { (mediaType, bytes) ->
+        val referrers = manifests(repository).filterKeys { it.startsWith("sha256:") }.values.distinctBy { Digest.of(it.second) }.mapNotNull { [mediaType, bytes] ->
             val manifest = Manifest.parse(bytes, mediaType)
             if (manifest.subject?.digest != subject) return@mapNotNull null
             val artifactType = manifest.artifactType ?: (manifest as? de.cmdjulian.kirc.model.ImageManifest)?.config?.mediaType
@@ -219,7 +219,7 @@ class FakeRegistry : AutoCloseable {
     }
 
     private fun head(exchange: HttpExchange, size: Int, headers: List<Pair<String, String>>) {
-        headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
+        headers.forEach { [name, value] -> exchange.responseHeaders.add(name, value) }
         exchange.responseHeaders.add("Content-Length", size.toString())
         exchange.sendResponseHeaders(200, -1)
     }

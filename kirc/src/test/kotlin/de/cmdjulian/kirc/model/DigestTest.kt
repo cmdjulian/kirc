@@ -1,14 +1,22 @@
 package de.cmdjulian.kirc.model
 
 import de.cmdjulian.kirc.DigestMismatchException
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
-import org.junit.jupiter.api.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.ValueSource
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.should
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldHaveLength
+import io.kotest.matchers.types.shouldHaveSameHashCodeAs
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -20,21 +28,20 @@ class DigestTest {
     fun `parse and format`() {
         val digest = Digest.parse(sha256)
 
-        assertThat(digest.algorithm).isEqualTo(Digest.Algorithm.SHA256)
-        assertThat(digest.hex).isEqualTo(sha256.substringAfter(':'))
-        assertThat(digest.toString()).isEqualTo(sha256)
-        assertThat(digest).isEqualTo(Digest(Digest.Algorithm.SHA256, digest.hex)).hasSameHashCodeAs(Digest.parse(sha256))
+        digest.algorithm shouldBe Digest.Algorithm.SHA256
+        digest.hex shouldBe sha256.substringAfter(':')
+        digest.toString() shouldBe sha256
+        digest shouldBe Digest(Digest.Algorithm.SHA256, digest.hex)
+        digest shouldHaveSameHashCodeAs Digest.parse(sha256)
     }
 
     @Test
     fun `computes sha256 and sha512`() {
-        assertThat(Digest.of(content).toString()).isEqualTo(sha256)
-        assertThat(Digest.compute(ByteArrayInputStream(content)).toString()).isEqualTo(sha256)
-        assertThat(Digest.of(content, Digest.Algorithm.SHA512).toString()).isEqualTo(
-            "sha512:309ecc489c12d6eb4cc40f50c902f2b4d0ed77ee511a7c7a9bcd3ca86d4cd86f" +
-                "989dd35bc5ff499670da34255b45b0cfd830e81f605dcf7dc5542e93ae9cd76f",
-        )
-        assertThat(Digest.of(ByteArray(0)).hex).isEqualTo("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        Digest.of(content).toString() shouldBe sha256
+        Digest.compute(ByteArrayInputStream(content)).toString() shouldBe sha256
+        Digest.of(content, Digest.Algorithm.SHA512).toString() shouldBe "sha512:309ecc489c12d6eb4cc40f50c902f2b4d0ed77ee511a7c7a9bcd3ca86d4cd86f" +
+            "989dd35bc5ff499670da34255b45b0cfd830e81f605dcf7dc5542e93ae9cd76f"
+        Digest.of(ByteArray(0)).hex shouldBe "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }
 
     @ParameterizedTest
@@ -54,38 +61,37 @@ class DigestTest {
         ],
     )
     fun `rejects invalid digests`(value: String) {
-        assertThatThrownBy { Digest.parse(value) }.isInstanceOf(IllegalArgumentException::class.java)
-        assertThat(Digest.parseOrNull(value)).isNull()
+        shouldThrow<IllegalArgumentException> { Digest.parse(value) }
+        Digest.parseOrNull(value).shouldBeNull()
     }
 
     @Test
     fun `algorithm lookup`() {
-        assertThat(Digest.Algorithm.of("sha512")).isEqualTo(Digest.Algorithm.SHA512)
-        assertThat(Digest.Algorithm.of("sha384")).isEqualTo(Digest.Algorithm.SHA384)
-        assertThat(Digest.Algorithm.of("md5")).isNull()
-        assertThat(Digest.of(content, Digest.Algorithm.SHA384).hex).hasSize(96)
-        assertThat(Digest.parse("sha384:" + "a".repeat(96)).algorithm).isEqualTo(Digest.Algorithm.SHA384)
-        assertThat(Digest.Algorithm.SHA256.toString()).isEqualTo("sha256")
+        Digest.Algorithm.of("sha512") shouldBe Digest.Algorithm.SHA512
+        Digest.Algorithm.of("sha384") shouldBe Digest.Algorithm.SHA384
+        Digest.Algorithm.of("md5").shouldBeNull()
+        Digest.of(content, Digest.Algorithm.SHA384).hex shouldHaveLength 96
+        Digest.parse("sha384:" + "a".repeat(96)).algorithm shouldBe Digest.Algorithm.SHA384
+        Digest.Algorithm.SHA256.toString() shouldBe "sha256"
     }
 
     @Test
     fun `digesting input stream verifies at end of stream`() {
         DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256)).use {
-            assertThat(it.readAllBytes()).isEqualTo(content)
-            assertThat(it.isComplete).isTrue()
-            assertThat(it.digest().toString()).isEqualTo(sha256)
-            assertThat(it.bytesRead).isEqualTo(content.size.toLong())
+            it.readAllBytes() shouldBe content
+            it.isComplete.shouldBeTrue()
+            it.digest().toString() shouldBe sha256
+            it.bytesRead shouldBe content.size.toLong()
         }
 
         val wrong = Digest.of("other".encodeToByteArray())
         val input = DigestingInputStream(ByteArrayInputStream(content), wrong)
-        assertThatThrownBy { input.readAllBytes() }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) {
-                assertThat(it.expected).isEqualTo(wrong)
-                assertThat(it.actual.toString()).isEqualTo(sha256)
-            }
+        shouldThrow<DigestMismatchException> { input.readAllBytes() } should {
+            it.expected shouldBe wrong
+            it.actual.toString() shouldBe sha256
+        }
         // the failure is sticky, a caller that ignores it cannot read a clean end of stream
-        assertThatThrownBy { input.read() }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { input.read() }
     }
 
     @Test
@@ -95,54 +101,51 @@ class DigestTest {
         var read = 0
         while (read < buffer.size) read += input.read(buffer, read, buffer.size - read)
 
-        assertThat(input.isComplete).isTrue()
-        assertThat(input.read()).isEqualTo(-1)
-        assertThat(input.digest().toString()).isEqualTo(sha256)
+        input.isComplete.shouldBeTrue()
+        input.read() shouldBe -1
+        input.digest().toString() shouldBe sha256
     }
 
     @Test
     fun `digesting input stream rejects too long and too short content`() {
         val tooLong = DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256), 5)
-        assertThatThrownBy { tooLong.readAllBytes() }
-            .isInstanceOf(DigestMismatchException::class.java)
-            .hasMessageContaining("size mismatch")
+        shouldThrow<DigestMismatchException> { tooLong.readAllBytes() }.message shouldContain "size mismatch"
 
         val longer = content + "!".encodeToByteArray()
         val trailing = DigestingInputStream(ByteArrayInputStream(longer), Digest.parse(sha256), content.size.toLong())
-        assertThatThrownBy { trailing.readAllBytes() }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { trailing.readAllBytes() }
 
         val tooShort = DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256), 100)
-        assertThatThrownBy { tooShort.readAllBytes() }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) { assertThat(it.actual.toString()).isEqualTo(sha256) }
+        shouldThrow<DigestMismatchException> { tooShort.readAllBytes() }.actual.toString() shouldBe sha256
     }
 
     @Test
     fun `digesting input stream without expectation`() {
         val input = DigestingInputStream(ByteArrayInputStream(content), Digest.Algorithm.SHA512)
 
-        assertThatThrownBy { input.digest() }.isInstanceOf(IllegalStateException::class.java)
-        assertThat(input.skip(3)).isEqualTo(3)
-        assertThat(input.read()).isEqualTo('l'.code)
+        shouldThrow<IllegalStateException> { input.digest() }
+        input.skip(3) shouldBe 3
+        input.read() shouldBe 'l'.code
         input.transferTo(ByteArrayOutputStream())
-        assertThat(input.read()).isEqualTo(-1)
-        assertThat(input.digest()).isEqualTo(Digest.of(content, Digest.Algorithm.SHA512))
-        assertThat(input.markSupported()).isFalse()
+        input.read() shouldBe -1
+        input.digest() shouldBe Digest.of(content, Digest.Algorithm.SHA512)
+        input.markSupported().shouldBeFalse()
     }
 
     @Test
     fun `closing early reads the rest and verifies`() {
         val good = DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256), content.size.toLong())
         good.read(ByteArray(3))
-        assertThat(good.currentDigest()).isEqualTo(Digest.of(content.copyOf(3)))
+        good.currentDigest() shouldBe Digest.of(content.copyOf(3))
 
         good.close()
 
-        assertThat(good.isComplete).isTrue()
-        assertThat(good.digest().toString()).isEqualTo(sha256)
+        good.isComplete.shouldBeTrue()
+        good.digest().toString() shouldBe sha256
 
         val bad = DigestingInputStream(ByteArrayInputStream(content), Digest.of("other".encodeToByteArray()))
         bad.read(ByteArray(3))
-        assertThatThrownBy { bad.close() }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { bad.close() }
         bad.close() // closing again is a no-op
     }
 
@@ -160,14 +163,15 @@ class DigestTest {
         input.abort()
         input.close()
 
-        assertThat(closed).isTrue()
-        assertThat(input.isComplete).isFalse()
+        closed.shouldBeTrue()
+        input.isComplete.shouldBeFalse()
     }
 
     @Test
     fun `negative expected size is rejected`() {
-        assertThatThrownBy { DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256), -1) }
-            .isInstanceOf(IllegalArgumentException::class.java)
+        shouldThrow<IllegalArgumentException> {
+            DigestingInputStream(ByteArrayInputStream(content), Digest.parse(sha256), -1)
+        }
     }
 
     @Test
@@ -186,12 +190,12 @@ class DigestTest {
         }
 
         val verified = DigestingInputStream(ByteArrayInputStream(tar), Digest.of(tar), tar.size.toLong())
-        assertThat(readEntries(verified)).containsExactly("file.txt")
-        assertThat(verified.isComplete).isTrue()
-        assertThat(verified.bytesRead).isEqualTo(tar.size.toLong())
+        readEntries(verified).shouldContainExactly("file.txt")
+        verified.isComplete.shouldBeTrue()
+        verified.bytesRead shouldBe tar.size.toLong()
 
         val tampered = DigestingInputStream(ByteArrayInputStream(tar), Digest.of(content))
-        assertThatThrownBy { readEntries(tampered) }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { readEntries(tampered) }
     }
 
     @Test
@@ -202,23 +206,23 @@ class DigestTest {
         output.write(content[5].toInt())
         output.write(content, 6, content.size - 6)
 
-        assertThat(output.currentDigest().toString()).isEqualTo(sha256)
-        assertThat(output.isComplete).isFalse()
+        output.currentDigest().toString() shouldBe sha256
+        output.isComplete.shouldBeFalse()
         output.close()
-        assertThat(output.isComplete).isTrue()
+        output.isComplete.shouldBeTrue()
         output.close()
 
-        assertThat(target.toByteArray()).isEqualTo(content)
-        assertThat(output.digest().toString()).isEqualTo(sha256)
-        assertThat(output.bytesWritten).isEqualTo(content.size.toLong())
+        target.toByteArray() shouldBe content
+        output.digest().toString() shouldBe sha256
+        output.bytesWritten shouldBe content.size.toLong()
 
         val mismatch = DigestingOutputStream(ByteArrayOutputStream(), Digest.parse(sha256))
         mismatch.write(1)
-        assertThatThrownBy { mismatch.close() }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { mismatch.close() }
 
         val plain = DigestingOutputStream(ByteArrayOutputStream())
-        assertThatThrownBy { plain.digest() }.isInstanceOf(IllegalStateException::class.java)
+        shouldThrow<IllegalStateException> { plain.digest() }
         plain.close()
-        assertThat(plain.digest()).isEqualTo(Digest.of(ByteArray(0)))
+        plain.digest() shouldBe Digest.of(ByteArray(0))
     }
 }

@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.auth
 
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatCode
+import io.kotest.assertions.throwables.shouldNotThrowAny
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -12,14 +14,14 @@ class AuthChallengeTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("headers")
     fun `parses WWW-Authenticate headers`(header: String, expected: List<*>) {
-        assertThat(AuthChallenge.parse(header) as List<*>).isEqualTo(expected)
+        AuthChallenge.parse(header) as List<*> shouldBe expected
     }
 
     @Test
     fun `challenges of several header values are concatenated`() {
         val parsed = AuthChallenge.parse(listOf("Basic realm=\"a\"", "Bearer realm=\"https://auth/token\",service=\"s\""))
 
-        assertThat(parsed).containsExactly(
+        parsed.shouldContainExactly(
             bearerOrBasic("basic", "realm" to "a"),
             bearerOrBasic("bearer", "realm" to "https://auth/token", "service" to "s"),
         )
@@ -32,22 +34,22 @@ class AuthChallengeTest {
                 "scope=\"repository:samalba/my-app:pull,push\",error=\"insufficient_scope\"",
         ).single()
 
-        assertThat(challenge.realm).isEqualTo("https://auth.docker.io/token")
-        assertThat(challenge.service).isEqualTo("registry.docker.io")
-        assertThat(challenge.scope).isEqualTo("repository:samalba/my-app:pull,push")
-        assertThat(challenge.error).isEqualTo("insufficient_scope")
-        assertThat(challenge.token68).isNull()
+        challenge.realm shouldBe "https://auth.docker.io/token"
+        challenge.service shouldBe "registry.docker.io"
+        challenge.scope shouldBe "repository:samalba/my-app:pull,push"
+        challenge.error shouldBe "insufficient_scope"
+        challenge.token68.shouldBeNull()
     }
 
     @ParameterizedTest
     @ValueSource(strings = ["", " ", ",,, ,", "=", "==x", "\"", "\"unterminated", "realm=\"x\"", "(", "\u0000\u007f", "Bearer realm=\"\\"])
     fun `garbage never throws`(header: String) {
-        assertThatCode { AuthChallenge.parse(header) }.doesNotThrowAnyException()
+        shouldNotThrowAny { AuthChallenge.parse(header) }
     }
 
     @Test
     fun `parameters before any scheme are dropped`() {
-        assertThat(AuthChallenge.parse("realm=\"x\", Basic realm=\"y\"")).containsExactly(bearerOrBasic("basic", "realm" to "y"))
+        AuthChallenge.parse("realm=\"x\", Basic realm=\"y\"").shouldContainExactly(bearerOrBasic("basic", "realm" to "y"))
     }
 
     companion object {
@@ -179,28 +181,26 @@ class AuthChallengeTest {
 class ScopeTest {
     @Test
     fun `prints actions sorted`() {
-        assertThat(Scope.repository("library/ubuntu", "push", "pull").toString()).isEqualTo("repository:library/ubuntu:pull,push")
-        assertThat(Scope.pull("a").toString()).isEqualTo("repository:a:pull")
-        assertThat(Scope.push("a").toString()).isEqualTo("repository:a:pull,push")
-        assertThat(Scope.CATALOG.toString()).isEqualTo("registry:catalog:*")
+        Scope.repository("library/ubuntu", "push", "pull").toString() shouldBe "repository:library/ubuntu:pull,push"
+        Scope.pull("a").toString() shouldBe "repository:a:pull"
+        Scope.push("a").toString() shouldBe "repository:a:pull,push"
+        Scope.CATALOG.toString() shouldBe "registry:catalog:*"
     }
 
     @Test
     fun `parses space separated scopes, names may contain colons`() {
-        assertThat(Scope.parseAll("repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y repository::pull"))
-            .containsExactly(
-                Scope.pull("a/b"),
-                Scope.push("host:5000/c"),
-                Scope.CATALOG,
-                Scope.pull(""),
-            )
+        Scope.parseAll("repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y repository::pull").shouldContainExactly(
+            Scope.pull("a/b"),
+            Scope.push("host:5000/c"),
+            Scope.CATALOG,
+            Scope.pull(""),
+        )
     }
 
     @Test
     fun `merges scopes of the same resource and sorts them`() {
         val merged = Scope.merge(listOf(Scope.pull("b"), Scope.repository("b", "push"), Scope.pull("a"), Scope.CATALOG))
 
-        assertThat(merged.map { it.toString() })
-            .containsExactly("registry:catalog:*", "repository:a:pull", "repository:b:pull,push")
+        merged.map { it.toString() }.shouldContainExactly("registry:catalog:*", "repository:a:pull", "repository:b:pull,push")
     }
 }

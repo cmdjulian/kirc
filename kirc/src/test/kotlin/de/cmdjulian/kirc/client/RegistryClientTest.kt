@@ -23,8 +23,30 @@ import de.cmdjulian.kirc.transport.RequestBody
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
 import de.cmdjulian.kirc.transport.respond
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainOnlyNulls
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.ints.shouldBeZero
+import io.kotest.matchers.longs.shouldBeZero
+import io.kotest.matchers.maps.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.paths.shouldNotExist
+import io.kotest.matchers.should
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldBeEmpty
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldMatch
+import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.types.shouldBeSameInstanceAs
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -99,18 +121,18 @@ class RegistryClientTest {
 
         val result = client.ping(registry)
 
-        assertThat(result.statusCode).isEqualTo(401)
-        assertThat(result.requiresAuthentication).isTrue()
-        assertThat(result.authSchemes).containsExactly("bearer", "basic")
-        assertThat(result.apiVersion).isEqualTo("registry/2.0")
-        assertThat(result.endpoint).isEqualTo(server.base)
+        result.statusCode shouldBe 401
+        result.requiresAuthentication.shouldBeTrue()
+        result.authSchemes.shouldContainExactly("bearer", "basic")
+        result.apiVersion shouldBe "registry/2.0"
+        result.endpoint shouldBe server.base
     }
 
     @Test
     fun `ping of a server that is no registry fails`() {
         route("GET", "/v2/") { it.respond(404, "not here") }
 
-        assertThatThrownBy { client.ping(registry) }.isInstanceOf(NotFoundException::class.java)
+        shouldThrow<NotFoundException> { client.ping(registry) }
     }
 
     // ------------------------------------------------------------------------------------------------ pagination
@@ -126,8 +148,8 @@ class RegistryClientTest {
             }
         }
 
-        assertThat(client.tags(repository)).containsExactly("a", "b", "c", "d", "e")
-        assertThat(requests("GET", "/v2/foo/bar/tags/list")).hasSize(3)
+        client.tags(repository).shouldContainExactly("a", "b", "c", "d", "e")
+        requests("GET", "/v2/foo/bar/tags/list") shouldHaveSize 3
     }
 
     @Test
@@ -143,11 +165,11 @@ class RegistryClientTest {
         val first = client.tagPage(repository, 2)
         val second = client.tagPage(repository, 2, first.last)
 
-        assertThat(first.items).containsExactly("a", "b")
-        assertThat(first.last).isEqualTo("b")
-        assertThat(first.hasMore).isTrue()
-        assertThat(second.items).containsExactly("c")
-        assertThat(second.hasMore).isFalse()
+        first.items.shouldContainExactly("a", "b")
+        first.last shouldBe "b"
+        first.hasMore.shouldBeTrue()
+        second.items.shouldContainExactly("c")
+        second.hasMore.shouldBeFalse()
     }
 
     @Test
@@ -160,8 +182,8 @@ class RegistryClientTest {
             }
         }
 
-        assertThat(client.tagPage(repository, 1).last).isEqualTo("x")
-        assertThat(client.tagPage(repository, 1, "x").items).isEmpty()
+        client.tagPage(repository, 1).last shouldBe "x"
+        client.tagPage(repository, 1, "x").items.shouldBeEmpty()
     }
 
     @Test
@@ -174,35 +196,35 @@ class RegistryClientTest {
             }
         }
 
-        assertThat(client.catalog(registry)).containsExactly("a/b", "c", "d")
-        assertThat(client.catalogPage(registry, 5).last).isEqualTo("c")
+        client.catalog(registry).shouldContainExactly("a/b", "c", "d")
+        client.catalogPage(registry, 5).last shouldBe "c"
     }
 
     @Test
     fun `Link header parsing`() {
-        assertThat(Protocol.nextLink(listOf("</a>; rel=\"prev\", </b?x=1,2>; rel=\"next\""))).isEqualTo("/b?x=1,2")
-        assertThat(Protocol.nextLink(listOf("</a>; rel=\"prev\"", "<https://h/b>;rel=next"))).isEqualTo("https://h/b")
-        assertThat(Protocol.nextLink(listOf("</a>; title=\"x, y; rel=next\"; rel=\"first next\""))).isEqualTo("/a")
-        assertThat(Protocol.nextLink(listOf("</a>; REL=\"NEXT\""))).isEqualTo("/a")
-        assertThat(Protocol.nextLink(listOf("</a>; rel=\"prev\""))).isNull()
-        assertThat(Protocol.nextLink(listOf("garbage", "<unclosed"))).isNull()
-        assertThat(Protocol.nextLink(emptyList())).isNull()
+        Protocol.nextLink(listOf("</a>; rel=\"prev\", </b?x=1,2>; rel=\"next\"")) shouldBe "/b?x=1,2"
+        Protocol.nextLink(listOf("</a>; rel=\"prev\"", "<https://h/b>;rel=next")) shouldBe "https://h/b"
+        Protocol.nextLink(listOf("</a>; title=\"x, y; rel=next\"; rel=\"first next\"")) shouldBe "/a"
+        Protocol.nextLink(listOf("</a>; REL=\"NEXT\"")) shouldBe "/a"
+        Protocol.nextLink(listOf("</a>; rel=\"prev\"")).shouldBeNull()
+        Protocol.nextLink(listOf("garbage", "<unclosed")).shouldBeNull()
+        Protocol.nextLink(emptyList()).shouldBeNull()
     }
 
     @Test
     fun `upload ranges and query merging`() {
-        assertThat(Protocol.uploadOffset("0-0", 0)).isEqualTo(0)
-        assertThat(Protocol.uploadOffset("0-0", 1)).isEqualTo(1)
-        assertThat(Protocol.uploadOffset("0-99", 0)).isEqualTo(100)
-        assertThat(Protocol.uploadOffset("bytes=0-99", 0)).isEqualTo(100)
-        assertThat(Protocol.uploadOffset("0--1", 0)).isEqualTo(0)
-        assertThat(Protocol.uploadOffset("nonsense", 5)).isNull()
-        assertThat(Protocol.uploadOffset(null, 5)).isNull()
+        Protocol.uploadOffset("0-0", 0) shouldBe 0
+        Protocol.uploadOffset("0-0", 1) shouldBe 1
+        Protocol.uploadOffset("0-99", 0) shouldBe 100
+        Protocol.uploadOffset("bytes=0-99", 0) shouldBe 100
+        Protocol.uploadOffset("0--1", 0) shouldBe 0
+        Protocol.uploadOffset("nonsense", 5).shouldBeNull()
+        Protocol.uploadOffset(null, 5).shouldBeNull()
 
         val digest = Digest.of(byteArrayOf(1))
-        assertThat(Protocol.withQueryParameter(java.net.URI("http://h:1/u/1?_state=a%2Bb&x=1"), "digest", digest.toString()).toString())
-            .isEqualTo("http://h:1/u/1?_state=a%2Bb&x=1&digest=sha256%3A${digest.hex}")
-        assertThat(Protocol.withQueryParameter(java.net.URI("http://h/u/1"), "digest", "d").toString()).isEqualTo("http://h/u/1?digest=d")
+        Protocol.withQueryParameter(java.net.URI("http://h:1/u/1?_state=a%2Bb&x=1"), "digest", digest.toString()).toString() shouldBe
+            "http://h:1/u/1?_state=a%2Bb&x=1&digest=sha256%3A${digest.hex}"
+        Protocol.withQueryParameter(java.net.URI("http://h/u/1"), "digest", "d").toString() shouldBe "http://h/u/1?digest=d"
     }
 
     // ------------------------------------------------------------------------------------------------- manifests
@@ -218,7 +240,7 @@ class RegistryClientTest {
         }
         route("HEAD", manifestPath(reference)) {
             val headers = listOfNotNull("Content-Type" to MediaTypes.OCI_MANIFEST, if (withDigest) "Docker-Content-Digest" to digest.toString() else null)
-            headers.forEach { (name, value) -> it.responseHeaders.add(name, value) }
+            headers.forEach { [name, value] -> it.responseHeaders.add(name, value) }
             it.responseHeaders.add("Content-Length", bytes.size.toString())
             it.sendResponseHeaders(200, -1)
         }
@@ -230,10 +252,10 @@ class RegistryClientTest {
 
         val manifest = client.manifest(repository.withTag("v1"))
 
-        assertThat(manifest.bytes()).isEqualTo(manifestBytes)
-        assertThat(manifest.digest).isEqualTo(manifestDigest)
-        assertThat(manifest.mediaType).isEqualTo(MediaTypes.OCI_MANIFEST)
-        assertThat(requests("GET", manifestPath("v1")).single().headers.values("Accept")).containsExactly(
+        manifest.bytes() shouldBe manifestBytes
+        manifest.digest shouldBe manifestDigest
+        manifest.mediaType shouldBe MediaTypes.OCI_MANIFEST
+        requests("GET", manifestPath("v1")).single().headers.values("Accept").shouldContainExactly(
             "application/vnd.docker.distribution.manifest.v2+json, application/vnd.docker.distribution.manifest.list.v2+json, " +
                 "application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json",
         )
@@ -245,9 +267,9 @@ class RegistryClientTest {
 
         val descriptor = client.headManifest(repository.withTag("v1"))!!
 
-        assertThat(descriptor).isEqualTo(Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong()))
-        assertThat(requests("GET", manifestPath("v1"))).isEmpty()
-        assertThat(requests("HEAD", manifestPath("v1")).single().headers["Accept"]).isEqualTo(RegistryClient.MANIFEST_ACCEPT)
+        descriptor shouldBe Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
+        requests("GET", manifestPath("v1")).shouldBeEmpty()
+        requests("HEAD", manifestPath("v1")).single().headers["Accept"] shouldBe RegistryClient.MANIFEST_ACCEPT
     }
 
     @Test
@@ -256,8 +278,8 @@ class RegistryClientTest {
 
         val descriptor = client.headManifest(repository.withTag("v1"))!!
 
-        assertThat(descriptor).isEqualTo(Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong()))
-        assertThat(requests("GET", manifestPath("v1"))).hasSize(1)
+        descriptor shouldBe Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
+        requests("GET", manifestPath("v1")) shouldHaveSize 1
     }
 
     @Test
@@ -265,9 +287,10 @@ class RegistryClientTest {
         route("HEAD", manifestPath("nope")) { it.respond(404) }
         route("GET", manifestPath("nope")) { it.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN","message":"unknown"}]}""") }
 
-        assertThat(client.headManifest(repository.withTag("nope"))).isNull()
-        assertThatThrownBy { client.manifest(repository.withTag("nope")) }
-            .isInstanceOfSatisfying(NotFoundException::class.java) { assertThat(it.errorCodes).containsExactly(ErrorCode.MANIFEST_UNKNOWN) }
+        client.headManifest(repository.withTag("nope")).shouldBeNull()
+        shouldThrow<NotFoundException> {
+            client.manifest(repository.withTag("nope"))
+        }.errorCodes.shouldContainExactly(ErrorCode.MANIFEST_UNKNOWN)
     }
 
     @Test
@@ -275,11 +298,10 @@ class RegistryClientTest {
         val other = Digest.of(byteArrayOf(42))
         serveManifest(other.toString(), withDigest = false)
 
-        assertThatThrownBy { client.manifest(repository.withDigest(other)) }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) {
-                assertThat(it.expected).isEqualTo(other)
-                assertThat(it.actual).isEqualTo(manifestDigest)
-            }
+        shouldThrow<DigestMismatchException> { client.manifest(repository.withDigest(other)) } should {
+            it.expected shouldBe other
+            it.actual shouldBe manifestDigest
+        }
     }
 
     @Test
@@ -287,8 +309,8 @@ class RegistryClientTest {
         serveManifest("v1", digest = Digest.of(byteArrayOf(1)))
         serveManifest("v2", withDigest = false)
 
-        assertThatThrownBy { client.manifest(repository.withTag("v1")) }.isInstanceOf(DigestMismatchException::class.java)
-        assertThat(client.manifest(repository.withTag("v2")).digest).isEqualTo(manifestDigest)
+        shouldThrow<DigestMismatchException> { client.manifest(repository.withTag("v1")) }
+        client.manifest(repository.withTag("v2")).digest shouldBe manifestDigest
     }
 
     @Test
@@ -300,10 +322,12 @@ class RegistryClientTest {
             it.responseBody.use { body -> body.write(large) }
         }
 
-        assertThatThrownBy { client.manifest(repository.withTag("announced")) }
-            .isInstanceOf(InvalidManifestException::class.java).hasMessageContaining("too large")
-        assertThatThrownBy { client.manifest(repository.withTag("chunked")) }
-            .isInstanceOf(InvalidManifestException::class.java).hasMessageContaining("too large")
+        shouldThrow<InvalidManifestException> {
+            client.manifest(repository.withTag("announced"))
+        }.message shouldContain "too large"
+        shouldThrow<InvalidManifestException> {
+            client.manifest(repository.withTag("chunked"))
+        }.message shouldContain "too large"
     }
 
     @Test
@@ -321,19 +345,21 @@ class RegistryClientTest {
 
         val pushed = client.putManifest(repository.withTag("v1"), manifestBytes, MediaTypes.OCI_MANIFEST)
 
-        assertThat(pushed.digest).isEqualTo(manifestDigest)
-        assertThat(pushed.subject).isEqualTo(subject)
-        assertThat(pushed.toDescriptor()).isEqualTo(Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong()))
-        assertThat(received.single()).isEqualTo(manifestBytes)
-        assertThat(requests("PUT", manifestPath("v1")).single().headers["Content-Type"]).isEqualTo(MediaTypes.OCI_MANIFEST)
+        pushed.digest shouldBe manifestDigest
+        pushed.subject shouldBe subject
+        pushed.toDescriptor() shouldBe Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
+        received.single() shouldBe manifestBytes
+        requests("PUT", manifestPath("v1")).single().headers["Content-Type"] shouldBe MediaTypes.OCI_MANIFEST
 
         // by digest: the registry reporting another digest is a mismatch
-        assertThatThrownBy { client.putManifest(repository.withDigest(manifestDigest), manifestBytes, MediaTypes.OCI_MANIFEST) }
-            .isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> {
+            client.putManifest(repository.withDigest(manifestDigest), manifestBytes, MediaTypes.OCI_MANIFEST)
+        }
         // bytes not matching the reference are not sent at all
-        assertThatThrownBy { client.putManifest(repository.withDigest(subject), manifestBytes, MediaTypes.OCI_MANIFEST) }
-            .isInstanceOf(DigestMismatchException::class.java)
-        assertThat(requests("PUT", manifestPath(subject.toString()))).isEmpty()
+        shouldThrow<DigestMismatchException> {
+            client.putManifest(repository.withDigest(subject), manifestBytes, MediaTypes.OCI_MANIFEST)
+        }
+        requests("PUT", manifestPath(subject.toString())).shouldBeEmpty()
     }
 
     @Test
@@ -343,8 +369,8 @@ class RegistryClientTest {
 
         client.deleteManifest(repository.withTag("v1"))
 
-        assertThat(server.requests.map { "${it.method} ${it.path}" }.filter { it.contains("manifests") })
-            .containsExactly("HEAD ${manifestPath("v1")}", "DELETE ${manifestPath(manifestDigest.toString())}")
+        server.requests.map { "${it.method} ${it.path}" }.filter { it.contains("manifests") }
+            .shouldContainExactly("HEAD ${manifestPath("v1")}", "DELETE ${manifestPath(manifestDigest.toString())}")
     }
 
     @Test
@@ -354,15 +380,15 @@ class RegistryClientTest {
         }
         route("DELETE", blobPath(manifestDigest)) { it.json(400, """{"errors":[{"code":"UNSUPPORTED"}]}""") }
 
-        assertThatThrownBy { client.deleteManifest(repository.withDigest(manifestDigest)) }
-            .isInstanceOfSatisfying(UnexpectedStatusException::class.java) {
-                assertThat(it.statusCode).isEqualTo(405)
-                assertThat(it.errorCodes).containsExactly(ErrorCode.UNSUPPORTED)
-                assertThat(it.message).contains("does not support deleting manifests")
-            }
-        assertThatThrownBy { client.deleteBlob(repository, manifestDigest) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("does not support deleting blobs")
-        assertThatThrownBy { client.deleteManifest(repository.withTag("missing")) }.isInstanceOf(NotFoundException::class.java)
+        shouldThrow<UnexpectedStatusException> { client.deleteManifest(repository.withDigest(manifestDigest)) } should {
+            it.statusCode shouldBe 405
+            it.errorCodes.shouldContainExactly(ErrorCode.UNSUPPORTED)
+            it.message shouldContain "does not support deleting manifests"
+        }
+        shouldThrow<UnexpectedStatusException> {
+            client.deleteBlob(repository, manifestDigest)
+        }.message shouldContain "does not support deleting blobs"
+        shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag("missing")) }
     }
 
     // ----------------------------------------------------------------------------------------------------- blobs
@@ -375,25 +401,24 @@ class RegistryClientTest {
         route("GET", blobPath(blobDigest)) { it.respond(200, blobContent.copyOf().also { c -> c[5]++ }) }
 
         client.blob(repository, blobDigest).use { input ->
-            assertThatThrownBy { input.readAllBytes() }.isInstanceOf(DigestMismatchException::class.java)
+            shouldThrow<DigestMismatchException> { input.readAllBytes() }
         }
         val target = dir.resolve("blob")
-        assertThatThrownBy { client.blob(repository, blobDigest, target) }.isInstanceOf(DigestMismatchException::class.java)
-        assertThat(target).doesNotExist()
-        assertThatThrownBy { client.blob(repository, blobDigest, BlobReader { it.readNBytes(3) }) }
-            .isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest, target) }
+        target.shouldNotExist()
+        shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest, BlobReader { it.readNBytes(3) }) }
     }
 
     @Test
     fun `blob sinks`(@TempDir dir: Path) {
         route("GET", blobPath(blobDigest)) { it.respond(200, blobContent) }
 
-        assertThat(client.blob(repository, blobDigest, dir.resolve("blob"))).isEqualTo(blobContent.size.toLong())
-        assertThat(Files.readAllBytes(dir.resolve("blob"))).isEqualTo(blobContent)
+        client.blob(repository, blobDigest, dir.resolve("blob")) shouldBe blobContent.size.toLong()
+        Files.readAllBytes(dir.resolve("blob")) shouldBe blobContent
         val output = ByteArrayOutputStream()
-        assertThat(client.blob(repository, blobDigest, output)).isEqualTo(blobContent.size.toLong())
-        assertThat(output.toByteArray()).isEqualTo(blobContent)
-        assertThat(client.blob(repository, blobDigest, BlobReader { it.readNBytes(4) })).isEqualTo(blobContent.copyOf(4))
+        client.blob(repository, blobDigest, output) shouldBe blobContent.size.toLong()
+        output.toByteArray() shouldBe blobContent
+        client.blob(repository, blobDigest, BlobReader { it.readNBytes(4) }) shouldBe blobContent.copyOf(4)
     }
 
     @Test
@@ -415,10 +440,10 @@ class RegistryClientTest {
 
         val content = client { maxAttempts(2) }.blob(repository, blobDigest).use { it.readAllBytes() }
 
-        assertThat(content).isEqualTo(blobContent)
+        content shouldBe blobContent
         val gets = requests("GET", blobPath(blobDigest))
-        assertThat(gets).hasSize(2)
-        assertThat(gets[1].headers["Range"]).matches("bytes=\\d+-")
+        gets shouldHaveSize 2
+        gets[1].headers["Range"] shouldMatch "bytes=\\d+-"
     }
 
     @Test
@@ -434,21 +459,21 @@ class RegistryClientTest {
             }
         }
 
-        assertThat(client { maxAttempts(2) }.blob(repository, blobDigest).use { it.readAllBytes() }).isEqualTo(blobContent)
+        client { maxAttempts(2) }.blob(repository, blobDigest).use { it.readAllBytes() } shouldBe blobContent
     }
 
     @Test
     fun `blob ranges`() {
         route("GET", blobPath(blobDigest)) { exchange ->
-            val (start, end) = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=").split('-')
+            val [start, end] = exchange.requestHeaders.getFirst("Range").removePrefix("bytes=").split('-')
             val last = end.toIntOrNull() ?: (blobContent.size - 1)
             exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
             exchange.respond(206, blobContent.copyOfRange(start.toInt(), last + 1))
         }
 
-        assertThat(client.blobRange(repository, blobDigest, 100, 50).use { it.readAllBytes() }).isEqualTo(blobContent.copyOfRange(100, 150))
-        assertThat(client.blobRange(repository, blobDigest, 1000).use { it.readAllBytes() }).isEqualTo(blobContent.copyOfRange(1000, blobContent.size))
-        assertThat(requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }).containsExactly("bytes=100-149", "bytes=1000-")
+        client.blobRange(repository, blobDigest, 100, 50).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(100, 150)
+        client.blobRange(repository, blobDigest, 1000).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(1000, blobContent.size)
+        requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=100-149", "bytes=1000-")
     }
 
     @Test
@@ -458,9 +483,9 @@ class RegistryClientTest {
             it.sendResponseHeaders(200, -1)
         }
 
-        assertThat(client.headBlob(repository, blobDigest)).isEqualTo(Descriptor("application/octet-stream", blobDigest, 123))
-        assertThat(client.headBlob(repository, manifestDigest)).isNull()
-        assertThatThrownBy { client.blob(repository, manifestDigest) }.isInstanceOf(NotFoundException::class.java)
+        client.headBlob(repository, blobDigest) shouldBe Descriptor("application/octet-stream", blobDigest, 123)
+        client.headBlob(repository, manifestDigest).shouldBeNull()
+        shouldThrow<NotFoundException> { client.blob(repository, manifestDigest) }
     }
 
     // --------------------------------------------------------------------------------------------------- uploads
@@ -540,16 +565,16 @@ class RegistryClientTest {
 
         val pushed = client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(content) })
 
-        assertThat(pushed.digest).isEqualTo(Digest.of(content))
-        assertThat(pushed.size).isEqualTo(content.size.toLong())
-        assertThat(pushed.outcome).isEqualTo(PushedBlob.Outcome.UPLOADED)
-        assertThat(uploads.blobs[pushed.digest]).isEqualTo(content)
+        pushed.digest shouldBe Digest.of(content)
+        pushed.size shouldBe content.size.toLong()
+        pushed.outcome shouldBe PushedBlob.Outcome.UPLOADED
+        uploads.blobs[pushed.digest] shouldBe content
         val patch = server.requests.single { it.method == "PATCH" }
-        assertThat(patch.uri.rawQuery).isEqualTo("_state=s1")
-        assertThat(patch.headers["Content-Range"]).isNull()
-        assertThat(patch.headers["Transfer-Encoding"]).isEqualTo("chunked")
+        patch.uri.rawQuery shouldBe "_state=s1"
+        patch.headers["Content-Range"].shouldBeNull()
+        patch.headers["Transfer-Encoding"] shouldBe "chunked"
         val put = server.requests.single { it.method == "PUT" }
-        assertThat(put.uri.rawQuery).isEqualTo("_state=p300000&digest=sha256%3A${pushed.digest.hex}")
+        put.uri.rawQuery shouldBe "_state=p300000&digest=sha256%3A${pushed.digest.hex}"
     }
 
     @Test
@@ -571,12 +596,12 @@ class RegistryClientTest {
 
         val pushed = client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(content) })
 
-        assertThat(otherBlobs.single()).isEqualTo(content)
-        assertThat(other.requests.map { "${it.method} ${it.uri}" }).containsExactly(
+        otherBlobs.single() shouldBe content
+        other.requests.map { "${it.method} ${it.uri}" }.shouldContainExactly(
             "PATCH /session?token=xyz",
             "PUT /next?token=abc&x=1&digest=sha256%3A${pushed.digest.hex}",
         )
-        assertThat(other.requests.map { it.headers["Authorization"] }).containsOnlyNulls()
+        other.requests.map { it.headers["Authorization"] }.shouldContainOnlyNulls()
     }
 
     @Test
@@ -597,10 +622,10 @@ class RegistryClientTest {
         val source = BlobSource.of({ ByteArrayInputStream(content) }, content.size.toLong(), null)
         val pushed = client { chunkSize(300) }.pushBlob(repository, source)
 
-        assertThat(uploads.blobs[pushed.digest]).isEqualTo(content)
-        assertThat(server.requests.filter { it.method == "PATCH" }.map { it.headers["Content-Range"] })
-            .containsExactly("0-299", "300-599", "330-629", "630-929", "930-999")
-        assertThat(server.requests.filter { it.method == "GET" && it.path.startsWith("/upload/") }).hasSize(1)
+        uploads.blobs[pushed.digest] shouldBe content
+        server.requests.filter { it.method == "PATCH" }.map { it.headers["Content-Range"] }
+            .shouldContainExactly("0-299", "300-599", "330-629", "630-929", "930-999")
+        server.requests.filter { it.method == "GET" && it.path.startsWith("/upload/") } shouldHaveSize 1
     }
 
     @Test
@@ -609,18 +634,18 @@ class RegistryClientTest {
         val content = Random.nextBytes(500)
 
         var session = client.startUpload(repository)
-        assertThat(session.offset).isZero()
-        assertThat(session.location).isEqualTo(server.uri("/upload/1?_state=s1"))
+        session.offset.shouldBeZero()
+        session.location shouldBe server.uri("/upload/1?_state=s1")
         session = client.uploadChunk(session, RequestBody.Bytes(content.copyOf(200)))
-        assertThat(session.offset).isEqualTo(200)
-        assertThat(client.uploadStatus(session).offset).isEqualTo(200)
+        session.offset shouldBe 200
+        client.uploadStatus(session).offset shouldBe 200
         session = client.uploadChunk(session, RequestBody.Bytes(content.copyOfRange(200, 500)))
-        assertThat(client.completeUpload(session, Digest.of(content))).isEqualTo(Digest.of(content))
+        client.completeUpload(session, Digest.of(content)) shouldBe Digest.of(content)
 
         val cancelled = client.startUpload(repository)
         client.cancelUpload(cancelled)
         client.cancelUpload(cancelled)
-        assertThatThrownBy { client.uploadStatus(cancelled) }.isInstanceOf(NotFoundException::class.java)
+        shouldThrow<NotFoundException> { client.uploadStatus(cancelled) }
     }
 
     @Test
@@ -630,9 +655,9 @@ class RegistryClientTest {
 
         val pushed = client.pushBlob(repository, BlobSource.of(content))
 
-        assertThat(pushed.outcome).isEqualTo(PushedBlob.Outcome.UPLOADED)
-        assertThat(uploads.blobs[Digest.of(content)]).isEqualTo(content)
-        assertThat(server.requests.map { it.method }).containsExactly("GET", "HEAD", "POST", "PUT")
+        pushed.outcome shouldBe PushedBlob.Outcome.UPLOADED
+        uploads.blobs[Digest.of(content)] shouldBe content
+        server.requests.map { it.method }.shouldContainExactly("GET", "HEAD", "POST", "PUT")
     }
 
     @Test
@@ -644,8 +669,8 @@ class RegistryClientTest {
 
         val pushed = client.pushBlob(repository, BlobSource.of(blobContent))
 
-        assertThat(pushed.outcome).isEqualTo(PushedBlob.Outcome.EXISTED)
-        assertThat(server.requests.map { it.method }).doesNotContain("POST")
+        pushed.outcome shouldBe PushedBlob.Outcome.EXISTED
+        server.requests.map { it.method } shouldNotContain "POST"
     }
 
     @Test
@@ -653,21 +678,21 @@ class RegistryClientTest {
         val content = Random.nextBytes(100)
         val digest = Digest.of(content)
         route("POST", "/v2/foo/bar/blobs/uploads/") {
-            assertThat(it.requestBody.readAllBytes()).isEqualTo(content)
+            it.requestBody.readAllBytes() shouldBe content
             it.respond(201, "", "Docker-Content-Digest" to digest.toString())
         }
 
-        assertThat(client.uploadMonolithic(repository, digest, RequestBody.Bytes(content))).isNull()
+        client.uploadMonolithic(repository, digest, RequestBody.Bytes(content)).shouldBeNull()
         val post = server.requests.single { it.method == "POST" }
-        assertThat(post.uri.rawQuery).isEqualTo("digest=sha256%3A${digest.hex}")
-        assertThat(post.headers["Content-Type"]).isEqualTo("application/octet-stream")
+        post.uri.rawQuery shouldBe "digest=sha256%3A${digest.hex}"
+        post.headers["Content-Type"] shouldBe "application/octet-stream"
 
         // registry:2 does not support it and opens a session instead, the body is not sent again
         val uploads = Uploads()
         val session = client.uploadMonolithic(repository, digest, RequestBody.Bytes(content))!!
-        assertThat(server.requests.map { it.method }).doesNotContain("PUT")
+        server.requests.map { it.method } shouldNotContain "PUT"
         client.completeUpload(session, digest, RequestBody.Bytes(content))
-        assertThat(uploads.blobs[digest]).isEqualTo(content)
+        uploads.blobs[digest] shouldBe content
     }
 
     @Test
@@ -677,23 +702,22 @@ class RegistryClientTest {
         val from = RepositoryRef(registry, Repository("other/repo"))
         route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(201, "", "Docker-Content-Digest" to digest.toString()) }
 
-        assertThat(client.pushBlob(repository, BlobSource.of(content), from).outcome).isEqualTo(PushedBlob.Outcome.MOUNTED)
-        assertThat(server.requests.single { it.method == "POST" }.query).containsExactly(
-            java.util.Map.entry("mount", listOf(digest.toString())),
-            java.util.Map.entry("from", listOf("other/repo")),
-        )
+        client.pushBlob(repository, BlobSource.of(content), from).outcome shouldBe PushedBlob.Outcome.MOUNTED
+        server.requests.single { it.method == "POST" }.query.toList()
+            .shouldContainExactly("mount" to listOf(digest.toString()), "from" to listOf("other/repo"))
 
         val uploads = Uploads()
         val mount = client.mountBlob(repository, digest, from)
-        assertThat(mount.isMounted).isFalse()
+        mount.isMounted.shouldBeFalse()
         client.cancelUpload(mount.session!!)
         val pushed = client.pushBlob(repository, BlobSource.of(content), from)
-        assertThat(pushed.outcome).isEqualTo(PushedBlob.Outcome.UPLOADED)
-        assertThat(uploads.blobs[digest]).isEqualTo(content)
+        pushed.outcome shouldBe PushedBlob.Outcome.UPLOADED
+        uploads.blobs[digest] shouldBe content
         // the upload used the session the declined mount opened
-        assertThat(server.requests.filter { it.method == "POST" }).hasSize(3)
-        assertThatThrownBy { client.mountBlob(repository, digest, RepositoryRef("other.example", "x")) }
-            .isInstanceOf(IllegalArgumentException::class.java)
+        server.requests.filter { it.method == "POST" } shouldHaveSize 3
+        shouldThrow<IllegalArgumentException> {
+            client.mountBlob(repository, digest, RepositoryRef("other.example", "x"))
+        }
     }
 
     @Test
@@ -702,13 +726,14 @@ class RegistryClientTest {
         val content = Random.nextBytes(1000)
         val wrong = Digest.of(byteArrayOf(1))
 
-        assertThatThrownBy { client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(content) }, null, wrong)) }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) {
-                assertThat(it.expected).isEqualTo(wrong)
-                assertThat(it.actual).isEqualTo(Digest.of(content))
-            }
-        assertThat(server.requests.map { it.method }).doesNotContain("PUT").contains("DELETE")
-        assertThat(uploads.sessions).isEmpty()
+        shouldThrow<DigestMismatchException> {
+            client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(content) }, null, wrong))
+        } should {
+            it.expected shouldBe wrong
+            it.actual shouldBe Digest.of(content)
+        }
+        server.requests.map { it.method }.shouldNotContain("PUT") shouldContain "DELETE"
+        uploads.sessions.shouldBeEmpty()
     }
 
     @Test
@@ -720,16 +745,18 @@ class RegistryClientTest {
         }
         route("PUT", "/upload") { it.respond(201, "", "Docker-Content-Digest" to manifestDigest.toString()) }
 
-        assertThatThrownBy { client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(blobContent) }) }
-            .isInstanceOf(DigestMismatchException::class.java).hasMessageContaining("registry reports")
+        shouldThrow<DigestMismatchException> {
+            client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(blobContent) })
+        }.message shouldContain "registry reports"
     }
 
     @Test
     fun `an upload response without Location fails clearly`() {
         route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(202) }
 
-        assertThatThrownBy { client.startUpload(repository) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("without Location")
+        shouldThrow<UnexpectedStatusException> {
+            client.startUpload(repository)
+        }.message shouldContain "without Location"
     }
 
     // ------------------------------------------------------------------------------------------------- referrers
@@ -753,10 +780,10 @@ class RegistryClientTest {
             }
         }
 
-        assertThat(client.referrers(repository, manifestDigest)).containsExactly(signature, sbom)
-        assertThat(client.referrers(repository, manifestDigest, "application/vnd.example.sbom")).containsExactly(sbom)
-        assertThat(requests("GET", path).last().uri.rawQuery).isEqualTo("artifactType=application%2Fvnd.example.sbom")
-        assertThat(requests("GET", path).first().headers["Accept"]).isEqualTo(MediaTypes.OCI_INDEX)
+        client.referrers(repository, manifestDigest).shouldContainExactly(signature, sbom)
+        client.referrers(repository, manifestDigest, "application/vnd.example.sbom").shouldContainExactly(sbom)
+        requests("GET", path).last().uri.rawQuery shouldBe "artifactType=application%2Fvnd.example.sbom"
+        requests("GET", path).first().headers["Accept"] shouldBe MediaTypes.OCI_INDEX
     }
 
     @Test
@@ -767,7 +794,7 @@ class RegistryClientTest {
             it.respond(200, index(signature), "Content-Type" to MediaTypes.OCI_INDEX, "OCI-Filters-Applied" to "artifactType")
         }
 
-        assertThat(client.referrers(repository, manifestDigest, "application/vnd.example.sbom")).containsExactly(signature)
+        client.referrers(repository, manifestDigest, "application/vnd.example.sbom").shouldContainExactly(signature)
     }
 
     @Test
@@ -777,9 +804,9 @@ class RegistryClientTest {
         val bytes = index(signature, sbom)
         route("GET", manifestPath("sha256-${manifestDigest.hex}")) { it.respond(200, bytes, "Content-Type" to MediaTypes.OCI_INDEX) }
 
-        assertThat(client.referrers(repository, manifestDigest)).containsExactly(signature, sbom)
-        assertThat(client.referrers(repository, manifestDigest, "application/vnd.example.sbom")).containsExactly(sbom)
-        assertThat(client.referrers(repository, blobDigest)).isEmpty()
+        client.referrers(repository, manifestDigest).shouldContainExactly(signature, sbom)
+        client.referrers(repository, manifestDigest, "application/vnd.example.sbom").shouldContainExactly(sbom)
+        client.referrers(repository, blobDigest).shouldBeEmpty()
     }
 
     // ---------------------------------------------------------------------------------------------------- scopes
@@ -813,7 +840,7 @@ class RegistryClientTest {
         client.mountBlob(repository, blobDigest, RepositoryRef(registry, Repository("other/repo")))
         client.deleteBlob(repository, blobDigest)
 
-        assertThat(scopes).containsExactly(
+        scopes.shouldContainExactly(
             listOf("registry:catalog:*"),
             listOf("repository:foo/bar:pull"),
             listOf("repository:foo/bar:pull,push", "repository:other/repo:pull"),
@@ -870,14 +897,14 @@ class RegistryClientTest {
         }
 
         val oneRegistry = clientWith { credentials(registry.value, Credentials.Basic("user", "secret")) }
-        assertThat(oneRegistry.tags(repository)).containsExactly("a")
-        assertThatThrownBy { oneRegistry.tags(otherRepository) }.isInstanceOf(UnauthorizedException::class.java)
-        assertThat(server.requests.map { it.headers["Authorization"] }).contains(basic)
-        assertThat(other.requests).isNotEmpty().allSatisfy { assertThat(it.headers["Authorization"]).isNull() }
+        oneRegistry.tags(repository).shouldContainExactly("a")
+        shouldThrow<UnauthorizedException> { oneRegistry.tags(otherRepository) }
+        server.requests.map { it.headers["Authorization"] } shouldContain basic
+        other.requests.shouldNotBeEmpty().forAll { it.headers["Authorization"].shouldBeNull() }
 
         val everyRegistry = clientWith { credentials(Credentials.Basic("user", "secret")) }
-        assertThat(everyRegistry.tags(otherRepository)).containsExactly("a")
-        assertThat(other.requests.map { it.headers["Authorization"] }).contains(basic)
+        everyRegistry.tags(otherRepository).shouldContainExactly("a")
+        other.requests.map { it.headers["Authorization"] } shouldContain basic
     }
 
     @Test
@@ -895,9 +922,9 @@ class RegistryClientTest {
 
         client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(Random.nextBytes(1000)) })
 
-        assertThat(requests("POST", "/v2/foo/bar/blobs/uploads/").last().headers["Authorization"]).startsWith("Basic ")
-        assertThat(other.requests.map { it.method }).containsExactly("PATCH", "PUT")
-        assertThat(other.requests.map { it.headers["Authorization"] }).containsOnlyNulls()
+        requests("POST", "/v2/foo/bar/blobs/uploads/").last().headers["Authorization"] shouldStartWith "Basic "
+        other.requests.map { it.method }.shouldContainExactly("PATCH", "PUT")
+        other.requests.map { it.headers["Authorization"] }.shouldContainOnlyNulls()
     }
 
     @Test
@@ -908,9 +935,9 @@ class RegistryClientTest {
         }
         val client = basicAuthRegistry()
 
-        assertThat(client.tags(repository)).containsExactly("a", "b", "c")
-        assertThat(other.requests.map { it.path }).containsExactly("/v2/foo/bar/tags/list")
-        assertThat(other.requests.map { it.headers["Authorization"] }).containsOnlyNulls()
+        client.tags(repository).shouldContainExactly("a", "b", "c")
+        other.requests.map { it.path }.shouldContainExactly("/v2/foo/bar/tags/list")
+        other.requests.map { it.headers["Authorization"] }.shouldContainOnlyNulls()
     }
 
     // ---------------------------------------------------------------------------------------------- error paths
@@ -919,11 +946,10 @@ class RegistryClientTest {
     fun `head by digest fails if the registry reports another digest`() {
         serveManifest(manifestDigest.toString(), digest = blobDigest)
 
-        assertThatThrownBy { client.headManifest(repository.withDigest(manifestDigest)) }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) {
-                assertThat(it.expected).isEqualTo(manifestDigest)
-                assertThat(it.actual).isEqualTo(blobDigest)
-            }
+        shouldThrow<DigestMismatchException> { client.headManifest(repository.withDigest(manifestDigest)) } should {
+            it.expected shouldBe manifestDigest
+            it.actual shouldBe blobDigest
+        }
     }
 
     @Test
@@ -936,9 +962,9 @@ class RegistryClientTest {
             it.sendResponseHeaders(200, -1)
         }
 
-        assertThat(client.headManifest(repository.withTag("v1")))
-            .isEqualTo(Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong()))
-        assertThat(requests("GET", manifestPath("v1"))).hasSize(1)
+        client.headManifest(repository.withTag("v1")) shouldBe
+            Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
+        requests("GET", manifestPath("v1")) shouldHaveSize 1
     }
 
     @Test
@@ -946,10 +972,10 @@ class RegistryClientTest {
         val target = Files.writeString(dir.resolve("blob"), "old")
         route("GET", blobPath(blobDigest)) { it.respond(200, blobContent.copyOf().also { c -> c[5]++ }) }
 
-        assertThatThrownBy { client.blob(repository, manifestDigest, target) }.isInstanceOf(NotFoundException::class.java)
-        assertThatThrownBy { client.blob(repository, blobDigest, target) }.isInstanceOf(DigestMismatchException::class.java)
-        assertThat(target).hasContent("old")
-        assertThat(Files.list(dir).use { it.count() }).isEqualTo(1)
+        shouldThrow<NotFoundException> { client.blob(repository, manifestDigest, target) }
+        shouldThrow<DigestMismatchException> { client.blob(repository, blobDigest, target) }
+        Files.readString(target) shouldBe "old"
+        Files.list(dir).use { it.count() } shouldBe 1
     }
 
     @Test
@@ -958,13 +984,15 @@ class RegistryClientTest {
         val wrong = Digest.of(byteArrayOf(1))
         route("GET", blobPath(wrong)) { it.respond(200, blobContent) }
 
-        client.blob(repository, wrong).use { assertThat(it.read()).isEqualTo(blobContent[0].toInt() and 0xff) }
+        client.blob(repository, wrong).use { it.read() shouldBe (blobContent[0].toInt() and 0xff) }
         val failure = IllegalStateException("reader failed")
-        assertThatThrownBy { client.blob(repository, wrong, BlobReader { input -> input.readNBytes(10); throw failure }) }.isSameAs(failure)
+        shouldThrowAny {
+            client.blob(repository, wrong, BlobReader { input -> input.readNBytes(10); throw failure })
+        } shouldBeSameInstanceAs failure
         // reading to the end verifies
-        assertThatThrownBy { client.blob(repository, wrong).use { it.readAllBytes() } }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { client.blob(repository, wrong).use { it.readAllBytes() } }
         // a reader stopping early gets the rest verified
-        assertThatThrownBy { client.blob(repository, wrong, BlobReader { it.readNBytes(10) }) }.isInstanceOf(DigestMismatchException::class.java)
+        shouldThrow<DigestMismatchException> { client.blob(repository, wrong, BlobReader { it.readNBytes(10) }) }
     }
 
     @Test
@@ -985,9 +1013,9 @@ class RegistryClientTest {
         val source = BlobSource.of({ ByteArrayInputStream(content) }, content.size.toLong(), null)
         val pushed = client { chunkSize(300) }.pushBlob(repository, source)
 
-        assertThat(uploads.blobs[pushed.digest]).isEqualTo(content)
-        assertThat(server.requests.filter { it.method == "PATCH" }.map { it.headers["Content-Range"] })
-            .containsExactly("0-299", "300-599", "0-299", "300-599", "600-899", "900-999")
+        uploads.blobs[pushed.digest] shouldBe content
+        server.requests.filter { it.method == "PATCH" }.map { it.headers["Content-Range"] }
+            .shouldContainExactly("0-299", "300-599", "0-299", "300-599", "600-899", "900-999")
     }
 
     @Test
@@ -1003,14 +1031,16 @@ class RegistryClientTest {
         val client = client { chunkSize(300) }
         val source = BlobSource.of({ ByteArrayInputStream(ByteArray(1000)) }, 1000, null)
 
-        assertThatThrownBy { client.pushBlob(repository, source) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("makes no progress at offset 0")
-        assertThat(requests("PATCH", "/upload")).hasSize(4)
-        assertThat(requests("DELETE", "/upload")).hasSize(1)
+        shouldThrow<UnexpectedStatusException> {
+            client.pushBlob(repository, source)
+        }.message shouldContain "makes no progress at offset 0"
+        requests("PATCH", "/upload") shouldHaveSize 4
+        requests("DELETE", "/upload") shouldHaveSize 1
 
         confirmed.set(5000)
-        assertThatThrownBy { client.pushBlob(repository, source) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("registry confirmed 5001 of 1000 bytes")
+        shouldThrow<UnexpectedStatusException> {
+            client.pushBlob(repository, source)
+        }.message shouldContain "registry confirmed 5001 of 1000 bytes"
     }
 
     @Test
@@ -1038,10 +1068,10 @@ class RegistryClientTest {
 
         val pushed = client.pushBlob(repository, BlobSource.of { ByteArrayInputStream(content) })
 
-        assertThat(pushed.digest).isEqualTo(Digest.of(content))
-        assertThat(pushed.size).isEqualTo(content.size.toLong())
-        assertThat(uploads.blobs[pushed.digest]).isEqualTo(content)
-        assertThat(server.requests.filter { it.method == "PATCH" }).hasSize(2)
+        pushed.digest shouldBe Digest.of(content)
+        pushed.size shouldBe content.size.toLong()
+        uploads.blobs[pushed.digest] shouldBe content
+        server.requests.filter { it.method == "PATCH" } shouldHaveSize 2
     }
 
     @Test
@@ -1050,13 +1080,14 @@ class RegistryClientTest {
         val content = Random.nextBytes(1000)
         val wrong = Digest.of(byteArrayOf(1))
 
-        assertThatThrownBy { client.pushBlob(repository, BlobSource.of(Files.write(dir.resolve("blob"), content), wrong)) }
-            .isInstanceOfSatisfying(DigestMismatchException::class.java) {
-                assertThat(it.expected).isEqualTo(wrong)
-                assertThat(it.actual).isNull()
-                assertThat(it.message).contains("DIGEST_INVALID")
-            }
-        assertThat(uploads.sessions).isEmpty()
+        shouldThrow<DigestMismatchException> {
+            client.pushBlob(repository, BlobSource.of(Files.write(dir.resolve("blob"), content), wrong))
+        } should {
+            it.expected shouldBe wrong
+            it.actual.shouldBeNull()
+            it.message shouldContain "DIGEST_INVALID"
+        }
+        uploads.sessions.shouldBeEmpty()
     }
 
     @Test
@@ -1065,10 +1096,11 @@ class RegistryClientTest {
         val content = Random.nextBytes(1000)
 
         for (declared in listOf(content.size + 1L, content.size - 1L)) {
-            assertThatThrownBy { client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(content) }, declared, null)) }
-                .isInstanceOf(DigestMismatchException::class.java).hasMessageContaining("size mismatch")
+            shouldThrow<DigestMismatchException> {
+                client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(content) }, declared, null))
+            }.message shouldContain "size mismatch"
         }
-        assertThat(server.requests.map { it.method }).doesNotContain("PUT")
+        server.requests.map { it.method } shouldNotContain "PUT"
     }
 
     @Test
@@ -1082,9 +1114,8 @@ class RegistryClientTest {
             }
         }
 
-        assertThatThrownBy { client.referrers(repository, manifestDigest) }
-            .isInstanceOfSatisfying(UnexpectedStatusException::class.java) { assertThat(it.statusCode).isEqualTo(500) }
-        assertThat(server.requests.filter { it.path.contains("/manifests/") }).isEmpty()
+        shouldThrow<UnexpectedStatusException> { client.referrers(repository, manifestDigest) }.statusCode shouldBe 500
+        server.requests.filter { it.path.contains("/manifests/") }.shouldBeEmpty()
     }
 
     @Test
@@ -1092,9 +1123,7 @@ class RegistryClientTest {
         route("GET", "/v2/foo/bar/tags/list") { it.json(200, "[]") }
         route("GET", "/v2/_catalog") { it.respond(200, ByteArray(16 * 1024 * 1024 + 1) { ' '.code.toByte() }) }
 
-        assertThatThrownBy { client.tags(repository) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("not a JSON object")
-        assertThatThrownBy { client.catalog(registry) }
-            .isInstanceOf(UnexpectedStatusException::class.java).hasMessageContaining("list too large")
+        shouldThrow<UnexpectedStatusException> { client.tags(repository) }.message shouldContain "not a JSON object"
+        shouldThrow<UnexpectedStatusException> { client.catalog(registry) }.message shouldContain "list too large"
     }
 }

@@ -44,7 +44,7 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
     fun writeLayout(directory: Path, name: String = "latest"): Path {
         Files.createDirectories(directory)
         Files.writeString(directory.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
-        (manifests.mapValues { it.value.second } + blobs).forEach { (digest, bytes) ->
+        (manifests.mapValues { it.value.second } + blobs).forEach { [digest, bytes] ->
             val path = directory.resolve("blobs/${digest.algorithm.value}/${digest.hex}")
             Files.createDirectories(path.parent)
             Files.write(path, bytes)
@@ -67,7 +67,7 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
     fun push(client: RegistryClient, reference: ImageReference) {
         val repository = reference.repositoryRef
         blobs.values.forEach { client.pushBlob(repository, BlobSource.of(it)) }
-        for ((digest, manifest) in ordered()) {
+        for ([digest, manifest] in ordered()) {
             if (digest != root.digest) client.putManifest(repository.withDigest(digest), manifest.second, manifest.first)
         }
         client.putManifest(reference, manifestBytes(), root.mediaType)
@@ -78,7 +78,7 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
         val result = LinkedHashMap<Digest, Pair<String, ByteArray>>()
         fun visit(digest: Digest) {
             if (digest in result) return
-            val (mediaType, bytes) = manifests[digest] ?: return
+            val [mediaType, bytes] = manifests[digest] ?: return
             if (MediaTypes.isIndex(mediaType)) ImageIndex.parse(bytes).manifests.forEach { visit(it.digest) }
             result[digest] = mediaType to bytes
         }
@@ -97,7 +97,7 @@ object ImageBuilder {
         val tar = ByteArrayOutputStream()
         TarArchiveOutputStream(tar).use { out ->
             out.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
-            for ((name, content) in files.toSortedMap()) {
+            for ([name, content] in files.toSortedMap()) {
                 val bytes = content.encodeToByteArray()
                 val entry = TarArchiveEntry(name)
                 entry.size = bytes.size.toLong()

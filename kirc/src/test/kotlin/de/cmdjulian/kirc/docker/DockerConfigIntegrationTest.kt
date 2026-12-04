@@ -13,11 +13,18 @@ import de.cmdjulian.kirc.transport.HttpTransport
 import de.cmdjulian.kirc.transport.JdkHttpTransport
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.inspectors.forAll
+import io.kotest.matchers.collections.shouldContainOnly
+import io.kotest.matchers.collections.shouldHaveAtLeastSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
@@ -65,7 +72,7 @@ class DockerConfigIntegrationTest {
     private fun pushAndPull(client: RegistryClient, target: Target) {
         val repository = target.repository("docker-config")
         val image = RegistryClientIntegrationTest.pushImage(client, repository, "v1")
-        assertThat(client.manifest(repository.withTag("v1")).bytes()).isEqualTo(image.bytes)
+        client.manifest(repository.withTag("v1")).bytes() shouldBe image.bytes
     }
 
     @ParameterizedTest(name = "{displayName} [{0}]")
@@ -77,8 +84,9 @@ class DockerConfigIntegrationTest {
         ).write(file)
 
         pushAndPull(client(CredentialProvider.fromDockerConfig(file)), target)
-        assertThatThrownBy { client(CredentialProvider.anonymous()).tags(target.repository("docker-config")) }
-            .isInstanceOf(UnauthorizedException::class.java)
+        shouldThrow<UnauthorizedException> {
+            client(CredentialProvider.anonymous()).tags(target.repository("docker-config"))
+        }
     }
 
     @ParameterizedTest(name = "{displayName} [{0}]")
@@ -95,10 +103,10 @@ class DockerConfigIntegrationTest {
 
         val realm = IntegrationRegistries.endpoint("realm")
         val tokenRequests = transport.requests.filter { it.uri.toString().startsWith(realm) }
-        assertThat(tokenRequests).isNotEmpty().allSatisfy {
-            assertThat(it.method).isEqualTo("GET")
-            assertThat(it.headers["Authorization"]).isEqualTo("Basic " + Base64.getEncoder().encodeToString("kirc:kirc-secret".encodeToByteArray()))
-            assertThat(it.uri.rawQuery).contains("account=kirc")
+        tokenRequests.shouldNotBeEmpty().forAll {
+            it.method shouldBe "GET"
+            it.headers["Authorization"] shouldBe "Basic " + Base64.getEncoder().encodeToString("kirc:kirc-secret".encodeToByteArray())
+            it.uri.rawQuery shouldContain "account=kirc"
         }
     }
 
@@ -116,7 +124,7 @@ class DockerConfigIntegrationTest {
             .build()
 
         pushAndPull(client(provider), target)
-        assertThat(fake.calls.filter { it.startsWith("get") }).containsOnly("get ${target.registry.value}")
+        fake.calls.filter { it.startsWith("get") }.shouldContainOnly("get ${target.registry.value}")
     }
 
     @ParameterizedTest(name = "{displayName} [{0}]")
@@ -128,25 +136,25 @@ class DockerConfigIntegrationTest {
         val oauth = OAuthTokenService(realm, kirc).closeLater()
         val transport = RecordingTransport(JdkHttpTransport.create(), realm to oauth.realm).closeLater()
         val config = DockerConfig.of(target.registry.value, Credentials.IdentityToken("kirc", "kirc-refresh"))
-        assertThat(config.toJson()).contains("\"identitytoken\":\"kirc-refresh\"")
+        config.toJson() shouldContain "\"identitytoken\":\"kirc-refresh\""
 
         val client = client(DockerConfigCredentialProvider.builder().config(config).build(), transport)
         pushAndPull(client, target)
         // another repository needs another token: exchanged with the rotated refresh token
         RegistryClientIntegrationTest.pushImage(client, target.repository("docker-config-rotated"), "v1")
 
-        assertThat(oauth.forms).isNotEmpty().allSatisfy {
-            assertThat(it["grant_type"]).isEqualTo("refresh_token")
-            assertThat(it["service"]).isNotNull()
-            assertThat(it["client_id"]).isEqualTo("kirc")
+        oauth.forms.shouldNotBeEmpty().forAll {
+            it["grant_type"] shouldBe "refresh_token"
+            it["service"].shouldNotBeNull()
+            it["client_id"] shouldBe "kirc"
         }
-        assertThat(oauth.forms).hasSizeGreaterThanOrEqualTo(2)
-        assertThat(oauth.forms[0]["refresh_token"]).isEqualTo("kirc-refresh")
+        oauth.forms shouldHaveAtLeastSize 2
+        oauth.forms[0]["refresh_token"] shouldBe "kirc-refresh"
         // a rotated refresh token replaces the identity token
-        assertThat(oauth.forms[1]["refresh_token"]).isEqualTo("rotated-1")
-        assertThat(transport.requests.filter { it.uri.toString().startsWith(oauth.realm) }.map { it.method }).containsOnly("POST")
-        assertThat(transport.requests.filter { it.uri.toString().startsWith(oauth.realm) }).allSatisfy {
-            assertThat(it.headers["Authorization"]).isNull()
+        oauth.forms[1]["refresh_token"] shouldBe "rotated-1"
+        transport.requests.filter { it.uri.toString().startsWith(oauth.realm) }.map { it.method }.shouldContainOnly("POST")
+        transport.requests.filter { it.uri.toString().startsWith(oauth.realm) }.forAll {
+            it.headers["Authorization"].shouldBeNull()
         }
     }
 
@@ -160,7 +168,7 @@ class DockerConfigIntegrationTest {
         override fun execute(request: HttpRequest): HttpResponse {
             requests += request
             val response = delegate.execute(request)
-            val (from, to) = realmReplacement ?: return response
+            val [from, to] = realmReplacement ?: return response
             val challenges = response.headers.values("WWW-Authenticate")
             if (challenges.isEmpty()) return response
             val headers = response.headers.toBuilder().remove("WWW-Authenticate")

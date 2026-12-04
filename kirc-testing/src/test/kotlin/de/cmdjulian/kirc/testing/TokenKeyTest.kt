@@ -1,10 +1,12 @@
 package de.cmdjulian.kirc.testing
 
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldEndWith
+import io.kotest.matchers.string.shouldStartWith
+import org.junit.jupiter.api.Test
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Date
-import org.assertj.core.api.Assertions.assertThat
-import org.junit.jupiter.api.Test
 
 class TokenKeyTest {
     @Test
@@ -14,10 +16,10 @@ class TokenKeyTest {
 
         certificate.verify(key.keyPair.public)
         certificate.checkValidity(Date())
-        assertThat(certificate.publicKey).isEqualTo(key.keyPair.public)
-        assertThat(certificate.subjectX500Principal.name).isEqualTo("CN=kirc-testing")
-        assertThat(certificate.issuerX500Principal).isEqualTo(certificate.subjectX500Principal)
-        assertThat(certificate.sigAlgName).isEqualTo("SHA256withRSA")
-        assertThat(key.privateKeyPem).startsWith("-----BEGIN PRIVATE KEY-----\n").endsWith("-----END PRIVATE KEY-----\n")
+        certificate.publicKey shouldBe key.keyPair.public
+        certificate.subjectX500Principal.name shouldBe "CN=kirc-testing"
+        certificate.issuerX500Principal shouldBe certificate.subjectX500Principal
+        certificate.sigAlgName shouldBe "SHA256withRSA"
+        key.privateKeyPem.shouldStartWith("-----BEGIN PRIVATE KEY-----\n") shouldEndWith "-----END PRIVATE KEY-----\n"
     }
 }

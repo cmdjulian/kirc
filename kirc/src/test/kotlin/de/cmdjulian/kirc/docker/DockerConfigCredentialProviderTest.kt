@@ -4,8 +4,13 @@ import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
-import org.assertj.core.api.Assertions.assertThat
-import org.assertj.core.api.Assertions.assertThatThrownBy
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.DisabledOnOs
@@ -45,15 +50,15 @@ class DockerConfigCredentialProviderTest {
 
         val provider = provider()
 
-        assertThat(provider.credentials(Registry.DOCKER_HUB)).isEqualTo(basic("hub"))
-        assertThat(provider.credentials(Registry("ghcr.io"))).isEqualTo(basic("gh"))
-        assertThat(provider.credentials(Registry("quay.io"))).isEqualTo(Credentials.Anonymous)
+        provider.credentials(Registry.DOCKER_HUB) shouldBe basic("hub")
+        provider.credentials(Registry("ghcr.io")) shouldBe basic("gh")
+        provider.credentials(Registry("quay.io")) shouldBe Credentials.Anonymous
     }
 
     @Test
     fun `without any config everything is anonymous`() {
-        assertThat(provider().credentials(Registry.DOCKER_HUB)).isEqualTo(Credentials.Anonymous)
-        assertThat(provider().configs()).isEmpty()
+        provider().credentials(Registry.DOCKER_HUB) shouldBe Credentials.Anonymous
+        provider().configs().shouldBeEmpty()
     }
 
     @Test
@@ -74,24 +79,24 @@ class DockerConfigCredentialProviderTest {
 
         val provider = provider { failOnHelperError(true) }
 
-        assertThat(provider.credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(provider.credentials(Registry("token.example"))).isEqualTo(Credentials.IdentityToken("identity-secret"))
+        provider.credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
+        provider.credentials(Registry("token.example")) shouldBe Credentials.IdentityToken("identity-secret")
         // the helper is responsible: no credentials there means anonymous, like Docker
-        assertThat(provider.credentials(Registry("unknown.example"))).isEqualTo(Credentials.Anonymous)
+        provider.credentials(Registry("unknown.example")) shouldBe Credentials.Anonymous
         // an empty credHelpers entry selects auths although credsStore is set
-        assertThat(provider.credentials(Registry("plain.example"))).isEqualTo(basic("file"))
-        assertThatThrownBy { provider.credentials(Registry("other.example")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("credential helper docker-credential-missing-store not found in the search path")
-        assertThat(fake.calls).containsExactly("get found.example", "get token.example", "get unknown.example")
+        provider.credentials(Registry("plain.example")) shouldBe basic("file")
+        shouldThrow<CredentialsException> {
+            provider.credentials(Registry("other.example"))
+        }.message shouldBe "credential helper docker-credential-missing-store not found in the search path"
+        fake.calls.shouldContainExactly("get found.example", "get token.example", "get unknown.example")
     }
 
     @Test
     fun `credsStore is asked with Docker Hub's key`() {
         writeHome(DockerConfig.builder().credsStore(fake.name).build())
 
-        assertThat(provider().credentials(Registry("index.docker.io"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(fake.calls).containsExactly("get https://index.docker.io/v1/")
+        provider().credentials(Registry("index.docker.io")) shouldBe Credentials.Basic("helper-user", "helper:secret")
+        fake.calls.shouldContainExactly("get https://index.docker.io/v1/")
     }
 
     @Test
@@ -109,18 +114,18 @@ class DockerConfigCredentialProviderTest {
 
         val provider = provider { helperTimeout(Duration.ofMillis(300)) }
 
-        assertThat(provider.credentials(Registry("error.example"))).isEqualTo(basic("file"))
-        assertThat(provider.credentials(Registry("slow.example"))).isEqualTo(Credentials.Anonymous)
-        assertThat(provider.credentials(Registry("missing.example"))).isEqualTo(basic("file2"))
-        assertThat(provider.credentials(Registry("evil.example"))).isEqualTo(Credentials.Anonymous)
+        provider.credentials(Registry("error.example")) shouldBe basic("file")
+        provider.credentials(Registry("slow.example")) shouldBe Credentials.Anonymous
+        provider.credentials(Registry("missing.example")) shouldBe basic("file2")
+        provider.credentials(Registry("evil.example")) shouldBe Credentials.Anonymous
 
         val strict = provider { failOnHelperError(true) }
-        assertThatThrownBy { strict.credentials(Registry("error.example")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageContaining("keychain locked")
-        assertThatThrownBy { strict.credentials(Registry("evil.example")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessage("invalid credential helper name in Docker config: \"../../bin/sh\"")
+        shouldThrow<CredentialsException> {
+            strict.credentials(Registry("error.example"))
+        }.message shouldContain "keychain locked"
+        shouldThrow<CredentialsException> {
+            strict.credentials(Registry("evil.example"))
+        }.message shouldBe "invalid credential helper name in Docker config: \"../../bin/sh\""
     }
 
     @Test
@@ -130,9 +135,9 @@ class DockerConfigCredentialProviderTest {
 
         val provider = provider(mapOf("DOCKER_AUTH_CONFIG" to env))
 
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("env-a"))
-        assertThat(provider.credentials(Registry("b.io"))).isEqualTo(basic("file-b"))
-        assertThat(provider.configs()).hasSize(2)
+        provider.credentials(Registry("a.io")) shouldBe basic("env-a")
+        provider.credentials(Registry("b.io")) shouldBe basic("file-b")
+        provider.configs() shouldHaveSize 2
     }
 
     @Test
@@ -142,9 +147,9 @@ class DockerConfigCredentialProviderTest {
 
         val provider = provider(mapOf("DOCKER_AUTH_CONFIG" to env)) { failOnHelperError(true) }
 
-        assertThat(provider.credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(provider.credentials(Registry("unknown.example"))).isEqualTo(basic("file-unknown"))
-        assertThat(fake.calls).containsExactly("get found.example", "get unknown.example")
+        provider.credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
+        provider.credentials(Registry("unknown.example")) shouldBe basic("file-unknown")
+        fake.calls.shouldContainExactly("get found.example", "get unknown.example")
     }
 
     @Test
@@ -153,10 +158,10 @@ class DockerConfigCredentialProviderTest {
         val found = Credentials.Basic("helper-user", "helper:secret")
 
         val windowsCase = DockerConfigCredentialProvider.builder().environment(mapOf("Path" to fake.dir.toString())).homeDirectory(home).build()
-        assertThat(windowsCase.credentials(Registry("found.example"))).isEqualTo(found)
+        windowsCase.credentials(Registry("found.example")) shouldBe found
         // an explicit search path wins over the environment
         val explicit = provider { helperSearchPath(dir.resolve("nowhere").toString()) }
-        assertThat(explicit.credentials(Registry("found.example"))).isEqualTo(Credentials.Anonymous)
+        explicit.credentials(Registry("found.example")) shouldBe Credentials.Anonymous
     }
 
     @Test
@@ -170,9 +175,9 @@ class DockerConfigCredentialProviderTest {
             .helperWindows(true)
             .build()
 
-        assertThat(windowsProvider(".EXE;.BAT").credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
+        windowsProvider(".EXE;.BAT").credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
         // not installed with these extensions: the auths entry is used
-        assertThat(windowsProvider(".EXE").credentials(Registry("found.example"))).isEqualTo(basic("file"))
+        windowsProvider(".EXE").credentials(Registry("found.example")) shouldBe basic("file")
     }
 
     @Test
@@ -180,9 +185,8 @@ class DockerConfigCredentialProviderTest {
         writeHome(DockerConfig.of("a.io", basic("home")))
         DockerConfig.of("a.io", basic("custom")).write(dir.resolve("custom/config.json"))
 
-        assertThat(provider(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString())).credentials(Registry("a.io"))).isEqualTo(basic("custom"))
-        assertThat(provider(mapOf("DOCKER_CONFIG" to dir.resolve("empty").toString())).credentials(Registry("a.io")))
-            .isEqualTo(Credentials.Anonymous)
+        provider(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString())).credentials(Registry("a.io")) shouldBe basic("custom")
+        provider(mapOf("DOCKER_CONFIG" to dir.resolve("empty").toString())).credentials(Registry("a.io")) shouldBe Credentials.Anonymous
     }
 
     @Test
@@ -199,15 +203,15 @@ class DockerConfigCredentialProviderTest {
         val off = provider()
         val on = provider(mapOf("XDG_RUNTIME_DIR" to runtime.toString())) { containersAuth(true) }
 
-        assertThat(off.credentials(Registry.DOCKER_HUB)).isEqualTo(Credentials.Anonymous)
-        assertThat(on.credentials(Registry("a.io"))).isEqualTo(basic("docker"))
-        assertThat(on.credentials(Registry.DOCKER_HUB)).isEqualTo(Credentials.Basic("hub", "x"))
-        assertThat(on.credentials(Registry("quay.io"))).isEqualTo(basic("runtime"))
+        off.credentials(Registry.DOCKER_HUB) shouldBe Credentials.Anonymous
+        on.credentials(Registry("a.io")) shouldBe basic("docker")
+        on.credentials(Registry.DOCKER_HUB) shouldBe Credentials.Basic("hub", "x")
+        on.credentials(Registry("quay.io")) shouldBe basic("runtime")
 
         val authFile = provider(mapOf("REGISTRY_AUTH_FILE" to home.resolve(".config/containers/auth.json").toString(), "XDG_RUNTIME_DIR" to runtime.toString())) {
             containersAuth(true)
         }
-        assertThat(authFile.credentials(Registry("quay.io"))).isEqualTo(Credentials.Basic("quay", "x"))
+        authFile.credentials(Registry("quay.io")) shouldBe Credentials.Basic("quay", "x")
     }
 
     @Test
@@ -216,21 +220,20 @@ class DockerConfigCredentialProviderTest {
         val file = dir.resolve("kaniko/config.json")
         DockerConfig.of("a.io", basic("kaniko")).write(file)
 
-        assertThat(provider { configFile(file) }.credentials(Registry("a.io"))).isEqualTo(basic("kaniko"))
-        assertThat(provider { configFile(dir.resolve("missing.json")) }.credentials(Registry("a.io"))).isEqualTo(Credentials.Anonymous)
-        assertThat(provider { config(DockerConfig.of("a.io", basic("static"))) }.credentials(Registry("a.io"))).isEqualTo(basic("static"))
-        assertThat(provider { config(DockerConfig.builder().credHelper("a.io", fake.name).build()) }.credentials(Registry("found.example")))
-            .isEqualTo(Credentials.Anonymous)
+        provider { configFile(file) }.credentials(Registry("a.io")) shouldBe basic("kaniko")
+        provider { configFile(dir.resolve("missing.json")) }.credentials(Registry("a.io")) shouldBe Credentials.Anonymous
+        provider { config(DockerConfig.of("a.io", basic("static"))) }.credentials(Registry("a.io")) shouldBe basic("static")
+        provider { config(DockerConfig.builder().credHelper("a.io", fake.name).build()) }.credentials(Registry("found.example")) shouldBe Credentials.Anonymous
     }
 
     @Test
     fun `reads again on every lookup without a TTL`() {
         val provider = provider()
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(Credentials.Anonymous)
+        provider.credentials(Registry("a.io")) shouldBe Credentials.Anonymous
 
         writeHome(DockerConfig.of("a.io", basic("later")))
 
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("later"))
+        provider.credentials(Registry("a.io")) shouldBe basic("later")
     }
 
     @Test
@@ -239,21 +242,21 @@ class DockerConfigCredentialProviderTest {
         val clock = MutableClock()
         val provider = provider { cacheTtl(Duration.ofMinutes(5)).clock(clock) }
 
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("first"))
-        assertThat(provider.credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
+        provider.credentials(Registry("a.io")) shouldBe basic("first")
+        provider.credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
         writeHome(DockerConfig.builder().auth("a.io", basic("second")).credHelper("found.example", fake.name).build())
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("first"))
-        assertThat(provider.credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(fake.calls).hasSize(1)
+        provider.credentials(Registry("a.io")) shouldBe basic("first")
+        provider.credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
+        fake.calls shouldHaveSize 1
 
         clock.now = clock.now.plus(Duration.ofMinutes(5))
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("second"))
-        assertThat(provider.credentials(Registry("found.example"))).isEqualTo(Credentials.Basic("helper-user", "helper:secret"))
-        assertThat(fake.calls).hasSize(2)
+        provider.credentials(Registry("a.io")) shouldBe basic("second")
+        provider.credentials(Registry("found.example")) shouldBe Credentials.Basic("helper-user", "helper:secret")
+        fake.calls shouldHaveSize 2
 
         writeHome(DockerConfig.of("a.io", basic("third")))
         provider.reload()
-        assertThat(provider.credentials(Registry("a.io"))).isEqualTo(basic("third"))
+        provider.credentials(Registry("a.io")) shouldBe basic("third")
     }
 
     @Test
@@ -261,9 +264,9 @@ class DockerConfigCredentialProviderTest {
         Files.createDirectories(home.resolve(".docker"))
         Files.writeString(home.resolve(".docker/config.json"), """{"auths":{"a.io":{"auth":"%%%"}}}""")
 
-        assertThatThrownBy { provider().credentials(Registry("a.io")) }
-            .isInstanceOf(CredentialsException::class.java)
-            .hasMessageContaining("auth is not valid base64")
+        shouldThrow<CredentialsException> {
+            provider().credentials(Registry("a.io"))
+        }.message shouldContain "auth is not valid base64"
     }
 
     @Test
@@ -277,9 +280,9 @@ class DockerConfigCredentialProviderTest {
             CredentialProvider.of(basic("fallback")),
         )
 
-        assertThat(chained.credentials(Registry("a.io"))).isEqualTo(basic("file"))
-        assertThat(chained.credentials(Registry("b.io"))).isEqualTo(basic("fallback"))
-        assertThat(CredentialProvider.dockerConfig()).isInstanceOf(DockerConfigCredentialProvider::class.java)
+        chained.credentials(Registry("a.io")) shouldBe basic("file")
+        chained.credentials(Registry("b.io")) shouldBe basic("fallback")
+        CredentialProvider.dockerConfig().shouldBeInstanceOf<DockerConfigCredentialProvider>()
     }
 
     private class MutableClock : Clock() {

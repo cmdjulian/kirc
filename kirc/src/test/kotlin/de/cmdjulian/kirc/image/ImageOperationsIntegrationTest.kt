@@ -11,7 +11,12 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import org.assertj.core.api.Assertions.assertThat
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -50,49 +55,49 @@ class ImageOperationsIntegrationTest {
 
             val pushed = images.push(reference, image.writeLayout(dir.resolve("source")), PushOptions.builder().progress { events += it }.build())
 
-            assertThat(pushed.digest).isEqualTo(image.digest)
-            assertThat(kinds(events)).containsExactly(ProgressEvent.Kind.COMPLETED)
-            assertThat(images.exists(reference)).isTrue()
-            assertThat(images.manifestDigest(reference)).isEqualTo(image.digest)
-            assertThat(client.manifest(reference).bytes()).isEqualTo(image.manifestBytes())
+            pushed.digest shouldBe image.digest
+            kinds(events).shouldContainExactly(ProgressEvent.Kind.COMPLETED)
+            images.exists(reference).shouldBeTrue()
+            images.manifestDigest(reference) shouldBe image.digest
+            client.manifest(reference).bytes() shouldBe image.manifestBytes()
 
             // resolve
             val arm = images.resolve(reference, arm64)
             val expectedArm = ImageIndex.parse(image.manifestBytes()).manifests.first { it.platform == arm64 }
-            assertThat(arm.manifestDigest).isEqualTo(expectedArm.digest)
-            assertThat(arm.indexDigest).isEqualTo(image.digest)
-            assertThat(arm.config.parsed.architecture).isEqualTo("arm64")
-            assertThat(images.resolveAll(reference).map { it.platform }).containsExactly(amd64, arm64, armV7)
-            assertThat(images.config(reference, armV7).parsed.variant).isEqualTo("v7")
+            arm.manifestDigest shouldBe expectedArm.digest
+            arm.indexDigest shouldBe image.digest
+            arm.config.parsed.architecture shouldBe "arm64"
+            images.resolveAll(reference).map { it.platform }.shouldContainExactly(amd64, arm64, armV7)
+            images.config(reference, armV7).parsed.variant shouldBe "v7"
 
             // pull everything, then one platform
             val layout = dir.resolve("pulled")
             val all = images.pull(reference, layout, PullOptions.builder().platforms(PlatformFilter.all()).build())
-            assertThat(all.digest).isEqualTo(image.digest)
-            (image.blobs + image.manifests.mapValues { it.value.second }).forEach { (digest, bytes) -> assertThat(blob(layout, digest)).isEqualTo(bytes) }
+            all.digest shouldBe image.digest
+            (image.blobs + image.manifests.mapValues { it.value.second }).forEach { [digest, bytes] -> blob(layout, digest) shouldBe bytes }
             val v7 = images.pull(reference, dir.resolve("v7"), PullOptions.builder().platforms(PlatformFilter.single(armV7)).build())
-            assertThat(v7.root.platform).isEqualTo(armV7)
-            assertThat(blob(dir.resolve("v7"), v7.digest)).isEqualTo(image.manifestBytes(v7.digest))
+            v7.root.platform shouldBe armV7
+            blob(dir.resolve("v7"), v7.digest) shouldBe image.manifestBytes(v7.digest)
 
             // copy within the registry mounts every blob and keeps the digest
             events.clear()
             val copy = target.repository("multi-copy").withTag("v1")
             val copied = images.copy(reference, copy, CopyOptions.builder().progress { events += it }.build())
-            assertThat(copied.digest).isEqualTo(image.digest)
-            assertThat(kinds(events)).containsExactly(ProgressEvent.Kind.MOUNTED)
-            assertThat(images.manifestDigest(copy)).isEqualTo(image.digest)
+            copied.digest shouldBe image.digest
+            kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+            images.manifestDigest(copy) shouldBe image.digest
 
             // a subset is a new index
             val subset = images.copy(reference, copy.withTag("subset"), CopyOptions.builder().platforms(PlatformFilter.matching(amd64, arm64)).build())
-            assertThat(subset.digest).isNotEqualTo(image.digest)
+            subset.digest shouldNotBe image.digest
             val index = ImageIndex.parse(client.manifest(copy.withTag("subset")).bytes())
-            assertThat(index.manifests.mapNotNull { it.platform }).containsExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
-            assertThat(images.resolve(copy.withTag("subset"), arm64).manifestDigest).isEqualTo(expectedArm.digest)
+            index.manifests.mapNotNull { it.platform }.shouldContainExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
+            images.resolve(copy.withTag("subset"), arm64).manifestDigest shouldBe expectedArm.digest
 
             // pushing again finds everything
             events.clear()
             images.push(reference, ImageSource.ociLayout(layout), PushOptions.builder().progress { events += it }.build())
-            assertThat(kinds(events)).containsExactly(ProgressEvent.Kind.EXISTED)
+            kinds(events).shouldContainExactly(ProgressEvent.Kind.EXISTED)
         }
     }
 
@@ -106,16 +111,16 @@ class ImageOperationsIntegrationTest {
             image.push(client, first)
 
             val resolved = images.resolve(first, amd64)
-            assertThat(resolved.manifest.mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST)
-            assertThat(resolved.index!!.mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST_LIST)
+            resolved.manifest.mediaType shouldBe MediaTypes.DOCKER_MANIFEST
+            resolved.index!!.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
             val pulled = images.pull(first, dir, PullOptions.builder().platforms(PlatformFilter.all()).build())
-            assertThat(pulled.root.mediaType).isEqualTo(MediaTypes.DOCKER_MANIFEST_LIST)
+            pulled.root.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
 
             val events = CopyOnWriteArrayList<ProgressEvent>()
             val second = target.repository("docker").withTag("v1")
             images.push(second, dir, PushOptions.builder().mountFrom(first.repositoryRef).progress { events += it }.build())
-            assertThat(kinds(events)).containsExactly(ProgressEvent.Kind.MOUNTED)
-            assertThat(client.manifest(second).bytes()).isEqualTo(image.manifestBytes())
+            kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+            client.manifest(second).bytes() shouldBe image.manifestBytes()
         }
     }
 
@@ -135,11 +140,11 @@ class ImageOperationsIntegrationTest {
 
                 val copied = reader.images().copy(sourceRef, target, CopyOptions.builder().destination(writer).progress { events += it }.build())
 
-                assertThat(copied.digest).isEqualTo(image.digest)
-                assertThat(kinds(events)).containsExactly(ProgressEvent.Kind.COMPLETED)
-                assertThat(copied.transferredBytes).isEqualTo(image.blobs.values.sumOf { it.size.toLong() })
-                assertThat(writer.manifest(target).bytes()).isEqualTo(image.manifestBytes())
-                image.blobs.keys.forEach { assertThat(writer.headBlob(target.repositoryRef, it)).isNotNull() }
+                copied.digest shouldBe image.digest
+                kinds(events).shouldContainExactly(ProgressEvent.Kind.COMPLETED)
+                copied.transferredBytes shouldBe image.blobs.values.sumOf { it.size.toLong() }
+                writer.manifest(target).bytes() shouldBe image.manifestBytes()
+                image.blobs.keys.forEach { writer.headBlob(target.repositoryRef, it).shouldNotBeNull() }
             }
         }
 
@@ -153,8 +158,8 @@ class ImageOperationsIntegrationTest {
         RegistryClient.builder().credentials(credentials).build().use { client ->
             val target = destination.repository("cross-single").withTag("arm")
             val copied = client.images().copy(sourceRef, target, CopyOptions.builder().platforms(PlatformFilter.single(arm64)).build())
-            assertThat(copied.root.platform).isEqualTo(arm64)
-            assertThat(client.images().resolve(target).platform).isEqualTo(arm64)
+            copied.root.platform shouldBe arm64
+            client.images().resolve(target).platform shouldBe arm64
         }
     }
 
@@ -169,17 +174,17 @@ class ImageOperationsIntegrationTest {
             val signature = ImageBuilder.artifact(image.root, "application/vnd.example.signature")
             // registry:2 has no referrers API: the push maintains the referrers tag
             client.images().push(sourceRepo.withDigest(signature.digest), signature.source())
-            assertThat(client.headManifest(sourceRepo.withTag("sha256-${image.digest.hex}"))).isNotNull()
-            assertThat(client.referrers(sourceRepo, image.digest).map { it.digest }).containsExactly(signature.digest)
+            client.headManifest(sourceRepo.withTag("sha256-${image.digest.hex}")).shouldNotBeNull()
+            client.referrers(sourceRepo, image.digest).map { it.digest }.shouldContainExactly(signature.digest)
 
             val target = destination.repository("referrers").withTag("v1")
             client.images().copy(sourceRepo.withTag("v1"), target, CopyOptions.builder().referrers(true).build())
 
             val referrers = client.referrers(target.repositoryRef, image.digest)
-            assertThat(referrers.map { it.digest }).containsExactly(signature.digest)
-            assertThat(referrers.single().artifactType).isEqualTo("application/vnd.example.signature")
+            referrers.map { it.digest }.shouldContainExactly(signature.digest)
+            referrers.single().artifactType shouldBe "application/vnd.example.signature"
             // zot has the referrers API, so no referrers tag was needed
-            assertThat(client.headManifest(target.repositoryRef.withTag("sha256-${image.digest.hex}"))).isNull()
+            client.headManifest(target.repositoryRef.withTag("sha256-${image.digest.hex}")).shouldBeNull()
         }
     }
 
@@ -198,13 +203,12 @@ class ImageOperationsIntegrationTest {
             client.images().pull(b, dir, PullOptions.builder().platforms(PlatformFilter.single(arm64)).build())
 
             val entries = ImageIndex.parse(Files.readAllBytes(dir.resolve("index.json"))).manifests
-            assertThat(entries.map { it.annotations[Annotations.REF_NAME] }).containsExactly("a", "b")
-            assertThat(entries.map { it.digest }).containsExactly(first.digest, second.digest)
+            entries.map { it.annotations[Annotations.REF_NAME] }.shouldContainExactly("a", "b")
+            entries.map { it.digest }.shouldContainExactly(first.digest, second.digest)
             // and back from the layout by name
             val c = target.repository("layout").withTag("c")
-            assertThat(client.images().push(c, ImageSource.ociLayout(dir, "b")).digest).isEqualTo(second.digest)
-            assertThat(client.images().push(c, ImageSource.ociLayout(dir, ImageReference(a.registry, a.repository, a.tag).toString())).digest)
-                .isEqualTo(first.digest)
+            client.images().push(c, ImageSource.ociLayout(dir, "b")).digest shouldBe second.digest
+            client.images().push(c, ImageSource.ociLayout(dir, ImageReference(a.registry, a.repository, a.tag).toString())).digest shouldBe first.digest
         }
     }
 

@@ -15,6 +15,8 @@ evaluationDependsOn(":kirc")
 val kircTestOutput = project(":kirc").extensions.getByType<SourceSetContainer>()["test"].output
 dependencies {
     testImplementation(kircTestOutput)
+    // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
+    testImplementation(libs.assertj)
 }
 
 // A temporary directory of its own for the tests: they check that no archive spool file (kirc-archive-*) is left,
