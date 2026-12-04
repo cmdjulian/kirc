@@ -8,10 +8,20 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' }}
+
+# Both jobs start the integration registries (integration/compose.yaml) with the runner's Docker and must not skip
+# them (KIRC_IT_REQUIRED). The registries keep their data in memory: the resource tests divide their layer sizes by 4
+# (-Pkirc.resource.divisor=4, ~6 GiB instead of ~25 GiB), which fits the 16 GiB of a standard runner.
 jobs:
   jvm:
     name: JVM (JDK 21)
     runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      KIRC_IT_REQUIRED: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-java@v5
@@ -29,42 +39,62 @@ jobs:
             | sudo tar -xz -C /usr/local/bin crane
           crane version
       - name: Build and test
-        # The integration and Docker parity tests start registries with docker compose (integration/compose.yaml) and
-        # must not be skipped.
-        env:
-          KIRC_IT_REQUIRED: "true"
+        # unit, protocol, integration and Docker parity tests, kirc-testing's Testcontainers tests, KDoc check
         run: ./gradlew build koverXmlReport
       - name: Resource test
-        # push, pull and copy of a ~2.75 GiB image with a 48 MiB heap
+        # push, pull, copy, export and import of large synthetic images with a 48 MiB heap
+        run: ./gradlew resourceTest -Pkirc.resource.divisor=4
+      - name: Sample CLI smoke test (JVM)
+        run: ./gradlew :samples:native-cli:smokeTest
+      - name: JitPack build
+        # what jitpack.yml runs: no Docker there, so nothing may need the registries
         env:
-          KIRC_IT_REQUIRED: "true"
-        run: ./gradlew resourceTest
+          JITPACK: "true"
+        run: ./gradlew publishToMavenLocal -Pkirc.integration=false
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: jvm-test-reports
-          path: '**/build/reports/tests/'
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 7
 
   native:
     name: Native (GraalVM 21)
     runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      KIRC_IT_REQUIRED: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: graalvm/setup-graalvm@v1
         with:
+          # sets JAVA_HOME and GRAALVM_HOME; Gradle's toolchain finds it for the reflection guard too
           java-version: 21
           distribution: graalvm-community
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@v6
         with:
-          # Only the default branch writes the cache by default; v2 must write its own.
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' }}
       - name: Native tests
-        env:
-          KIRC_IT_REQUIRED: "true"
         run: ./gradlew nativeTest
+      - name: Reflection guard
+        # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code
+        run: ./gradlew reflectionGuard
+      - name: Sample CLI (native)
+        # builds samples/native-cli with nativeCompile and runs every command against the integration registries
+        run: ./gradlew :samples:native-cli:nativeSmokeTest
       - name: Native resource test
-        env:
-          KIRC_IT_REQUIRED: "true"
-        run: ./gradlew nativeResourceTest
+        run: ./gradlew nativeResourceTest -Pkirc.resource.divisor=4
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: native-test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+            **/build/reflection-guard/agent/
+          retention-days: 7

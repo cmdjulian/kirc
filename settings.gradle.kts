@@ -1,6 +1,6 @@
 rootProject.name = "kirc"
 
-include("kirc", "kirc-coroutines", "kirc-reactor", "kirc-testing", "benchmarks")
+include("kirc", "kirc-coroutines", "kirc-reactor", "kirc-testing", "benchmarks", "samples:native-cli")
 
 pluginManagement {
     repositories {

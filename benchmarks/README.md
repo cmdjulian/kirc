@@ -133,3 +133,12 @@ pull and about 1 GiB/s on push, far above typical registry links, with bounded h
 on par with Ktor at lower CPU. The JDK client's zero dependencies and native-image friendliness outweigh the pull gap.
 If very high per-client pull throughput ever matters, `JdkHttpTransport` can spread parallel blob transfers over a
 small pool of `HttpClient`s (variant D) without changing the design.
+
+## Outcome in kirc 2
+
+The pool was adopted (decision in [`docs/v2-plan.md`](../docs/v2-plan.md)): kirc's `JdkHttpTransport` spreads
+exchanges over a small pool of `HttpClient`s, giving each new exchange the least busy client. Clients are created on
+demand up to `JdkHttpTransport.Builder.clients(n)` (default `min(8, available processors)`), so sequential use needs a
+single client and selector thread, while parallel blob transfers (3 down / 5 up by default) get their own clients like
+variant D. The variants above are the phase-0 prototypes in this module (`JdkTransport`, `KtorTransport`), not kirc's
+transport; the benchmark is kept as the record of that decision and still builds with the library (`./gradlew build`).

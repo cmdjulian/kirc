@@ -1,6 +1,7 @@
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -12,8 +13,15 @@ plugins {
 
 val publishedModules = setOf("kirc", "kirc-coroutines", "kirc-reactor", "kirc-testing")
 
+// Modules whose main code must run in a native image without reachability metadata (docs/v2-plan.md, "GraalVM").
+val nativeModules = setOf("kirc", "kirc-coroutines", "kirc-reactor")
+
+// JitPack serves the modules as com.github.cmdjulian.kirc:<module>; publishing them with that group on JitPack keeps the
+// dependencies between the modules' POMs resolvable there.
+val jitpack = System.getenv("JITPACK") == "true"
+
 subprojects {
-    group = "de.cmdjulian.kirc"
+    group = if (jitpack) "com.github.cmdjulian.kirc" else "de.cmdjulian.kirc"
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         configure<KotlinJvmProjectExtension> {
@@ -44,10 +52,27 @@ subprojects {
         }
     }
 
+    if (name in nativeModules) pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        reflectionGuard()
+    }
+
     if (name in publishedModules) pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         configure<KotlinJvmProjectExtension> {
             explicitApi()
         }
+
+        val kdocCheck = tasks.register("kdocCheck") {
+            group = "verification"
+            description = "Fails if a public declaration of the main sources has no KDoc."
+            val sources = layout.projectDirectory.dir("src/main/kotlin")
+            inputs.dir(sources)
+            doLast {
+                val missing = sources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted()
+                    .flatMap { file -> undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(rootDir)}:$it" } }.toList()
+                if (missing.isNotEmpty()) throw GradleException("public declarations without KDoc:\n" + missing.joinToString("\n") { "  $it" })
+            }
+        }
+        tasks.named("check") { dependsOn(kdocCheck) }
 
         apply(plugin = "maven-publish")
 
@@ -89,7 +114,7 @@ subprojects {
 
         // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
         // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
-        if (System.getenv("JITPACK") == "true") {
+        if (jitpack) {
             tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
         }
     }
@@ -100,4 +125,159 @@ dependencies {
     kover(project(":kirc-coroutines"))
     kover(project(":kirc-reactor"))
     kover(project(":kirc-testing"))
+}
+
+/**
+ * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
+ * native-image tracing agent, `reflectionGuard` fails if the recorded reachability metadata (reflection, JNI, proxies,
+ * serialization, ...) names any class of `de.cmdjulian.kirc` other than the test classes. Accesses made by the tests
+ * themselves (JUnit, AssertJ, the test classes, e.g. the facade parity tests' `java.lang.reflect`) are left out with a
+ * caller filter, so what remains is what kirc's main code (or a library on its behalf) would need metadata for.
+ * Needs a GraalVM JDK 21 the toolchain can find (GRAALVM_HOME/JAVA_HOME of a GraalVM, or SDKMAN); CI runs it in the
+ * native job.
+ */
+fun Project.reflectionGuard() {
+    val agentOutput = layout.buildDirectory.dir("reflection-guard/agent")
+    val callerFilter = layout.buildDirectory.file("reflection-guard/caller-filter.json")
+    // the test classes of this module and of kirc (the facades' tests use kirc's test helpers)
+    val testClassDirs = listOf(project, project(":kirc")).distinct().flatMap { p ->
+        listOf("kotlin", "java").map { p.layout.buildDirectory.dir("classes/$it/test").get().asFile }
+    }
+    fun testClassNames(): Set<String> = testClassDirs.filter { it.isDirectory }.flatMap { dir ->
+        dir.walk().filter { it.isFile && it.name.endsWith(".class") }
+            .map { it.relativeTo(dir).path.removeSuffix(".class").replace(File.separatorChar, '.') }.toList()
+    }.toSet()
+
+    val toolchains = extensions.getByType<JavaToolchainService>()
+    val test = tasks.named<Test>("test")
+    val agentTest = tasks.register<Test>("agentTest") {
+        group = "verification"
+        description = "Runs the tests under the GraalVM native-image tracing agent (see reflectionGuard)."
+        testClassesDirs = test.get().testClassesDirs
+        classpath = test.get().classpath
+        systemProperties(test.get().systemProperties)
+        useJUnitPlatform { excludeTags("docker-parity") }
+        // kotlinx.coroutines recovers stack traces of exceptions (copying them reflectively) when assertions are on,
+        // as in tests; applications and native images run without -ea, so the guard records what they would do
+        systemProperty("kotlinx.coroutines.stacktrace.recovery", "false")
+        javaLauncher = toolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            nativeImageCapable = true
+        }
+        outputs.dir(agentOutput)
+        outputs.upToDateWhen { false }
+        jvmArgumentProviders.add(CommandLineArgumentProvider {
+            listOf(
+                "-agentlib:native-image-agent=config-output-dir=${agentOutput.get().asFile.absolutePath}," +
+                    "caller-filter-file=${callerFilter.get().asFile.absolutePath}",
+            )
+        })
+        doFirst {
+            agentOutput.get().asFile.deleteRecursively()
+            (systemProperties["java.io.tmpdir"] as String?)?.let { File(it).mkdirs() }
+            // last matching rule wins: everything, except calls from the tests and their frameworks
+            val excluded = listOf("org.junit.**", "org.opentest4j.**", "org.assertj.**", "org.gradle.**", "worker.org.gradle.**") +
+                testClassNames()
+            val rules = listOf("""{"includeClasses":"**"}""") + excluded.map { """{"excludeClasses":"$it"}""" }
+            callerFilter.get().asFile.apply { parentFile.mkdirs() }.writeText("{\"rules\":[\n" + rules.joinToString(",\n") + "\n]}\n")
+        }
+    }
+
+    // coverage comes from test; without this, kover would make koverXmlReport run agentTest (and need a GraalVM) too
+    pluginManager.withPlugin("org.jetbrains.kotlinx.kover") {
+        configure<KoverProjectExtension> {
+            currentProject { instrumentation { disabledForTestTasks.add("agentTest") } }
+        }
+    }
+
+    tasks.register("reflectionGuard") {
+        group = "verification"
+        description = "Fails if the tests under the tracing agent record reachability metadata for kirc's main code."
+        dependsOn(agentTest)
+        doLast {
+            val files = agentOutput.get().asFile.walk().filter { it.isFile && it.name.endsWith(".json") }.toList()
+            check(files.isNotEmpty()) { "the tracing agent wrote no metadata to ${agentOutput.get()}" }
+            val testClasses = testClassNames()
+            val found = files.flatMap { file ->
+                recordedClasses(groovy.json.JsonSlurper().parse(file))
+                    .filter { (name, _) -> name.startsWith("de.cmdjulian.kirc") && name.substringBefore("$$") !in testClasses }
+                    // JUnit's @EnumSource reads constants with Class.getEnumConstants, which native images support for
+                    // every enum: the agent records it as a call of values() on the enum
+                    .filterNot { (_, entry) -> entry.keys == setOf("name", "methods") && entry["methods"] == listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>())) }
+                    .map { (name, _) -> "${file.name}: $name" }
+            }.distinct()
+            if (found.isNotEmpty()) {
+                throw GradleException(
+                    "kirc's main code needs reachability metadata (it must work natively without any):\n" +
+                        found.joinToString("\n") { "  $it" } + "\nsee ${agentOutput.get()}",
+                )
+            }
+            logger.lifecycle("reflection guard: no reachability metadata for kirc in ${files.size} files of ${agentOutput.get()}")
+        }
+    }
+}
+
+/**
+ * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, proxy `interfaces`) with their
+ * entries; parameter types, conditions and resources are not classes the metadata is for.
+ */
+fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
+    is List<*> -> json.flatMap { recordedClasses(it) }
+    is Map<*, *> -> json.flatMap { (key, value) ->
+        when {
+            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs") -> emptyList()
+            (key == "name" || key == "type") && value is String -> listOf(value to json)
+            key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
+            else -> recordedClasses(value)
+        }
+    }
+    else -> emptyList()
+}
+
+/**
+ * The public declarations of a Kotlin file without KDoc, as `line: declaration`. A declaration is documented by a KDoc
+ * right above it (annotations in between are fine); a property also by `@property` in the KDoc of its class, and
+ * constructor properties are left to that. Companion objects and overrides need none.
+ */
+fun undocumentedDeclarations(lines: List<String>): List<String> {
+    val declaration = Regex("""^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+)*public\s""")
+    val property = Regex("""public\s+(?:const\s+)?(?:val|var)\s+(\w+)""")
+    fun kdocAbove(index: Int): String? {
+        var j = index - 1
+        while (j >= 0 && lines[j].trim().startsWith("@")) j--
+        if (j < 0 || !lines[j].trim().endsWith("*/")) return null
+        var k = j
+        while (k >= 0 && "/**" !in lines[k]) k--
+        return if (k < 0) null else lines.subList(k, j + 1).joinToString("\n")
+    }
+    fun insideParameterList(index: Int): Boolean {
+        var depth = 0
+        for (j in index - 1 downTo 0) {
+            val line = lines[j]
+            depth += line.count { it == ')' } - line.count { it == '(' }
+            if (depth < 0) return true
+            if (line.trim().endsWith("{") || line.trim() == "}") return false
+        }
+        return false
+    }
+    return lines.indices.filter { i -> declaration.containsMatchIn(lines[i]) }.mapNotNull { i ->
+        val text = lines[i].trim()
+        val name = property.find(text)?.groupValues?.get(1)
+        when {
+            "public companion object" in text -> null
+            kdocAbove(i) != null -> null
+            name != null && insideParameterList(i) -> null
+            name != null -> {
+                // the KDoc of the enclosing class may document it with @property
+                val indent = lines[i].indexOfFirst { !it.isWhitespace() }
+                val owner = (i - 1 downTo 0).firstOrNull { j ->
+                    lines[j].isNotBlank() && lines[j].indexOfFirst { !it.isWhitespace() } < indent &&
+                        Regex("""\b(class|object|interface)\b""").containsMatchIn(lines[j])
+                }
+                val documented = owner?.let(::kdocAbove)?.let { Regex("""@property\s+$name\b""").containsMatchIn(it) } == true
+                if (documented) null else "${i + 1}: $text"
+            }
+            else -> "${i + 1}: $text"
+        }
+    }
 }

@@ -1,6 +1,8 @@
 # kirc v2 – Plan
 
-Status: agreed design, 2026-12-03. v2 is a breaking rewrite; v1 stays on the `1.x` line.
+Status: agreed design, 2026-12-03. Phases 0–8 done (2026-12-04), `2.0.0-RC1` ready for JitPack; next is phase 9
+(consumer migration, see [migration-v1-to-v2.md](migration-v1-to-v2.md)). v2 is a breaking rewrite; v1 stays on the
+`1.x` line.
 
 ## Goals
 
@@ -258,6 +260,52 @@ Decided in phase 6:
 - Ship `META-INF/native-image/de.cmdjulian/kirc/native-image.properties` only if needed (e.g. resource includes).
 - Proven by tests (below), not by metadata.
 
+### Native, release (phase 8)
+
+Decided in phase 8:
+- Reflection guard: `agentTest` (in `kirc`, `kirc-coroutines`, `kirc-reactor`; root `build.gradle.kts`) runs the
+  module's tests without the Docker parity tests on a GraalVM JDK 21 (toolchain with `nativeImageCapable`) under
+  `native-image-agent` with a caller filter that drops accesses made by the tests themselves (JUnit, AssertJ, the test
+  classes, e.g. the parity tests' `java.lang.reflect`); `reflectionGuard` parses the generated metadata (reflection,
+  JNI, proxies, serialization, predefined classes) and fails on any recorded `de.cmdjulian.kirc` class that is not a
+  test class. Two library behaviours are excluded on purpose: kotlinx.coroutines' stack-trace recovery (it copies
+  exceptions reflectively only when assertions are on, as in tests; `-Dkotlinx.coroutines.stacktrace.recovery=false`)
+  and JUnit's `@EnumSource` (`values()` through `Class.getEnumConstants`, which native images support for every enum).
+  The first run found exactly these, nothing in kirc. CI runs it in the native job.
+- Sample CLI `samples/native-cli` (`kirc` binary, kirc + kirc-coroutines, not published): resolve, pull, push, export,
+  import, copy, tags, login (Docker config check: ping, then an authenticated call; a 404 counts as authenticated).
+  `nativeSmokeTest` / `smokeTest` run `smoke-test.sh` with the native binary / JVM distribution: it starts the
+  integration registries itself (own state dir), builds an OCI layout with shell tools and runs every command,
+  including Basic and token logins from a generated Docker config.
+- `kirc-testing`: `RegistryContainer` (Testcontainers `GenericContainer`, `registry:3.1.2` by default) with `Auth`
+  `ANONYMOUS`, `BASIC` (htpasswd written at start with an own bcrypt implementation; Blowfish's tables are computed as
+  the hex digits of pi) and `TOKEN` (a second `cesanta/docker_auth:1.14.0` container, RSA key + self-signed X.509
+  certificate written as DER by hand, legacy key ID for `registry` images tagged `2…`, JWK thumbprint otherwise);
+  `client()`, `clientBuilder()`, `registryHosts()` (plain http endpoint), `reference(name)`, `credentials()`.
+  `ImageFixture`: in-memory `ImageSource` with gzip tar layers of random files (commons-compress, already a runtime
+  dependency of kirc), config with diff ids, `index`/`multiPlatform`, Docker media types, `seed` for reproducible
+  digests. Dependencies: kirc and testcontainers only (plus kirc's commons-compress).
+- Resources in CI: `-Pkirc.resource.divisor=4` divides the resource tests' layer sizes (at least 64 MiB each; largest
+  512 MiB, ten times the heap), so the registries' tmpfs holds about 6 GiB instead of about 25 GiB on 16 GiB runners.
+- Release: version `2.0.0-RC1`; on JitPack (`JITPACK=true`) the group is `com.github.cmdjulian.kirc`, so the POMs'
+  dependencies between modules are the coordinates JitPack serves; `jitpack.yml` runs only `publishToMavenLocal` with
+  `-Pkirc.integration=false` (no Docker there). `kdocCheck` (part of `check`) fails on public declarations without
+  KDoc (a KDoc above, or `@property` in the class KDoc); Dokka is not set up.
+
+Known gaps (after phase 8):
+- No API to verify credentials without a resource (`docker login` semantics): `ping` does not authenticate; use an
+  authenticated call such as `tags` (the sample CLI's `login` does that).
+- Registry mirrors (Docker's `registry-mirrors` with fallback to Docker Hub) are not implemented; `RegistryHosts`
+  endpoint overrides replace a registry's endpoint without fallback.
+- `docker save`/`docker push` digest parity for the containerd image store was verified by hand (Docker 29 in dind);
+  CI's Docker uses the graphdriver, where the parity tests check the weaker properties described in phase 6.
+- The reflection guard sees what the tests exercise; code paths without tests are not traced.
+- `kirc-testing` is JVM only; `RegistryContainer` picks the token key ID format from the image tag (override with
+  `withLegacyTokenKeyId`), zot is not supported there.
+- The coroutine test "cancelling an export aborts it and leaves no file" failed once under the tracing agent while
+  other test JVMs ran in parallel (registry did not see the connection closed within 10 s); 12 isolated runs passed.
+- Kotlin Multiplatform is not built (the model keeps it possible), no Dokka site.
+
 ## Test strategy
 
 | Layer | What | JVM | Native |
@@ -290,7 +338,7 @@ CI: unit + protocol → integration → Docker parity → GraalVM `nativeTest` +
 | 5 High-level ops | resolve, pull, push, copy with parallelism, mount, verification | Docker parity for push/pull; `resourceTest` green |
 | 6 Archives | `ImageArchive`, import, export (all formats, gzip + zstd, multi-image) | `docker save` → import digests match; export → `docker load` same image ID; `resourceTest` green |
 | 7 Facades + Java | `kirc-coroutines`, `kirc-reactor`, Java test source set | VT/interrupt/pinning/parity tests green |
-| 8 Native + release | reflection guard, sample native CLI, docs, v1 → v2 migration guide | `2.0.0-RC1` on JitPack |
+| 8 Native + release | reflection guard, sample native CLI, kirc-testing, docs, v1 → v2 migration guide | `2.0.0-RC1` on JitPack (done: build ready, tag pending) |
 | 9 Consumer migration | backend, then scripts-engine (drop `@RegisterReflectionForBinding`, own `Platform.current`, config walker), then etadeploy (drop auth locator, export code, kirc agent traces) | all consumers green on 2.0.0 |
 
 ## Consumer needs to keep in mind
