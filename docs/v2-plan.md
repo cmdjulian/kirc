@@ -40,7 +40,8 @@ Validated in phase 0 by a benchmark (`benchmarks/README.md`): coroutine facade h
 | Artifact | Contents | Dependencies |
 |---|---|---|
 | `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress (tar; brings commons-io/-lang3/-codec), aircompressor 2.x (pure-Java zstd) |
-| `kirc-coroutines` | `SuspendingRegistryClient`, `SuspendingImageOperations` | kirc, kotlinx-coroutines-core |
+| `kirc-kotlin` | opt-in Kotlin API: `RegistryClient { … }` configuration DSL, named-argument extensions of the operations and `ImageArchive.open` | kirc |
+| `kirc-coroutines` | `SuspendingRegistryClient`, `SuspendingImageOperations` | kirc-kotlin, kotlinx-coroutines-core |
 | `kirc-reactor` | `ReactiveRegistryClient`, `ReactiveImageOperations` | kirc, reactor-core |
 | `kirc-testing` (optional) | Testcontainers registry (anonymous / Basic / token), image fixture builder | testcontainers |
 
@@ -133,6 +134,20 @@ Decided in phase 7:
   demand.
 - No MDC copying (kirc has no logging framework): every call runs on a new virtual thread, so callbacks do not see
   the caller's `ThreadLocal`s or the coroutine / Reactor context; documented on the facades.
+
+Kotlin API (`kirc-kotlin`, after phase 8):
+- Configuration DSL `RegistryClient { credentials { … }; hosts { … }; transfers { parallel = 8 }; timeouts { … } }`
+  (`operator fun RegistryClient.Companion.invoke`, not a top-level function; a member `create(…)` would shadow an
+  extension of that name). It only drives `RegistryClient.Builder`, which keeps the defaults and validation; a test
+  fails when a builder method has no DSL counterpart. `kotlin.time.Duration`, `Duration.INFINITE` disables a timeout.
+- Named-argument extensions for pull, push, copy, export and `ImageArchive.open`, translated to the core's vararg
+  options (`null` adds none). A call without named options resolves to the member; the trailing progress lambda is a
+  `ProgressListener` (transfer threads).
+- `kirc-coroutines` builds on it: `SuspendingRegistryClient { … }` (same DSL), the transfers take the same named
+  arguments instead of varargs, and progress is a suspending lambda run in the caller's coroutine context, one event at
+  a time. The core listener only enqueues (never waits for the lambda); per blob only the latest pending `PROGRESS`
+  is kept, `STARTED` and final events are never dropped; the call returns after every event was delivered, a failing
+  lambda cancels the transfer.
 - No twins for the methods returning a raw `InputStream` (`blob(repository, digest)`, `blobRange`); the parity
   tests (JVM only, `java.lang.reflect`) list them as the only exclusions besides the client's static factories.
 - Tests: the facades' tests use kirc's test helpers (mock registry), check that the core runs only on the facade's
@@ -263,7 +278,7 @@ Decided in phase 6:
 ### Native, release (phase 8)
 
 Decided in phase 8:
-- Reflection guard: `agentTest` (in `kirc`, `kirc-coroutines`, `kirc-reactor`; root `build.gradle.kts`) runs the
+- Reflection guard: `agentTest` (in `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`; root `build.gradle.kts`) runs the
   module's tests without the Docker parity tests on a GraalVM JDK 21 (toolchain with `nativeImageCapable`) under
   `native-image-agent` with a caller filter that drops accesses made by the tests themselves (JUnit, AssertJ, the test
   classes, e.g. the parity tests' `java.lang.reflect`); `reflectionGuard` parses the generated metadata (reflection,

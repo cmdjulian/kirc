@@ -5,7 +5,7 @@ plugins {
 }
 
 dependencies {
-    api(project(":kirc"))
+    api(project(":kirc-kotlin"))
     api(libs.kotlinx.coroutines.core)
 }
 

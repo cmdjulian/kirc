@@ -8,7 +8,7 @@ maps the 1.x API to 2.0, lists the behavioural changes.
 | 1.x (`com.github.cmdjulian.kirc:…`) | 2.0 (`com.github.cmdjulian.kirc:…:2.0.0-RC1`) |
 |---|---|
 | `blocking` (`kirc-blocking`) | `kirc` |
-| `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc`) |
+| `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc` and `kirc-kotlin`) |
 | `reactive` (`kirc-reactive`) | `kirc-reactor` (brings `kirc`) |
 | `kirc-core`, `kirc-image` | part of `kirc` |
 | – | `kirc-testing` (Testcontainers registry + image fixtures, test scope) |
@@ -25,7 +25,7 @@ goodforgod graalvm hints.
 | 1.x | 2.0 |
 |---|---|
 | `BlockingContainerImageClientFactory.create(url, credentials, proxy, skipTlsVerify, keystore, timeout, tmpPath)` | `RegistryClient.builder()…build()` (see [Client construction](#client-construction)); no base URL, the registry is part of every reference |
-| `SuspendingContainerImageClientFactory.create(…)` | `RegistryClient.builder()…build().suspending()` (`kirc-coroutines`) |
+| `SuspendingContainerImageClientFactory.create(…)` | `SuspendingRegistryClient { … }` or `RegistryClient.builder()…build().suspending()` (`kirc-coroutines`) |
 | `ReactiveContainerImageClientFactory.create(…)` | `RegistryClient.builder()…build().reactive()`, Java: `KircReactor.reactive(client)` (`kirc-reactor`) |
 | `BlockingContainerImageRegistryClient` | `RegistryClient` (+ `client.images()`: `ImageOperations`) |
 | `SuspendingContainerImageRegistryClient` | `SuspendingRegistryClient` (+ `images()`: `SuspendingImageOperations`) |
