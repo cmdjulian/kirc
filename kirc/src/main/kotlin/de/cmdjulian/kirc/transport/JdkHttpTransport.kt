@@ -1,0 +1,391 @@
+package de.cmdjulian.kirc.transport
+
+import java.io.IOException
+import java.io.InputStream
+import java.net.Proxy
+import java.net.ProxySelector
+import java.net.Socket
+import java.net.http.HttpClient
+import java.net.http.HttpRequest.BodyPublisher
+import java.net.http.HttpRequest.BodyPublishers
+import java.net.http.HttpResponse.BodyHandlers
+import java.security.KeyStore
+import java.security.cert.X509Certificate
+import java.time.Duration
+import java.util.Base64
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.ReentrantLock
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509ExtendedTrustManager
+import javax.net.ssl.X509TrustManager
+import kotlin.concurrent.withLock
+import java.net.http.HttpRequest as JdkRequest
+
+/**
+ * [HttpTransport] on the JDK `java.net.http.HttpClient`.
+ *
+ * - HTTP/1.1 only, redirects are never followed, the client executor runs on virtual threads.
+ * - Exchanges are spread over a small pool of `HttpClient`s, always picking the least busy one. Every `HttpClient`
+ *   does its socket I/O on one selector thread, which limits a single client to roughly 1 GiB/s; the pool lets
+ *   parallel blob transfers scale. Clients are created on demand, so sequential use needs only one.
+ * - TLS, proxy and connect timeout are configured per transport, never through JVM-global system properties.
+ *
+ * Create it with [create] or [builder]; close it when done.
+ */
+public class JdkHttpTransport private constructor(builder: Builder) : HttpTransport {
+    private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+    private val poolSize = builder.clients
+    private val connectTimeout = builder.connectTimeout
+    private val sslContext = builder.buildSslContext()
+    private val proxy = builder.proxy
+    private val proxyAuthorization = builder.proxyAuthorization
+    private val lock = ReentrantLock()
+
+    @Volatile
+    private var slots: List<Slot> = emptyList()
+
+    @Volatile
+    private var closed = false
+
+    private class Slot(val client: HttpClient) {
+        val inFlight = AtomicInteger()
+    }
+
+    @Throws(IOException::class, InterruptedException::class)
+    override fun execute(request: HttpRequest): HttpResponse {
+        check(!closed) { "transport is closed" }
+        val slot = acquire()
+        try {
+            val response = slot.client.send(toJdk(request), BodyHandlers.ofInputStream())
+            val headers = Headers.builder()
+            response.headers().map().forEach { (name, values) ->
+                if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
+            }
+            // The body is null when the proxy refused a CONNECT tunnel (e.g. 407); the response is the proxy's then.
+            val body = response.body() ?: InputStream.nullInputStream()
+            return HttpResponse(response.statusCode(), headers.build(), ResponseBody(body, slot))
+        } catch (e: Throwable) {
+            slot.inFlight.decrementAndGet()
+            throw e
+        }
+    }
+
+    /** The number of exchanges in flight per pooled client, for tests. */
+    internal fun load(): List<Int> = slots.map { it.inFlight.get() }
+
+    private fun acquire(): Slot {
+        val current = slots
+        val best = current.minByOrNull { it.inFlight.get() }
+        if (best != null) {
+            // Claim an idle client atomically, so two callers never both take the same one while others are idle.
+            if (best.inFlight.compareAndSet(0, 1)) return best
+            if (current.size >= poolSize) {
+                best.inFlight.incrementAndGet()
+                return best
+            }
+        }
+        return lock.withLock {
+            check(!closed) { "transport is closed" }
+            val slot = if (slots.size < poolSize) Slot(newClient()).also { slots = slots + it } else slots.minBy { it.inFlight.get() }
+            slot.inFlight.incrementAndGet()
+            slot
+        }
+    }
+
+    private fun newClient(): HttpClient {
+        val builder = HttpClient.newBuilder()
+            .version(HttpClient.Version.HTTP_1_1)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .executor(executor)
+            .sslContext(sslContext)
+        connectTimeout?.let(builder::connectTimeout)
+        proxy?.let(builder::proxy)
+        return builder.build()
+    }
+
+    private fun toJdk(request: HttpRequest): JdkRequest {
+        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body))
+        request.headers.toMap().forEach { (name, values) ->
+            if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
+        }
+        val contentType = request.body.contentType
+        if (contentType != null && "Content-Type" !in request.headers) builder.header("Content-Type", contentType)
+        if (proxyAuthorization != null && proxy != null && viaProxy(request)) {
+            // The JDK sends Proxy-* headers only to the proxy, never to the target server.
+            builder.setHeader("Proxy-Authorization", proxyAuthorization)
+        }
+        return builder.build()
+    }
+
+    private fun viaProxy(request: HttpRequest): Boolean = try {
+        proxy!!.select(request.uri).any { it.type() != Proxy.Type.DIRECT }
+    } catch (_: IllegalArgumentException) {
+        false
+    }
+
+    private fun publisher(body: RequestBody): BodyPublisher = when (body) {
+        is RequestBody.Empty -> BodyPublishers.noBody()
+        is RequestBody.Bytes -> BodyPublishers.ofByteArray(body.bytes)
+        is RequestBody.File -> BodyPublishers.ofFile(body.path)
+        is RequestBody.Stream -> {
+            val stream = BodyPublishers.ofInputStream { body.opener.open() }
+            if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
+        }
+    }
+
+    /** Aborts running exchanges and releases all clients and their threads. */
+    override fun close() {
+        val toClose = lock.withLock {
+            closed = true
+            slots.also { slots = emptyList() }
+        }
+        toClose.forEach { it.client.shutdownNow() }
+        try {
+            toClose.forEach { it.client.awaitTermination(Duration.ofSeconds(5)) }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        executor.shutdownNow()
+    }
+
+    /** Releases the pool slot on close and turns an interrupt during a read into `InterruptedException`. */
+    private class ResponseBody(private val delegate: InputStream, private val slot: Slot) : InputStream() {
+        private val closed = AtomicBoolean()
+
+        override fun read(): Int = io { delegate.read() }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = io { delegate.read(b, off, len) }
+
+        override fun skip(n: Long): Long = io { delegate.skip(n) }
+
+        override fun available(): Int = io { delegate.available() }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                slot.inFlight.decrementAndGet()
+                delegate.close()
+            }
+        }
+
+        private inline fun <T> io(block: () -> T): T = try {
+            block()
+        } catch (e: IOException) {
+            if (Thread.interrupted() || e.cause is InterruptedException) {
+                close()
+                throw InterruptedException("interrupted while reading the response body").apply { addSuppressed(e) }
+            }
+            throw e
+        }
+    }
+
+    /** Configures a [JdkHttpTransport]. Not thread-safe. */
+    public class Builder internal constructor() {
+        internal var clients: Int = DEFAULT_CLIENTS
+        internal var connectTimeout: Duration? = Duration.ofSeconds(30)
+        private var sslContext: SSLContext? = null
+        private var trustStore: KeyStore? = null
+        private var trustedCertificates: List<X509Certificate> = emptyList()
+        private var keyStore: KeyStore? = null
+        private var keyPassword: CharArray? = null
+        private var insecure = false
+        private var insecureRegistries: RegistryHosts? = null
+        internal var proxy: ProxySelector? = null
+        internal var proxyAuthorization: String? = null
+
+        /**
+         * The maximum number of pooled `HttpClient`s; default `min(8, available processors)`. Use the number of
+         * parallel blob transfers for maximum throughput, 1 to keep all connections in one client.
+         */
+        public fun clients(count: Int): Builder = apply {
+            require(count >= 1) { "clients must be at least 1, was $count" }
+            clients = count
+        }
+
+        /** The TCP connect timeout, default 30 s; `null` waits as long as the operating system does. */
+        public fun connectTimeout(timeout: Duration?): Builder = apply {
+            require(timeout == null || !timeout.isNegative && !timeout.isZero) { "invalid connect timeout: $timeout" }
+            connectTimeout = timeout
+        }
+
+        /** Uses [context] for TLS as is; overrides [trustStore], [trustedCertificates] and [keyStore]. */
+        public fun sslContext(context: SSLContext): Builder = apply { sslContext = context }
+
+        /** Trusts only the certificates in [store] instead of the JVM's default trust store. */
+        public fun trustStore(store: KeyStore): Builder = apply { trustStore = store }
+
+        /**
+         * Trusts [certificates] in addition to the JVM's default trust store, like Docker's
+         * `/etc/docker/certs.d/<host>/ca.crt`.
+         */
+        public fun trustedCertificates(certificates: Collection<X509Certificate>): Builder = apply {
+            trustedCertificates = certificates.toList()
+        }
+
+        /** Presents the client certificate and key in [store] (mutual TLS). */
+        public fun keyStore(store: KeyStore, password: CharArray): Builder = apply {
+            keyStore = store
+            keyPassword = password.copyOf()
+        }
+
+        /**
+         * Accepts any server certificate and host name. Only for tests and registries on trusted networks: it makes
+         * TLS connections open to man-in-the-middle attacks.
+         */
+        public fun insecureSkipTlsVerify(insecure: Boolean): Builder = apply { this.insecure = insecure }
+
+        /**
+         * Skips certificate and host name verification for the registries [hosts] considers insecure (loopback hosts
+         * and those configured with [RegistryHosts.Builder.insecure]) and verifies all others, like the Docker
+         * daemon does for its `insecure-registries`. Pass the same [RegistryHosts] the client uses. Cannot be
+         * combined with [sslContext].
+         */
+        public fun insecureRegistries(hosts: RegistryHosts): Builder = apply { insecureRegistries = hosts }
+
+        /** Routes requests through the proxies [selector] chooses; default: no proxy. */
+        public fun proxy(selector: ProxySelector): Builder = apply { proxy = selector }
+
+        /**
+         * Authenticates at the proxy with Basic authentication. The `Proxy-Authorization` header is sent
+         * preemptively, only to proxies, never to registries.
+         *
+         * **Limitation for `https` targets** (almost every registry): the JDK client tunnels them with `CONNECT` and
+         * strips Basic proxy credentials from it while the JVM-wide system property
+         * `jdk.http.auth.tunneling.disabledSchemes` disables `Basic`, which it does by default. Such proxies answer
+         * 407 then. To use them, start the JVM with `-Djdk.http.auth.tunneling.disabledSchemes=` (kirc never changes
+         * system properties itself). Plain `http` targets work without it.
+         *
+         * A JDK `Authenticator` is deliberately not used: it is subject to the same `CONNECT` restriction and makes
+         * the client fail with "No credentials provided" on a registry's `Basic` 401 instead of returning it.
+         */
+        public fun proxyCredentials(username: String, password: CharArray): Builder = apply {
+            val encoded = Base64.getEncoder().encodeToString("$username:${String(password)}".encodeToByteArray())
+            proxyAuthorization = "Basic $encoded"
+        }
+
+        /** Creates the transport. */
+        public fun build(): JdkHttpTransport = JdkHttpTransport(this)
+
+        internal fun buildSslContext(): SSLContext {
+            sslContext?.let {
+                check(insecureRegistries == null) { "insecureRegistries cannot be combined with a custom sslContext" }
+                return it
+            }
+            val selective = insecureRegistries
+            if (!insecure && selective == null && trustStore == null && trustedCertificates.isEmpty() && keyStore == null) {
+                return SSLContext.getDefault()
+            }
+            val trustManagers = when {
+                insecure -> arrayOf(InsecureTrustManager)
+                trustStore != null -> trustManagers(trustStore)
+                trustedCertificates.isNotEmpty() -> trustManagers(defaultTrustStoreWith(trustedCertificates))
+                else -> if (selective != null) trustManagers(null) else null
+            }?.let { managers ->
+                if (insecure || selective == null) {
+                    managers
+                } else {
+                    val verifying = managers.filterIsInstance<X509ExtendedTrustManager>().firstOrNull()
+                        ?: error("no X509ExtendedTrustManager available to combine with insecureRegistries")
+                    arrayOf(SelectiveTrustManager(verifying, selective))
+                }
+            }
+            val keyManagers = keyStore?.let { store ->
+                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
+                    .apply { init(store, keyPassword) }
+                    .keyManagers
+            }
+            return SSLContext.getInstance("TLS").apply { init(keyManagers, trustManagers, null) }
+        }
+
+        private fun trustManagers(store: KeyStore?) =
+            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
+
+        private fun defaultTrustStoreWith(certificates: List<X509Certificate>): KeyStore {
+            val defaults = trustManagers(null).filterIsInstance<X509TrustManager>().flatMap { it.acceptedIssuers.asList() }
+            val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
+            (defaults + certificates).forEachIndexed { index, certificate ->
+                store.setCertificateEntry("cert-$index", certificate)
+            }
+            return store
+        }
+    }
+
+    /**
+     * Skips verification for the hosts [hosts] considers insecure and lets [verifying] (which also checks the host
+     * name) verify all others. The JDK client passes the `SSLEngine`, whose peer host and port name the server.
+     */
+    private class SelectiveTrustManager(
+        private val verifying: X509ExtendedTrustManager,
+        private val hosts: RegistryHosts,
+    ) : X509ExtendedTrustManager() {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =
+            verifying.checkClientTrusted(chain, authType)
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) =
+            verifying.checkClientTrusted(chain, authType, socket)
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
+            verifying.checkClientTrusted(chain, authType, engine)
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) =
+            verifying.checkServerTrusted(chain, authType)
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {
+            val session = (socket as? SSLSocket)?.handshakeSession
+            if (session == null || !hosts.isInsecure(session.peerHost, session.peerPort)) {
+                verifying.checkServerTrusted(chain, authType, socket)
+            }
+        }
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) {
+            if (engine == null || !hosts.isInsecure(engine.peerHost, engine.peerPort)) {
+                verifying.checkServerTrusted(chain, authType, engine)
+            }
+        }
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = verifying.acceptedIssuers
+    }
+
+    /**
+     * Trusts every certificate. Being an [X509ExtendedTrustManager], it also replaces the JDK's host name check,
+     * which the JDK only adds around plain `X509TrustManager`s.
+     */
+    private object InsecureTrustManager : X509ExtendedTrustManager() {
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
+
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
+            Unit
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
+
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
+            Unit
+
+        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+    }
+
+    public companion object {
+        private val DEFAULT_CLIENTS = minOf(8, Runtime.getRuntime().availableProcessors())
+
+        // Set by the JDK client itself; it rejects them in request headers.
+        private val MANAGED_HEADERS = setOf("connection", "content-length", "expect", "host", "upgrade")
+
+        /** Creates a transport with the defaults: JVM trust store, no proxy, 30 s connect timeout. */
+        @JvmStatic
+        public fun create(): JdkHttpTransport = Builder().build()
+
+        /** Returns a builder to configure TLS, proxy, connect timeout and the client pool. */
+        @JvmStatic
+        public fun builder(): Builder = Builder()
+    }
+}

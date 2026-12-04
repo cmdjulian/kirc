@@ -1,0 +1,534 @@
+package de.cmdjulian.kirc.auth
+
+import com.sun.net.httpserver.HttpExchange
+import de.cmdjulian.kirc.UnauthorizedException
+import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.transport.AuthContext
+import de.cmdjulian.kirc.transport.HttpExecutor
+import de.cmdjulian.kirc.transport.HttpExecutorTest
+import de.cmdjulian.kirc.transport.HttpRequest
+import de.cmdjulian.kirc.transport.HttpResponse
+import de.cmdjulian.kirc.transport.JdkHttpTransport
+import de.cmdjulian.kirc.transport.Recorded
+import de.cmdjulian.kirc.transport.TestServer
+import de.cmdjulian.kirc.transport.json
+import de.cmdjulian.kirc.transport.respond
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.net.URLDecoder
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/** Protocol tests of the token authentication flow against a mock registry and token service. */
+@Timeout(60)
+class AuthorizerTest {
+    private val server = TestServer.http()
+    private val transport = JdkHttpTransport.create()
+    private val http = HttpExecutor(transport, HttpExecutorTest.FAST.copy(maxAttempts = 1))
+    private val clock = TestClock()
+    private val registry = Registry(server.authority)
+    private val realm = server.uri("/token").toString()
+
+    @AfterEach
+    fun close() {
+        http.close()
+        transport.close()
+        server.close()
+    }
+
+    private fun authorizer(credentials: Credentials = Credentials.Anonymous) =
+        Authorizer(http, CredentialProvider.of(credentials), clock = clock)
+
+    private fun Authorizer.get(path: String, vararg scopes: Scope): HttpResponse =
+        http.execute(HttpRequest("GET", server.uri(path)), AuthContext(this, registry, scopes.toSet()))
+
+    private fun Authorizer.status(path: String, vararg scopes: Scope): Int = get(path, *scopes).use { it.status }
+
+    private fun bearer(scope: String? = null, error: String? = null) = buildString {
+        append("Bearer realm=\"").append(realm).append("\",service=\"test-registry\"")
+        scope?.let { append(",scope=\"").append(it).append('"') }
+        error?.let { append(",error=\"").append(it).append('"') }
+    }
+
+    private fun basicHeader(user: String, password: String) =
+        "Basic " + Base64.getEncoder().encodeToString("$user:$password".encodeToByteArray())
+
+    /**
+     * A registry using token authentication: tokens from `/token` are `tok-<n>` and grant the requested scopes; API
+     * requests need a token whose scopes cover `repository:<name>:pull` (GET/HEAD) or `pull,push` (others).
+     */
+    private inner class TokenRegistry {
+        val issued = ConcurrentHashMap<String, List<Scope>>()
+        val tokenRequests = CopyOnWriteArrayList<Recorded>()
+        val tokenForms = CopyOnWriteArrayList<Map<String, List<String>>>()
+        val count = AtomicInteger()
+
+        @Volatile
+        var tokenResponse: (HttpExchange, Int, List<Scope>) -> Unit = { exchange, n, _ ->
+            exchange.json(200, """{"token":"tok-$n"}""")
+        }
+
+        @Volatile
+        var pingStatus: Int = 401
+
+        init {
+            server.handler = { exchange ->
+                when (exchange.requestURI.path) {
+                    "/token" -> token(exchange)
+                    "/v2/" -> if (pingStatus == 401) exchange.respond(401, "", "WWW-Authenticate" to bearer()) else exchange.respond(pingStatus)
+                    else -> api(exchange)
+                }
+            }
+        }
+
+        private fun token(exchange: HttpExchange) {
+            tokenRequests += server.requests.last { it.path == "/token" }
+            val form = if (exchange.requestMethod == "POST") parseForm(exchange.requestBody.readAllBytes().decodeToString()) else emptyMap()
+            tokenForms += form
+            val query = Recorded(exchange.requestMethod, exchange.requestURI, de.cmdjulian.kirc.transport.Headers.EMPTY, "").query
+            val scopes = (query["scope"].orEmpty() + form["scope"].orEmpty()).flatMap { Scope.parseAll(it) }
+            val n = count.incrementAndGet()
+            issued["tok-$n"] = scopes
+            tokenResponse(exchange, n, scopes)
+        }
+
+        private fun api(exchange: HttpExchange) {
+            val name = exchange.requestURI.path.removePrefix("/v2/").substringBefore("/manifests/").substringBefore("/blobs/")
+            val actions = if (exchange.requestMethod in setOf("GET", "HEAD")) setOf("pull") else setOf("pull", "push")
+            val required = "repository:$name:${actions.sorted().joinToString(",")}"
+            val granted = exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.let(issued::get)
+            when {
+                granted == null -> exchange.respond(401, "", "WWW-Authenticate" to bearer(required))
+                granted.none { it.type == "repository" && it.name == name && it.actions.containsAll(actions) } ->
+                    exchange.respond(401, "", "WWW-Authenticate" to bearer(required, "insufficient_scope"))
+                else -> exchange.respond(200, "ok")
+            }
+        }
+    }
+
+    @Test
+    fun `Basic challenge gets the credentials directly`() {
+        server.handler = { exchange ->
+            if (exchange.requestHeaders.getFirst("Authorization") == basicHeader("user", "pass")) {
+                exchange.respond(200)
+            } else {
+                exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"Registry Realm\"")
+            }
+        }
+        val authorizer = authorizer(Credentials.Basic("user", "pass"))
+
+        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+        assertThat(authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))).isEqualTo(200)
+
+        assertThat(server.requests.map { it.path }).containsExactly("/v2/", "/v2/a/manifests/latest", "/v2/b/manifests/latest")
+    }
+
+    @Test
+    fun `wrong Basic credentials are asked for again once, then the 401 is returned`() {
+        server.handler = { it.respond(401, "", "WWW-Authenticate" to "Basic realm=\"r\"") }
+        val asked = AtomicInteger()
+        val authorizer = Authorizer(http, { asked.incrementAndGet(); Credentials.Basic("user", "wrong") }, clock = clock)
+
+        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(401)
+        assertThatThrownBy { http.send(HttpRequest("GET", server.uri("/v2/a/tags/list")), AuthContext(authorizer, registry, emptySet())) }
+            .isInstanceOf(UnauthorizedException::class.java)
+            .satisfies({ assertThat(it.message).doesNotContain("wrong") })
+
+        assertThat(server.requests.filter { it.path == "/v2/a/manifests/latest" }).hasSize(2)
+        assertThat(asked.get()).isGreaterThanOrEqualTo(2)
+    }
+
+    @Test
+    fun `Bearer challenge fetches a token with service, scope and account using Basic auth`() {
+        val mock = TokenRegistry()
+        val authorizer = authorizer(Credentials.Basic("user", "pass"))
+
+        assertThat(authorizer.status("/v2/library/ubuntu/manifests/latest", Scope.pull("library/ubuntu"))).isEqualTo(200)
+
+        val tokenRequest = mock.tokenRequests.single()
+        assertThat(tokenRequest.method).isEqualTo("GET")
+        assertThat(tokenRequest.query).isEqualTo(
+            mapOf(
+                "service" to listOf("test-registry"),
+                "scope" to listOf("repository:library/ubuntu:pull"),
+                "account" to listOf("user"),
+            ),
+        )
+        assertThat(tokenRequest.headers["Authorization"]).isEqualTo(basicHeader("user", "pass"))
+        val apiRequest = server.requests.single { it.path == "/v2/library/ubuntu/manifests/latest" }
+        assertThat(apiRequest.headers["Authorization"]).isEqualTo("Bearer tok-1")
+    }
+
+    @Test
+    fun `several scopes are sent as repeated scope parameters, sorted and merged`() {
+        val mock = TokenRegistry()
+        val authorizer = authorizer()
+
+        authorizer.status("/v2/b/blobs/uploads/", Scope.repository("b", "push"), Scope.pull("b"), Scope.pull("a"))
+
+        assertThat(mock.tokenRequests.first().query["scope"]).containsExactly("repository:a:pull", "repository:b:pull,push")
+    }
+
+    @Test
+    fun `a challenge on the resource itself is answered and the request retried`() {
+        val mock = TokenRegistry()
+        mock.pingStatus = 200
+        val authorizer = authorizer()
+
+        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        assertThat(server.requests.map { it.path })
+            .containsExactly("/v2/", "/v2/a/manifests/latest", "/token", "/v2/a/manifests/latest")
+        assertThat(mock.tokenRequests.single().query["scope"]).containsExactly("repository:a:pull")
+    }
+
+    @Test
+    fun `anonymous token requests have neither Authorization nor account`() {
+        val mock = TokenRegistry()
+
+        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        val tokenRequest = mock.tokenRequests.single()
+        assertThat(tokenRequest.headers["Authorization"]).isNull()
+        assertThat(tokenRequest.query.keys).containsExactlyInAnyOrder("service", "scope")
+    }
+
+    @Test
+    fun `access_token wins over token`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, scopes ->
+            mock.issued["access-$n"] = scopes
+            exchange.json(200, """{"token":"tok-$n","access_token":"access-$n","expires_in":300}""")
+        }
+
+        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        assertThat(server.requests.last().headers["Authorization"]).isEqualTo("Bearer access-1")
+    }
+
+    @Test
+    fun `an empty access_token falls back to token, a response without token is rejected`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","access_token":""}""") }
+
+        assertThat(authorizer().status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        mock.tokenResponse = { exchange, _, _ -> exchange.json(200, """{"expires_in":300}""") }
+        assertThatThrownBy { authorizer().status("/v2/b/manifests/latest", Scope.pull("b")) }
+            .isInstanceOf(UnauthorizedException::class.java)
+            .hasMessageContaining("no token")
+    }
+
+    @Test
+    fun `tokens are cached per scope and reused until shortly before they expire`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":600}""") }
+        val authorizer = authorizer()
+
+        repeat(3) { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) }
+        assertThat(mock.count.get()).isEqualTo(1)
+
+        authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))
+        assertThat(mock.count.get()).isEqualTo(2)
+        assertThat(mock.tokenRequests.map { it.query["scope"] }).containsExactly(listOf("repository:a:pull"), listOf("repository:b:pull"))
+
+        clock.advance(Duration.ofSeconds(500)) // 90 % of 600 s not reached yet
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        assertThat(mock.count.get()).isEqualTo(2)
+
+        clock.advance(Duration.ofSeconds(50)) // 550 s > 540 s: refreshed
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        assertThat(mock.count.get()).isEqualTo(3)
+    }
+
+    @Test
+    fun `expires_in below 60 seconds is raised to 60`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":5}""") }
+        val authorizer = authorizer()
+
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        clock.advance(Duration.ofSeconds(30))
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        assertThat(mock.count.get()).isEqualTo(1)
+
+        clock.advance(Duration.ofSeconds(25)) // 55 s > 90 % of 60 s
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        assertThat(mock.count.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `issued_at ages the token`() {
+        val mock = TokenRegistry()
+        val issuedAt = clock.instant().minusSeconds(250).atOffset(ZoneOffset.UTC)
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":300,"issued_at":"$issuedAt"}""") }
+        val authorizer = authorizer()
+
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+        clock.advance(Duration.ofSeconds(46)) // 50 s were left; refreshed after 45 s
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+
+        assertThat(mock.count.get()).isEqualTo(2)
+    }
+
+    @Test
+    fun `an identity token is exchanged with an OAuth2 POST`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"access_token":"tok-$n","refresh_token":"rotated-$n","expires_in":300}""") }
+        val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
+
+        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        val request = mock.tokenRequests.single()
+        assertThat(request.method).isEqualTo("POST")
+        assertThat(request.headers["Content-Type"]).startsWith("application/x-www-form-urlencoded")
+        assertThat(request.headers["Authorization"]).isNull()
+        assertThat(mock.tokenForms.single()).isEqualTo(
+            mapOf(
+                "grant_type" to listOf("refresh_token"),
+                "refresh_token" to listOf("refresh-secret"),
+                "service" to listOf("test-registry"),
+                "client_id" to listOf("kirc"),
+                "scope" to listOf("repository:a:pull"),
+            ),
+        )
+
+        // a returned refresh_token replaces the identity token for the next exchange
+        authorizer.status("/v2/b/manifests/latest", Scope.pull("b"))
+        assertThat(mock.tokenForms[1]["refresh_token"]).containsExactly("rotated-1")
+    }
+
+    @Test
+    fun `the OAuth2 POST falls back to GET with the identity token as password on 404`() {
+        val mock = TokenRegistry()
+        val issue = mock.tokenResponse
+        mock.tokenResponse = { exchange, n, scopes ->
+            if (exchange.requestMethod == "POST") exchange.respond(404) else issue(exchange, n, scopes)
+        }
+        val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
+
+        assertThat(authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))).isEqualTo(200)
+
+        assertThat(mock.tokenRequests.map { it.method }).containsExactly("POST", "GET")
+        val get = mock.tokenRequests[1]
+        assertThat(get.headers["Authorization"]).isEqualTo(basicHeader("", "refresh-secret"))
+        assertThat(get.query.keys).containsExactlyInAnyOrder("service", "scope")
+    }
+
+    @Test
+    fun `a token service rejecting the credentials with 400 is an UnauthorizedException without secrets`() {
+        server.handler = { exchange ->
+            when (exchange.requestURI.path) {
+                "/v2/" -> exchange.respond(401, "", "WWW-Authenticate" to bearer())
+                else -> exchange.json(400, """{"error":"invalid_grant","error_description":"refresh-secret is bad"}""")
+            }
+        }
+
+        assertThatThrownBy { authorizer(Credentials.IdentityToken("refresh-secret")).get("/v2/a/manifests/latest", Scope.pull("a")) }
+            .isInstanceOf(UnauthorizedException::class.java)
+            .satisfies({ assertThat((it as UnauthorizedException).statusCode).isEqualTo(400) })
+
+        assertThat(server.requests.map { it.method + " " + it.path }).containsExactly("GET /v2/", "POST /token", "GET /token")
+    }
+
+    @Test
+    fun `credentials are never part of exception messages`() {
+        server.handler = { exchange ->
+            when (exchange.requestURI.path) {
+                "/v2/" -> exchange.respond(401, "", "WWW-Authenticate" to bearer())
+                else -> exchange.respond(403, "denied")
+            }
+        }
+
+        val authorizer = authorizer(Credentials.Basic("user", "s3cr3t"))
+        val error = HttpExecutorTest.catchThrowable {
+            http.send(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
+        }
+
+        assertThat(error.toString()).doesNotContain("s3cr3t").doesNotContain(Base64.getEncoder().encodeToString("user:s3cr3t".encodeToByteArray()))
+    }
+
+    @Test
+    fun `a 401 with a fresh token is retried exactly once, then UnauthorizedException`() {
+        val mock = TokenRegistry()
+        server.handler.let { routed ->
+            server.handler = { exchange ->
+                if (exchange.requestURI.path == "/v2/a/manifests/latest") {
+                    exchange.respond(401, """{"errors":[{"code":"UNAUTHORIZED"}]}""", "WWW-Authenticate" to bearer("repository:a:pull"))
+                } else {
+                    routed(exchange)
+                }
+            }
+        }
+        val authorizer = authorizer(Credentials.Basic("user", "pass"))
+
+        assertThatThrownBy { http.send(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a")))) }
+            .isInstanceOf(UnauthorizedException::class.java)
+
+        assertThat(server.requests(path = "/v2/a/manifests/latest")).hasSize(2)
+        // the rejected token was invalidated, so the retry used a new one
+        assertThat(mock.count.get()).isEqualTo(2)
+        assertThat(server.requests(path = "/v2/a/manifests/latest").map { it.headers["Authorization"] })
+            .containsExactly("Bearer tok-1", "Bearer tok-2")
+    }
+
+    @Test
+    fun `an insufficient_scope challenge merges its scope and retries`() {
+        val mock = TokenRegistry()
+        val authorizer = authorizer()
+
+        // asks for pull only, but PUT needs pull,push
+        val status = http.execute(HttpRequest("PUT", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
+            .use { it.status }
+
+        assertThat(status).isEqualTo(200)
+        assertThat(mock.tokenRequests.map { it.query["scope"] })
+            .containsExactly(listOf("repository:a:pull"), listOf("repository:a:pull,push"))
+    }
+
+    @Test
+    fun `concurrent requests share one ping and one token fetch`() {
+        val mock = TokenRegistry()
+        val issue = mock.tokenResponse
+        mock.tokenResponse = { exchange, n, scopes ->
+            Thread.sleep(300)
+            issue(exchange, n, scopes)
+        }
+        val authorizer = authorizer()
+
+        Executors.newVirtualThreadPerTaskExecutor().use { threads ->
+            val results = List(16) { threads.submit<Int> { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) } }
+            assertThat(results.map { it.get() }).containsOnly(200)
+        }
+
+        assertThat(server.requests(path = "/v2/")).hasSize(1)
+        assertThat(mock.count.get()).isEqualTo(1)
+    }
+
+    @Test
+    fun `a waiting thread takes over when the thread fetching the token is interrupted`() {
+        val mock = TokenRegistry()
+        val issue = mock.tokenResponse
+        val firstArrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mock.tokenResponse = { exchange, n, scopes ->
+            if (n == 1) {
+                firstArrived.countDown()
+                release.await(20, TimeUnit.SECONDS)
+            }
+            issue(exchange, n, scopes)
+        }
+        val authorizer = authorizer()
+        authorizer.challenges(server.base) // ping first, so both threads wait on the token only
+
+        val first = AtomicReference<Throwable>()
+        val fetching = Thread.ofVirtual().start {
+            try {
+                authorizer.status("/v2/a/manifests/latest", Scope.pull("a"))
+            } catch (e: Throwable) {
+                first.set(e)
+            }
+        }
+        try {
+            assertThat(firstArrived.await(10, TimeUnit.SECONDS)).isTrue()
+            val second = Executors.newVirtualThreadPerTaskExecutor().use { threads ->
+                val waiting = threads.submit<Int> { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) }
+                Thread.sleep(200) // let it wait for the token being fetched
+                fetching.interrupt()
+                waiting.get(20, TimeUnit.SECONDS)
+            }
+            fetching.join(10_000)
+
+            assertThat(first.get()).isInstanceOf(InterruptedException::class.java)
+            assertThat(second).isEqualTo(200)
+            assertThat(mock.count.get()).isEqualTo(2)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `a ping answered with an error is not cached`() {
+        val mock = TokenRegistry()
+        mock.pingStatus = 503
+        val authorizer = authorizer()
+
+        assertThat(authorizer.challenges(server.base)).isEmpty()
+        mock.pingStatus = 401
+        assertThat(authorizer.challenges(server.base).single().realm).isEqualTo(realm)
+        assertThat(authorizer.challenges(server.base).single().realm).isEqualTo(realm)
+
+        assertThat(server.requests(path = "/v2/")).hasSize(2)
+    }
+
+    @Test
+    fun `a registry token is sent as is without ping or token fetch`() {
+        server.handler = { it.respond(200) }
+
+        assertThat(authorizer(Credentials.RegistryToken("bearer-secret")).status("/v2/a/manifests/latest")).isEqualTo(200)
+
+        assertThat(server.requests.single().headers["Authorization"]).isEqualTo("Bearer bearer-secret")
+    }
+
+    @Test
+    fun `requests outside the registry API are not authorized`() {
+        TokenRegistry()
+        server.handler.let { routed ->
+            server.handler = { exchange -> if (exchange.requestURI.path == "/blob") exchange.respond(200) else routed(exchange) }
+        }
+
+        assertThat(authorizer(Credentials.Basic("u", "p")).status("/blob")).isEqualTo(200)
+
+        assertThat(server.requests.single().headers["Authorization"]).isNull()
+    }
+
+    @Test
+    fun `credential providers are asked once per registry and chained`() {
+        val asked = AtomicInteger()
+        val first = CredentialProvider { asked.incrementAndGet(); Credentials.Anonymous }
+        val chain = CredentialProvider.chain(first, CredentialProvider.of(registry.value, Credentials.Basic("u", "p")))
+        server.handler = { exchange ->
+            if (exchange.requestHeaders.getFirst("Authorization") == basicHeader("u", "p")) exchange.respond(200) else exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"r\"")
+        }
+        val authorizer = Authorizer(http, chain, clock = clock)
+
+        repeat(3) { assertThat(authorizer.status("/v2/a/tags/list")).isEqualTo(200) }
+
+        assertThat(asked.get()).isEqualTo(1)
+        assertThat(CredentialProvider.chain(first).credentials(Registry("other.example"))).isEqualTo(Credentials.Anonymous)
+    }
+
+    private fun parseForm(body: String): Map<String, List<String>> = body.split('&').filter { it.isNotEmpty() }.groupBy(
+        { URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) },
+        { URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8) },
+    )
+
+    private class TestClock : Clock() {
+        @Volatile
+        private var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
+
+        fun advance(duration: Duration) {
+            now = now.plus(duration)
+        }
+
+        override fun instant(): Instant = now
+
+        override fun getZone(): ZoneId = ZoneOffset.UTC
+
+        override fun withZone(zone: ZoneId?): Clock = this
+    }
+}

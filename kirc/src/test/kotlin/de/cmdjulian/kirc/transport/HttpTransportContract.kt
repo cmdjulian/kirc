@@ -1,0 +1,416 @@
+package de.cmdjulian.kirc.transport
+
+import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.assertThatThrownBy
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.security.KeyStore
+import java.util.SplittableRandom
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.CRC32
+
+/**
+ * The contract every [HttpTransport] must fulfil. Subclasses provide the transport under test.
+ */
+@Timeout(120)
+abstract class HttpTransportContract {
+    /** A transport with default settings. */
+    abstract fun transport(): HttpTransport
+
+    /** A transport trusting only the certificates in [trustStore]. */
+    abstract fun transport(trustStore: KeyStore): HttpTransport
+
+    /** A transport accepting any certificate and host name. */
+    abstract fun insecureTransport(): HttpTransport
+
+    private val closeables = ArrayList<AutoCloseable>()
+
+    protected fun <T : AutoCloseable> T.closeLater(): T = also { closeables += it }
+
+    private val server by lazy { TestServer.http().closeLater() }
+    private val client by lazy { transport().closeLater() }
+
+    @AfterEach
+    fun closeAll() {
+        closeables.asReversed().forEach { it.close() }
+    }
+
+    @Test
+    fun `returns status, multi-value headers and body`() {
+        server.handler = { it.respond(201, "hello", "X-Multi" to "a", "X-Multi" to "b", "Content-Type" to "text/plain") }
+
+        client.execute(HttpRequest("GET", server.uri("/v2/"))).use { response ->
+            assertThat(response.status).isEqualTo(201)
+            assertThat(response.headers.values("x-multi")).containsExactly("a", "b")
+            assertThat(response.headers["CONTENT-TYPE"]).isEqualTo("text/plain")
+            assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("hello")
+        }
+    }
+
+    @Test
+    fun `sends method, multi-value headers and content type`() {
+        server.handler = { it.respond(204) }
+        val headers = Headers.builder().add("Accept", "a").add("accept", "b").add("X-One", "1").build()
+        val body = RequestBody.Bytes("{}".encodeToByteArray(), "application/json")
+
+        client.execute(HttpRequest("PUT", server.uri("/v2/x?q=1"), headers, body)).close()
+
+        val request = server.requests.single()
+        assertThat(request.method).isEqualTo("PUT")
+        assertThat(request.uri.toString()).isEqualTo("/v2/x?q=1")
+        assertThat(request.headers.values("Accept")).containsExactly("a", "b")
+        assertThat(request.headers["X-One"]).isEqualTo("1")
+        assertThat(request.headers["Content-Type"]).isEqualTo("application/json")
+        assertThat(request.headers["Content-Length"]).isEqualTo("2")
+    }
+
+    @Test
+    fun `explicit content type header wins over the body content type`() {
+        server.handler = { it.respond(204) }
+        val body = RequestBody.Bytes(byteArrayOf(1), "application/octet-stream")
+
+        client.execute(HttpRequest("PUT", server.uri("/x"), Headers.of("content-type", "text/plain"), body)).close()
+
+        assertThat(server.requests.single().headers.values("Content-Type")).containsExactly("text/plain")
+    }
+
+    @Test
+    fun `uses HTTP 1_1 without upgrade`() {
+        server.handler = { it.respond(200) }
+
+        client.execute(HttpRequest("GET", server.uri("/"))).close()
+
+        assertThat(server.requests.single().protocol).isEqualTo("HTTP/1.1")
+        assertThat(server.requests.single().headers.contains("Upgrade")).isFalse()
+    }
+
+    @Test
+    fun `does not follow redirects`() {
+        server.handler = { it.respond(307, "", "Location" to "/elsewhere") }
+
+        client.execute(HttpRequest("GET", server.uri("/start"))).use { response ->
+            assertThat(response.status).isEqualTo(307)
+            assertThat(response.headers["Location"]).isEqualTo("/elsewhere")
+        }
+        assertThat(server.requests).hasSize(1)
+    }
+
+    @Test
+    fun `returns error responses without retrying`() {
+        server.handler = { it.respond(503, "busy") }
+
+        client.execute(HttpRequest("GET", server.uri("/"))).use { assertThat(it.status).isEqualTo(503) }
+
+        assertThat(server.requests).hasSize(1)
+    }
+
+    @Test
+    fun `HEAD has an empty body`() {
+        server.handler = {
+            it.responseHeaders.add("Content-Length", "1234")
+            it.sendResponseHeaders(200, -1)
+        }
+
+        client.execute(HttpRequest("HEAD", server.uri("/blob"))).use { response ->
+            assertThat(response.status).isEqualTo(200)
+            assertThat(response.headers["Content-Length"]).isEqualTo("1234")
+            assertThat(response.body.readAllBytes()).isEmpty()
+        }
+    }
+
+    @Test
+    fun `streams a large download without buffering it`() {
+        val size = 160L * 1024 * 1024
+        val written = AtomicLong()
+        server.handler = { exchange ->
+            exchange.sendResponseHeaders(200, size)
+            exchange.responseBody.use { out -> Generated(size).forEachChunk { chunk, length -> out.write(chunk, 0, length); written.addAndGet(length.toLong()) } }
+        }
+        val runtime = Runtime.getRuntime()
+        System.gc()
+        val usedBefore = runtime.totalMemory() - runtime.freeMemory()
+
+        client.execute(HttpRequest("GET", server.uri("/blob"))).use { response ->
+            val crc = CRC32()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            fun readSome(limit: Long) {
+                while (total < limit) {
+                    val n = response.body.read(buffer)
+                    if (n < 0) break
+                    crc.update(buffer, 0, n)
+                    total += n
+                }
+            }
+            readSome(1024 * 1024)
+            Thread.sleep(500)
+            // The server can only be ahead by what the socket buffers and the transport's small queue hold.
+            assertThat(written.get()).isLessThan(48L * 1024 * 1024)
+            readSome(size / 2)
+            System.gc()
+            val usedHalfway = runtime.totalMemory() - runtime.freeMemory()
+            assertThat(usedHalfway - usedBefore).isLessThan(64L * 1024 * 1024)
+            readSome(Long.MAX_VALUE)
+            assertThat(total).isEqualTo(size)
+            assertThat(crc.value).isEqualTo(Generated(size).crc())
+        }
+    }
+
+    @Test
+    fun `streams an upload with known length`() {
+        val size = 48L * 1024 * 1024
+        val received = receiveUploads()
+
+        val body = RequestBody.Stream(size, { Generated(size).inputStream() }, "application/octet-stream")
+        client.execute(HttpRequest("PATCH", server.uri("/upload"), Headers.EMPTY, body)).close()
+
+        val request = server.requests.single()
+        assertThat(request.headers["Content-Length"]).isEqualTo(size.toString())
+        assertThat(request.headers["Transfer-Encoding"]).isNull()
+        assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+    }
+
+    @Test
+    fun `streams an upload with unknown length chunked`() {
+        val size = 24L * 1024 * 1024 + 17
+        val received = receiveUploads()
+
+        val body = RequestBody.Stream(null, { Generated(size).inputStream() })
+        client.execute(HttpRequest("PATCH", server.uri("/upload"), Headers.EMPTY, body)).close()
+
+        val request = server.requests.single()
+        assertThat(request.headers["Transfer-Encoding"]).isEqualToIgnoringCase("chunked")
+        assertThat(request.headers["Content-Length"]).isNull()
+        assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+    }
+
+    @Test
+    fun `uploads a file`() {
+        val size = 3L * 1024 * 1024 + 5
+        val file = Files.createTempFile("kirc-upload", ".bin")
+        try {
+            Generated(size).inputStream().use { Files.copy(it, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+            val received = receiveUploads()
+
+            client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, RequestBody.File(file))).close()
+
+            assertThat(server.requests.single().headers["Content-Length"]).isEqualTo(size.toString())
+            assertThat(received.get()).isEqualTo(size to Generated(size).crc())
+        } finally {
+            Files.deleteIfExists(file)
+        }
+    }
+
+    @Test
+    fun `sends a stream body again on every attempt`() {
+        val received = receiveUploads()
+        val body = RequestBody.Stream(5, { "hello".byteInputStream() })
+
+        repeat(2) { client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, body)).close() }
+
+        assertThat(server.requests).hasSize(2)
+        assertThat(received.get().first).isEqualTo(5L)
+    }
+
+    @Test
+    fun `closing the response aborts the exchange`() {
+        val aborted = endlessBody()
+
+        val response = client.execute(HttpRequest("GET", server.uri("/endless")))
+        response.body.readNBytes(1024 * 1024)
+        response.close()
+
+        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+    }
+
+    @Test
+    fun `interrupt while reading the body aborts the exchange with InterruptedException`() {
+        val aborted = endlessBody()
+        val failure = AtomicReference<Throwable>()
+        val reading = CountDownLatch(1)
+
+        val thread = Thread.ofPlatform().start {
+            try {
+                client.execute(HttpRequest("GET", server.uri("/endless"))).use { response ->
+                    response.body.readNBytes(64 * 1024)
+                    reading.countDown()
+                    val buffer = ByteArray(8192)
+                    while (response.body.read(buffer) >= 0) Thread.onSpinWait()
+                }
+            } catch (e: Throwable) {
+                failure.set(e)
+            }
+        }
+        assertThat(reading.await(20, TimeUnit.SECONDS)).isTrue()
+        thread.interrupt()
+        thread.join(20_000)
+
+        assertThat(thread.isAlive).isFalse()
+        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
+        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+    }
+
+    @Test
+    fun `interrupt while waiting for the response aborts the exchange with InterruptedException`() {
+        val arrived = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val aborted = CountDownLatch(1)
+        server.handler = { exchange ->
+            arrived.countDown()
+            release.await(20, TimeUnit.SECONDS)
+            writeUntilClosed(exchange, aborted)
+        }
+        val failure = AtomicReference<Throwable>()
+
+        val thread = Thread.ofVirtual().start {
+            try {
+                client.execute(HttpRequest("GET", server.uri("/slow"))).close()
+            } catch (e: Throwable) {
+                failure.set(e)
+            }
+        }
+        assertThat(arrived.await(20, TimeUnit.SECONDS)).isTrue()
+        thread.interrupt()
+        thread.join(20_000)
+        release.countDown()
+
+        assertThat(thread.isAlive).isFalse()
+        assertThat(failure.get()).isInstanceOf(InterruptedException::class.java)
+        assertThat(aborted.await(20, TimeUnit.SECONDS)).describedAs("server saw the connection close").isTrue()
+    }
+
+    @Test
+    fun `connection failures are IOExceptions`() {
+        val port = TestServer.http().use { it.port } // closed again: nothing listens there
+
+        assertThatThrownBy { client.execute(HttpRequest("GET", java.net.URI("http://127.0.0.1:$port/v2/"))) }
+            .isInstanceOf(IOException::class.java)
+    }
+
+    @Test
+    fun `TLS with a trust store holding a self-signed certificate`() {
+        val tls = TestServer.https(TestServer.keyStore("server.p12")).closeLater()
+        tls.handler = { it.respond(200, "secure") }
+
+        transport(TestServer.trustStore("server.p12")).closeLater()
+            .execute(HttpRequest("GET", tls.uri("/v2/"))).use { response ->
+                assertThat(response.body.readAllBytes().decodeToString()).isEqualTo("secure")
+            }
+    }
+
+    @Test
+    fun `TLS rejects untrusted certificates and wrong host names`() {
+        val tls = TestServer.https(TestServer.keyStore("server.p12")).closeLater()
+        val wrongHost = TestServer.https(TestServer.keyStore("wrong-host.p12")).closeLater()
+
+        assertThatThrownBy { client.execute(HttpRequest("GET", tls.uri("/v2/"))) }
+            .isInstanceOf(IOException::class.java)
+        assertThatThrownBy {
+            transport(TestServer.trustStore("wrong-host.p12")).closeLater().execute(HttpRequest("GET", wrongHost.uri("/v2/")))
+        }.isInstanceOf(IOException::class.java)
+    }
+
+    @Test
+    fun `insecure TLS accepts untrusted certificates and wrong host names`() {
+        val wrongHost = TestServer.https(TestServer.keyStore("wrong-host.p12")).closeLater()
+        wrongHost.handler = { it.respond(200, "whatever") }
+
+        insecureTransport().closeLater().execute(HttpRequest("GET", wrongHost.uri("/v2/"))).use { response ->
+            assertThat(response.status).isEqualTo(200)
+        }
+    }
+
+    /** Answers every request with `<bytes received>` and records size and CRC of the request body. */
+    private fun receiveUploads(): AtomicReference<Pair<Long, Long>> {
+        val received = AtomicReference<Pair<Long, Long>>()
+        server.handler = { exchange ->
+            val crc = CRC32()
+            val buffer = ByteArray(64 * 1024)
+            var total = 0L
+            exchange.requestBody.use { input ->
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    crc.update(buffer, 0, n)
+                    total += n
+                }
+            }
+            received.set(total to crc.value)
+            exchange.respond(202)
+        }
+        return received
+    }
+
+    /** Serves an endless body; the latch opens once a write fails because the client went away. */
+    private fun endlessBody(): CountDownLatch {
+        val aborted = CountDownLatch(1)
+        server.handler = { exchange ->
+            exchange.sendResponseHeaders(200, 0)
+            writeUntilClosed(exchange, aborted)
+        }
+        return aborted
+    }
+
+    private fun writeUntilClosed(exchange: com.sun.net.httpserver.HttpExchange, aborted: CountDownLatch) {
+        val chunk = ByteArray(64 * 1024)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        try {
+            if (exchange.responseCode < 0) exchange.sendResponseHeaders(200, 0)
+            while (System.nanoTime() < deadline) {
+                exchange.responseBody.write(chunk)
+                exchange.responseBody.flush()
+            }
+        } catch (_: IOException) {
+            aborted.countDown()
+        }
+    }
+}
+
+/** Deterministic pseudo-random data of [size] bytes, generated one 64 KiB chunk at a time. */
+class Generated(private val size: Long, private val seed: Long = 42) {
+    fun forEachChunk(action: (ByteArray, Int) -> Unit) {
+        val random = SplittableRandom(seed)
+        val chunk = ByteArray(64 * 1024)
+        var remaining = size
+        while (remaining > 0) {
+            random.nextBytes(chunk)
+            val length = minOf(remaining, chunk.size.toLong()).toInt()
+            action(chunk, length)
+            remaining -= length
+        }
+    }
+
+    fun crc(): Long = CRC32().also { crc -> forEachChunk { chunk, length -> crc.update(chunk, 0, length) } }.value
+
+    fun inputStream(): InputStream = object : InputStream() {
+        private val random = SplittableRandom(seed)
+        private val chunk = ByteArray(64 * 1024)
+        private var position = chunk.size
+        private var remaining = size
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining == 0L) return -1
+            if (position == chunk.size) {
+                random.nextBytes(chunk)
+                position = 0
+            }
+            val n = minOf(len.toLong(), (chunk.size - position).toLong(), remaining).toInt()
+            System.arraycopy(chunk, position, b, off, n)
+            position += n
+            remaining -= n
+            return n
+        }
+    }
+}
