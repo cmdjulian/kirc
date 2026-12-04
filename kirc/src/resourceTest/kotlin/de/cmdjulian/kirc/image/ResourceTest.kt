@@ -32,16 +32,22 @@ import org.junit.jupiter.api.Timeout
  * compressed while uploading, or verified by decompressing them); eight 384 MiB layers transferred at once need no
  * more memory than one but a small allowance per transfer; interrupted transfers (also eight at once) leave no
  * files, file descriptors or threads behind. Run by the Gradle tasks `resourceTest` and `nativeResourceTest`.
+ *
+ * The registries keep what is pushed in memory (tmpfs), about 25 GiB for all tests at full size. The system property
+ * `kirc.resource.divisor` (Gradle `-Pkirc.resource.divisor=4`, used in CI: runners have 16 GiB of RAM) divides every
+ * layer size, down to at least [MIN_LAYER]: the largest layer then still has 512 MiB, ten times the heap, so the
+ * proof that memory does not depend on the size holds.
  */
 @Tag("resource")
 @Tag("integration")
 @Timeout(value = 30, unit = TimeUnit.MINUTES)
 class ResourceTest {
-    private val layerSizes = listOf(2L shl 30, 256L shl 20, 256L shl 20, 256L shl 20)
+    private val layerSizes = listOf(2L shl 30, 256L shl 20, 256L shl 20, 256L shl 20).map(::scaled)
 
     @Test
-    fun `push, pull and copy a 2_75 GiB image with a 48 MiB heap`() {
+    fun `push, pull and copy an image far larger than the heap`() {
         val image = SyntheticImage(layerSizes, seed = 1)
+        println("layers: ${layerSizes.joinToString { "${it shr 20} MiB" }} (${layerSizes.sum() shr 20} MiB, divisor $DIVISOR)")
         bounded { client, layout ->
             val reference = SOURCE.repository("resource").withTag("v1")
             val pushed = timed("push") { client.images().push(reference, image) }
@@ -72,6 +78,7 @@ class ResourceTest {
     @Test
     fun `export to archives and import back with a 48 MiB heap`() {
         val image = SyntheticImage(layerSizes, seed = 400)
+        println("layers: ${layerSizes.joinToString { "${it shr 20} MiB" }} (divisor $DIVISOR)")
         bounded(OLD_GEN_LIMIT + ZSTD_ALLOWANCE) { client, layout ->
             val reference = SOURCE.repository("resource-archive").withTag("v1")
             step("push") { client.images().push(reference, image) }
@@ -127,14 +134,15 @@ class ResourceTest {
     }
 
     /**
-     * Push and pull of one 384 MiB layer, then of eight at once (parallelism 8, 3 GiB): the old generation's peak may
+     * Push and pull of one 384 MiB layer, then of eight at once (parallelism 8, 3 GiB; sizes divided by [DIVISOR]): the old generation's peak may
      * grow by [PER_TRANSFER_ALLOWANCE] per additional transfer at most (buffers, connections), whatever the layers'
      * size.
      */
     @Test
-    fun `memory scales with parallel transfers, not size - 8 layers of 384 MiB at once`() {
-        val single = SyntheticImage(listOf(LARGE_LAYER), seed = 100)
-        val eight = SyntheticImage(List(8) { LARGE_LAYER }, seed = 110)
+    fun `memory scales with parallel transfers, not size - 8 large layers at once`() {
+        println("layers: 1, then 8 of ${scaled(LARGE_LAYER) shr 20} MiB (divisor $DIVISOR)")
+        val single = SyntheticImage(listOf(scaled(LARGE_LAYER)), seed = 100)
+        val eight = SyntheticImage(List(8) { scaled(LARGE_LAYER) }, seed = 110)
         bounded { client, layout ->
             fun pushAndPull(image: SyntheticImage, name: String): Long = measured("push and pull $name") {
                 val reference = PARALLEL.repository("resource-parallel").withTag(name)
@@ -154,8 +162,8 @@ class ResourceTest {
 
     @Test
     fun `cancelled transfers leave no files or threads behind`() {
-        val pulledImage = SyntheticImage(List(8) { 128L shl 20 }, seed = 200)
-        val pushedImage = SyntheticImage(List(4) { 128L shl 20 }, seed = 300)
+        val pulledImage = SyntheticImage(List(8) { scaled(128L shl 20) }, seed = 200)
+        val pushedImage = SyntheticImage(List(4) { scaled(128L shl 20) }, seed = 300)
         bounded { client, layout ->
             val reference = SOURCE.repository("resource-cancel").withTag("v1")
             client.images().push(reference, pulledImage, PushOptions.builder().parallelism(8).build())
@@ -386,7 +394,15 @@ class ResourceTest {
         /** The registry of the parallel test, so the registries' in-memory storage is spread. */
         val PARALLEL = Target.ZOT_ANONYMOUS
 
-        /** The layer size of the parallel test. */
+        /** What every layer size is divided by (system property `kirc.resource.divisor`, default 1). */
+        val DIVISOR: Long = System.getProperty("kirc.resource.divisor")?.toLong()?.also { require(it >= 1) } ?: 1
+
+        /** The smallest layer when sizes are divided: larger than the heap, and the interrupt tests need 64 MiB in flight. */
+        const val MIN_LAYER: Long = 64L shl 20
+
+        fun scaled(size: Long): Long = if (DIVISOR == 1L) size else maxOf(size / DIVISOR, MIN_LAYER)
+
+        /** The layer size of the parallel test (before [scaled]). */
         const val LARGE_LAYER: Long = 384L shl 20
 
         /**

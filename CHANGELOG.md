@@ -4,31 +4,49 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased] – 2.0.0
+## [2.0.0-RC1]
 
-kirc 2 is a rewrite and not compatible with 1.x. The 1.x line continues on `main`; the design is described in
-[docs/v2-plan.md](docs/v2-plan.md).
+kirc 2 is a rewrite and not compatible with 1.x: see the [migration guide](docs/migration-v1-to-v2.md). The 1.x line
+continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.md).
+
+### Highlights
+
+- One blocking client for Java (virtual threads) and Kotlin, with facades of the same methods for coroutines
+  (`kirc-coroutines`, `RegistryClient.suspending()`) and Project Reactor (`kirc-reactor`, `RegistryClient.reactive()`)
+  that run the core on virtual threads they own; cancellation and interrupts abort the HTTP exchanges
+- Behaves like the Docker daemon: reference normalization, Basic / Bearer / anonymous / refresh-token auth,
+  `config.json` with credential helpers, insecure registries, push and pull digests equal to `docker push`/`pull`
+- High-level operations: resolve (nested indexes, attestations, containerd platform matching), pull into OCI layouts,
+  push, registry-to-registry copy with cross-repository mount and referrers, export and import of `docker save`
+  archives (Docker 25+, OCI, legacy; tar, tar.gz, tar.zst; zstd layers), parallel transfers, progress events
+- Digests are always verified; layers are never held in memory, proven with multi-GiB images and a 48 MiB heap
+- GraalVM native image without any reachability metadata, proven by running the test suite natively and by a reflection
+  guard (`reflectionGuard`) over the JVM tests under the tracing agent
+- `kirc-testing`: Testcontainers `RegistryContainer` (anonymous, Basic with generated htpasswd, token auth with
+  `docker_auth` and a generated key, for `registry:2` and `registry:3`) and `ImageFixture` (small random images,
+  multi-platform indexes)
+- Sample native CLI (`samples/native-cli`, not published) with resolve, pull, push, export, import, copy, tags and
+  login, built with `nativeCompile` and smoke-tested in CI
 
 ### Changed
 
-- New modules `kirc`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` (group `de.cmdjulian.kirc`) replace
-  `kirc-core`, `kirc-image`, `kirc-suspending`, `kirc-blocking` and `kirc-reactive`
-- JDK 21 baseline; GraalVM native image support is verified by running the test suite natively
+- New modules `kirc`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
+  `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
+- JDK 21 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
+  serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress and aircompressor
 - New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
   verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
   `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
-- High-level image operations in `de.cmdjulian.kirc.image` (`RegistryClient.images()`): `resolve` (nested indexes,
-  attestations skipped, config platform fallback, containerd matching), `resolveAll`, `exists`, `manifestDigest`,
-  `config`, `pull` into an OCI layout or an `ImageSink`, `push` from an OCI layout or an `ImageSource`, registry to
-  registry `copy` (streamed, cross-repository mount, platform subsets, referrers); parallel transfers on virtual
-  threads (3 down / 5 up like Docker), digest verification, `Range` resume, progress events, cancellation by interrupt;
-  the referrers tag is maintained for manifests with `subject` on registries without referrers API
-- Facades with the same methods as the blocking client: `RegistryClient.suspending()` (`kirc-coroutines`:
-  `SuspendingRegistryClient`, `SuspendingImageOperations`, `SuspendingImageArchive`, pages as `Flow`) and
-  `RegistryClient.reactive()` (`kirc-reactor`: `ReactiveRegistryClient`, `ReactiveImageOperations`,
-  `ReactiveImageArchive`, `Mono`s, pages as `Flux`); calls run on virtual threads owned by the facade, cancelling a
-  coroutine or disposing a subscription aborts the HTTP exchanges
+- High-level image operations in `de.cmdjulian.kirc.image` (`RegistryClient.images()`): `resolve`, `resolveAll`,
+  `exists`, `manifestDigest`, `config`, `deleteManifest`, `pull`, `push`, `copy`, `export`; archives in
+  `de.cmdjulian.kirc.archive` (`ImageArchive`)
+- Uncompressed `docker save` layers are compressed with gzip while they are pushed (like `docker push`), zstd on request
 - An archive push compresses at most two layers with zstd at once (each encoder buffers 8 MiB)
+
+### Removed
+
+- `ContainerImageClient` / `toImageClient`, `ImageExtractor`, `RegistryCredentials`, `UploadMode`, the
+  `RegistryException.ClientException` hierarchy and the bundled GraalVM reflection hints (none are needed)
 
 ## [Unreleased] – 1.x
 

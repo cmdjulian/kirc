@@ -1,7 +1,11 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package de.cmdjulian.kirc.model
 
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -41,7 +45,7 @@ public data class ImageConfig @JvmOverloads constructor(
     val created: String? = null,
     val author: String? = null,
     val config: ContainerConfig? = null,
-    val rootfs: RootFs = RootFs(),
+    @EncodeDefault val rootfs: RootFs = RootFs(),
     val history: List<History> = emptyList(),
 ) {
     /** The platform of the image. */
@@ -125,8 +129,8 @@ public data class Healthcheck @JvmOverloads constructor(
  */
 @Serializable
 public data class RootFs @JvmOverloads constructor(
-    val type: String = "layers",
-    @SerialName("diff_ids") val diffIds: List<Digest> = emptyList(),
+    @EncodeDefault val type: String = "layers",
+    @EncodeDefault @SerialName("diff_ids") val diffIds: List<Digest> = emptyList(),
 )
 
 /**

@@ -1,2 +1,6 @@
+# JitPack has no Docker: publishToMavenLocal compiles and packages only (no tests), and -Pkirc.integration=false keeps
+# any registry startup away. JitPack serves the modules as com.github.cmdjulian.kirc:<module>:<tag>.
 jdk:
   - openjdk21
+install:
+  - ./gradlew publishToMavenLocal -Pversion=$VERSION -Pkirc.integration=false --no-daemon

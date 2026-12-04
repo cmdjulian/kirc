@@ -99,6 +99,12 @@ class ImageConfigTest {
     }
 
     @Test
+    fun `encoded configs always contain rootfs with its type, as the image spec requires`() {
+        assertThat(ImageConfig(architecture = "amd64", os = "linux").encode().decodeToString())
+            .contains(""""rootfs":{"type":"layers","diff_ids":[]}""")
+    }
+
+    @Test
     fun `invalid config`() {
         assertThatThrownBy { ConfigResponse("{".encodeToByteArray()).parsed }.isInstanceOf(InvalidManifestException::class.java)
         assertThatThrownBy { ImageConfig.parse("""{"rootfs":{"diff_ids":["nope"]}}""".encodeToByteArray()) }

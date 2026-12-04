@@ -97,6 +97,11 @@ tasks.test {
     if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
 }
 
+// the reflection guard (root build.gradle.kts) runs the tests, the integration tests included, under the tracing agent
+tasks.named("agentTest") {
+    usesRegistries()
+}
+
 graalvmNative {
     binaries.named("test") {
         // JUnit evaluates @Tag("integration") while discovering the tests at image build time.
@@ -122,9 +127,12 @@ dependencies {
     "resourceTestImplementation"(sourceSets.test.get().output)
 }
 
+// -Pkirc.resource.divisor=N divides the resource tests' layer sizes (CI: the registries keep ~25 GiB in memory otherwise)
+val resourceDivisor = providers.gradleProperty("kirc.resource.divisor").getOrElse("1")
+
 val resourceTest = tasks.register<Test>("resourceTest") {
     group = "verification"
-    description = "Pushes, pulls and copies a ~2.75 GiB image with a 48 MiB heap against the integration registries."
+    description = "Pushes, pulls, copies, exports and imports a multi-GiB image (~2.75 GiB, divided by -Pkirc.resource.divisor) with a 48 MiB heap against the integration registries."
     testClassesDirs = resourceTestSourceSet.output.classesDirs
     classpath = resourceTestSourceSet.runtimeClasspath
     maxHeapSize = "48m"
@@ -132,6 +140,7 @@ val resourceTest = tasks.register<Test>("resourceTest") {
     testLogging.showStandardStreams = true
     usesFreshRegistries()
     if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
+    systemProperty("kirc.resource.divisor", resourceDivisor)
 }
 
 graalvmNative {
@@ -142,6 +151,7 @@ graalvmNative {
     binaries.named("resourceTest") {
         buildArgs.add("--initialize-at-build-time=org.junit.platform.engine.TestTag")
         runtimeArgs.add("-Xmx48m")
+        runtimeArgs.add("-Dkirc.resource.divisor=$resourceDivisor")
         if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=${registriesEndpoints.absolutePath}")
     }
 }
@@ -160,5 +170,5 @@ kover {
 }
 
 stopRegistries.configure {
-    mustRunAfter(tasks.test, tasks.named("nativeTest"), resourceTest, tasks.named("nativeResourceTest"))
+    mustRunAfter(tasks.test, tasks.named("nativeTest"), tasks.named("agentTest"), resourceTest, tasks.named("nativeResourceTest"))
 }
