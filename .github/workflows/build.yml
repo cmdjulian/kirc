@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [ main, v2 ]
+    branches: [ main ]
   pull_request:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Both jobs start the integration registries (integration/compose.yaml) with the runner's Docker and must not skip
 # them (KIRC_IT_REQUIRED). The registries keep their data in memory: the resource tests divide their layer sizes by 4
@@ -30,8 +30,8 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v6
         with:
-          # Only the default branch writes the cache by default; v2 must write its own.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' }}
+          # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
+          cache-read-only: false
       - name: Install crane
         # The Docker parity tests compare kirc with the Docker CLI and crane.
         run: |
@@ -77,7 +77,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v2' }}
+          cache-read-only: false
       - name: Native tests
         run: ./gradlew nativeTest
       - name: Reflection guard
