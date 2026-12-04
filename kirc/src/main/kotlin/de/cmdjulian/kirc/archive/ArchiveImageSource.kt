@@ -29,7 +29,7 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
      */
     fun plan(graph: ImageGraph, resolver: Resolver, compression: Compression): PushPlan {
         val layers = archive.diffIds(graph.manifests.map { it.descriptor })
-        for ((layer, diffId) in layers) {
+        for ([layer, diffId] in layers) {
             // an uncompressed layer is its diff id; it is verified while it is read
             if (archive.compressionOf(layer.digest) == Compression.NONE && layer.digest != diffId) {
                 throw DigestMismatchException(diffId, layer.digest, "diff id mismatch: uncompressed layer ${layer.digest} of $archive is listed as $diffId in its config")

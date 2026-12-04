@@ -8,13 +8,12 @@ import java.net.Socket
 import java.net.http.HttpClient
 import java.net.http.HttpRequest.BodyPublisher
 import java.net.http.HttpRequest.BodyPublishers
-import java.net.http.HttpResponse.BodyHandler
 import java.net.http.HttpResponse.BodySubscriber
 import java.net.http.HttpResponse.BodySubscribers
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import java.time.Duration
-import java.util.Base64
+import java.util.*
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -71,7 +70,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         val received = AtomicReference<BodySubscriber<InputStream>>()
         try {
             val response = try {
-                slot.client.send(toJdk(request, caller, bodies), BodyHandler { BodySubscribers.ofInputStream().also(received::set) })
+                slot.client.send(toJdk(request, caller, bodies)) { BodySubscribers.ofInputStream().also(received::set) }
             } catch (e: InterruptedException) {
                 // send() cancels the exchange, which does nothing if its response arrived just before the interrupt:
                 // close that response's body, or its connection stays open and the server keeps sending

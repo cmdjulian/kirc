@@ -134,7 +134,7 @@ public class ImageFixture private constructor(
         public fun build(): ImageFixture {
             val random = Random(seed ?: SecureRandom().nextLong())
             val tars = List(layers) { i -> tar("fixture/layer-$i.bin", ByteArray(layerSize).also(random::nextBytes)) } +
-                files.map { (path, content) -> tar(path, content) }
+                files.map { [path, content] -> tar(path, content) }
             val layerBlobs = tars.map(::gzip)
             val config = ImageConfig(
                 architecture = platform.architecture,

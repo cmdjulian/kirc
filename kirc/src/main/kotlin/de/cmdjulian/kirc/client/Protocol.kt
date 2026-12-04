@@ -80,7 +80,7 @@ internal object Protocol {
 
     /** A query string (with leading `?`) of the parameters whose value is not `null`, empty if there are none. */
     fun query(vararg parameters: Pair<String, Any?>): String = parameters.filter { it.second != null }
-        .joinToString("&") { (name, value) -> encode(name) + "=" + encode(value.toString()) }
+        .joinToString("&") { [name, value] -> encode(name) + "=" + encode(value.toString()) }
         .let { if (it.isEmpty()) "" else "?$it" }
 
     fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)

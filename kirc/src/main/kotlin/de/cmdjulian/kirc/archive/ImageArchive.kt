@@ -76,7 +76,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 format = ArchiveFormat.LEGACY
                 images = manifestJson.map(::legacyImage)
             }
-            else -> corrupt("$file is no image archive: it has neither ${MANIFEST_JSON} nor ${INDEX_JSON}")
+            else -> corrupt("$file is no image archive: it has neither $MANIFEST_JSON nor $INDEX_JSON")
         }
     }
 
@@ -183,11 +183,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
     internal fun diffIds(graph: List<Descriptor>): List<Pair<Descriptor, Digest>> = graph.flatMap { descriptor ->
-        val manifest = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
-        if (manifest.config.mediaType != MediaTypes.OCI_CONFIG && manifest.config.mediaType != MediaTypes.DOCKER_CONFIG) return@flatMap emptyList()
-        val layers = manifest.layers.filter { Compression.ofLayer(it.mediaType) != null }
-        if (layers.size != manifest.layers.size) return@flatMap emptyList()
-        val diffIds = resolver.config(manifest.config).parsed.rootfs.diffIds
+        (val config, val layers1 = layers) = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
+        if (config.mediaType != MediaTypes.OCI_CONFIG && config.mediaType != MediaTypes.DOCKER_CONFIG) return@flatMap emptyList()
+        val layers = layers1.filter { Compression.ofLayer(it.mediaType) != null }
+        if (layers.size != layers1.size) return@flatMap emptyList()
+        val diffIds = resolver.config(config).parsed.rootfs.diffIds
         if (diffIds.size != layers.size) {
             corrupt("image ${descriptor.digest} in $file has ${layers.size} layers but its config lists ${diffIds.size} diff ids")
         }
@@ -199,7 +199,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
      * of its decompressed content.
      */
     internal fun verifyLayers(layers: List<Pair<Descriptor, Digest>>) {
-        for ((layer, diffId) in layers.sortedBy { ordinal(it.first.digest) }) {
+        for ([layer, diffId] in layers.sortedBy { ordinal(it.first.digest) }) {
             val entry = blobEntry(layer.digest)
             if (entry.size != layer.size) {
                 throw DigestMismatchException(layer.digest, null, "size mismatch for layer ${layer.digest} in $file: expected ${layer.size} bytes, got ${entry.size}")
@@ -280,8 +280,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
         if (images.size == 1) return images.single()
         val digests = images.map { it.digest.toString() }.toSet()
         val entries = images + attestations.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in digests }
-        val original = index.parsed as ImageIndex
-        val bytes = ImageIndex(2, root.mediaType, original.artifactType, entries, null, original.annotations).encode()
+        (val artifactType, val annotations) = index.parsed as ImageIndex
+        val bytes = ImageIndex(2, root.mediaType, artifactType, entries, null, annotations).encode()
         val digest = Digest.of(bytes)
         generated[digest] = bytes
         return Descriptor(root.mediaType, digest, bytes.size.toLong(), annotations = root.annotations)
@@ -416,7 +416,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
         private fun metadata(filter: PlatformFilter): ArchiveMetadata {
             val top = resolver.manifest(root)
-            val (index, manifest) = if (top.isIndex) {
+            val [index, manifest] = if (top.isIndex) {
                 top to resolver.manifest(resolver.select(resolver.candidates(top), filter).descriptor)
             } else {
                 null to top

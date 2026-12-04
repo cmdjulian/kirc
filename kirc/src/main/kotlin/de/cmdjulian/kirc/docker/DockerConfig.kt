@@ -3,10 +3,9 @@ package de.cmdjulian.kirc.docker
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
-import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
@@ -24,7 +23,7 @@ import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.Base64
+import java.util.*
 
 /**
  * One entry of the `auths` of a Docker `config.json`.
@@ -188,9 +187,9 @@ public class DockerConfig private constructor(
      */
     public fun toBuilder(): Builder = Builder().also { builder ->
         // Entries already under their canonical key win over legacy spellings of the same registry.
-        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, entry) -> builder.auths[canonicalKey(key)] = entry }
+        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, entry] -> builder.auths[canonicalKey(key)] = entry }
         builder.credsStore(credsStore)
-        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, helper) -> builder.credHelpers[canonicalKey(key)] = helper }
+        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, helper] -> builder.credHelpers[canonicalKey(key)] = helper }
         builder.extra.putAll(extra)
     }
 
@@ -204,7 +203,7 @@ public class DockerConfig private constructor(
     /** The canonical JSON as a JSON object. */
     public fun toJsonObject(): JsonObject = JsonObject(
         buildMap {
-            put(AUTHS, JsonObject(auths.toSortedMap().mapValues { (_, entry) -> entry.toJson() }))
+            put(AUTHS, JsonObject(auths.toSortedMap().mapValues { [_, entry] -> entry.toJson() }))
             credsStore?.let { put(CREDS_STORE, JsonPrimitive(it)) }
             if (credHelpers.isNotEmpty()) put(CRED_HELPERS, JsonObject(credHelpers.toSortedMap().mapValues { JsonPrimitive(it.value) }))
             extra.forEach { (key, value) -> if (key !in this) put(key, value) }
@@ -301,7 +300,6 @@ public class DockerConfig private constructor(
 
     /** Reads and writes [DockerConfig] as JSON with kotlinx.serialization (JSON formats only). */
     internal object Serializer : KSerializer<DockerConfig> {
-        @OptIn(ExperimentalSerializationApi::class)
         override val descriptor: SerialDescriptor = SerialDescriptor("de.cmdjulian.kirc.docker.DockerConfig", JsonObject.serializer().descriptor)
 
         override fun deserialize(decoder: Decoder): DockerConfig {
@@ -338,7 +336,6 @@ public class DockerConfig private constructor(
         private val COMPACT = Json
         private val EMPTY = DockerConfig(emptyMap(), null, emptyMap(), emptyMap())
 
-        @OptIn(ExperimentalSerializationApi::class)
         private val PRETTY = Json {
             prettyPrint = true
             prettyPrintIndent = "\t"
@@ -359,7 +356,7 @@ public class DockerConfig private constructor(
         /** A configuration with the credentials per registry (keys normalized like [Builder.auth]). */
         @JvmStatic
         public fun of(credentials: Map<String, Credentials>): DockerConfig =
-            Builder().apply { credentials.forEach { (registry, it) -> auth(registry, it) } }.build()
+            Builder().apply { credentials.forEach { [registry, it] -> auth(registry, it) } }.build()
 
         /**
          * The key Docker uses for [registry] in `auths`, `credHelpers` and towards credential helpers: [DOCKER_HUB_KEY]
@@ -502,7 +499,7 @@ public class DockerConfig private constructor(
             val credHelpersKey = root.fieldKey(CRED_HELPERS)
             val auths = when (val value = authsKey?.let { root[it] }) {
                 null, JsonNull -> emptyMap()
-                is JsonObject -> value.mapValues { (key, entry) -> authEntry(entry) { invalid("auths[\"$key\"]: $it") } }
+                is JsonObject -> value.mapValues { [key, entry] -> authEntry(entry) { invalid("auths[\"$key\"]: $it") } }
                 else -> invalid("auths is not an object")
             }
             val credsStore = credsStoreKey?.let { root[it] }?.let { string(it) { invalid("credsStore is not a string") } }
@@ -526,7 +523,7 @@ public class DockerConfig private constructor(
             var password = field("password")
             val auth = field("auth")
             if (!auth.isNullOrEmpty()) {
-                val (user, pass) = try {
+                val [user, pass] = try {
                     AuthEntry.decodeAuth(auth)
                 } catch (e: IllegalArgumentException) {
                     invalid(e.message!!)

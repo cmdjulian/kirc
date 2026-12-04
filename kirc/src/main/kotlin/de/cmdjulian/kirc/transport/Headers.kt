@@ -106,7 +106,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
         @JvmStatic
         public fun of(map: Map<String, List<String>>): Headers {
             val builder = Builder()
-            map.forEach { (name, values) -> values.forEach { builder.add(name, it) } }
+            map.forEach { [name, values] -> values.forEach { builder.add(name, it) } }
             return builder.build()
         }
     }
