@@ -3,8 +3,11 @@ package de.cmdjulian.kirc.coroutines
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
 import de.cmdjulian.kirc.model.Digest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -20,7 +23,9 @@ internal typealias SuspendingProgress = suspend (ProgressEvent) -> Unit
  * not slow the transfer. While an event waits, a newer [ProgressEvent.Kind.PROGRESS] of the same blob replaces an
  * older one; [ProgressEvent.Kind.STARTED] and the final events are always delivered, in the order of each blob. This
  * returns when [transfer] returned and every event was delivered. If [progress] throws, [transfer] is cancelled
- * (interrupting the blocking call) and the exception is thrown here; cancelling the caller cancels both.
+ * (interrupting the blocking call) and the exception is thrown here (a `CancellationException` while the caller is
+ * active, e.g. from a `withTimeout` inside [progress], wrapped in an [IllegalStateException]); cancelling the caller
+ * cancels both.
  */
 internal suspend fun <T> withProgress(progress: SuspendingProgress?, transfer: suspend (ProgressListener?) -> T): T {
     if (progress == null) return transfer(null)
@@ -85,7 +90,22 @@ private class ProgressBridge : ProgressListener {
                 }
                 pending?.event
             }
-            if (next == null) signal.receive() else progress(next)
+            if (next == null) signal.receive() else deliverOne(progress, next)
+        }
+    }
+
+    /**
+     * Calls [progress] with [event]. A `CancellationException` it throws while this coroutine is still active (e.g. the
+     * `TimeoutCancellationException` of a `withTimeout` inside it) is a failure of the lambda, not a cancellation: it
+     * would end this child silently and leave the transfer running, so it is rethrown as an [IllegalStateException],
+     * which cancels the transfer.
+     */
+    private suspend fun deliverOne(progress: SuspendingProgress, event: ProgressEvent) {
+        try {
+            progress(event)
+        } catch (e: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw e
+            throw IllegalStateException("the progress lambda threw a CancellationException: ${e.message}", e)
         }
     }
 }

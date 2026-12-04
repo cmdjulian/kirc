@@ -29,7 +29,7 @@ public annotation class KircDsl
  *         registry("ghcr.io") { basic("bot", token) }
  *     }
  *     hosts { insecure("localhost:5000") }
- *     transfers { parallel = 8 }
+ *     transfers { maxParallel = 8 }
  *     timeouts { connect = 10.seconds; idle = 1.minutes }
  * }
  * ```
@@ -309,9 +309,10 @@ public class TimeoutsDsl internal constructor() {
 public class TransfersDsl internal constructor() {
     /**
      * The maximum number of parallel blob transfers (default 5), also the size of the default transport's client pool;
-     * see [RegistryClient.Builder.maxParallelTransfers].
+     * see [RegistryClient.Builder.maxParallelTransfers]. A client-wide cap: the `parallelism` of an operation
+     * ([de.cmdjulian.kirc.image.TransferOption.parallelism]) chooses how many of these one transfer uses.
      */
-    public var parallel: Int? = null
+    public var maxParallel: Int? = null
 
     /**
      * Uploads blobs of known size in chunks of this many bytes instead of one streamed request; `null` (default)
@@ -320,7 +321,7 @@ public class TransfersDsl internal constructor() {
     public var chunkSize: Long? = null
 
     internal fun applyTo(builder: RegistryClient.Builder) {
-        parallel?.let(builder::maxParallelTransfers)
+        maxParallel?.let(builder::maxParallelTransfers)
         chunkSize?.let(builder::chunkSize)
     }
 }

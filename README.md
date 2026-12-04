@@ -101,7 +101,7 @@ RegistryClient {
         dockerConfig()
     }
     hosts { insecure("localhost:5000") }
-    transfers { parallel = 8 }
+    transfers { maxParallel = 8 }
     timeouts { connect = 10.seconds }
 }.use { client ->
     client.images().pull("alpine:3.21", Path.of("alpine"), platforms = PlatformFilter.all()) { event -> println(event) }
@@ -133,7 +133,8 @@ try (RegistryClient client = RegistryClient.builder().dockerCredentials().build(
 
 Every method that does I/O declares `InterruptedException` (and `IOException` where Java callers must handle it);
 the client is built with a builder, operation options are trailing varargs like `Files.copy(…, REPLACE_EXISTING)`,
-factories and constants are static, and every reference parameter has a `String` overload.
+factories and constants are static, and every image reference parameter of the high-level `ImageOperations` has a
+`String` overload (the low-level `RegistryClient` methods take parsed references, e.g. `ImageReference.parse`).
 
 ### Kotlin coroutines (`kirc-coroutines`)
 

@@ -82,7 +82,7 @@ class RegistryClientDslTest {
             userAgent = "dsl-test/1"
             maxAttempts = 2
             transfers {
-                parallel = 7
+                maxParallel = 7
                 chunkSize = 1024
             }
             timeouts {
@@ -217,7 +217,8 @@ class RegistryClientDslTest {
 
     @Test
     fun `invalid values are rejected by the builder`() {
-        shouldThrow<IllegalArgumentException> { RegistryClient { transfers { parallel = 0 } } }.message shouldContain "maxParallelTransfers"
+        shouldThrow<IllegalArgumentException> { RegistryClient { transfers { maxParallel = 0 } } }.message shouldContain
+            "maxParallelTransfers"
         shouldThrow<IllegalArgumentException> { RegistryClient { transfers { chunkSize = 0 } } }.message shouldContain "chunk size"
         shouldThrow<IllegalArgumentException> { RegistryClient { hosts { endpoint("a.example", "https://b.example/path") } } }
         shouldThrow<IllegalArgumentException> {

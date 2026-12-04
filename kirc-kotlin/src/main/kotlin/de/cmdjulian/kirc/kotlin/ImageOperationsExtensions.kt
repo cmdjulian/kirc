@@ -75,7 +75,10 @@ public fun ImageOperations.pull(
  * @param parallelism how many blobs are uploaded at once; `null` for [RegistryClient.maxParallelTransfers]
  * @param layerCompression how uncompressed layers of an image archive are compressed while they are pushed; `null`
  *   for [Compression.GZIP], see [PushOption]
- * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them
+ * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them, see
+ *   [PushOption.mountFrom]; for a name use [RepositoryRef.parse], e.g.
+ *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")` (it takes no `String`, so that
+ *   the push overloads stay unambiguous)
  * @param progress receives the progress of every blob, on the transfer threads (several at once)
  */
 public fun ImageOperations.push(

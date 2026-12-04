@@ -43,7 +43,7 @@ class DslCoverageTest {
             "connectTimeout(Duration)" to "timeouts { connect = … }",
             "idleTimeout(Duration)" to "timeouts { idle = … }",
             "responseTimeout(Duration)" to "timeouts { response = … }",
-            "maxParallelTransfers(int)" to "transfers { parallel = … }",
+            "maxParallelTransfers(int)" to "transfers { maxParallel = … }",
             "chunkSize(Long)" to "transfers { chunkSize = … }",
             "build()" to "RegistryClient { … }",
         )

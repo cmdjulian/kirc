@@ -428,7 +428,7 @@ class SuspendingRegistryClientTest {
         val dsl = SuspendingRegistryClient {
             hosts { endpoint(registry.registry.value, registry.server.base) }
             maxAttempts = 1
-            transfers { parallel = 6 }
+            transfers { maxParallel = 6 }
         }
         dsl.use { own ->
             own.maxParallelTransfers shouldBe 6

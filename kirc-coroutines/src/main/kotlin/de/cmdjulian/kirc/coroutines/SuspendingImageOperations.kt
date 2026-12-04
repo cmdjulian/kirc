@@ -68,6 +68,10 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun resolve(reference: String, platform: Platform): ResolvedImage =
         threads.onVirtualThread { blocking.resolve(reference, platform) }
 
+    /** See [ImageOperations.resolve]. */
+    public suspend fun resolve(reference: String, matcher: PlatformMatcher): ResolvedImage =
+        threads.onVirtualThread { blocking.resolve(reference, matcher) }
+
     /** See [ImageOperations.resolveAll]. */
     public suspend fun resolveAll(reference: ImageReference): List<ResolvedImage> =
         threads.onVirtualThread { blocking.resolveAll(reference) }
@@ -105,8 +109,15 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse =
         threads.onVirtualThread { blocking.config(reference, matcher) }
 
+    /** See [ImageOperations.config]. */
+    public suspend fun config(reference: String, matcher: PlatformMatcher): ConfigResponse =
+        threads.onVirtualThread { blocking.config(reference, matcher) }
+
     /** See [ImageOperations.deleteManifest]. */
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
+
+    /** See [ImageOperations.deleteManifest]. */
+    public suspend fun deleteManifest(reference: String): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
 
     /**
      * Pulls [reference] into the OCI image layout directory [target], see [ImageOperations.pull].
@@ -191,7 +202,10 @@ public class SuspendingImageOperations internal constructor(
      *   [de.cmdjulian.kirc.client.RegistryClient.maxParallelTransfers]
      * @param layerCompression how uncompressed layers of an image archive are compressed while they are pushed; `null`
      *   for [Compression.GZIP], see [de.cmdjulian.kirc.image.PushOption]
-     * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them
+     * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them, see
+     *   [de.cmdjulian.kirc.image.PushOption.mountFrom]; for a name use [RepositoryRef.parse], e.g.
+     *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")` (it takes no `String`, so that
+     *   the push overloads stay unambiguous)
      * @param progress receives the progress of every blob in the caller's coroutine context, see
      *   [SuspendingImageOperations]
      */
@@ -472,7 +486,8 @@ public class SuspendingImageOperations internal constructor(
      * @param mount whether blobs are mounted when both repositories are in the same registry, see
      *   [de.cmdjulian.kirc.image.CopyOption.NO_MOUNT]
      * @param destinationClient the blocking client that writes [destination] (not closed), see
-     *   [de.cmdjulian.kirc.image.CopyOption.destinationClient]; `null` for this one
+     *   [de.cmdjulian.kirc.image.CopyOption.destinationClient]; `null` for this one. The overloads taking a
+     *   [SuspendingRegistryClient] use its [SuspendingRegistryClient.blocking] client.
      * @param progress receives the progress of every blob in the caller's coroutine context, see
      *   [SuspendingImageOperations]
      */
@@ -520,6 +535,33 @@ public class SuspendingImageOperations internal constructor(
             progress = it,
         )
     }
+
+    /**
+     * Copies [source] to [destination], writing it with [destinationClient] (not closed), e.g. one with other
+     * credentials; see the overload with a blocking client for the other arguments.
+     */
+    public suspend fun copy(
+        source: ImageReference,
+        destination: ImageReference,
+        platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
+        referrers: Boolean = false,
+        mount: Boolean = true,
+        destinationClient: SuspendingRegistryClient,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = copy(source, destination, platforms, parallelism, referrers, mount, destinationClient.blocking, progress)
+
+    /** See [copy]; the references are parsed with [ImageReference.parse]. */
+    public suspend fun copy(
+        source: String,
+        destination: String,
+        platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
+        referrers: Boolean = false,
+        mount: Boolean = true,
+        destinationClient: SuspendingRegistryClient,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = copy(source, destination, platforms, parallelism, referrers, mount, destinationClient.blocking, progress)
 
     /** Runs [call] on a virtual thread with the listener that brings [progress] into the caller's context. */
     private suspend fun <T> transfer(progress: (suspend (ProgressEvent) -> Unit)?, call: (ProgressListener?) -> T): T =

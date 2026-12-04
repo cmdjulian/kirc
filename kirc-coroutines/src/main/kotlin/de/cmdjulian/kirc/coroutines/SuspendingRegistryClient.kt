@@ -196,7 +196,7 @@ public class SuspendingRegistryClient internal constructor(
          * ```kotlin
          * val client = SuspendingRegistryClient {
          *     credentials { dockerConfig() }
-         *     transfers { parallel = 8 }
+         *     transfers { maxParallel = 8 }
          * }
          * ```
          */

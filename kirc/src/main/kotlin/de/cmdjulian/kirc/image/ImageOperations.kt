@@ -43,8 +43,8 @@ import java.util.concurrent.atomic.AtomicLong
  * report progress to a [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the
  * calling thread aborts all transfers and throws `InterruptedException`, no thread outlives a call.
  *
- * Every operation that takes an [ImageReference] has an overload taking a `String` (parsed with
- * [ImageReference.parse]); [PlatformMatcher]s take an [ImageReference]. Pulls, pushes, copies and exports take their
+ * Every operation of this class that takes an [ImageReference] has an overload taking a `String` (parsed with
+ * [ImageReference.parse]); the low-level methods of [RegistryClient] take parsed references only. Pulls, pushes, copies and exports take their
  * options as trailing arguments, like `java.nio.file.Files.copy` does ([PullOption], [PushOption], [CopyOption],
  * [ExportOption]): `images.pull("busybox", target, PlatformFilter.all(), TransferOption.parallelism(4))` in Kotlin and
  * Java alike; options left out keep their defaults, an option kind given twice throws `IllegalArgumentException`.
@@ -91,6 +91,10 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(InterruptedException::class)
     public fun resolve(reference: String, platform: Platform): ResolvedImage = resolve(ImageReference.parse(reference), platform)
+
+    /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
+    @Throws(InterruptedException::class)
+    public fun resolve(reference: String, matcher: PlatformMatcher): ResolvedImage = resolve(ImageReference.parse(reference), matcher)
 
     private fun resolve(reference: ImageReference, filter: PlatformFilter): ResolvedImage {
         val root = client.manifest(reference)
@@ -157,10 +161,20 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     @Throws(InterruptedException::class)
     public fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse = resolve(reference, matcher).config
 
+    /** See [config]; [reference] is parsed with [ImageReference.parse]. */
+    @Throws(InterruptedException::class)
+    public fun config(reference: String, matcher: PlatformMatcher): ConfigResponse = config(ImageReference.parse(reference), matcher)
+
     /** Deletes the manifest [reference] points to; a tag is resolved to its digest first, see [RegistryClient.deleteManifest]. */
     @Throws(InterruptedException::class)
     public fun deleteManifest(reference: ImageReference) {
         client.deleteManifest(reference)
+    }
+
+    /** See [deleteManifest]; [reference] is parsed with [ImageReference.parse]. */
+    @Throws(InterruptedException::class)
+    public fun deleteManifest(reference: String) {
+        deleteManifest(ImageReference.parse(reference))
     }
 
     // --------------------------------------------------------------------------------------------------------- pull
