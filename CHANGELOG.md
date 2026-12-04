@@ -19,6 +19,11 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 - High-level operations: resolve (nested indexes, attestations, containerd platform matching), pull into OCI layouts,
   push, registry-to-registry copy with cross-repository mount and referrers, export and import of `docker save`
   archives (Docker 25+, OCI, legacy; tar, tar.gz, tar.zst; zstd layers), parallel transfers, progress events
+- Java-friendly API: the client is built with `RegistryClient.builder()`, operation options are typed trailing
+  varargs (`pull(ref, dir, PlatformFilter.all(), TransferOption.parallelism(4))`): sealed `PullOption`, `PushOption`,
+  `CopyOption`, `ExportOption`, `TransferOption` and `ArchiveOption` with static factories and constants
+  (`CopyOption.INCLUDE_REFERRERS`, `CopyOption.destinationClient(client)`, `ArchiveOption.maxEntries(n)`, …); two options
+  of one kind are an `IllegalArgumentException`; `String` overloads for every reference of `ImageOperations`
 - `kirc-kotlin` (opt-in, blocking Kotlin): `RegistryClient { … }` configuration DSL and named arguments for the
   operations' options; `kirc-coroutines` builds on it (`SuspendingRegistryClient { … }`, named options and a suspending
   progress lambda run in the caller's coroutine context)
@@ -45,6 +50,10 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
   `de.cmdjulian.kirc.archive` (`ImageArchive`)
 - Uncompressed `docker save` layers are compressed with gzip while they are pushed (like `docker push`), zstd on request
 - An archive push compresses at most two layers with zstd at once (each encoder buffers 8 MiB)
+- Tests: Kotlin tests use kotest assertions on JUnit 5; the Java API is covered by a few Java tests (`KircJavaApiTest`,
+  `KircJavaLowLevelApiTest`, virtual threads, pinning, Reactor and Testcontainers from Java) instead of one per area;
+  Docker parity runs in Testcontainers (`docker:dind`, both image stores); ktlint checks the Kotlin sources
+  (`ktlintCheck`, in CI). See [docs/test-plan.md](docs/test-plan.md)
 
 ### Removed
 

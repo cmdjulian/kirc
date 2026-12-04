@@ -11,6 +11,7 @@ maps the 1.x API to 2.0, lists the behavioural changes.
 | `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc` and `kirc-kotlin`) |
 | `reactive` (`kirc-reactive`) | `kirc-reactor` (brings `kirc`) |
 | `kirc-core`, `kirc-image` | part of `kirc` |
+| – | `kirc-kotlin` (optional for blocking Kotlin: `RegistryClient { … }` DSL, named arguments; brings `kirc`) |
 | – | `kirc-testing` (Testcontainers registry + image fixtures, test scope) |
 
 Java 21 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, manifests, platforms),
@@ -24,7 +25,7 @@ goodforgod graalvm hints.
 
 | 1.x | 2.0 |
 |---|---|
-| `BlockingContainerImageClientFactory.create(url, credentials, proxy, skipTlsVerify, keystore, timeout, tmpPath)` | `RegistryClient.builder()…build()` (see [Client construction](#client-construction)); no base URL, the registry is part of every reference |
+| `BlockingContainerImageClientFactory.create(url, credentials, proxy, skipTlsVerify, keystore, timeout, tmpPath)` | `RegistryClient.builder()…build()`, in Kotlin also `RegistryClient { … }` (`kirc-kotlin`), see [Client construction](#client-construction); no base URL, the registry is part of every reference |
 | `SuspendingContainerImageClientFactory.create(…)` | `SuspendingRegistryClient { … }` or `RegistryClient.builder()…build().suspending()` (`kirc-coroutines`) |
 | `ReactiveContainerImageClientFactory.create(…)` | `RegistryClient.builder()…build().reactive()`, Java: `KircReactor.reactive(client)` (`kirc-reactor`) |
 | `BlockingContainerImageRegistryClient` | `RegistryClient` (+ `client.images()`: `ImageOperations`) |
@@ -141,7 +142,18 @@ val client = RegistryClient.builder()
     .responseTimeout(Duration.ofSeconds(15))
     .build()
 client.images().exists("registry.example.com/team/app:1.0")
+
+// 2.0, Kotlin DSL (kirc-kotlin; the same block works for SuspendingRegistryClient { … } in kirc-coroutines)
+val client = RegistryClient {
+    transport(transport)
+    credentials { registry("registry.example.com") { basic("user", "secret") } }
+    timeouts { response = 15.seconds }
+}
 ```
+
+Options of the operations (1.x had parameters such as `uploadMode`) are trailing typed arguments in Java and blocking
+Kotlin, `pull(ref, dir, PlatformFilter.all(), TransferOption.parallelism(4))`, and named arguments with
+`kirc-kotlin` and `kirc-coroutines`, `pull(ref, dir, platforms = PlatformFilter.all(), parallelism = 4) { event -> }`.
 
 The registry comes from the reference. To reach a registry at a different address or over plain HTTP (the 1.x `url`
 with `http://`), configure `RegistryHosts`: `RegistryHosts.builder().endpoint("registry.example.com",
