@@ -1,6 +1,7 @@
 # kirc v2 – Plan
 
-Status: agreed design, 2026-12-03. Phases 0–8 done (2026-12-04), `2.0.0-RC1` ready for JitPack; next is phase 9
+Status: agreed design, 2026-12-03. Phases 0–8 done (2026-12-04), then the API rework (client builder, vararg
+operation options, `kirc-kotlin`, Kotlin-native `kirc-coroutines`), `2.0.0-RC1` ready for JitPack; next is phase 9
 (consumer migration, see [migration-v1-to-v2.md](migration-v1-to-v2.md)). v2 is a breaking rewrite; v1 stays on the
 `1.x` line.
 
@@ -280,8 +281,10 @@ Decided in phase 6:
 Decided in phase 8:
 - Reflection guard: `agentTest` (in `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`; root `build.gradle.kts`) runs the
   module's tests without the Docker parity tests on a GraalVM JDK 21 (toolchain with `nativeImageCapable`) under
-  `native-image-agent` with a caller filter that drops accesses made by the tests themselves (JUnit, AssertJ, the test
-  classes, e.g. the parity tests' `java.lang.reflect`); `reflectionGuard` parses the generated metadata (reflection,
+  `native-image-agent` with a caller filter that drops accesses made by the tests themselves (JUnit, AssertJ, kotest,
+  the test classes, e.g. the parity tests' `java.lang.reflect`; `kotlin-reflect`, which only kotest brings in, is
+  removed from its classpath, because kotest's data class check parses annotations through JDK frames no caller filter
+  can name); `reflectionGuard` parses the generated metadata (reflection,
   JNI, proxies, serialization, predefined classes) and fails on any recorded `de.cmdjulian.kirc` class that is not a
   test class. Two library behaviours are excluded on purpose: kotlinx.coroutines' stack-trace recovery (it copies
   exceptions reflectively only when assertions are on, as in tests; `-Dkotlinx.coroutines.stacktrace.recovery=false`)
@@ -312,8 +315,11 @@ Known gaps (after phase 8):
   authenticated call such as `tags` (the sample CLI's `login` does that).
 - Registry mirrors (Docker's `registry-mirrors` with fallback to Docker Hub) are not implemented; `RegistryHosts`
   endpoint overrides replace a registry's endpoint without fallback.
-- `docker save`/`docker push` digest parity for the containerd image store was verified by hand (Docker 29 in dind);
-  CI's Docker uses the graphdriver, where the parity tests check the weaker properties described in phase 6.
+- Docker parity runs against one Docker version (`docker:29.10.1-dind`, Testcontainers) with both image stores, not
+  against the host's daemon; with the graphdriver store the parity tests check the weaker properties described in
+  phase 6 (no `docker push` digest equality for uncompressed `docker save` layers).
+- The identity-token (refresh token) flow is tested end to end against a stand-in OAuth2 service in front of
+  `docker_auth`, which issues no refresh tokens; no real registry's OAuth service (Docker Hub, ACR) is in the tests.
 - The reflection guard sees what the tests exercise; code paths without tests are not traced.
 - `kirc-testing` is JVM only; `RegistryContainer` picks the token key ID format from the image tag (override with
   `withLegacyTokenKeyId`), zot is not supported there.
@@ -336,10 +342,17 @@ Known gaps (after phase 8):
 | Integration | auth {none, basic, token} × registry {`registry:2`, `registry:3`, zot} × all operations, against `integration/compose.yaml` started by Gradle (no Testcontainers, so the same tests run natively) | ✓ | ✓ |
 | Docker parity | `docker save` (tar, tar.gz, tar.zst) → kirc import → digests equal `docker push`; kirc export → `docker load` gives same image ID; `docker push` → kirc pull byte-equal; kirc push → `docker pull` + run; zstd image built with buildx (`compression=zstd`) → kirc pull/export/import round trip; kirc zstd push → `docker pull` + run | ✓ | – |
 | **Resources** (`resourceTest`) | `-Xmx48m`, synthetic 2–3 GB layer generated on the fly: push → pull → export tar.gz and tar.zst → import (gzip and zstd layers), digests checked, peak heap (MemoryPoolMXBean) below a fixed limit; 8 parallel layers to show memory scales with transfers, not size; temp dir empty afterwards; no leaked files/threads after cancel | ✓ | ✓ |
-| Concurrency / Java | Java tests (`src/test/java`): 100 concurrent resolves on virtual threads; interrupt mid-upload/export → `InterruptedException`; JFR `VirtualThreadPinned` must be empty; no platform threads blocked in facades; coroutine cancel and Reactor dispose abort the request; facade parity test | ✓ | partial |
+| Concurrency / Java | Java tests (`src/test/java`, AssertJ): `KircJavaApiTest` (builders, static factories, every option factory and constant, varargs operations, `ProgressListener` lambdas, checked exceptions), `KircJavaLowLevelApiTest` (`RegistryClient`, a Java `HttpTransport`, Docker config, digests, model), 100 concurrent resolves on virtual threads; interrupt mid-pull/push/export → `InterruptedException`; JFR `VirtualThreadPinned` must be empty; Reactor and `kirc-testing` from Java; no platform threads blocked in facades; coroutine cancel and Reactor dispose abort the request; facade parity test | ✓ | partial |
+| Kotlin API | `kirc-kotlin`: a DSL client sends exactly what a builder client sends, every builder method has a DSL counterpart (`DslCoverageTest`), every named argument reaches the core option; `kirc-coroutines`: suspending progress (conflated, ordered, caller's context, failures cancel) | ✓ | ✓ (coverage check JVM only) |
 | Reflection guard | JVM test run under `native-image-agent` must record no `de.cmdjulian.kirc` reflection; sample native CLI built in CI | ✓ | ✓ |
 
-CI: unit + protocol → integration → Docker parity → GraalVM `nativeTest` + `resourceTest` + sample CLI. Kover for coverage.
+Assertions: kotest (`io.kotest:kotest-assertions-core`) in Kotlin tests, AssertJ only in the few Java tests; JUnit 5
+runs both. ktlint (`ktlintCheck`) checks the Kotlin sources. Docker parity runs in Testcontainers (`docker:dind` for
+both image stores, crane and zstd in containers, all pinned by digest).
+
+CI: ktlint → unit + protocol → integration → Docker parity → `resourceTest` → sample CLI (JVM job); GraalVM
+`nativeTest` → `reflectionGuard` → native sample CLI → `nativeResourceTest` (native job). Kover for coverage. The
+verification strategy in detail, with the coverage matrix and test inventory: [test-plan.md](test-plan.md).
 
 ## Phases
 

@@ -136,6 +136,21 @@ the client is built with a builder, operation options are trailing varargs like 
 factories and constants are static, and every image reference parameter of the high-level `ImageOperations` has a
 `String` overload (the low-level `RegistryClient` methods take parsed references, e.g. `ImageReference.parse`).
 
+```java
+RegistryClient mirror = RegistryClient.builder()
+    .credentials("registry.example.com", Credentials.basic("user", "secret"))
+    .maxParallelTransfers(8)
+    .build();
+client.images().copy("alpine:3.21", "registry.example.com/mirror/alpine:3.21",
+    CopyOption.destinationClient(mirror), CopyOption.INCLUDE_REFERRERS, TransferOption.parallelism(8));
+client.images().export("alpine:3.21", Path.of("alpine.tar.zst"),
+    Compression.ZSTD, PlatformFilter.all(), ExportOption.progress(event -> System.out.println(event)));
+```
+
+Options are sealed types (`PullOption`, `PushOption`, `CopyOption`, `ExportOption`, `ArchiveOption`), so the compiler
+only accepts the options an operation understands; two options of one kind, or `null`, are an
+`IllegalArgumentException` before anything is transferred.
+
 ### Kotlin coroutines (`kirc-coroutines`)
 
 ```kotlin
@@ -337,7 +352,7 @@ class MyTest {
         registry.client().use { client ->                     // reaches it over http with the generated credentials
             val image = ImageFixture.multiPlatform("linux/amd64", "linux/arm64")
             image.push(client, registry.reference("team/app:1.0"))
-            assertThat(client.images().manifestDigest(registry.reference("team/app:1.0"))).isEqualTo(image.digest)
+            client.images().manifestDigest(registry.reference("team/app:1.0")) shouldBe image.digest
         }
     }
 }
@@ -347,7 +362,9 @@ class MyTest {
 token auth (a `cesanta/docker_auth` container with a generated signing key and certificate, for `registry:2` and
 `registry:3`); `withUser(name, password)` configures users, `endpoint`, `credentials()`, `client()` and
 `reference(name)` connect to it. `ImageFixture` builds small random images (real gzip tar layers, configs with diff
-ids), multi-platform indexes and Docker media types, and pushes them. JVM only.
+ids), multi-platform indexes and Docker media types, and pushes them. JVM only. The example uses kotest's
+`shouldBe`; `@Testcontainers` and `@Container` come from Testcontainers' JUnit 5 extension
+(`org.testcontainers:testcontainers-junit-jupiter`), which `kirc-testing` does not bring in.
 
 ## Building
 
@@ -357,11 +374,15 @@ ids), multi-platform indexes and Docker media types, and pushes them. JVM only.
 ./gradlew resourceTest          # bounded memory with multi-GiB images (-Pkirc.resource.divisor=4 for less RAM)
 ./gradlew reflectionGuard       # no reachability metadata needed (GraalVM JDK)
 ./gradlew :samples:native-cli:nativeSmokeTest
+./gradlew ktlintCheck           # code style (ktlintFormat fixes what it can)
 ```
 
-Integration tests need Docker; without it they are skipped (`-Pkirc.integration=false` skips them explicitly). See
-[integration/README.md](integration/README.md). The Docker parity tests (JVM only) also need `crane`; `-Pkirc.dockerParity=false`
-leaves them out, as CI's native job does, since `nativeTest` runs the JVM tests first.
+Only a JDK 21 and Docker are needed (GraalVM for JDK 21 for the native tasks). Integration tests run against
+registries Gradle starts with `docker compose`; without Docker they are skipped (`-Pkirc.integration=false` skips them
+explicitly). See [integration/README.md](integration/README.md). The Docker parity tests (JVM only) run Docker
+(`docker:dind`, both image stores), crane and zstd in containers pinned by digest, so they need nothing else on the
+host; `-Pkirc.dockerParity=false` leaves them out, as CI's native job does, since `nativeTest` runs the JVM tests
+first. What is tested, and how, is described in the [test plan](docs/test-plan.md).
 
 ## License
 
