@@ -1,0 +1,13 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": { "rootDirectory": "/var/lib/registry", "gc": false, "dedupe": true },
+  "http": {
+    "address": "0.0.0.0",
+    "port": "5000",
+    "compat": ["docker2s2"],
+    "auth": {
+      "bearer": { "realm": "${KIRC_IT_REALM}", "service": "kirc-it", "cert": "/certs/token.crt" }
+    }
+  },
+  "log": { "level": "warn" }
+}

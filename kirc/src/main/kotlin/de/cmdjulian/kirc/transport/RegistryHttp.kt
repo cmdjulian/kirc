@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.RequestTimeoutException
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.transport.HttpExecutor.Origin
 import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 
@@ -50,11 +51,18 @@ internal class RegistryHttp(
         return URI(endpoint(registry).toString() + pathAndQuery)
     }
 
-    /** Executes [request] authenticated for [registry] with [scopes]; see [HttpExecutor.execute]. */
+    /**
+     * Executes [request] authenticated for [registry] with [scopes]; see [HttpExecutor.execute]. Only requests to the
+     * endpoint of [registry] are authenticated: a request to another origin (e.g. an upload `Location` or a `Link` the
+     * registry pointed to) is sent without credentials, like Docker and containerd do.
+     */
     fun execute(registry: Registry, scopes: Set<Scope>, request: HttpRequest): HttpResponse =
-        http.execute(request, AuthContext(authorizer, registry, scopes))
+        http.execute(request, authContext(registry, scopes, request))
 
     /** Like [execute], but throws the matching registry exception for a response that is not 2xx. */
     fun send(registry: Registry, scopes: Set<Scope>, request: HttpRequest): HttpResponse =
-        http.send(request, AuthContext(authorizer, registry, scopes))
+        http.send(request, authContext(registry, scopes, request))
+
+    private fun authContext(registry: Registry, scopes: Set<Scope>, request: HttpRequest): AuthContext? =
+        if (Origin.of(request.uri) == Origin.of(endpoint(registry))) AuthContext(authorizer, registry, scopes) else null
 }

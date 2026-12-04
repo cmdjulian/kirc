@@ -29,12 +29,13 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
 
         /**
          * Parses a space separated list of scopes as sent in a `scope` challenge parameter. The resource name may
-         * contain `:`; malformed entries are skipped.
+         * contain `:` and may be empty (zot asks for `repository::pull` to list its catalog); malformed entries are
+         * skipped.
          */
         fun parseAll(value: String): List<Scope> = value.split(' ').filter { it.isNotBlank() }.mapNotNull { scope ->
             val typeEnd = scope.indexOf(':')
             val nameEnd = scope.lastIndexOf(':')
-            if (typeEnd <= 0 || nameEnd <= typeEnd + 1) {
+            if (typeEnd <= 0 || nameEnd <= typeEnd) {
                 null
             } else {
                 Scope(scope.substring(0, typeEnd), scope.substring(typeEnd + 1, nameEnd), scope.substring(nameEnd + 1).split(',').filter { it.isNotEmpty() })
