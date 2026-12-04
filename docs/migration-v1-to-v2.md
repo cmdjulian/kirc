@@ -9,7 +9,7 @@ maps the 1.x API to 2.0, lists the behavioural changes, and names the call sites
 | 1.x (`com.github.cmdjulian.kirc:…`) | 2.0 (`com.github.cmdjulian.kirc:…:2.0.0-RC1`) |
 |---|---|
 | `blocking` (`kirc-blocking`) | `kirc` |
-| `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc`) |
+| `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc` and `kirc-kotlin`) |
 | `reactive` (`kirc-reactive`) | `kirc-reactor` (brings `kirc`) |
 | `kirc-core`, `kirc-image` | part of `kirc` |
 | – | `kirc-testing` (Testcontainers registry + image fixtures, test scope) |
@@ -26,7 +26,7 @@ goodforgod graalvm hints.
 | 1.x | 2.0 |
 |---|---|
 | `BlockingContainerImageClientFactory.create(url, credentials, proxy, skipTlsVerify, keystore, timeout, tmpPath)` | `RegistryClient.builder()…build()` (see [Client construction](#client-construction)); no base URL, the registry is part of every reference |
-| `SuspendingContainerImageClientFactory.create(…)` | `RegistryClient.builder()…build().suspending()` (`kirc-coroutines`) |
+| `SuspendingContainerImageClientFactory.create(…)` | `SuspendingRegistryClient { … }` or `RegistryClient.builder()…build().suspending()` (`kirc-coroutines`) |
 | `ReactiveContainerImageClientFactory.create(…)` | `RegistryClient.builder()…build().reactive()`, Java: `KircReactor.reactive(client)` (`kirc-reactor`) |
 | `BlockingContainerImageRegistryClient` | `RegistryClient` (+ `client.images()`: `ImageOperations`) |
 | `SuspendingContainerImageRegistryClient` | `SuspendingRegistryClient` (+ `images()`: `SuspendingImageOperations`) |
@@ -297,9 +297,9 @@ The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`D
 
 | Call site | 2.0 |
 |---|---|
-| `ContainerImagePullClientFactory`: `SuspendingContainerImageClientFactory.create(uri, credentials, …)`, `DOCKER_HUB_REGISTRY_URL`, `ContainerImageNameComponents` | one `RegistryClient.builder().dockerCredentials().build().suspending()` for all registries |
+| `ContainerImagePullClientFactory`: `SuspendingContainerImageClientFactory.create(uri, credentials, …)`, `DOCKER_HUB_REGISTRY_URL`, `ContainerImageNameComponents` | one `SuspendingRegistryClient { credentials { dockerConfig() } }` for all registries |
 | `ContainerImagePullClientFactory`: `manifest` + `ManifestList` walk + `Architecture` matching + `config` | `client.images().resolve(image, Platform("linux", arch))` |
-| `ContainerImagePullClient` + `ImageExporter` (hand-written `docker save` writer: `config`, `blob` per layer, media types) | `client.images().export(images, Path.of(out), PlatformFilter.single(platform), Compression.GZIP, TransferOption.progress(listener))`: multi-image, layer dedup, progress, streamed |
+| `ContainerImagePullClient` + `ImageExporter` (hand-written `docker save` writer: `config`, `blob` per layer, media types) | `client.images().export(images, Path.of(out), platforms = PlatformFilter.single(platform), compression = Compression.GZIP) { event -> … }`: multi-image, layer dedup, progress (suspending, in the caller's context), streamed |
 | `ImageExporter` / `ContainerImageVersionResolver` / `EtaCentralSecretResolver` catch `RegistryClientException` (`NetworkErrorException`, …) | `KircException` / `RegistryException`, `NetworkException`, `UnauthorizedException` |
 | `ContainerImageVersionResolver`: `client.tags(image.repository)` | `client.tags(image.repositoryRef)` |
 | `EtaCentralSecretResolver`: `client.testConnection()` (credentials check) | `client.ping(registry)` + an authenticated call (`client.tags(repository)`), `UnauthorizedException` on bad credentials |

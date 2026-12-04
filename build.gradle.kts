@@ -11,10 +11,10 @@ plugins {
     alias(libs.plugins.kover)
 }
 
-val publishedModules = setOf("kirc", "kirc-coroutines", "kirc-reactor", "kirc-testing")
+val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
 
 // Modules whose main code must run in a native image without reachability metadata (docs/v2-plan.md, "GraalVM").
-val nativeModules = setOf("kirc", "kirc-coroutines", "kirc-reactor")
+val nativeModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor")
 
 // JitPack serves the modules as com.github.cmdjulian.kirc:<module>; publishing them with that group on JitPack keeps the
 // dependencies between the modules' POMs resolvable there.
@@ -122,6 +122,7 @@ subprojects {
 
 dependencies {
     kover(project(":kirc"))
+    kover(project(":kirc-kotlin"))
     kover(project(":kirc-coroutines"))
     kover(project(":kirc-reactor"))
     kover(project(":kirc-testing"))

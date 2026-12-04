@@ -2,21 +2,13 @@ package de.cmdjulian.kirc.samples.cli
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.KircVersion
-import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
-import de.cmdjulian.kirc.coroutines.suspending
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
-import de.cmdjulian.kirc.image.CopyOption
-import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
-import de.cmdjulian.kirc.image.ProgressListener
-import de.cmdjulian.kirc.image.PullOption
-import de.cmdjulian.kirc.image.PushOption
 import de.cmdjulian.kirc.image.ResolvedImage
-import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
@@ -136,8 +128,8 @@ private fun run(argumentList: List<String>): Int {
         println("kirc ${KircVersion.VERSION}")
         return 0
     }
-    val progress = if (arguments.flag("-q", "--quiet")) ProgressListener.NONE else Progress()
-    return RegistryClient.builder().dockerCredentials().build().suspending().use { client ->
+    val progress: Progress = if (arguments.flag("-q", "--quiet")) null else { event -> printProgress(event) }
+    return SuspendingRegistryClient { credentials { dockerConfig() } }.use { client ->
         runBlocking {
             when (command) {
                 "resolve" -> resolve(client, arguments)
@@ -181,27 +173,28 @@ private fun print(image: ResolvedImage) {
     println("layers:    ${manifest.layers.size} (${manifest.layers.sumOf { it.size }} bytes)")
 }
 
-private suspend fun pull(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
+/** The progress output: `null` for none (`--quiet`). */
+private typealias Progress = (suspend (ProgressEvent) -> Unit)?
+
+private suspend fun pull(client: SuspendingRegistryClient, arguments: Arguments, progress: Progress): Int {
     arguments.expect(2..2)
     val reference = reference(arguments.positional(1, "reference"))
     val target = Path.of(arguments.positional(2, "layout directory"))
-    val options = listOfNotNull<PullOption>(TransferOption.progress(progress), arguments.platforms())
-    report("pulled", client.images().pull(reference, target, *options.toTypedArray()))
+    report("pulled", client.images().pull(reference, target, platforms = arguments.platforms(), progress = progress))
     return 0
 }
 
-private fun pushOptions(arguments: Arguments, progress: ProgressListener): Array<PushOption> =
-    arrayOf(TransferOption.progress(progress), if (arguments.flag("--zstd")) Compression.ZSTD else Compression.GZIP)
+private fun layerCompression(arguments: Arguments): Compression = if (arguments.flag("--zstd")) Compression.ZSTD else Compression.GZIP
 
-private suspend fun push(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
+private suspend fun push(client: SuspendingRegistryClient, arguments: Arguments, progress: Progress): Int {
     arguments.expect(2..2)
     val source = existing(arguments.positional(1, "archive or layout"))
     val reference = reference(arguments.positional(2, "reference"))
-    report("pushed", client.images().push(reference, source, *pushOptions(arguments, progress)))
+    report("pushed", client.images().push(reference, source, layerCompression = layerCompression(arguments), progress = progress))
     return 0
 }
 
-private suspend fun import(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
+private suspend fun import(client: SuspendingRegistryClient, arguments: Arguments, progress: Progress): Int {
     arguments.expect(1..2)
     val path = existing(arguments.positional(1, "archive"))
     SuspendingImageArchive.open(path).use { archive ->
@@ -209,13 +202,15 @@ private suspend fun import(client: SuspendingRegistryClient, arguments: Argument
         // verifies the layers against the config's diff ids before anything is pushed
         archive.verify()
     }
-    val options = pushOptions(arguments, progress)
-    val result = arguments.positional.getOrNull(2)?.let { client.images().push(reference(it), path, *options) } ?: client.images().push(path, *options)
+    val compression = layerCompression(arguments)
+    val result = arguments.positional.getOrNull(2)
+        ?.let { client.images().push(reference(it), path, layerCompression = compression, progress = progress) }
+        ?: client.images().push(path, layerCompression = compression, progress = progress)
     report("imported", result)
     return 0
 }
 
-private suspend fun export(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
+private suspend fun export(client: SuspendingRegistryClient, arguments: Arguments, progress: Progress): Int {
     val output = Path.of(arguments.option("-o") ?: throw UsageException("export needs -o <file>"))
     val references = arguments.positional.drop(1).map(::reference).ifEmpty { throw UsageException("missing reference") }
     val name = output.fileName.toString()
@@ -233,18 +228,17 @@ private suspend fun export(client: SuspendingRegistryClient, arguments: Argument
         "legacy" -> ArchiveFormat.LEGACY
         else -> throw UsageException("unknown format $value")
     }
-    val options = listOfNotNull<ExportOption>(format, compression, TransferOption.progress(progress), arguments.platforms())
-    client.images().export(references, output, *options.toTypedArray()).forEach { report("exported", it) }
+    client.images().export(references, output, format = format, compression = compression, platforms = arguments.platforms(), progress = progress)
+        .forEach { report("exported", it) }
     System.err.println("wrote $output ($format, $compression, ${Files.size(output)} bytes)")
     return 0
 }
 
-private suspend fun copy(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
+private suspend fun copy(client: SuspendingRegistryClient, arguments: Arguments, progress: Progress): Int {
     arguments.expect(2..2)
     val source = reference(arguments.positional(1, "source"))
     val destination = reference(arguments.positional(2, "destination"))
-    val options = listOfNotNull<CopyOption>(TransferOption.progress(progress), arguments.platforms())
-    report("copied", client.images().copy(source, destination, *options.toTypedArray()))
+    report("copied", client.images().copy(source, destination, platforms = arguments.platforms(), progress = progress))
     return 0
 }
 
@@ -293,15 +287,16 @@ private fun report(action: String, result: TransferResult) {
     System.err.println("  ${result.manifests.size} manifests, ${result.blobs.size} blobs, ${result.transferredBytes} bytes transferred")
 }
 
-/** Prints one line per finished blob to stderr (stdout carries the results). Called from several threads. */
-private class Progress : ProgressListener {
-    override fun onProgress(event: ProgressEvent) {
-        val digest = event.descriptor.digest.hex.take(12)
-        when (event.kind) {
-            ProgressEvent.Kind.COMPLETED -> System.err.println("  $digest: done (${event.bytes} bytes)")
-            ProgressEvent.Kind.EXISTED -> System.err.println("  $digest: exists")
-            ProgressEvent.Kind.MOUNTED -> System.err.println("  $digest: mounted")
-            else -> Unit
-        }
+/**
+ * Prints one line per finished blob to stderr (stdout carries the results). Called in the command's coroutine, one
+ * event at a time.
+ */
+private fun printProgress(event: ProgressEvent) {
+    val digest = event.descriptor.digest.hex.take(12)
+    when (event.kind) {
+        ProgressEvent.Kind.COMPLETED -> System.err.println("  $digest: done (${event.bytes} bytes)")
+        ProgressEvent.Kind.EXISTED -> System.err.println("  $digest: exists")
+        ProgressEvent.Kind.MOUNTED -> System.err.println("  $digest: mounted")
+        else -> Unit
     }
 }

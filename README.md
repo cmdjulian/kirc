@@ -27,7 +27,8 @@ in [docs/v2-plan.md](docs/v2-plan.md).
 | Module | Contents | Depends on |
 |---|---|---|
 | `kirc` | the client: `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (distribution API), `image` (high-level operations), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress, aircompressor |
-| `kirc-coroutines` | `RegistryClient.suspending()`: `suspend` twins of every method, pages as `Flow` | kirc, kotlinx-coroutines-core |
+| `kirc-kotlin` | opt-in Kotlin API for the blocking client: `RegistryClient { … }` configuration DSL, named arguments instead of vararg options (`images.pull(ref, dir, platforms = …) { progress -> }`) | kirc |
+| `kirc-coroutines` | `RegistryClient.suspending()` / `SuspendingRegistryClient { … }`: `suspend` twins of every method with named options and a suspending progress lambda, pages as `Flow` | kirc-kotlin, kotlinx-coroutines-core |
 | `kirc-reactor` | `RegistryClient.reactive()` / `KircReactor.reactive(client)`: `Mono` twins, pages as `Flux` | kirc, reactor-core |
 | `kirc-testing` | Testcontainers registry (anonymous, Basic, token auth) and small image fixtures for tests | kirc, testcontainers |
 
@@ -41,7 +42,7 @@ repositories {
 
 dependencies {
     implementation("com.github.cmdjulian.kirc:kirc:2.0.0-RC1")
-    implementation("com.github.cmdjulian.kirc:kirc-coroutines:2.0.0-RC1") // or kirc-reactor
+    implementation("com.github.cmdjulian.kirc:kirc-coroutines:2.0.0-RC1") // or kirc-kotlin, kirc-reactor
     testImplementation("com.github.cmdjulian.kirc:kirc-testing:2.0.0-RC1")
 }
 ```
@@ -84,6 +85,31 @@ RegistryClient.builder().dockerCredentials().build().use { client ->
 
 `RegistryClient` is thread-safe; create one per application (or per set of credentials) and close it on shutdown.
 
+### Kotlin DSL and named arguments (`kirc-kotlin`)
+
+An opt-in module for blocking Kotlin code: a configuration DSL on top of the builder and named arguments instead of
+the vararg options of the operations. A call without named options still goes to the core method.
+
+```kotlin
+import de.cmdjulian.kirc.kotlin.invoke
+import de.cmdjulian.kirc.kotlin.pull
+import kotlin.time.Duration.Companion.seconds
+
+RegistryClient {
+    credentials {
+        registry("ghcr.io") { basic("bot", token) }
+        dockerConfig()
+    }
+    hosts { insecure("localhost:5000") }
+    transfers { parallel = 8 }
+    timeouts { connect = 10.seconds }
+}.use { client ->
+    client.images().pull("alpine:3.21", Path.of("alpine"), platforms = PlatformFilter.all()) { event -> println(event) }
+}
+```
+
+The trailing progress lambda is a `ProgressListener`: it runs on the transfer threads, several at once.
+
 ### Java (virtual threads)
 
 Calls block the calling thread, which is cheap on a virtual thread. Interrupting the thread aborts the call (HTTP
@@ -112,16 +138,19 @@ factories and constants are static, and every reference parameter has a `String`
 ### Kotlin coroutines (`kirc-coroutines`)
 
 ```kotlin
-import de.cmdjulian.kirc.coroutines.suspending
+import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 
-RegistryClient.builder().dockerCredentials().build().suspending().use { client ->
+SuspendingRegistryClient { credentials { dockerConfig() } }.use { client ->   // or RegistryClient.suspending()
     val image = client.images().resolve("ghcr.io/cmdjulian/kirc:latest")
     client.tagPages(image.reference.repositoryRef, 100).collect { page -> println(page.items) }
+    client.images().pull(image.reference, Path.of("kirc"), parallelism = 4) { event -> updateUi(event) }
 }
 ```
 
 Each call runs the blocking core on a new virtual thread owned by the facade and suspends until it returns; it never
-blocks `Dispatchers.Default`/`IO`. Cancelling the coroutine interrupts that thread and aborts the HTTP exchanges.
+blocks `Dispatchers.Default`/`IO`. Cancelling the coroutine interrupts that thread and aborts the HTTP exchanges. The
+progress lambda suspends and runs in the caller's coroutine context, one event at a time; the transfer never waits for
+it (pending `PROGRESS` events of a blob are conflated, the others are all delivered before the call returns).
 
 ### Project Reactor (`kirc-reactor`)
 

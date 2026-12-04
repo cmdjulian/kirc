@@ -19,6 +19,9 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 - High-level operations: resolve (nested indexes, attestations, containerd platform matching), pull into OCI layouts,
   push, registry-to-registry copy with cross-repository mount and referrers, export and import of `docker save`
   archives (Docker 25+, OCI, legacy; tar, tar.gz, tar.zst; zstd layers), parallel transfers, progress events
+- `kirc-kotlin` (opt-in, blocking Kotlin): `RegistryClient { … }` configuration DSL and named arguments for the
+  operations' options; `kirc-coroutines` builds on it (`SuspendingRegistryClient { … }`, named options and a suspending
+  progress lambda run in the caller's coroutine context)
 - Digests are always verified; layers are never held in memory, proven with multi-GiB images and a 48 MiB heap
 - GraalVM native image without any reachability metadata, proven by running the test suite natively and by a reflection
   guard (`reflectionGuard`) over the JVM tests under the tracing agent
@@ -30,7 +33,7 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 
 ### Changed
 
-- New modules `kirc`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
+- New modules `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
   `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
 - JDK 21 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
   serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress and aircompressor

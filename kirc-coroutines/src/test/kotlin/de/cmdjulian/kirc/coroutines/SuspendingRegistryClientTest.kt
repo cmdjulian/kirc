@@ -7,13 +7,15 @@ import de.cmdjulian.kirc.TestThreads
 import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
+import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
+import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
+import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TestLayer
-import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -147,17 +149,18 @@ class SuspendingRegistryClientTest {
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
         val listenerThreads = CopyOnWriteArrayList<Thread>()
-        val options = TransferOption.progress { listenerThreads += Thread.currentThread() }
         runBlocking(Dispatchers.Default) {
             images.resolve(reference)
-            withContext(Dispatchers.IO) { images.pull(reference, dir.resolve("io"), options) }
-            images.pull(reference, dir.resolve("default"), options)
+            withContext(Dispatchers.IO) { images.pull(reference, dir.resolve("io")) { listenerThreads += Thread.currentThread() } }
+            images.pull(reference, dir.resolve("default")) { listenerThreads += Thread.currentThread() }
         }
         runBlocking { images.export(reference, dir.resolve("image.tar")) }
 
         assertCoreRanOnVirtualThreads()
         transport.threads.filter(::isDispatcherThread).shouldBeEmpty()
-        listenerThreads.shouldNotBeEmpty().forAll { it.isVirtual.shouldBeTrue() }
+        withClue("the progress lambda runs in the caller's context") {
+            listenerThreads.shouldNotBeEmpty().forAll { isDispatcherThread(it).shouldBeTrue() }
+        }
     }
 
     @Test
@@ -210,11 +213,14 @@ class SuspendingRegistryClientTest {
             digest in layers
         }
         val started = CopyOnWriteArrayList<Digest>()
-        val progress = TransferOption.progress { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }
 
         shouldThrow<CancellationException> {
             runBlocking {
-                withTimeout(2_000) { images.pull(registry.reference("app"), dir, TransferOption.parallelism(4), progress) }
+                withTimeout(2_000) {
+                    images.pull(registry.reference("app"), dir, parallelism = 4) {
+                        if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest
+                    }
+                }
             }
         }
 
@@ -292,7 +298,7 @@ class SuspendingRegistryClientTest {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val file = dir.resolve("app.tar.gz")
-        images.export(registry.reference("app:v1"), file, Compression.GZIP)
+        images.export(registry.reference("app:v1"), file, compression = Compression.GZIP)
 
         SuspendingImageArchive.open(file).use { archive ->
             archive.compression shouldBe Compression.GZIP
@@ -353,7 +359,7 @@ class SuspendingRegistryClientTest {
         val target = dir.resolve("app.tar.gz")
         runBlocking {
             val job = launch(Dispatchers.Default) {
-                images.export(registry.reference("app:v1"), target, Compression.GZIP)
+                images.export(registry.reference("app:v1"), target, compression = Compression.GZIP)
             }
             withClue("the layer download started") { withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }
@@ -400,6 +406,42 @@ class SuspendingRegistryClientTest {
         }
         withClue("the spooling was interrupted") { interrupted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         withClue("spool files left") { (spoolFiles() - spooled).shouldBeEmpty() }
+    }
+
+    @Test
+    fun `the configuration DSL and the named options of every transfer`(@TempDir dir: Path) {
+        val image = ImageBuilder.multiPlatform(attestations = false)
+        registry.put("app", image, "v1")
+        val reference = registry.reference("app:v1")
+        val dsl = SuspendingRegistryClient {
+            hosts { endpoint(registry.registry.value, registry.server.base) }
+            maxAttempts = 1
+            transfers { parallel = 6 }
+        }
+        dsl.use { own ->
+            own.maxParallelTransfers shouldBe 6
+            val ops = own.images()
+            val events = CopyOnWriteArrayList<ProgressEvent>()
+            runBlocking {
+                ops.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all(), parallelism = 2).manifests shouldHaveSize 4
+                ops.pull("$reference", ImageSink.ociLayout(dir.resolve("sink"))) { events += it }
+                ops.push(registry.reference("pushed:v1"), dir.resolve("all"), mountFrom = registry.repository("app")) { events += it }
+                events.map { it.kind } shouldContainAll listOf(ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.MOUNTED)
+                ops.push("${registry.registry}/source:v1", image.source(), platforms = PlatformFilter.all()).digest shouldBe image.digest
+                ops.copy(reference, registry.reference("copied:v1"), mount = false, referrers = true).digest shouldBe image.digest
+                ops.copy("$reference", "${registry.registry}/copied2:v1", destinationClient = own.blocking).digest shouldBe image.digest
+                ops.export(listOf("$reference"), dir.resolve("a.tar.zst"), compression = Compression.ZSTD) shouldHaveSize 1
+                ops.export(reference, dir.resolve("b.tar"), format = ArchiveFormat.OCI, platforms = PlatformFilter.all())
+                ops.export(listOf(reference), ByteArrayOutputStream()) { events += it } shouldHaveSize 1
+                SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = false).use { it.compression shouldBe Compression.ZSTD }
+                SuspendingImageArchive.open(dir.resolve("b.tar")).use { it.format shouldBe ArchiveFormat.OCI }
+                shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { SuspendingImageArchive.open(dir.resolve("b.tar"), maxEntries = 1) }
+                // the archive was exported for all platforms, without its layout (a.tar.zst) this machine's only
+                ops.push(dir.resolve("b.tar"), layerCompression = Compression.GZIP).reference shouldBe reference
+            }
+        }
+        // closing the facade closed the DSL's client
+        shouldThrowAny { dsl.blocking.manifest(reference) }.message shouldContain "closed"
     }
 
     private suspend fun kotlinx.coroutines.Job.cancelAndJoinQuietly() {

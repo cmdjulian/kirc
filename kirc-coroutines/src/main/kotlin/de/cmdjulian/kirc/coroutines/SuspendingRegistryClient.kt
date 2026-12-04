@@ -9,6 +9,8 @@ import de.cmdjulian.kirc.client.PushedBlob
 import de.cmdjulian.kirc.client.PushedManifest
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.client.UploadSession
+import de.cmdjulian.kirc.kotlin.RegistryClientDsl
+import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
@@ -20,15 +22,20 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.io.OutputStream
 import java.nio.file.Path
+import kotlin.contracts.ExperimentalContracts
+import kotlin.contracts.InvocationKind
+import kotlin.contracts.contract
 
 /**
  * The [RegistryClient] for coroutines: every blocking method has a `suspend` twin with the same name and parameters
  * that runs the blocking call on a virtual thread of this facade and suspends until it returns. Get it with
- * [RegistryClient.suspending]; [images] gives the high-level operations.
+ * [RegistryClient.suspending] or create it with the configuration DSL ([SuspendingRegistryClient.Companion.invoke]);
+ * [images] gives the high-level operations.
  *
  * - **Threads:** calls never run on `Dispatchers.IO`, `Default` or the caller's thread, but each on a new virtual
- *   thread of an executor this facade owns; callbacks ([BlobReader], [de.cmdjulian.kirc.image.ProgressListener],
- *   [de.cmdjulian.kirc.image.ImageSink], `OutputStream`s, `RequestBody` openers) run there too and may block.
+ *   thread of an executor this facade owns; callbacks ([BlobReader], [de.cmdjulian.kirc.image.ImageSink],
+ *   `OutputStream`s, `RequestBody` openers) run there too and may block. Only the `progress` lambdas of
+ *   [SuspendingImageOperations] run in the caller's coroutine context.
  * - **Cancellation:** cancelling the calling coroutine interrupts that thread, which aborts the HTTP exchange (the
  *   registry sees the connection closed) and every parallel transfer of the call; the call throws
  *   `CancellationException`.
@@ -172,6 +179,25 @@ public class SuspendingRegistryClient internal constructor(
     }
 
     override fun toString(): String = "SuspendingRegistryClient($blocking)"
+
+    public companion object {
+        /**
+         * Creates a [RegistryClient] configured by [block] (the DSL of [de.cmdjulian.kirc.kotlin.invoke]) and returns
+         * its coroutine facade; closing the facade closes the client.
+         *
+         * ```kotlin
+         * val client = SuspendingRegistryClient {
+         *     credentials { dockerConfig() }
+         *     transfers { parallel = 8 }
+         * }
+         * ```
+         */
+        @OptIn(ExperimentalContracts::class)
+        public operator fun invoke(block: RegistryClientDsl.() -> Unit): SuspendingRegistryClient {
+            contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
+            return RegistryClient(block).suspending()
+        }
+    }
 
     private fun pages(fetch: suspend (last: String?) -> Page): Flow<Page> = flow {
         val seen = HashSet<String>()

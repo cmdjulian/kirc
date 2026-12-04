@@ -20,7 +20,9 @@ import kotlin.coroutines.Continuation
 /**
  * Every public method of the blocking API has a twin with the same name and parameter types in the coroutine facade:
  * a `suspend` function (on the JVM: a trailing `Continuation` parameter), except for the few listed as plain, which
- * do no I/O (getters, the index an archive read when it was opened).
+ * do no I/O (getters, the index an archive read when it was opened). The transfers of [ImageOperations] and
+ * `ImageArchive.open` take their options as named arguments in the facade instead of varargs: their twins start with
+ * the same parameters, followed by the options.
  *
  * Exclusions, documented on the facades: the methods returning a raw `InputStream` (`RegistryClient.blob(repository,
  * digest)` and `blobRange`) and static factories of the client (`builder`, `create`; the facade wraps a built client).
@@ -44,13 +46,13 @@ class FacadeParityTest {
 
     @Test
     fun `ImageOperations and SuspendingImageOperations`() {
-        assertParity(ImageOperations::class.java, SuspendingImageOperations::class.java)
+        assertParity(ImageOperations::class.java, SuspendingImageOperations::class.java, namedOptions = true)
     }
 
     @Test
     fun `ImageArchive and SuspendingImageArchive, open in its companion`() {
         assertParity(ImageArchive::class.java, SuspendingImageArchive::class.java, plain = ARCHIVE_PLAIN)
-        assertParity(ImageArchive::class.java, SuspendingImageArchive.Companion::class.java, static = true)
+        assertParity(ImageArchive::class.java, SuspendingImageArchive.Companion::class.java, static = true, namedOptions = true)
     }
 
     @Test
@@ -92,14 +94,28 @@ class FacadeParityTest {
 
     /**
      * Every public method of [blocking] not [excluded] has a twin in [facade]: plain with the same parameters if its
-     * name is in [plain], otherwise `suspend`.
+     * name is in [plain], otherwise `suspend`. With [namedOptions], the trailing vararg options of a blocking method
+     * are named parameters with defaults in its twin: the twin starts with the other parameters and may add more.
      */
-    private fun assertParity(blocking: Class<*>, facade: Class<*>, plain: Set<String> = emptySet(), excluded: Set<String> = emptySet(), static: Boolean = false) {
+    private fun assertParity(
+        blocking: Class<*>,
+        facade: Class<*>,
+        plain: Set<String> = emptySet(),
+        excluded: Set<String> = emptySet(),
+        static: Boolean = false,
+        namedOptions: Boolean = false,
+    ) {
         val methods = publicMethods(blocking, static)
         val missing = methods.filter { method ->
             val parameters = method.parameterTypes.toList()
-            val expected = if (method.name in plain) parameters else parameters + Continuation::class.java
-            signature(method) !in excluded && facade.methods.none { it.name == method.name && it.parameterTypes.toList() == expected }
+            val twins = facade.methods.filter { it.name == method.name }.map { it.parameterTypes.toList() }
+            val found = if (namedOptions && method.isVarArgs) {
+                val leading = parameters.dropLast(1)
+                twins.any { it.size >= leading.size + 1 && it.take(leading.size) == leading && it.last() == Continuation::class.java }
+            } else {
+                twins.any { it == if (method.name in plain) parameters else parameters + Continuation::class.java }
+            }
+            signature(method) !in excluded && !found
         }
         withClue("methods of ${blocking.simpleName} without twin in ${facade.simpleName}") { missing.map(::signature).shouldBeEmpty() }
         withClue("exclusions that are not methods of ${blocking.simpleName}") { (excluded - methods.map(::signature).toSet()).shouldBeEmpty() }
