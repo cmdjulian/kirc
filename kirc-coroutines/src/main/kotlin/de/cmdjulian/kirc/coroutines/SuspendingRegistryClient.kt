@@ -22,9 +22,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import java.io.OutputStream
 import java.nio.file.Path
-import kotlin.contracts.ExperimentalContracts
-import kotlin.contracts.InvocationKind
-import kotlin.contracts.contract
 
 /**
  * The [RegistryClient] for coroutines: every blocking method has a `suspend` twin with the same name and parameters
@@ -200,11 +197,7 @@ public class SuspendingRegistryClient internal constructor(
          * }
          * ```
          */
-        @OptIn(ExperimentalContracts::class)
-        public operator fun invoke(block: RegistryClientDsl.() -> Unit): SuspendingRegistryClient {
-            contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
-            return RegistryClient(block).suspending()
-        }
+        public operator fun invoke(block: RegistryClientDsl.() -> Unit): SuspendingRegistryClient = RegistryClient(block).suspending()
     }
 
     private fun pages(fetch: suspend (last: String?) -> Page): Flow<Page> = flow {

@@ -8,9 +8,6 @@ import de.cmdjulian.kirc.transport.HttpTransport
 import de.cmdjulian.kirc.transport.RegistryHosts
 import java.net.URI
 import java.nio.file.Path
-import kotlin.contracts.ExperimentalContracts
-import kotlin.contracts.InvocationKind
-import kotlin.contracts.contract
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
 
@@ -37,11 +34,8 @@ public annotation class KircDsl
  * The DSL only drives [RegistryClient.Builder]: what [block] leaves out keeps the builder's default, and the builder
  * checks the values ([IllegalArgumentException] for invalid ones). Close the client when done.
  */
-@OptIn(ExperimentalContracts::class)
-public operator fun RegistryClient.Companion.invoke(block: RegistryClientDsl.() -> Unit): RegistryClient {
-    contract { callsInPlace(block, InvocationKind.EXACTLY_ONCE) }
-    return RegistryClientDsl().apply(block).toBuilder().build()
-}
+public operator fun RegistryClient.Companion.invoke(block: RegistryClientDsl.() -> Unit): RegistryClient =
+    RegistryClientDsl().apply(block).toBuilder().build()
 
 /**
  * The configuration of a [RegistryClient], see [RegistryClient.Companion.invoke]. Every setting maps to a method of

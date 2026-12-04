@@ -46,6 +46,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -152,7 +153,8 @@ class SuspendingProgressTest {
         val image = ImageBuilder.image(amd64, layers = (1..3).map { ImageBuilder.layer("l$it") })
         registry.put("app", image, "v1")
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
-        // the lambda throws on the first STARTED, when the other downloads may not have started yet
+        // the lambda throws on the first STARTED of a layer (so that download is in flight; the config is served normally
+        // and may start first), when the other downloads may not have started yet
         val aborted = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
             if (digest in layers) dribble(exchange, 1L shl 30, aborted)
@@ -162,7 +164,7 @@ class SuspendingProgressTest {
         val failure = shouldThrow<IllegalStateException> {
             runBlocking(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 3) { event ->
-                    if (event.kind == STARTED) throw IllegalStateException("boom")
+                    if (event.kind == STARTED && event.descriptor.digest in layers) throw IllegalStateException("boom")
                 }
             }
         }
@@ -186,7 +188,7 @@ class SuspendingProgressTest {
         val failure = shouldThrow<IllegalStateException> {
             runBlocking(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 2) { event ->
-                    if (event.kind == STARTED) withTimeout(10) { awaitCancellation() }
+                    if (event.kind == STARTED && event.descriptor.digest in layers) withTimeout(10.milliseconds) { awaitCancellation() }
                 }
             }
         }
