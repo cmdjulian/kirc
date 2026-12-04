@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.image.BlobProvider
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.Conversion
 import de.cmdjulian.kirc.image.ImageGraph
 import de.cmdjulian.kirc.image.ImageSource
@@ -23,7 +24,7 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
 
     /**
      * Prepares the push of [graph] (built from this source by [resolver]): checks the diff ids of its layers (see
-     * [ArchiveOptions.verifyDiffIds]) and returns the blobs, uncompressed layers compressed with [compression] unless
+     * [ArchiveOption.NO_DIFF_ID_VERIFICATION]) and returns the blobs, uncompressed layers compressed with [compression] unless
      * it is [Compression.NONE]. A compressed archive is read one blob after the other in archive order
      * ([PushPlan.maxParallel] 1), so its blobs come in that order.
      */

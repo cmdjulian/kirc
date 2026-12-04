@@ -3,12 +3,16 @@ package de.cmdjulian.kirc.testing;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import de.cmdjulian.kirc.auth.Credentials;
+import de.cmdjulian.kirc.image.ImageSource;
 import de.cmdjulian.kirc.model.MediaTypes;
 import de.cmdjulian.kirc.model.Platform;
 import org.junit.jupiter.api.Test;
 
-/** The API from Java: fluent configuration and fixtures (the container is not started). */
-class RegistryContainerJavaTest {
+/**
+ * The API from Java, a compile-time proof of its Java surface: fluent configuration, constants and fixtures (the
+ * container is not started).
+ */
+class RegistryContainerJavaApiTest {
     @Test
     void configuresFluently() {
         try (RegistryContainer registry = new RegistryContainer(RegistryImages.DISTRIBUTION_2)
@@ -27,11 +31,14 @@ class RegistryContainerJavaTest {
     }
 
     @Test
-    void buildsFixtures() {
+    void buildsFixtures() throws Exception {
         ImageFixture image = ImageFixture.builder().platform(Platform.LINUX_ARM64).layers(2).layerSize(16).seed(1).build();
         ImageFixture index = ImageFixture.index(image, ImageFixture.random(1, 8));
         assertThat(index.root().getMediaType()).isEqualTo(MediaTypes.OCI_INDEX);
         assertThat(index.images()).hasSize(2);
         assertThat(ImageFixture.multiPlatform("linux/amd64", "linux/arm64").images()).hasSize(2);
+        // a fixture is the source of a push: client.images().push(reference, fixture, PlatformFilter.all())
+        ImageSource source = index;
+        assertThat(source.root()).isEqualTo(index.root());
     }
 }

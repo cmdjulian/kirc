@@ -1,6 +1,5 @@
 package de.cmdjulian.kirc.image
 
-import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Annotations

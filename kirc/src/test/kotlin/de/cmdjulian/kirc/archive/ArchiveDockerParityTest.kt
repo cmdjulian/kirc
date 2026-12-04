@@ -3,10 +3,9 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.client.IntegrationRegistries
 import de.cmdjulian.kirc.client.IntegrationRegistries.Target
 import de.cmdjulian.kirc.client.RegistryClient
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.PlatformFilter
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageReference
@@ -172,7 +171,7 @@ class ArchiveDockerParityTest {
                 val reference = ImageReference.parse(name)
                 client.images().copy(base, reference)
                 val file = dir.resolve("$format-$compression.tar")
-                client.images().export(reference, file, ExportOptions.builder().format(format).compression(compression).build())
+                client.images().export(reference, file, format, compression)
 
                 if (format == ArchiveFormat.OCI && !containerdStore) {
                     // the graphdriver image store loads only archives with manifest.json
@@ -180,7 +179,7 @@ class ArchiveDockerParityTest {
                     continue
                 }
                 // the containerd image store's ID is the digest of the exported root: the manifest of this platform
-                // (taken from base's index if it has one, see ExportOptions.platforms); a legacy archive has none,
+                // (taken from base's index if it has one, see the PlatformFilter export option); a legacy archive has none,
                 // containerd generates the same Docker schema 2 manifest kirc does
                 val expectedId = when {
                     !containerdStore -> manifest.config.digest.toString()
@@ -224,10 +223,10 @@ class ArchiveDockerParityTest {
 
         // kirc pull, export and import keep the zstd image as it is
         val layout = dir.resolve("layout")
-        val pulled = client.images().pull(source, layout, PullOptions.builder().platforms(PlatformFilter.all()).build())
+        val pulled = client.images().pull(source, layout, PlatformFilter.all())
         for (compression in Compression.entries) {
             val file = dir.resolve("zstd-$compression.tar")
-            client.images().export(listOf(source), file, ExportOptions.builder().compression(compression).platforms(PlatformFilter.all()).build())
+            client.images().export(listOf(source), file, compression, PlatformFilter.all())
             val copy = ImageReference.parse("${target.registry}/parity/archive-zstd-copy:${unique()}")
             ImageArchive.open(file).use { archive ->
                 archive.verify()
@@ -242,7 +241,7 @@ class ArchiveDockerParityTest {
         val saved = dir.resolve("saved.tar")
         docker("save", "-o", saved.toString(), base.toString())
         val pushedZstd = ImageReference.parse("${target.registry}/parity/archive-kirc-zstd:${unique()}")
-        val pushed = ImageArchive.open(saved).use { client.images().push(pushedZstd, it.source(), PushOptions.builder().layerCompression(Compression.ZSTD).build()) }
+        val pushed = ImageArchive.open(saved).use { client.images().push(pushedZstd, it.source(), Compression.ZSTD) }
         createdImages += pushedZstd.toString()
         // the docker save of base keeps its index (with the containerd image store: the image and its attestation)
         val pushedManifest = client.images().resolve(pushedZstd).imageManifest

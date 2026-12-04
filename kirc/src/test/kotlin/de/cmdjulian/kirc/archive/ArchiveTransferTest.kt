@@ -3,16 +3,17 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.client.RegistryClient
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
 import de.cmdjulian.kirc.image.TestImage
 import de.cmdjulian.kirc.image.TestLayer
+import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.Transfers
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest
@@ -105,7 +106,7 @@ class ArchiveTransferTest {
         val archive = file(dir, ArchiveBuilder.legacy(Saved(image, "app:v1")))
         val [listener, events] = events()
 
-        val pushed = images.push(registry.reference("app:v1"), archive, PushOptions.builder().progress(listener).build())
+        val pushed = images.push(registry.reference("app:v1"), archive, TransferOption.progress(listener))
 
         val [mediaType, bytes] = registry.manifest("app", "v1")!!
         mediaType shouldBe MediaTypes.DOCKER_MANIFEST
@@ -138,14 +139,14 @@ class ArchiveTransferTest {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app")), docker = true)
         val archive = file(dir, ArchiveBuilder.legacy(Saved(image, "app:v1")))
 
-        val zstd = images.push(registry.reference("zstd:v1"), archive, PushOptions.builder().layerCompression(Compression.ZSTD).build())
+        val zstd = images.push(registry.reference("zstd:v1"), archive, Compression.ZSTD)
         val [zstdType, zstdBytes] = registry.manifest("zstd", "v1")!!
         zstdType shouldBe MediaTypes.OCI_MANIFEST
         ImageManifest.parse(zstdBytes).config.mediaType shouldBe MediaTypes.OCI_CONFIG
         ImageManifest.parse(zstdBytes).layers.map { it.mediaType }.shouldContainOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
         assertLayersMatchDiffIds("zstd", zstd.digest)
 
-        val none = images.push(registry.reference("none:v1"), archive, PushOptions.builder().layerCompression(Compression.NONE).build())
+        val none = images.push(registry.reference("none:v1"), archive, Compression.NONE)
         val generated = ImageArchive.open(archive).use { it.metadata().manifest }
         none.digest shouldBe generated.digest
         ImageManifest.parse(registry.manifest("none", "v1")!!.second).layers.map { it.mediaType }.shouldContainOnly(MediaTypes.DOCKER_LAYER_TAR)
@@ -172,7 +173,7 @@ class ArchiveTransferTest {
             }
         }
 
-        images.push(registry.reference("app:v1"), archive, PushOptions.builder().parallelism(6).layerCompression(compression).progress(listener).build())
+        images.push(registry.reference("app:v1"), archive, TransferOption.parallelism(6), compression, TransferOption.progress(listener))
 
         if (compression == Compression.ZSTD) {
             maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
@@ -187,7 +188,7 @@ class ArchiveTransferTest {
         val image = ImageBuilder.multiPlatform()
         for ([name, entries] in listOf("oci" to ArchiveBuilder.oci(Saved(image, "multi:v1")), "docker25" to ArchiveBuilder.docker25(Saved(image, "multi:v1")))) {
             val [listener, events] = events()
-            val pushed = images.push(registry.reference("$name:v1"), file(dir, entries, compression, Random(2)), PushOptions.builder().progress(listener).build())
+            val pushed = images.push(registry.reference("$name:v1"), file(dir, entries, compression, Random(2)), TransferOption.progress(listener))
             pushed.digest shouldBe image.digest
             registry.manifest(name, "v1")!!.second shouldBe image.manifestBytes()
             image.blobs.forEach { [digest, bytes] -> registry.blob(name, digest) shouldBe bytes }
@@ -223,7 +224,7 @@ class ArchiveTransferTest {
         pushed.manifests.map { it.digest } shouldContainAll index.manifests.map { it.digest }
 
         // and it pulls like any image
-        val pulled = images.pull(registry.reference("multi:v1"), dir.resolve("pulled"), PullOptions.builder().platforms(PlatformFilter.single(arm64)).build())
+        val pulled = images.pull(registry.reference("multi:v1"), dir.resolve("pulled"), PlatformFilter.single(arm64))
         pulled.digest shouldBe manifests[1].digest
     }
 
@@ -241,7 +242,7 @@ class ArchiveTransferTest {
 
             // without verification a compressed layer is pushed (its digest is right, only the diff id is wrong)
             if (compression != Compression.NONE) {
-                ImageArchive.open(archive, ArchiveOptions.builder().verifyDiffIds(false).build()).use { images.push(registry.reference("$repository:v2"), it.source()) }
+                ImageArchive.open(archive, ArchiveOption.NO_DIFF_ID_VERIFICATION).use { images.push(registry.reference("$repository:v2"), it.source()) }
                 registry.manifest(repository, "v2").shouldNotBeNull()
             }
         }
@@ -262,7 +263,7 @@ class ArchiveTransferTest {
         platforms[0].blobs.forEach { [digest, bytes] -> registry.blob("app", digest) shouldBe bytes }
 
         // a platform filter that the archive cannot serve
-        shouldThrow<de.cmdjulian.kirc.PlatformNotFoundException> { images.push(registry.reference("arm:v1"), file(dir, entries, compression), PushOptions.builder().platforms(PlatformFilter.single(arm64)).build()) }
+        shouldThrow<de.cmdjulian.kirc.PlatformNotFoundException> { images.push(registry.reference("arm:v1"), file(dir, entries, compression), PlatformFilter.single(arm64)) }
     }
 
     @Test
@@ -283,7 +284,7 @@ class ArchiveTransferTest {
                 val archive = file(dir, entries, archiveCompression)
                 for (layerCompression in Compression.entries) {
                     val repository = "tampered-$format-${archiveCompression.name.lowercase()}-${layerCompression.name.lowercase()}"
-                    withClue(repository) { shouldThrow<DigestMismatchException> { images.push(registry.reference("$repository:v1"), archive, PushOptions.builder().layerCompression(layerCompression).build()) } }
+                    withClue(repository) { shouldThrow<DigestMismatchException> { images.push(registry.reference("$repository:v1"), archive, layerCompression) } }
                     withClue(repository) { registry.manifests(repository).shouldBeEmpty() }
                 }
             }
@@ -326,7 +327,7 @@ class ArchiveTransferTest {
         val layer = TestLayer(ArchiveBuilder.zstdFrame(tar, 22), Digest.of(tar), MediaTypes.OCI_LAYER_TAR_ZSTD)
         val archive = file(dir, ArchiveBuilder.oci(Saved(ImageBuilder.image(amd64, layers = listOf(layer)), "app:v1")))
         ImageArchive.open(archive).use { it.verify() }
-        val limited = ArchiveOptions.builder().maxZstdWindow(1L shl 20).build()
+        val limited = ArchiveOption.maxZstdWindow(1L shl 20)
         ImageArchive.open(archive, limited).use { opened ->
             shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { opened.verify() }.message shouldContain "window"
             shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { images.push(registry.reference("app:v1"), opened.source()) }.message shouldContain "window"
@@ -384,7 +385,7 @@ class ArchiveTransferTest {
         ImageArchive.open(archive).use { opened ->
             val caller = Thread.ofVirtual().start {
                 try {
-                    images.push(registry.reference("app:v1"), opened.source(), PushOptions.builder().progress(listener).build())
+                    images.push(registry.reference("app:v1"), opened.source(), TransferOption.progress(listener))
                 } catch (e: Throwable) {
                     failure.set(e)
                 }
@@ -403,8 +404,8 @@ class ArchiveTransferTest {
 
     // ------------------------------------------------------------------------------------------------------- export
 
-    private fun export(references: List<String>, options: ExportOptions): ByteArray =
-        ByteArrayOutputStream().also { images.export(references.map { registry.reference(it) }, it, options) }.toByteArray()
+    private fun export(references: List<String>, options: Array<ExportOption>): ByteArray =
+        ByteArrayOutputStream().also { images.export(references.map { registry.reference(it) }, it, *options) }.toByteArray()
 
     private fun names(archive: ByteArray): List<String> {
         val result = ArrayList<String>()
@@ -420,7 +421,7 @@ class ArchiveTransferTest {
     }
 
     private fun options(format: ArchiveFormat, compression: Compression = Compression.NONE, platforms: PlatformFilter = PlatformFilter.single(amd64)) =
-        ExportOptions.builder().format(format).compression(compression).platforms(platforms).build()
+        arrayOf(format, compression, platforms)
 
     @Test
     fun `Docker 25 export has the layout docker save writes`(@TempDir dir: Path) {
@@ -428,7 +429,7 @@ class ArchiveTransferTest {
         registry.put("app", image, "v1")
         val [listener, events] = events()
 
-        val bytes = ByteArrayOutputStream().also { images.export(registry.reference("app:v1"), it, ExportOptions.builder().platforms(PlatformFilter.single(amd64)).progress(listener).build()) }.toByteArray()
+        val bytes = ByteArrayOutputStream().also { images.export(registry.reference("app:v1"), it, PlatformFilter.single(amd64), TransferOption.progress(listener)) }.toByteArray()
 
         val manifest = ImageManifest.parse(image.manifestBytes())
         val blobs = listOf(image.digest, manifest.config.digest) + manifest.layers.map { it.digest }
@@ -539,7 +540,7 @@ class ArchiveTransferTest {
         Files.list(dir).use { it.toList() }.shouldBeEmpty()
 
         registry.put("ok", ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("ok"))), "v1")
-        images.export(registry.reference("ok:v1"), target, options(ArchiveFormat.OCI, Compression.GZIP))
+        images.export(registry.reference("ok:v1"), target, *options(ArchiveFormat.OCI, Compression.GZIP))
         ImageArchive.open(target).use { it.compression shouldBe Compression.GZIP }
     }
 
@@ -564,7 +565,7 @@ class ArchiveTransferTest {
         try {
             for (toPath in listOf(true, false)) {
                 val started = java.util.concurrent.CountDownLatch(1)
-                val options = ExportOptions.builder().progress { if (it.kind == ProgressEvent.Kind.STARTED && it.descriptor.digest == layer.digest) started.countDown() }.build()
+                val options = TransferOption.progress { if (it.kind == ProgressEvent.Kind.STARTED && it.descriptor.digest == layer.digest) started.countDown() }
                 val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
                 val caller = Thread.ofVirtual().start {
                     try {
@@ -590,7 +591,7 @@ class ArchiveTransferTest {
         registry.put("app", image, "v1")
         val byDigest = "${registry.registry.value}/app@${image.digest}"
         for (format in ArchiveFormat.entries) {
-            val bytes = ByteArrayOutputStream().also { images.export(byDigest, it, options(format)) }.toByteArray()
+            val bytes = ByteArrayOutputStream().also { images.export(byDigest, it, *options(format)) }.toByteArray()
             val entries = untar(bytes)
             if (format != ArchiveFormat.OCI) {
                 ArchiveJson.manifest(entries.getValue("manifest.json"), "test").single().repoTags.shouldBeNull()
@@ -625,7 +626,7 @@ class ArchiveTransferTest {
         registry.manifests("long")[Digest.of(manifest).toString()] = MediaTypes.OCI_MANIFEST to manifest
 
         for (format in ArchiveFormat.entries) {
-            val bytes = ByteArrayOutputStream().also { images.export("${registry.registry.value}/long:v1", it, options(format)) }.toByteArray()
+            val bytes = ByteArrayOutputStream().also { images.export("${registry.registry.value}/long:v1", it, *options(format)) }.toByteArray()
             val longName = if (format == ArchiveFormat.LEGACY) "${layerDigest.hex}/layer.tar" else "blobs/sha512/${layerDigest.hex}"
             longName.length shouldBeGreaterThan 100
             names(bytes) shouldContain longName

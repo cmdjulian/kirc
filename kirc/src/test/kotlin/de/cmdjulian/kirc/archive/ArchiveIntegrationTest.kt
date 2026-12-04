@@ -3,11 +3,10 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.client.IntegrationRegistries
 import de.cmdjulian.kirc.client.IntegrationRegistries.Target
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.PlatformFilter
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -46,8 +45,7 @@ class ArchiveIntegrationTest {
             // all platforms: the index survives a round trip in the OCI based formats
             for ([format, compression] in listOf(ArchiveFormat.DOCKER_25 to Compression.GZIP, ArchiveFormat.OCI to Compression.ZSTD)) {
                 val file = dir.resolve("all-$format.tar")
-                val options = ExportOptions.builder().format(format).compression(compression).platforms(PlatformFilter.all()).build()
-                val exported = images.export(listOf(reference), file, options).single()
+                val exported = images.export(listOf(reference), file, format, compression, PlatformFilter.all()).single()
                 exported.digest shouldBe image.digest
                 val copy = target.repository("archive-$format".lowercase()).withTag("v1")
                 ImageArchive.open(file).use { archive ->
@@ -59,8 +57,7 @@ class ArchiveIntegrationTest {
 
             // one platform in the pre-25 format: the generated manifest has the same config and layers
             val legacy = dir.resolve("arm64-legacy.tar.gz")
-            val options = ExportOptions.builder().format(ArchiveFormat.LEGACY).compression(Compression.GZIP).platforms(PlatformFilter.single(arm64)).build()
-            images.export(listOf(reference), legacy, options)
+            images.export(listOf(reference), legacy, ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.single(arm64))
             val original = ImageManifest.parse(client.manifest(reference.repositoryRef.withDigest(images.resolve(reference, arm64).manifestDigest)).bytes())
             val copy = target.repository("archive-legacy").withTag("v1")
             val pushed = images.push(copy, legacy)
@@ -80,9 +77,9 @@ class ArchiveIntegrationTest {
             val archive = Files.write(dir.resolve("legacy.tar.zst"), ArchiveBuilder.tar(ArchiveBuilder.legacy(Saved(image, "app:v1")), Compression.ZSTD))
             for (compression in listOf(Compression.GZIP, Compression.ZSTD)) {
                 val reference = target.repository("legacy-${compression.name.lowercase()}").withTag("v1")
-                val pushed = images.push(reference, archive, PushOptions.builder().layerCompression(compression).build())
+                val pushed = images.push(reference, archive, compression)
                 val layout = dir.resolve("pulled-$compression")
-                val pulled = images.pull(reference, layout, PullOptions.builder().platforms(PlatformFilter.all()).build())
+                val pulled = images.pull(reference, layout, PlatformFilter.all())
                 pulled.digest shouldBe pushed.digest
                 (val mediaType, val config, val layers) = ImageManifest.parse(Files.readAllBytes(layout.resolve("blobs/sha256/${pushed.digest.hex}")))
                 mediaType shouldBe (if (compression == Compression.GZIP) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST)
@@ -91,7 +88,7 @@ class ArchiveIntegrationTest {
                 diffIds shouldBe diffIdsOfConfig
 
                 // pushed again: compressed again (deterministically), so the digest stays
-                images.push(reference, archive, PushOptions.builder().layerCompression(compression).build()).digest shouldBe pushed.digest
+                images.push(reference, archive, compression).digest shouldBe pushed.digest
             }
         }
     }

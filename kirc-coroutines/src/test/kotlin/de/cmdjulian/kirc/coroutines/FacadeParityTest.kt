@@ -84,8 +84,8 @@ class FacadeParityTest {
     @Test
     fun `the check sees the methods`() {
         publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll("manifest(ImageReference)", "blob(RepositoryRef, Digest, Path)")
-        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll("open(Path)", "open(InputStream, ArchiveOptions)")
-        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 41
+        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll("open(Path, ArchiveOption[])", "open(InputStream, ArchiveOption[])")
+        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 34
     }
 
     private fun suspends(method: Method) = method.parameterTypes.lastOrNull() == Continuation::class.java

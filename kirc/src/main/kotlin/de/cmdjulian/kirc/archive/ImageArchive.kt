@@ -5,6 +5,8 @@ import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.client.BlobReader
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ContentReader
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
@@ -49,7 +51,7 @@ import java.nio.file.Path
  * @property format the layout of the archive
  * @property compression the compression of the archive as a whole
  */
-public class ImageArchive private constructor(private val content: TarContent, private val options: ArchiveOptions) : AutoCloseable {
+public class ImageArchive private constructor(private val content: TarContent, private val options: ArchiveSettings) : AutoCloseable {
     private val file: Path = content.file
     public val compression: Compression = content.compression
     public val format: ArchiveFormat
@@ -432,7 +434,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
          * This image as the source of a push ([de.cmdjulian.kirc.image.ImageOperations.push]): config and manifests
          * are pushed unchanged, compressed layers as they are; uncompressed layers (`docker save` before Docker 25,
          * or Docker 25+ without the containerd image store) are compressed while they are uploaded (gzip unless
-         * [de.cmdjulian.kirc.image.PushOptions.layerCompression] says otherwise) and the manifest is rebuilt with
+         * a [Compression] option of the push says otherwise) and the manifest is rebuilt with
          * their new digests, like `docker push` does. The archive must stay open until the push is done.
          *
          * Pass the returned source to `push` as it is: the compression of layers and the diff id checks are done by
@@ -482,59 +484,55 @@ public class ImageArchive private constructor(private val content: TarContent, p
         private const val OCI_LAYOUT = "oci-layout"
         private const val MAX_DEPTH = 8
 
-        /** Opens the archive [path] with the default options, see [ImageArchive]. */
-        @JvmStatic
-        @Throws(IOException::class)
-        public fun open(path: Path): ImageArchive = open(path, ArchiveOptions.DEFAULT)
-
         /**
-         * Opens the archive [path] (a tar file, plain, gzip or zstd compressed), reading it once.
+         * Opens the archive [path] (a tar file, plain, gzip or zstd compressed), reading it once. Without [options]
+         * the defaults apply, see [ArchiveOption].
          *
          * @throws CorruptArchiveException if it is no image archive or malformed
          * @throws java.nio.file.NoSuchFileException if it does not exist
+         * @throws IllegalArgumentException if [options] holds an option kind twice
          */
         @JvmStatic
         @Throws(IOException::class)
-        public fun open(path: Path, options: ArchiveOptions): ImageArchive {
+        public fun open(path: Path, vararg options: ArchiveOption): ImageArchive {
+            val settings = ArchiveSettings.of(options)
             require(!Files.isDirectory(path)) { "$path is a directory; for an OCI layout directory use ImageSource.ociLayout" }
             val compression = Files.newInputStream(path).use { Compression.sniff(it.readNBytes(Compression.MAGIC_SIZE)) }
-            return create(TarContent.open(path, compression, options, false), options)
+            return create(TarContent.open(path, compression, settings, false), settings)
         }
-
-        /** Opens the archive [input] with the default options, see the overload with options. */
-        @JvmStatic
-        @Throws(IOException::class)
-        public fun open(input: InputStream): ImageArchive = open(input, ArchiveOptions.DEFAULT)
 
         /**
          * Reads the archive [input] (plain, gzip or zstd compressed) to its end into one temporary file (decompressed,
          * so its blobs can be read in parallel), which is deleted when the archive is closed. [input] is not closed.
+         * Without [options] the defaults apply, see [ArchiveOption].
          *
          * @throws CorruptArchiveException if it is no image archive or malformed
+         * @throws IllegalArgumentException if [options] holds an option kind twice
          */
         @JvmStatic
         @Throws(IOException::class)
-        public fun open(input: InputStream, options: ArchiveOptions): ImageArchive {
+        public fun open(input: InputStream, vararg options: ArchiveOption): ImageArchive {
+            val settings = ArchiveSettings.of(options)
             val spool = Files.createTempFile("kirc-archive-", ".tar")
             try {
                 val buffered = BufferedInputStream(input, Compression.BUFFER_SIZE)
                 val compression = Compression.sniff(buffered)
                 try {
-                    Files.newOutputStream(spool).use { out -> compression.decompress(buffered, options.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE) }
+                    Files.newOutputStream(spool).use { out -> compression.decompress(buffered, settings.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE) }
                 } catch (e: IOException) {
                     // the spool file's channel or [input] was interrupted (a socket timeout is no interrupt)
                     if (e is ClosedByInterruptException || e is InterruptedIOException && e !is SocketTimeoutException) throw interrupted(e)
                     corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
-                return create(TarContent.open(spool, Compression.NONE, options, true), options)
+                return create(TarContent.open(spool, Compression.NONE, settings, true), settings)
             } catch (e: Throwable) {
                 Files.deleteIfExists(spool)
                 throw e
             }
         }
 
-        private fun create(content: TarContent, options: ArchiveOptions): ImageArchive = try {
-            ImageArchive(content, options)
+        private fun create(content: TarContent, settings: ArchiveSettings): ImageArchive = try {
+            ImageArchive(content, settings)
         } catch (e: Throwable) {
             content.close()
             throw e

@@ -15,13 +15,19 @@ import de.cmdjulian.kirc.model.PlatformMatcher
  * For an image that is a single manifest, every filter transfers that manifest; [single] and [matching] check that
  * its config's platform matches, except [current] (the default of pulls), which accepts any platform like
  * `docker pull` without `--platform` does.
+ *
+ * It is an option of [ImageOperations.pull], [ImageOperations.push], [ImageOperations.copy] and
+ * [ImageOperations.export], e.g. `images.copy(source, destination, PlatformFilter.matching(Platform.parse("linux/amd64")))`.
  */
 public class PlatformFilter private constructor(
     internal val mode: Mode,
     internal val matcher: PlatformMatcher?,
     internal val requested: Platform?,
     internal val strict: Boolean,
-) {
+) : PullOption,
+    PushOption,
+    CopyOption,
+    ExportOption {
     internal enum class Mode { ALL, SINGLE, MATCHING }
 
     override fun toString(): String = when (mode) {

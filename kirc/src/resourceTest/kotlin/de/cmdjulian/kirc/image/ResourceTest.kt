@@ -1,13 +1,11 @@
 package de.cmdjulian.kirc.image
 
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.IntegrationRegistries
 import de.cmdjulian.kirc.client.IntegrationRegistries.Target
 import de.cmdjulian.kirc.client.RegistryClient
-import de.cmdjulian.kirc.image.ExportOptions
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -98,17 +96,15 @@ class ResourceTest {
             for (compression in Compression.entries) {
                 val zstd = compression == Compression.ZSTD
                 val file = layout.resolve("image.tar.${compression.name.lowercase()}")
-                val options = ExportOptions.builder().compression(compression).build()
-                val exported = step("export $compression", zstd) { client.images().export(reference, file, options) }
+                val exported = step("export $compression", zstd) { client.images().export(reference, file, compression) }
                 exported.digest shouldBe image.root.digest
                 Files.size(file) shouldBeGreaterThan layerSizes.sum()
 
                 val target = DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also { targets[compression] = it }
-                val layerCompression = PushOptions.builder().layerCompression(compression).build()
                 val imported = step("import $compression", zstd) {
                     ImageArchive.open(file).use { archive ->
                         archive.compression shouldBe compression
-                        client.images().push(target, archive.source(), layerCompression)
+                        client.images().push(target, archive.source(), compression)
                     }
                 }
                 val manifest = ImageManifest.parse(client.manifest(target).bytes())
@@ -125,7 +121,7 @@ class ResourceTest {
                     imported.digest shouldBe image.root.digest
                     val spooled = DESTINATION.repository("resource-import-stream").withTag("v1")
                     val streamed = step("import NONE from an input stream") {
-                        Files.newInputStream(file).use { input -> ImageArchive.open(input).use { client.images().push(spooled, it.source(), layerCompression) } }
+                        Files.newInputStream(file).use { input -> ImageArchive.open(input).use { client.images().push(spooled, it.source(), compression) } }
                     }
                     streamed.digest shouldBe image.root.digest
                     withClue("spool files left") { tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }.shouldBeEmpty() }
@@ -158,9 +154,9 @@ class ResourceTest {
         bounded { client, layout ->
             fun pushAndPull(image: SyntheticImage, name: String): Long = measured("push and pull $name") {
                 val reference = PARALLEL.repository("resource-parallel").withTag(name)
-                val pushed = client.images().push(reference, image, PushOptions.builder().parallelism(8).build())
+                val pushed = client.images().push(reference, image, TransferOption.parallelism(8))
                 pushed.digest shouldBe image.root.digest
-                val pulled = client.images().pull(reference, layout.resolve(name), PullOptions.builder().parallelism(8).build())
+                val pulled = client.images().pull(reference, layout.resolve(name), TransferOption.parallelism(8))
                 pulled.transferredBytes shouldBe image.layers.sumOf { it.size } + image.config.size
             }
 
@@ -178,15 +174,15 @@ class ResourceTest {
         val pushedImage = SyntheticImage(List(4) { scaled(128L shl 20) }, seed = 300)
         bounded { client, layout ->
             val reference = SOURCE.repository("resource-cancel").withTag("v1")
-            client.images().push(reference, pulledImage, PushOptions.builder().parallelism(8).build())
+            client.images().push(reference, pulledImage, TransferOption.parallelism(8))
 
             interruptMidway("pull x8", pulledImage.layers.map { it.digest }) { listener ->
-                client.images().pull(reference, layout, PullOptions.builder().parallelism(8).progress(listener).build())
+                client.images().pull(reference, layout, TransferOption.parallelism(8), TransferOption.progress(listener))
             }
             Files.walk(layout).use { files -> withClue("partial files") { files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() } }
 
             interruptMidway("push x4", pushedImage.layers.map { it.digest }) { listener ->
-                client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, PushOptions.builder().parallelism(4).progress(listener).build())
+                client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, TransferOption.parallelism(4), TransferOption.progress(listener))
             }
         }
     }

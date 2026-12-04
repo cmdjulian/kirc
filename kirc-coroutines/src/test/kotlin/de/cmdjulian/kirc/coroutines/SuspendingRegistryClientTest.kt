@@ -4,18 +4,16 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.BlobReader
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.ProgressEvent
-import de.cmdjulian.kirc.image.ProgressListener
-import de.cmdjulian.kirc.image.PullOptions
 import de.cmdjulian.kirc.image.TestLayer
+import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -149,7 +147,7 @@ class SuspendingRegistryClientTest {
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
         val listenerThreads = CopyOnWriteArrayList<Thread>()
-        val options = PullOptions.builder().progress(ProgressListener { listenerThreads += Thread.currentThread() }).build()
+        val options = TransferOption.progress { listenerThreads += Thread.currentThread() }
         runBlocking(Dispatchers.Default) {
             images.resolve(reference)
             withContext(Dispatchers.IO) { images.pull(reference, dir.resolve("io"), options) }
@@ -212,11 +210,11 @@ class SuspendingRegistryClientTest {
             digest in layers
         }
         val started = CopyOnWriteArrayList<Digest>()
-        val options = PullOptions.builder().parallelism(4).progress(ProgressListener { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }).build()
+        val progress = TransferOption.progress { if (it.kind == ProgressEvent.Kind.STARTED) started += it.descriptor.digest }
 
         shouldThrow<CancellationException> {
             runBlocking {
-                withTimeout(2_000) { images.pull(registry.reference("app"), dir, options) }
+                withTimeout(2_000) { images.pull(registry.reference("app"), dir, TransferOption.parallelism(4), progress) }
             }
         }
 
@@ -294,7 +292,7 @@ class SuspendingRegistryClientTest {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val file = dir.resolve("app.tar.gz")
-        images.export(registry.reference("app:v1"), file, ExportOptions.builder().compression(Compression.GZIP).build())
+        images.export(registry.reference("app:v1"), file, Compression.GZIP)
 
         SuspendingImageArchive.open(file).use { archive ->
             archive.compression shouldBe Compression.GZIP
@@ -355,7 +353,7 @@ class SuspendingRegistryClientTest {
         val target = dir.resolve("app.tar.gz")
         runBlocking {
             val job = launch(Dispatchers.Default) {
-                images.export(registry.reference("app:v1"), target, ExportOptions.builder().compression(Compression.GZIP).build())
+                images.export(registry.reference("app:v1"), target, Compression.GZIP)
             }
             withClue("the layer download started") { withContext(Dispatchers.IO) { layerRequested.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
             withTimeout(10_000) { job.cancelAndJoinQuietly() }

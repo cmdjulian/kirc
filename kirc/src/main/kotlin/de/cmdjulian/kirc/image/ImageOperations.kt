@@ -37,15 +37,17 @@ import java.util.concurrent.atomic.AtomicLong
  * a [Path] and [ImageArchive]). Get it from [RegistryClient.images]; it uses that client's connections, credentials
  * and settings.
  *
- * Transfers move blobs in parallel on virtual threads (3 downloads, 5 uploads by default, like Docker; see the
- * options), stream every blob through a fixed buffer (never into memory or temporary files, except where an
- * [ImageSink] writes them), verify every digest, resume broken downloads with `Range` requests and report progress
- * to a [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the
+ * Transfers move blobs in parallel on virtual threads (3 downloads, 5 uploads by default, like Docker; see
+ * [TransferOption.parallelism]), stream every blob through a fixed buffer (never into memory or temporary files,
+ * except where an [ImageSink] writes them), verify every digest, resume broken downloads with `Range` requests and
+ * report progress to a [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the
  * calling thread aborts all transfers and throws `InterruptedException`, no thread outlives a call.
  *
  * Every operation that takes an [ImageReference] has an overload taking a `String` (parsed with
- * [ImageReference.parse]) for the variants taking a [Path] or no further arguments, a [Platform] or options; custom
- * [ImageSource]s, [ImageSink]s and [PlatformMatcher]s take an [ImageReference].
+ * [ImageReference.parse]); [PlatformMatcher]s take an [ImageReference]. Pulls, pushes, copies and exports take their
+ * options as trailing arguments, like `java.nio.file.Files.copy` does ([PullOption], [PushOption], [CopyOption],
+ * [ExportOption]): `images.pull("busybox", target, PlatformFilter.all(), TransferOption.parallelism(4))` in Kotlin and
+ * Java alike; options left out keep their defaults, an option kind given twice throws `IllegalArgumentException`.
  *
  * Thread-safe; all methods block.
  */
@@ -168,64 +170,47 @@ public class ImageOperations internal constructor(private val client: RegistryCl
 
     // --------------------------------------------------------------------------------------------------------- pull
 
-    /** Pulls [reference] for this machine into the OCI image layout directory [target], see the overload with options. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: ImageReference, target: Path): TransferResult =
-        pull(reference, ImageSink.ociLayout(target), PullOptions.DEFAULT)
-
-    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: String, target: Path): TransferResult = pull(ImageReference.parse(reference), target)
-
     /**
      * Pulls [reference] into the OCI image layout directory [target] (created if needed; an existing layout is added
-     * to, blobs it has are not downloaded again), see [ImageSink.ociLayout].
+     * to, blobs it has are not downloaded again), see [ImageSink.ociLayout] and the overload with a sink.
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: ImageReference, target: Path, options: PullOptions): TransferResult =
-        pull(reference, ImageSink.ociLayout(target), options)
+    public fun pull(reference: ImageReference, target: Path, vararg options: PullOption): TransferResult {
+        // resolved first, so invalid options fail before the layout is created
+        val settings = PullSettings.of(options)
+        return pull(reference, ImageSink.ociLayout(target), settings)
+    }
 
     /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: String, target: Path, options: PullOptions): TransferResult =
-        pull(ImageReference.parse(reference), target, options)
-
-    /** Pulls [reference] for this machine into [sink], see the overload with options. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: ImageReference, sink: ImageSink): TransferResult =
-        pull(reference, sink, PullOptions.DEFAULT)
+    public fun pull(reference: String, target: Path, vararg options: PullOption): TransferResult =
+        pull(ImageReference.parse(reference), target, *options)
 
     /**
-     * Pulls the platforms [PullOptions.platforms] of [reference] into [sink]: downloads every blob the sink lacks
-     * ([PullOptions.parallelism] at once, digests verified, streamed into [ImageSink.writeBlob]), then hands it the
-     * manifests and calls [ImageSink.finish].
+     * Pulls [reference] into [sink]: downloads every blob the sink lacks (in parallel, digests verified, streamed into
+     * [ImageSink.writeBlob]), then hands it the manifests and calls [ImageSink.finish]. Without [options] it pulls the
+     * image for this machine like `docker pull`; see [PullOption] for what they change.
      *
      * @throws NotFoundException if the reference or one of its blobs does not exist
      * @throws PlatformNotFoundException if the image has no manifest for the requested platforms
      * @throws DigestMismatchException if content does not match its digest
      * @throws IOException if the sink fails
+     * @throws IllegalArgumentException if [options] holds an option kind twice
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: ImageReference, sink: ImageSink, options: PullOptions): TransferResult {
+    public fun pull(reference: ImageReference, sink: ImageSink, vararg options: PullOption): TransferResult =
+        pull(reference, sink, PullSettings.of(options))
+
+    private fun pull(reference: ImageReference, sink: ImageSink, settings: PullSettings): TransferResult {
         val repository = reference.repositoryRef
         val root = client.manifest(reference)
         val resolver = resolver(repository, root)
-        val graph = resolver.graph(descriptorOf(root), root, options.platforms)
+        val graph = resolver.graph(descriptorOf(root), root, settings.platforms)
         val transferred = AtomicLong()
         Transfers.run(
-            options.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers),
+            settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers),
             graph.blobs.map { descriptor ->
-                {
-                    transferred.addAndGet(
-                        download(
-                            repository,
-                            descriptor,
-                            sink,
-                            resolver,
-                            options.progress,
-                        ),
-                    )
-                }
+                { transferred.addAndGet(download(repository, descriptor, sink, resolver, settings.progress)) }
             },
         )
         graph.manifests.forEach { sink.writeManifest(it.descriptor, it.bytes) }
@@ -238,6 +223,11 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             transferred.get(),
         )
     }
+
+    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun pull(reference: String, sink: ImageSink, vararg options: PullOption): TransferResult =
+        pull(ImageReference.parse(reference), sink, *options)
 
     /** Downloads one blob into [sink]; returns the number of bytes downloaded. */
     private fun download(
@@ -265,35 +255,24 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     // --------------------------------------------------------------------------------------------------------- push
 
     /**
-     * Pushes the image of [source] to [reference]: an OCI image layout directory ([ImageSource.ociLayout]) or an image
-     * archive file ([ImageArchive], e.g. from `docker save`, plain, gzip or zstd compressed), see the overload with
-     * options.
-     */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: ImageReference, source: Path): TransferResult =
-        push(reference, source, PushOptions.DEFAULT)
-
-    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: String, source: Path): TransferResult = push(ImageReference.parse(reference), source)
-
-    /**
      * Pushes the image of [source] to [reference]: an OCI image layout directory ([ImageSource.ociLayout], which must
-     * hold one image) or an image archive file ([ImageArchive.source], which must hold one image; for several, open
-     * it and push [ImageArchive.ArchiveImage.source]).
+     * hold one image) or an image archive file ([ImageArchive.source], e.g. from `docker save`, plain, gzip or zstd
+     * compressed, which must hold one image; for several, open it and push [ImageArchive.ArchiveImage.source]). See
+     * the overload with an [ImageSource] and [PushOption].
      *
      * @throws de.cmdjulian.kirc.CorruptArchiveException if the archive or layout is malformed
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: ImageReference, source: Path, options: PushOptions): TransferResult {
-        if (!Files.isRegularFile(source)) return push(reference, ImageSource.ociLayout(source), options)
-        return ImageArchive.open(source).use { push(reference, it.source(), options) }
+    public fun push(reference: ImageReference, source: Path, vararg options: PushOption): TransferResult {
+        val settings = PushSettings.of(options)
+        if (!Files.isRegularFile(source)) return push(reference, ImageSource.ociLayout(source), settings)
+        return ImageArchive.open(source).use { push(reference, it.source(), settings) }
     }
 
     /** See [push]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: String, source: Path, options: PushOptions): TransferResult =
-        push(ImageReference.parse(reference), source, options)
+    public fun push(reference: String, source: Path, vararg options: PushOption): TransferResult =
+        push(ImageReference.parse(reference), source, *options)
 
     /**
      * Pushes the image of [source] (an image archive file or OCI layout directory, see the overload with a reference)
@@ -303,55 +282,52 @@ public class ImageOperations internal constructor(private val client: RegistryCl
      * @throws IllegalArgumentException if the image has no name
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun push(source: Path): TransferResult = push(source, PushOptions.DEFAULT)
-
-    /** See [push] without reference, with [options]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(source: Path, options: PushOptions): TransferResult {
+    public fun push(source: Path, vararg options: PushOption): TransferResult {
+        val settings = PushSettings.of(options)
         if (!Files.isRegularFile(source)) {
             val layout = ImageSource.ociLayout(source)
             val name = layout.root().annotations[Annotations.CONTAINERD_IMAGE_NAME]
                 ?: throw IllegalArgumentException("the image of $source has no ${Annotations.CONTAINERD_IMAGE_NAME} annotation, pass a reference")
-            return push(ImageReference.parse(name), layout, options)
+            return push(ImageReference.parse(name), layout, settings)
         }
         return ImageArchive.open(source).use { archive ->
             val image = archive.image()
             val reference = image.reference
                 ?: throw IllegalArgumentException("the image of $source has no repository tag, pass a reference")
-            push(reference, image.source(), options)
+            push(reference, image.source(), settings)
         }
     }
 
-    /** Pushes [source] to [reference] with the default options. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: ImageReference, source: ImageSource): TransferResult =
-        push(reference, source, PushOptions.DEFAULT)
-
     /**
-     * Pushes [source] to [reference] like `docker push`: every blob ([PushOptions.parallelism] at once) is checked
-     * with `HEAD` and skipped if the repository has it, mounted from [PushOptions.mountFrom] if possible, else
-     * uploaded; then the manifests are pushed byte-exact, children by digest and the root by the tag of [reference]
-     * (by digest if it has none). A manifest with a `subject` pushed to a registry without referrers API is added to
-     * the referrers tag (`sha256-<hex>`) of its subject, as the distribution spec asks clients to.
+     * Pushes [source] to [reference] like `docker push`: every blob (in parallel) is checked with `HEAD` and skipped
+     * if the repository has it, mounted from [PushOption.mountFrom] if possible, else uploaded; then the manifests
+     * are pushed byte-exact, children by digest and the root by the tag of [reference] (by digest if it has none). A
+     * manifest with a `subject` pushed to a registry without referrers API is added to the referrers tag
+     * (`sha256-<hex>`) of its subject, as the distribution spec asks clients to. Without [options] it pushes all
+     * platforms; see [PushOption] for what they change.
      *
      * @throws DigestMismatchException if content of [source] does not match its digest
      * @throws IOException if [source] cannot be read
+     * @throws IllegalArgumentException if [options] holds an option kind twice
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: ImageReference, source: ImageSource, options: PushOptions): TransferResult {
+    public fun push(reference: ImageReference, source: ImageSource, vararg options: PushOption): TransferResult =
+        push(reference, source, PushSettings.of(options))
+
+    private fun push(reference: ImageReference, source: ImageSource, settings: PushSettings): TransferResult {
         val root = source.root()
         val resolver = Resolver(SourceReader(source))
-        val graph = resolver.graph(root, resolver.manifest(root), options.platforms)
-        val parallelism = options.parallelism ?: client.maxParallelTransfers
+        val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
+        val parallelism = settings.parallelism ?: client.maxParallelTransfers
         if (source is ArchiveImageSource) {
             // layers compressed on the fly, diff ids checked; a compressed archive is read one blob at a time, at most
             // two layers are compressed with zstd at once (its encoder buffers 8 MiB)
-            val plan = source.plan(graph, resolver, options.layerCompression)
+            val plan = source.plan(graph, resolver, settings.layerCompression)
             val pusher =
-                Pusher(client, reference, minOf(parallelism, plan.maxParallel), options.progress, options.mountFrom)
+                Pusher(client, reference, minOf(parallelism, plan.maxParallel), settings.progress, settings.mountFrom)
             return pusher.push(plan.graph, plan.blobs)
         }
-        val pusher = Pusher(client, reference, parallelism, options.progress, options.mountFrom)
+        val pusher = Pusher(client, reference, parallelism, settings.progress, settings.mountFrom)
         return pusher.push(
             graph,
             object : BlobProvider {
@@ -361,33 +337,28 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         )
     }
 
+    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun push(reference: String, source: ImageSource, vararg options: PushOption): TransferResult =
+        push(ImageReference.parse(reference), source, *options)
+
     // ------------------------------------------------------------------------------------------------------- export
-
-    /** Exports [reference] for this machine as a Docker 25+ archive (`docker save`) to [output], see the overload with options. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: ImageReference, output: OutputStream): TransferResult =
-        export(reference, output, ExportOptions.DEFAULT)
-
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, output: OutputStream): TransferResult =
-        export(ImageReference.parse(reference), output)
 
     /** Exports [reference] to [output], see the overload with several references. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: ImageReference, output: OutputStream, options: ExportOptions): TransferResult =
-        export(listOf(reference), output, options).single()
+    public fun export(reference: ImageReference, output: OutputStream, vararg options: ExportOption): TransferResult =
+        export(listOf(reference), output, *options).single()
 
     /** See [export]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, output: OutputStream, options: ExportOptions): TransferResult =
-        export(ImageReference.parse(reference), output, options)
+    public fun export(reference: String, output: OutputStream, vararg options: ExportOption): TransferResult =
+        export(ImageReference.parse(reference), output, *options)
 
     /**
      * Exports [references] into one image archive written to [output] (not closed), like `docker save` does with
-     * local images: [ExportOptions.format] (Docker 25+ by default, which every Docker version loads), optionally
-     * gzip or zstd compressed as a whole ([ExportOptions.compression]), the platforms [ExportOptions.platforms]
-     * (this machine's by default) of every reference. Blobs shared by the images are written once.
+     * local images. Without [options] it writes a Docker 25+ archive (which every Docker version loads), uncompressed,
+     * with the image for this machine of every reference; see [ExportOption] for the format, the compression of the
+     * whole archive and the platforms. Blobs shared by the images are written once.
      *
      * Every blob is streamed from the registry straight into the archive, one after the other, and verified (no
      * temporary files, memory independent of layer sizes); manifests and indexes keep their original bytes, layers
@@ -402,20 +373,23 @@ public class ImageOperations internal constructor(private val client: RegistryCl
      *   for it (blobs shared with an earlier reference count there)
      * @throws NotFoundException if a reference or one of its blobs does not exist
      * @throws PlatformNotFoundException if an image has no manifest for the requested platforms
+     * @throws IllegalArgumentException if [references] is empty or [options] holds an option kind twice
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun export(
         references: List<ImageReference>,
         output: OutputStream,
-        options: ExportOptions,
-    ): List<TransferResult> {
+        vararg options: ExportOption,
+    ): List<TransferResult> = export(references, output, ExportSettings.of(options))
+
+    private fun export(references: List<ImageReference>, output: OutputStream, settings: ExportSettings): List<TransferResult> {
         require(references.isNotEmpty()) { "no references to export" }
         val images = references.map { reference ->
             val root = client.manifest(reference)
             val resolver = resolver(reference.repositoryRef, root)
-            ExportImage(reference, resolver.graph(descriptorOf(root), root, options.platforms), resolver)
+            ExportImage(reference, resolver.graph(descriptorOf(root), root, settings.platforms), resolver)
         }
-        val transferred = ArchiveWriter(options).write(output, images) { image, descriptor, consumer ->
+        val transferred = ArchiveWriter(settings).write(output, images) { image, descriptor, consumer ->
             client.blob(image.reference.repositoryRef, descriptor.digest, consumer)
         }
         return images.mapIndexed { i, image ->
@@ -429,95 +403,74 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         }
     }
 
-    /** Exports [reference] for this machine as a Docker 25+ archive to the file [target], see the overload with options. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: ImageReference, target: Path): TransferResult =
-        export(reference, target, ExportOptions.DEFAULT)
-
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, target: Path): TransferResult = export(ImageReference.parse(reference), target)
-
     /** Exports [reference] to the file [target], see the overload with several references. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: ImageReference, target: Path, options: ExportOptions): TransferResult =
-        export(listOf(reference), target, options).single()
+    public fun export(reference: ImageReference, target: Path, vararg options: ExportOption): TransferResult =
+        export(listOf(reference), target, *options).single()
 
     /** See [export]; [reference] is parsed with [ImageReference.parse]. */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, target: Path, options: ExportOptions): TransferResult =
-        export(ImageReference.parse(reference), target, options)
+    public fun export(reference: String, target: Path, vararg options: ExportOption): TransferResult =
+        export(ImageReference.parse(reference), target, *options)
 
     /**
      * Exports [references] into the archive file [target], see the overload with an `OutputStream`. The archive is
      * written next to [target] and moved into place when it is complete, so a failed export leaves no file behind.
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun export(references: List<ImageReference>, target: Path, options: ExportOptions): List<TransferResult> {
+    public fun export(references: List<ImageReference>, target: Path, vararg options: ExportOption): List<TransferResult> {
+        // resolved first, so invalid options fail before a file is created
+        val settings = ExportSettings.of(options)
         var results: List<TransferResult> = emptyList()
-        OciLayout.writeAtomically(target.toAbsolutePath()) { results = export(references, it, options) }
+        OciLayout.writeAtomically(target.toAbsolutePath()) { results = export(references, it, settings) }
         return results
     }
 
     // --------------------------------------------------------------------------------------------------------- copy
 
-    /** Copies all platforms of [source] to [destination], see the overload with options. */
-    @Throws(InterruptedException::class)
-    public fun copy(source: ImageReference, destination: ImageReference): TransferResult =
-        copy(source, destination, CopyOptions.DEFAULT)
-
-    /** See [copy]; the references are parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun copy(source: String, destination: String): TransferResult =
-        copy(ImageReference.parse(source), ImageReference.parse(destination))
-
-    /** See [copy]; the references are parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun copy(source: String, destination: String, options: CopyOptions): TransferResult =
-        copy(ImageReference.parse(source), ImageReference.parse(destination), options)
-
     /**
      * Copies [source] to [destination], registry to registry, like `crane copy`: every blob is streamed from the
      * source's `GET` straight into the destination's upload (no temporary files, a fixed buffer per transfer), or
-     * mounted if both repositories are in the same registry; manifests are copied byte-exact, so with
-     * [PlatformFilter.all] (the default) the digest stays the same. A platform subset ([CopyOptions.platforms]) is
-     * copied as a new index (or a single manifest for [PlatformFilter.single]), which **changes the digest**.
-     * [CopyOptions.referrers] copies signatures, SBOMs and other referrers too.
+     * mounted if both repositories are in the same registry; manifests are copied byte-exact, so without a
+     * [PlatformFilter] (all platforms) the digest stays the same. A platform subset is copied as a new index (or a
+     * single manifest for [PlatformFilter.single]), which **changes the digest**. [CopyOption.INCLUDE_REFERRERS]
+     * copies signatures, SBOMs and other referrers too; see [CopyOption] for all options.
      *
-     * The source is read with this client, the destination written with [CopyOptions.destination] if set.
+     * The source is read with this client, the destination written with [CopyOption.destinationClient] if given.
      *
      * @throws NotFoundException if the source or one of its blobs does not exist
      * @throws PlatformNotFoundException if the image has no manifest for the requested platforms
      * @throws DigestMismatchException if source content does not match its digest
+     * @throws IllegalArgumentException if [options] holds an option kind twice
      */
     @Throws(InterruptedException::class)
-    public fun copy(source: ImageReference, destination: ImageReference, options: CopyOptions): TransferResult {
-        val target = options.destination ?: client
+    public fun copy(source: ImageReference, destination: ImageReference, vararg options: CopyOption): TransferResult {
+        val settings = CopySettings.of(options)
+        val target = settings.destination ?: client
         val repository = source.repositoryRef
         val root = client.manifest(source)
         val resolver = resolver(repository, root)
-        val graph = resolver.graph(descriptorOf(root), root, options.platforms)
+        val graph = resolver.graph(descriptorOf(root), root, settings.platforms)
         val sameRegistry =
-            options.mount && repository.registry == destination.registry && repository != destination.repositoryRef
+            settings.mount && repository.registry == destination.registry && repository != destination.repositoryRef
         val mountFrom = repository.takeIf { sameRegistry }
-        val parallelism = options.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers)
+        val parallelism = settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers)
         val result = copyGraph(
             graph,
             resolver,
             repository,
-            Pusher(target, destination, parallelism, options.progress, mountFrom),
+            Pusher(target, destination, parallelism, settings.progress, mountFrom),
         )
-        if (options.referrers) copyReferrers(
-            graph,
-            repository,
-            destination,
-            target,
-            parallelism,
-            options.progress,
-            mountFrom,
-        )
+        if (settings.referrers) {
+            copyReferrers(graph, repository, destination, target, parallelism, settings.progress, mountFrom)
+        }
         return result
     }
+
+    /** See [copy]; the references are parsed with [ImageReference.parse]. */
+    @Throws(InterruptedException::class)
+    public fun copy(source: String, destination: String, vararg options: CopyOption): TransferResult =
+        copy(ImageReference.parse(source), ImageReference.parse(destination), *options)
 
     private fun copyGraph(
         graph: ImageGraph,

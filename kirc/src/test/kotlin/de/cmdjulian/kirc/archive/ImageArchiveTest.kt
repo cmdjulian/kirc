@@ -5,6 +5,8 @@ import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.client.BlobReader
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.TestImage
 import de.cmdjulian.kirc.model.ImageConfig
@@ -38,8 +40,8 @@ class ImageArchiveTest {
     private val arm64 = Platform("linux", "arm64")
     private val armV7 = Platform("linux", "arm", "v7")
 
-    private fun archive(dir: Path, entries: Map<String, ByteArray>, compression: Compression = Compression.NONE, shuffle: Random? = null, options: ArchiveOptions = ArchiveOptions.DEFAULT): ImageArchive =
-        ImageArchive.open(ArchiveBuilder.write(dir, "image.tar", ArchiveBuilder.tar(entries, compression, shuffle)), options)
+    private fun archive(dir: Path, entries: Map<String, ByteArray>, compression: Compression = Compression.NONE, shuffle: Random? = null, vararg options: ArchiveOption): ImageArchive =
+        ImageArchive.open(ArchiveBuilder.write(dir, "image.tar", ArchiveBuilder.tar(entries, compression, shuffle)), *options)
 
     private fun configOf(image: TestImage): ImageConfig = ImageConfig.parse(image.blobs.getValue(ImageManifest.parse(image.manifestBytes()).config.digest))
 
@@ -353,12 +355,12 @@ class ImageArchiveTest {
         val image = ImageBuilder.image(amd64)
         val entries = ArchiveBuilder.docker25(Saved(image, "app:v1"))
         (1..50).forEach { entries["filler/$it"] = ByteArray(0) }
-        val limited = ArchiveOptions.builder().maxEntries(40).build()
+        val limited = ArchiveOption.maxEntries(40)
         for (compression in Compression.entries) {
-            shouldThrow<CorruptArchiveException> { archive(Files.createTempDirectory(dir, "a"), entries, compression, options = limited) }.message shouldContain "more than 40 entries"
+            shouldThrow<CorruptArchiveException> { archive(Files.createTempDirectory(dir, "a"), entries, compression, options = arrayOf(limited)) }.message shouldContain "more than 40 entries"
             archive(Files.createTempDirectory(dir, "a"), entries, compression).use { it.metadata().manifest.digest shouldBe image.digest }
         }
-        ArchiveOptions.DEFAULT.maxEntries shouldBe 100_000
+        ArchiveSettings.DEFAULT.maxEntries shouldBe 100_000
     }
 
     @Test
@@ -370,9 +372,9 @@ class ImageArchiveTest {
             shouldThrow<CorruptArchiveException> { archive(Files.createTempDirectory(dir, "a"), entries, compression) }.message shouldContain "manifest.json"
         }
         // a compressed archive keeps its JSON in memory, up to maxMetadata
-        val small = ArchiveOptions.builder().maxMetadata(1024).build()
-        shouldThrow<CorruptArchiveException> { archive(dir, ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.GZIP, options = small) }.message shouldContain "metadata"
-        archive(Files.createTempDirectory(dir, "a"), ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.NONE, options = small).use {
+        val small = ArchiveOption.maxMetadata(1024)
+        shouldThrow<CorruptArchiveException> { archive(dir, ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.GZIP, options = arrayOf(small)) }.message shouldContain "metadata"
+        archive(Files.createTempDirectory(dir, "a"), ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.NONE, options = arrayOf(small)).use {
             it.metadata().manifest.digest shouldBe image.digest
         }
     }
@@ -451,7 +453,7 @@ class ImageArchiveTest {
         val tar = ArchiveBuilder.tar(ArchiveBuilder.oci(Saved(image, "app:v1")))
         val file = ArchiveBuilder.write(dir, "window.tar.zst", ArchiveBuilder.zstdFrame(tar, 27))
         ImageArchive.open(file).use { it.metadata().manifest.digest shouldBe image.digest }
-        val limited = ArchiveOptions.builder().maxZstdWindow(64L shl 20).build()
+        val limited = ArchiveOption.maxZstdWindow(64L shl 20)
         shouldThrow<CorruptArchiveException> { ImageArchive.open(file, limited) }.message shouldContain "window"
     }
 

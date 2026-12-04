@@ -2,20 +2,21 @@ package de.cmdjulian.kirc.samples.cli
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.KircVersion
-import de.cmdjulian.kirc.archive.ArchiveFormat
-import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.coroutines.suspending
-import de.cmdjulian.kirc.image.CopyOptions
-import de.cmdjulian.kirc.image.ExportOptions
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.CopyOption
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
-import de.cmdjulian.kirc.image.PullOptions
-import de.cmdjulian.kirc.image.PushOptions
+import de.cmdjulian.kirc.image.PullOption
+import de.cmdjulian.kirc.image.PushOption
 import de.cmdjulian.kirc.image.ResolvedImage
+import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
@@ -184,19 +185,19 @@ private suspend fun pull(client: SuspendingRegistryClient, arguments: Arguments,
     arguments.expect(2..2)
     val reference = reference(arguments.positional(1, "reference"))
     val target = Path.of(arguments.positional(2, "layout directory"))
-    val options = PullOptions.builder().progress(progress).apply { arguments.platforms()?.let(::platforms) }.build()
-    report("pulled", client.images().pull(reference, target, options))
+    val options = listOfNotNull<PullOption>(TransferOption.progress(progress), arguments.platforms())
+    report("pulled", client.images().pull(reference, target, *options.toTypedArray()))
     return 0
 }
 
-private fun pushOptions(arguments: Arguments, progress: ProgressListener): PushOptions =
-    PushOptions.builder().progress(progress).layerCompression(if (arguments.flag("--zstd")) Compression.ZSTD else Compression.GZIP).build()
+private fun pushOptions(arguments: Arguments, progress: ProgressListener): Array<PushOption> =
+    arrayOf(TransferOption.progress(progress), if (arguments.flag("--zstd")) Compression.ZSTD else Compression.GZIP)
 
 private suspend fun push(client: SuspendingRegistryClient, arguments: Arguments, progress: ProgressListener): Int {
     arguments.expect(2..2)
     val source = existing(arguments.positional(1, "archive or layout"))
     val reference = reference(arguments.positional(2, "reference"))
-    report("pushed", client.images().push(reference, source, pushOptions(arguments, progress)))
+    report("pushed", client.images().push(reference, source, *pushOptions(arguments, progress)))
     return 0
 }
 
@@ -209,7 +210,7 @@ private suspend fun import(client: SuspendingRegistryClient, arguments: Argument
         archive.verify()
     }
     val options = pushOptions(arguments, progress)
-    val result = arguments.positional.getOrNull(2)?.let { client.images().push(reference(it), path, options) } ?: client.images().push(path, options)
+    val result = arguments.positional.getOrNull(2)?.let { client.images().push(reference(it), path, *options) } ?: client.images().push(path, *options)
     report("imported", result)
     return 0
 }
@@ -232,9 +233,8 @@ private suspend fun export(client: SuspendingRegistryClient, arguments: Argument
         "legacy" -> ArchiveFormat.LEGACY
         else -> throw UsageException("unknown format $value")
     }
-    val options = ExportOptions.builder().format(format).compression(compression).progress(progress)
-        .apply { arguments.platforms()?.let(::platforms) }.build()
-    client.images().export(references, output, options).forEach { report("exported", it) }
+    val options = listOfNotNull<ExportOption>(format, compression, TransferOption.progress(progress), arguments.platforms())
+    client.images().export(references, output, *options.toTypedArray()).forEach { report("exported", it) }
     System.err.println("wrote $output ($format, $compression, ${Files.size(output)} bytes)")
     return 0
 }
@@ -243,8 +243,8 @@ private suspend fun copy(client: SuspendingRegistryClient, arguments: Arguments,
     arguments.expect(2..2)
     val source = reference(arguments.positional(1, "source"))
     val destination = reference(arguments.positional(2, "destination"))
-    val options = CopyOptions.builder().progress(progress).apply { arguments.platforms()?.let(::platforms) }.build()
-    report("copied", client.images().copy(source, destination, options))
+    val options = listOfNotNull<CopyOption>(TransferOption.progress(progress), arguments.platforms())
+    report("copied", client.images().copy(source, destination, *options.toTypedArray()))
     return 0
 }
 
