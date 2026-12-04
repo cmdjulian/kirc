@@ -168,8 +168,7 @@ class DockerConfigTest {
 
     @Test
     fun `malformed configs are clear exceptions without the content`() {
-        fun fails(json: String, message: String) =
-            shouldThrow<CredentialsException> { DockerConfig.parse(json) }.message shouldBe message
+        fun fails(json: String, message: String) = shouldThrow<CredentialsException> { DockerConfig.parse(json) }.message shouldBe message
 
         fails("""{"auths":{"a.io":{"auth":"secret""", "Docker config is not valid JSON")
         fails("[]", "invalid Docker config: not a JSON object")
@@ -196,7 +195,8 @@ class DockerConfigTest {
         }.message shouldBe "a password needs a user name"
         shouldThrow<IllegalArgumentException> { AuthEntry(null, "tok", null, null, null) }
         // separate fields: the unusable password is dropped
-        DockerConfig.parse("""{"auths":{"a.io":{"password":"tok"}}}""").auths.getValue("a.io") shouldBe AuthEntry(null, null, null, null, null)
+        DockerConfig.parse("""{"auths":{"a.io":{"password":"tok"}}}""").auths.getValue("a.io") shouldBe
+            AuthEntry(null, null, null, null, null)
     }
 
     @Test
@@ -272,7 +272,8 @@ class DockerConfigTest {
             ),
         )
 
-        config.toJson() shouldBe """{"auths":{"https://index.docker.io/v1/":{"auth":"dXNlcjpwYXNz"},"registry.example.com:8443":{"auth":"Y2k6dG9rZW4="}}}"""
+        config.toJson() shouldBe
+            """{"auths":{"https://index.docker.io/v1/":{"auth":"dXNlcjpwYXNz"},"registry.example.com:8443":{"auth":"Y2k6dG9rZW4="}}}"""
         config.toJson(true) shouldBe
             """
             {
@@ -356,7 +357,8 @@ class DockerConfigTest {
         rewritten.auths.getValue("https://index.docker.io/v1/").username shouldBe "canonical"
         rewritten.credHelpers shouldBe mapOf("gcr.io" to "gcloud")
         rewritten.extra.keys.toList().shouldContainExactly("currentContext", "experimental")
-        rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build().extra.keys.shouldContainExactly("experimental")
+        val edited = rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build()
+        edited.extra.keys.shouldContainExactly("experimental")
     }
 
     @Test
@@ -436,7 +438,8 @@ class DockerConfigTest {
         DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString()), home).auths.keys.shouldContainExactly("custom.io")
         DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("missing").toString()), home) shouldBe DockerConfig.empty()
         DockerConfig.load(mapOf("DOCKER_CONFIG" to "", "DOCKER_AUTH_CONFIG" to " "), home).auths.keys.shouldContainExactly("home.io")
-        DockerConfig.load(mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString(), "DOCKER_AUTH_CONFIG" to envJson), home).auths.keys.shouldContainExactly("env.io")
+        val custom = mapOf("DOCKER_CONFIG" to dir.resolve("custom").toString(), "DOCKER_AUTH_CONFIG" to envJson)
+        DockerConfig.load(custom, home).auths.keys.shouldContainExactly("env.io")
         shouldThrow<CredentialsException> {
             DockerConfig.load(mapOf("DOCKER_AUTH_CONFIG" to "{secret"), home)
         }.message shouldBe "DOCKER_AUTH_CONFIG is not valid JSON"
@@ -453,8 +456,10 @@ class DockerConfigTest {
             Path.of("/run/user/1000/containers/auth.json"),
             Path.of("/home/u/.config/containers/auth.json"),
         )
-        DockerConfig.containersAuthFiles(mapOf("XDG_RUNTIME_DIR" to "/run/user/1000", "REGISTRY_AUTH_FILE" to "/tmp/auth.json"), home) shouldBe listOf(Path.of("/tmp/auth.json"))
+        val explicit = mapOf("XDG_RUNTIME_DIR" to "/run/user/1000", "REGISTRY_AUTH_FILE" to "/tmp/auth.json")
+        DockerConfig.containersAuthFiles(explicit, home) shouldBe listOf(Path.of("/tmp/auth.json"))
         DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to "/xdg"), home) shouldBe listOf(Path.of("/xdg/containers/auth.json"))
-        DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to ""), home) shouldBe listOf(Path.of("/home/u/.config/containers/auth.json"))
+        DockerConfig.containersAuthFiles(mapOf("XDG_CONFIG_HOME" to ""), home) shouldBe
+            listOf(Path.of("/home/u/.config/containers/auth.json"))
     }
 }

@@ -90,8 +90,7 @@ public class ReactiveImageArchive private constructor(
     public companion object {
         /** Opens the archive file [path] with [options] (none for the defaults), see [ImageArchive.open]. */
         @JvmStatic
-        public fun open(path: Path, vararg options: ArchiveOption): Mono<ReactiveImageArchive> =
-            open { ImageArchive.open(path, *options) }
+        public fun open(path: Path, vararg options: ArchiveOption): Mono<ReactiveImageArchive> = open { ImageArchive.open(path, *options) }
 
         /**
          * Opens the archive read from [input] (spooled to a temporary file on a virtual thread) with [options] (none

@@ -33,7 +33,11 @@ import java.nio.file.Path
 class RegistryContainerTest {
     @ParameterizedTest(name = "{0} {1}")
     @MethodSource("modes")
-    fun `push, resolve and pull with the preconfigured client`(image: DockerImageName, auth: RegistryContainer.Auth, @TempDir target: Path) {
+    fun `push, resolve and pull with the preconfigured client`(
+        image: DockerImageName,
+        auth: RegistryContainer.Auth,
+        @TempDir target: Path,
+    ) {
         RegistryContainer(image).withAuth(auth).use { registry ->
             registry.start()
             registry.endpoint shouldEndWith ":${registry.getMappedPort(5000)}"
@@ -56,10 +60,12 @@ class RegistryContainerTest {
                 registry.tokenRealm.shouldBeNull()
             } else {
                 registry.client(registry.username, "wrong").use { client ->
-                    shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
+                    shouldThrowAny { client.images().exists(reference) } should
+                        (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                 }
                 registry.anonymousClient().use { client ->
-                    shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
+                    shouldThrowAny { client.images().exists(reference) } should
+                        (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                 }
                 (registry.tokenRealm != null) shouldBe (auth == RegistryContainer.Auth.TOKEN)
             }
@@ -78,7 +84,8 @@ class RegistryContainerTest {
             registry.client("bob", "bob-secret").use { ImageFixture.random().push(it, reference) }
             registry.client().use { it.images().exists(reference).shouldBeTrue() }
             registry.client(RegistryContainer.DEFAULT_USERNAME, registry.password).use { client ->
-                shouldThrowAny { client.images().exists(reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
+                shouldThrowAny { client.images().exists(reference) } should
+                    (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
             }
         }
     }
@@ -105,7 +112,8 @@ class RegistryContainerTest {
                     if (legacy) {
                         ImageFixture.random().push(client, reference).digest.shouldNotBeNull()
                     } else {
-                        shouldThrowAny { ImageFixture.random().push(client, reference) } should (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
+                        shouldThrowAny { ImageFixture.random().push(client, reference) } should
+                            (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
                     }
                 }
             }

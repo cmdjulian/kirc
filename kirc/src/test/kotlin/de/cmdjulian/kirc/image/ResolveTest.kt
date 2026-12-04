@@ -47,7 +47,9 @@ class ResolveTest {
         registry.put("app", image)
         // attestation manifests come first, they must never be chosen
         val withAttestationsFirst = ImageBuilder.index(
-            image.manifests.keys.filter { it != image.digest }.map { digest -> sub(image, digest) }.sortedBy { if (it.root.platform?.os == "unknown") 0 else 1 },
+            image.manifests.keys.filter {
+                it != image.digest
+            }.map { digest -> sub(image, digest) }.sortedBy { if (it.root.platform?.os == "unknown") 0 else 1 },
         )
         registry.put("first", withAttestationsFirst)
 
@@ -80,7 +82,11 @@ class ResolveTest {
 
     @Test
     fun `index entries without platform get the platform of their config`() {
-        val index = ImageBuilder.index(listOf(ImageBuilder.image(amd64), ImageBuilder.image(arm64), ImageBuilder.image(armV7)), withPlatforms = false)
+        val index =
+            ImageBuilder.index(
+                listOf(ImageBuilder.image(amd64), ImageBuilder.image(arm64), ImageBuilder.image(armV7)),
+                withPlatforms = false,
+            )
         registry.put("noplatform", index)
 
         images.resolve(registry.reference("noplatform"), armV7).config.parsed.variant shouldBe "v7"
@@ -147,7 +153,9 @@ class ResolveTest {
         resolved.platform shouldBe Platform("linux", "s390x")
         resolved.index.shouldBeNull()
         resolved.digest shouldBe image.digest
-        shouldThrow<PlatformNotFoundException> { images.resolve(registry.reference("single"), amd64) }.available.shouldContainExactly(Platform("linux", "s390x"))
+        shouldThrow<PlatformNotFoundException> {
+            images.resolve(registry.reference("single"), amd64)
+        }.available.shouldContainExactly(Platform("linux", "s390x"))
         images.resolveAll(registry.reference("single")).single().manifestDigest shouldBe image.digest
         images.config(registry.reference("single")).parsed.architecture shouldBe "s390x"
     }

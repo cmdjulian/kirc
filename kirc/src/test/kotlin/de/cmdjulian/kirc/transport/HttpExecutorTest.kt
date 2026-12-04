@@ -122,7 +122,13 @@ class HttpExecutorTest {
         val cdn = TestServer.http().closeLater()
         cdn.handler = { it.respond(307, "", "Location" to server.uri("/final").toString()) }
         server.handler = { exchange ->
-            if (exchange.requestURI.path == "/final") exchange.respond(200) else exchange.respond(307, "", "Location" to "http://localhost:${cdn.port}/hop")
+            if (exchange.requestURI.path ==
+                "/final"
+            ) {
+                exchange.respond(200)
+            } else {
+                exchange.respond(307, "", "Location" to "http://localhost:${cdn.port}/hop")
+            }
         }
 
         http.execute(get("/v2/start").withHeaders(Headers.of("Authorization", "Basic x"))).close()
@@ -146,7 +152,12 @@ class HttpExecutorTest {
         http.execute(HttpRequest("POST", server.uri("/see-other"), Headers.EMPTY, body)).close()
         http.execute(HttpRequest("PUT", server.uri("/temporary"), Headers.EMPTY, body)).close()
 
-        server.requests.map { "${it.method} ${it.path}" }.shouldContainExactly("POST /see-other", "GET /done", "PUT /temporary", "PUT /done")
+        server.requests.map { "${it.method} ${it.path}" }.shouldContainExactly(
+            "POST /see-other",
+            "GET /done",
+            "PUT /temporary",
+            "PUT /done",
+        )
         bodies.shouldContainExactly("payload", "", "payload", "payload")
     }
 
@@ -247,7 +258,10 @@ class HttpExecutorTest {
             exchange.respond(if (bodies.size == 1) 503 else 201)
         }
         val opened = AtomicInteger()
-        val body = RequestBody.Stream(null, { opened.incrementAndGet(); "streamed".byteInputStream() })
+        val body = RequestBody.Stream(null, {
+            opened.incrementAndGet()
+            "streamed".byteInputStream()
+        })
 
         http.execute(HttpRequest("PUT", server.uri("/v2/a/manifests/latest"), Headers.EMPTY, body)).use {
             it.status shouldBe 201
@@ -347,7 +361,10 @@ class HttpExecutorTest {
             try {
                 // keep writing slowly after the stall, which fails once the client closed the connection
                 Thread.sleep(3_000)
-                repeat(1024) { exchange.responseBody.write(ByteArray(1024)); exchange.responseBody.flush() }
+                repeat(1024) {
+                    exchange.responseBody.write(ByteArray(1024))
+                    exchange.responseBody.flush()
+                }
             } catch (_: IOException) {
                 serverSawClose.countDown()
             }
@@ -370,7 +387,13 @@ class HttpExecutorTest {
     fun `a slow but steady body does not time out`() {
         server.handler = { exchange ->
             exchange.sendResponseHeaders(200, 20)
-            exchange.responseBody.use { out -> repeat(20) { out.write(it); out.flush(); Thread.sleep(100) } }
+            exchange.responseBody.use { out ->
+                repeat(20) {
+                    out.write(it)
+                    out.flush()
+                    Thread.sleep(100)
+                }
+            }
         }
         // 2 s in all, longer than the timeout, but each gap a tenth of it, so a slow CI runner cannot stretch one past it
         val idle = executor(FAST.copy(idleTimeout = Duration.ofSeconds(1)))
@@ -511,7 +534,6 @@ class HttpExecutorTest {
             maxRetryAfter = Duration.ofSeconds(2),
         )
 
-        fun catchThrowable(block: () -> Unit): Throwable =
-            shouldThrowAny(block)
+        fun catchThrowable(block: () -> Unit): Throwable = shouldThrowAny(block)
     }
 }

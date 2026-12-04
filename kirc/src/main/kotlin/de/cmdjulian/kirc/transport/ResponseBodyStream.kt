@@ -61,8 +61,7 @@ internal class Watchdog(private val period: Duration) : AutoCloseable {
 
     companion object {
         /** A check period that notices a timeout of [shortest] with at most 25 % delay. */
-        fun periodFor(shortest: Duration): Duration =
-            shortest.dividedBy(4).coerceIn(Duration.ofMillis(5), Duration.ofSeconds(1))
+        fun periodFor(shortest: Duration): Duration = shortest.dividedBy(4).coerceIn(Duration.ofMillis(5), Duration.ofSeconds(1))
     }
 }
 
@@ -110,8 +109,7 @@ internal class PendingExchange(private val thread: Thread, private val timeoutNa
 }
 
 /** Calls [onProgress] after every read, so a [PendingExchange] sees that the request body is being sent. */
-internal class ProgressInputStream(delegate: InputStream, private val onProgress: () -> Unit) :
-    FilterInputStream(delegate) {
+internal class ProgressInputStream(delegate: InputStream, private val onProgress: () -> Unit) : FilterInputStream(delegate) {
     override fun read(): Int = super.read().also { onProgress() }
 
     override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { onProgress() }
@@ -127,7 +125,8 @@ internal class ResponseBodyStream(
     private val description: String,
     private val watchdog: Watchdog?,
     private val idleTimeout: Duration?,
-) : InputStream(), Watched {
+) : InputStream(),
+    Watched {
     private val timeoutNanos = idleTimeout?.toNanos() ?: Long.MAX_VALUE
 
     @Volatile

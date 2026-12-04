@@ -37,12 +37,7 @@ public fun ImageArchive.Companion.open(
     maxEntries: Int? = null,
 ): ImageArchive = ImageArchive.open(input, *archiveOptions(verifyDiffIds, maxZstdWindow, maxMetadata, maxEntries))
 
-private fun archiveOptions(
-    verifyDiffIds: Boolean,
-    maxZstdWindow: Long?,
-    maxMetadata: Long?,
-    maxEntries: Int?,
-): Array<ArchiveOption> =
+private fun archiveOptions(verifyDiffIds: Boolean, maxZstdWindow: Long?, maxMetadata: Long?, maxEntries: Int?): Array<ArchiveOption> =
     listOfNotNull(
         ArchiveOption.NO_DIFF_ID_VERIFICATION.takeUnless { verifyDiffIds },
         maxZstdWindow?.let(ArchiveOption::maxZstdWindow),

@@ -77,11 +77,7 @@ public class PushedManifest internal constructor(
  *   request and contain upload state in its query)
  * @property offset the number of bytes the registry has confirmed
  */
-public class UploadSession internal constructor(
-    public val repository: RepositoryRef,
-    public val location: URI,
-    public val offset: Long,
-) {
+public class UploadSession internal constructor(public val repository: RepositoryRef, public val location: URI, public val offset: Long) {
     /** The location without its query, which may hold signed upload state. */
     override fun toString(): String = "UploadSession($repository, ${location.redacted()}, offset=$offset)"
 }

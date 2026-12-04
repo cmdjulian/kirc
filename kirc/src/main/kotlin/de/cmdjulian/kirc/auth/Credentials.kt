@@ -18,8 +18,7 @@ public sealed class Credentials {
      * registries using token authentication, to the token service.
      */
     public class Basic(public val username: String, public val password: String) : Credentials() {
-        override fun equals(other: Any?): Boolean =
-            other is Basic && other.username == username && other.password == password
+        override fun equals(other: Any?): Boolean = other is Basic && other.username == username && other.password == password
 
         override fun hashCode(): Int = 31 * username.hashCode() + password.hashCode()
 
@@ -100,8 +99,7 @@ public fun interface CredentialProvider {
 
         /** [credentials] for [registry] (e.g. `ghcr.io`, `localhost:5000`), anonymous for all others. */
         @JvmStatic
-        public fun of(registry: String, credentials: Credentials): CredentialProvider =
-            of(mapOf(Registry(registry) to credentials))
+        public fun of(registry: String, credentials: Credentials): CredentialProvider = of(mapOf(Registry(registry) to credentials))
 
         /** The credentials of [credentials] per registry, anonymous for registries not in the map. */
         @JvmStatic

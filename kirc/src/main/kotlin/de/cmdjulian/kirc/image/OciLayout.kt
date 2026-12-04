@@ -107,7 +107,8 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
         }
         val entry = root.copy(annotations = annotations)
         val others = existing?.manifests.orEmpty().filter { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] != name }
-        val index = (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(mediaType = MediaTypes.OCI_INDEX, manifests = others + entry)
+        val index =
+            (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(mediaType = MediaTypes.OCI_INDEX, manifests = others + entry)
         OciLayout.writeAtomically(indexFile) { it.write(index.encode()) }
     }
 
@@ -122,7 +123,11 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
 /** [ImageSource.ociLayout]. */
 internal class OciLayoutSource(private val directory: Path, private val name: String?) : ImageSource {
     override fun root(): Descriptor {
-        if (!Files.isRegularFile(directory.resolve(OciLayout.LAYOUT_FILE))) corrupt("$directory is no OCI image layout: ${OciLayout.LAYOUT_FILE} missing")
+        if (!Files.isRegularFile(directory.resolve(OciLayout.LAYOUT_FILE))) {
+            corrupt(
+                "$directory is no OCI image layout: ${OciLayout.LAYOUT_FILE} missing",
+            )
+        }
         val indexFile = directory.resolve(OciLayout.INDEX_FILE)
         val index = try {
             ImageIndex.parse(Files.readAllBytes(indexFile))
@@ -133,7 +138,9 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
         }
         val entries = index.manifests
         if (name != null) {
-            return entries.firstOrNull { it.annotations[Annotations.REF_NAME] == name || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name }
+            return entries.firstOrNull {
+                it.annotations[Annotations.REF_NAME] == name || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name
+            }
                 ?: throw IllegalArgumentException("no image named $name in $directory, available: ${names(entries)}")
         }
         return entries.singleOrNull()

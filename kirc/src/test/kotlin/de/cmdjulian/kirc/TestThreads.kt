@@ -34,7 +34,8 @@ object TestThreads {
      */
     fun awaitEnded(baseline: Set<Thread>, timeout: Duration = Duration.ofSeconds(30)) {
         val deadline = System.nanoTime() + timeout.toNanos()
-        val watched = (platformThreads() - baseline).filter { it.name.startsWith("HttpClient-") || !it.isDaemon && !isTestInfrastructure(it) }
+        val watched =
+            (platformThreads() - baseline).filter { it.name.startsWith("HttpClient-") || (!it.isDaemon && !isTestInfrastructure(it)) }
         for (thread in watched) {
             thread.join(Duration.ofNanos(maxOf(1, deadline - System.nanoTime())))
         }

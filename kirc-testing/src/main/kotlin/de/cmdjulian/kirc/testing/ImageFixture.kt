@@ -15,12 +15,12 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RootFs
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.util.Random
 import java.util.zip.GZIPOutputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 
 /**
  * A small image held in memory, for tests: an image manifest with its config and layers, or an index of such images.
@@ -142,7 +142,11 @@ public class ImageFixture private constructor(
                 osVersion = platform.osVersion,
                 variant = platform.variant,
                 created = "1970-01-01T00:00:00Z",
-                config = ContainerConfig(cmd = cmd, env = listOf("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"), labels = labels),
+                config = ContainerConfig(
+                    cmd = cmd,
+                    env = listOf("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+                    labels = labels,
+                ),
                 rootfs = RootFs(diffIds = tars.map { Digest.of(it) }),
                 history = tars.map { History(created = "1970-01-01T00:00:00Z", createdBy = "kirc-testing ImageFixture") },
             ).encode()
@@ -162,11 +166,13 @@ public class ImageFixture private constructor(
         private fun tar(path: String, content: ByteArray): ByteArray = ByteArrayOutputStream().also { out ->
             TarArchiveOutputStream(out, "UTF-8").use { tar ->
                 tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
-                tar.putArchiveEntry(TarArchiveEntry(path).apply {
-                    size = content.size.toLong()
-                    mode = "100644".toInt(8)
-                    setModTime(0)
-                })
+                tar.putArchiveEntry(
+                    TarArchiveEntry(path).apply {
+                        size = content.size.toLong()
+                        mode = "100644".toInt(8)
+                        setModTime(0)
+                    },
+                )
                 tar.write(content)
                 tar.closeArchiveEntry()
             }
@@ -192,13 +198,11 @@ public class ImageFixture private constructor(
 
         /** A multi-platform image: an OCI index of one random image per platform (`linux/amd64`, `linux/arm64/v8`, …). */
         @JvmStatic
-        public fun multiPlatform(vararg platforms: String): ImageFixture =
-            index(platforms.map { builder().platform(it).build() })
+        public fun multiPlatform(vararg platforms: String): ImageFixture = index(platforms.map { builder().platform(it).build() })
 
         /** A multi-platform image: an OCI index of one random image per platform. */
         @JvmStatic
-        public fun multiPlatform(vararg platforms: Platform): ImageFixture =
-            index(platforms.map { builder().platform(it).build() })
+        public fun multiPlatform(vararg platforms: Platform): ImageFixture = index(platforms.map { builder().platform(it).build() })
 
         /** An index of [images]; a Docker manifest list if they have Docker media types, an OCI index otherwise. */
         @JvmStatic

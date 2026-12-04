@@ -31,7 +31,11 @@ internal object Protocol {
                 var quoted = false
                 while (j < value.length) {
                     val c = value[j]
-                    if (c == '"') quoted = !quoted else if (c == ',' && !quoted) break
+                    if (c == '"') {
+                        quoted = !quoted
+                    } else if (c == ',' && !quoted) {
+                        break
+                    }
                     j++
                 }
                 if (isNext(value.substring(close + 1, j))) return value.substring(open + 1, close).trim()

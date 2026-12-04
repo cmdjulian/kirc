@@ -26,7 +26,12 @@ internal object ManifestRewriter {
                 is ImageIndex -> rewrite(parsed, manifests)
             } ?: return@map node
             val bytes = updated.encode()
-            val descriptor = node.descriptor.copy(mediaType = updated.mediaType ?: node.descriptor.mediaType, digest = Digest.of(bytes), size = bytes.size.toLong())
+            val descriptor =
+                node.descriptor.copy(
+                    mediaType = updated.mediaType ?: node.descriptor.mediaType,
+                    digest = Digest.of(bytes),
+                    size = bytes.size.toLong(),
+                )
             manifests[node.descriptor.digest] = descriptor
             ManifestNode(descriptor, bytes)
         }
@@ -35,9 +40,14 @@ internal object ManifestRewriter {
 
     private fun rewrite(manifest: ImageManifest, replaced: Map<Digest, Descriptor>): ImageManifest? {
         if (manifest.config.digest !in replaced && manifest.layers.none { it.digest in replaced }) return null
-        fun replace(descriptor: Descriptor) = replaced[descriptor.digest]?.let { descriptor.copy(mediaType = it.mediaType, digest = it.digest, size = it.size) } ?: descriptor
+        fun replace(descriptor: Descriptor) =
+            replaced[descriptor.digest]?.let { descriptor.copy(mediaType = it.mediaType, digest = it.digest, size = it.size) } ?: descriptor
         val updated = manifest.copy(config = replace(manifest.config), layers = manifest.layers.map(::replace))
-        if (updated.mediaType != MediaTypes.DOCKER_MANIFEST || updated.layers.none { it.mediaType == MediaTypes.OCI_LAYER_TAR_ZSTD }) return updated
+        if (updated.mediaType != MediaTypes.DOCKER_MANIFEST ||
+            updated.layers.none { it.mediaType == MediaTypes.OCI_LAYER_TAR_ZSTD }
+        ) {
+            return updated
+        }
         return updated.copy(
             mediaType = MediaTypes.OCI_MANIFEST,
             config = updated.config.copy(mediaType = OCI_TYPES[updated.config.mediaType] ?: updated.config.mediaType),
@@ -50,11 +60,22 @@ internal object ManifestRewriter {
         val entries = index.manifests.map { entry ->
             val replacement = manifests[entry.digest]
             val reference = entry.annotations[Annotations.DOCKER_REFERENCE_DIGEST]?.let(Digest::parseOrNull)?.let { manifests[it] }
-            val annotations = if (reference == null) entry.annotations else entry.annotations + (Annotations.DOCKER_REFERENCE_DIGEST to reference.digest.toString())
+            val annotations = if (reference ==
+                null
+            ) {
+                entry.annotations
+            } else {
+                entry.annotations + (Annotations.DOCKER_REFERENCE_DIGEST to reference.digest.toString())
+            }
             if (replacement == null) {
                 entry.copy(annotations = annotations)
             } else {
-                entry.copy(mediaType = replacement.mediaType, digest = replacement.digest, size = replacement.size, annotations = annotations)
+                entry.copy(
+                    mediaType = replacement.mediaType,
+                    digest = replacement.digest,
+                    size = replacement.size,
+                    annotations = annotations,
+                )
             }
         }
         val oci = index.mediaType == MediaTypes.DOCKER_MANIFEST_LIST && entries.any { it.mediaType == MediaTypes.OCI_MANIFEST }

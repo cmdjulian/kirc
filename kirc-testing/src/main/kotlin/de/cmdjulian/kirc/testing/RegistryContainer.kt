@@ -7,12 +7,12 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RegistryHosts
-import java.net.URI
-import java.security.SecureRandom
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.images.builder.Transferable
 import org.testcontainers.utility.DockerImageName
+import java.net.URI
+import java.security.SecureRandom
 
 /**
  * A container registry for tests ([CNCF distribution](https://distribution.github.io/distribution/), `registry:3` by
@@ -164,6 +164,7 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
         val accounts = users.ifEmpty { listOf(defaultUser) }
         when (auth) {
             Auth.ANONYMOUS -> Unit
+
             Auth.BASIC -> {
                 val htpasswd = accounts.joinToString("") { "${it.name}:${Bcrypt.hash(it.password)}\n" }
                 withCopyToContainer(Transferable.of(htpasswd), "/auth/htpasswd")
@@ -171,6 +172,7 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
                 withEnv("REGISTRY_AUTH_HTPASSWD_REALM", "kirc-testing")
                 withEnv("REGISTRY_AUTH_HTPASSWD_PATH", "/auth/htpasswd")
             }
+
             Auth.TOKEN -> {
                 val key = TokenKey.generate(ISSUER)
                 val service = startTokenService(key, accounts)
@@ -238,7 +240,8 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
         private const val ISSUER = "kirc-testing"
         private val USERNAME = Regex("[A-Za-z0-9._@-]+")
 
-        private fun randomPassword(): String =
-            SecureRandom().let { random -> (1..24).map { "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[random.nextInt(56)] }.joinToString("") }
+        private fun randomPassword(): String = SecureRandom().let { random ->
+            (1..24).map { "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[random.nextInt(56)] }.joinToString("")
+        }
     }
 }

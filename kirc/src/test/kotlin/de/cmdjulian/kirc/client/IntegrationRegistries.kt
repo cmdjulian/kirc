@@ -73,8 +73,13 @@ object IntegrationRegistries {
         /** Credentials with pull access only. */
         fun reader(): CredentialProvider = credentials(READER, READER_PASSWORD)
 
-        fun credentials(user: String, password: String): CredentialProvider =
-            if (auth == Auth.ANONYMOUS) CredentialProvider.anonymous() else CredentialProvider.of(registry.value, Credentials.Basic(user, password))
+        fun credentials(user: String, password: String): CredentialProvider = if (auth ==
+            Auth.ANONYMOUS
+        ) {
+            CredentialProvider.anonymous()
+        } else {
+            CredentialProvider.of(registry.value, Credentials.Basic(user, password))
+        }
 
         fun client(credentials: CredentialProvider = admin(), configure: RegistryClient.Builder.() -> Unit = {}): RegistryClient =
             RegistryClient.builder().credentials(credentials).maxAttempts(2).apply(configure).build()

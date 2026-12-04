@@ -38,15 +38,15 @@ class ConnectProxy(private val requiredAuthorization: String? = null) : AutoClos
         try {
             val head = readHead(client.getInputStream())
             requests += head
-            val (method, target) = head.first().split(' ')
+            val [method, target] = head.first().split(' ')
             val authorization = head.drop(1).firstOrNull { it.startsWith("Proxy-Authorization:", ignoreCase = true) }
                 ?.substringAfter(':')?.trim()
             val out = client.getOutputStream()
             when {
                 method != "CONNECT" -> out.write("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n".encodeToByteArray())
-                requiredAuthorization != null && authorization != requiredAuthorization -> out.write(
-                    "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\nContent-Length: 0\r\n\r\n".encodeToByteArray(),
-                )
+
+                requiredAuthorization != null && authorization != requiredAuthorization -> out.write(PROXY_AUTH_REQUIRED)
+
                 else -> Socket(target.substringBeforeLast(':'), target.substringAfterLast(':').toInt()).use { upstream ->
                     out.write("HTTP/1.1 200 Connection Established\r\n\r\n".encodeToByteArray())
                     out.flush()
@@ -88,3 +88,7 @@ class ConnectProxy(private val requiredAuthorization: String? = null) : AutoClos
         server.close()
     }
 }
+
+private val PROXY_AUTH_REQUIRED =
+    "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\nContent-Length: 0\r\n\r\n"
+        .encodeToByteArray()

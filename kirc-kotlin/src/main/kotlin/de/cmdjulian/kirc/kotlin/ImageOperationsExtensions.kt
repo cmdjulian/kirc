@@ -154,8 +154,7 @@ public fun ImageOperations.copy(
     mount: Boolean = true,
     destinationClient: RegistryClient? = null,
     progress: ProgressListener? = null,
-): TransferResult =
-    copy(source, destination, *copyOptions(platforms, parallelism, referrers, mount, destinationClient, progress))
+): TransferResult = copy(source, destination, *copyOptions(platforms, parallelism, referrers, mount, destinationClient, progress))
 
 /** See [copy]; the references are parsed with [ImageReference.parse]. */
 public fun ImageOperations.copy(
@@ -167,8 +166,7 @@ public fun ImageOperations.copy(
     mount: Boolean = true,
     destinationClient: RegistryClient? = null,
     progress: ProgressListener? = null,
-): TransferResult =
-    copy(source, destination, *copyOptions(platforms, parallelism, referrers, mount, destinationClient, progress))
+): TransferResult = copy(source, destination, *copyOptions(platforms, parallelism, referrers, mount, destinationClient, progress))
 
 /**
  * Exports [reference] into the image archive file [target], see [ImageOperations.export].
@@ -216,8 +214,7 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> =
-    export(references.map(ImageReference::parse), target, *exportOptions(format, compression, platforms, progress))
+): List<TransferResult> = export(references.map(ImageReference::parse), target, *exportOptions(format, compression, platforms, progress))
 
 /** Exports [reference] into an image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -258,8 +255,7 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> =
-    export(references.map(ImageReference::parse), output, *exportOptions(format, compression, platforms, progress))
+): List<TransferResult> = export(references.map(ImageReference::parse), output, *exportOptions(format, compression, platforms, progress))
 
 private fun pullOptions(platforms: PlatformFilter?, parallelism: Int?, progress: ProgressListener?): Array<PullOption> =
     listOfNotNull<PullOption>(
@@ -303,5 +299,4 @@ private fun exportOptions(
     compression: Compression?,
     platforms: PlatformFilter?,
     progress: ProgressListener?,
-): Array<ExportOption> =
-    listOfNotNull<ExportOption>(format, compression, platforms, progress?.let(TransferOption::progress)).toTypedArray()
+): Array<ExportOption> = listOfNotNull<ExportOption>(format, compression, platforms, progress?.let(TransferOption::progress)).toTypedArray()

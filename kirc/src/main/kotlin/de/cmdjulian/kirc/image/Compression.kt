@@ -63,7 +63,9 @@ public enum class Compression :
     /** The media type of a layer compressed this way, in a Docker ([docker]) or OCI manifest. */
     internal fun layerMediaType(docker: Boolean): String = when (this) {
         NONE -> if (docker) MediaTypes.DOCKER_LAYER_TAR else MediaTypes.OCI_LAYER_TAR
+
         GZIP -> if (docker) MediaTypes.DOCKER_LAYER_GZIP else MediaTypes.OCI_LAYER_TAR_GZIP
+
         // Docker schema 2 has no zstd type; Docker and containerd use the OCI one
         ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
     }
@@ -84,7 +86,9 @@ public enum class Compression :
         fun sniff(head: ByteArray): Compression {
             if (head.size >= 2 && head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte()) return GZIP
             if (head.size < 4) return NONE
-            val magic = (head[0].toLong() and 0xff) or ((head[1].toLong() and 0xff) shl 8) or ((head[2].toLong() and 0xff) shl 16) or ((head[3].toLong() and 0xff) shl 24)
+            val magic =
+                (head[0].toLong() and 0xff) or ((head[1].toLong() and 0xff) shl 8) or ((head[2].toLong() and 0xff) shl 16) or
+                    ((head[3].toLong() and 0xff) shl 24)
             return if (magic == ZSTD_MAGIC || magic and 0xFFFFFFF0L == ZSTD_SKIPPABLE_MAGIC) ZSTD else NONE
         }
 
@@ -102,9 +106,20 @@ public enum class Compression :
 
         /** The compression a layer [mediaType] declares, `null` for other media types. */
         fun ofLayer(mediaType: String): Compression? = when (mediaType) {
-            MediaTypes.DOCKER_LAYER_TAR, MediaTypes.OCI_LAYER_TAR, MediaTypes.DOCKER_FOREIGN_LAYER_TAR, MediaTypes.OCI_LAYER_NONDISTRIBUTABLE_TAR -> NONE
-            MediaTypes.DOCKER_LAYER_GZIP, MediaTypes.OCI_LAYER_TAR_GZIP, MediaTypes.DOCKER_FOREIGN_LAYER_GZIP, MediaTypes.OCI_LAYER_NONDISTRIBUTABLE_TAR_GZIP -> GZIP
+            MediaTypes.DOCKER_LAYER_TAR,
+            MediaTypes.OCI_LAYER_TAR,
+            MediaTypes.DOCKER_FOREIGN_LAYER_TAR,
+            MediaTypes.OCI_LAYER_NONDISTRIBUTABLE_TAR,
+            -> NONE
+
+            MediaTypes.DOCKER_LAYER_GZIP,
+            MediaTypes.OCI_LAYER_TAR_GZIP,
+            MediaTypes.DOCKER_FOREIGN_LAYER_GZIP,
+            MediaTypes.OCI_LAYER_NONDISTRIBUTABLE_TAR_GZIP,
+            -> GZIP
+
             MediaTypes.OCI_LAYER_TAR_ZSTD, MediaTypes.OCI_LAYER_NONDISTRIBUTABLE_TAR_ZSTD -> ZSTD
+
             else -> null
         }
     }

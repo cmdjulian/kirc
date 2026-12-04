@@ -39,12 +39,15 @@ data class Sample(
     /** Average number of cores busy outside this JVM while the iteration ran. */
     val otherCores get() = otherCpuNanos / wallNanos.toDouble()
 
-    fun format() = "SAMPLE $operation $variant $bytes $wallNanos $cpuNanos $peakHeapBytes $peakOldGenBytes $peakThreads $startedThreads $allocatedBytes $otherCpuNanos"
+    fun format() =
+        "SAMPLE $operation $variant $bytes $wallNanos $cpuNanos $peakHeapBytes $peakOldGenBytes $peakThreads $startedThreads $allocatedBytes $otherCpuNanos"
 
     companion object {
         fun parse(line: String): Sample = line.split(' ').let { f ->
-            Sample(Operation.valueOf(f[1]), Variant.valueOf(f[2]), f[3].toLong(), f[4].toLong(), f[5].toLong(),
-                f[6].toLong(), f[7].toLong(), f[8].toInt(), f[9].toLong(), f[10].toLong(), f[11].toLong())
+            Sample(
+                Operation.valueOf(f[1]), Variant.valueOf(f[2]), f[3].toLong(), f[4].toLong(), f[5].toLong(),
+                f[6].toLong(), f[7].toLong(), f[8].toInt(), f[9].toLong(), f[10].toLong(), f[11].toLong(),
+            )
         }
     }
 }
@@ -72,12 +75,15 @@ fun measure(operation: Operation, variant: Variant, registry: URI, layers: List<
         Variant.A -> JdkTransport(registry).let { t ->
             if (operation == Operation.PULL) { repo -> t.pullAll(repo, layers) } else { repo -> t.pushAll(repo, layers) }
         }
+
         Variant.B -> CoroutineFacade(registry).let { t ->
             if (operation == Operation.PULL) { repo -> t.pullAllBlocking(repo, layers) } else { repo -> t.pushAllBlocking(repo, layers) }
         }
+
         Variant.D -> JdkTransport(registry, clients = layers.size).let { t ->
             if (operation == Operation.PULL) { repo -> t.pullAll(repo, layers) } else { repo -> t.pushAll(repo, layers) }
         }
+
         Variant.C -> KtorTransport(registry).let { t ->
             if (operation == Operation.PULL) { repo -> t.pullAllBlocking(repo, layers) } else { repo -> t.pushAllBlocking(repo, layers) }
         }
@@ -113,6 +119,12 @@ fun measure(operation: Operation, variant: Variant, registry: URI, layers: List<
             allocatedBytes = threads.totalThreadAllocatedBytes - allocatedBefore,
             otherCpuNanos = (system - cpu).coerceAtLeast(0),
         )
-        if (i >= warmups) println(sample.format()) else System.err.println("warm-up ${i + 1}: %.0f MiB/s".format(Locale.ROOT, sample.mibPerSecond))
+        if (i >=
+            warmups
+        ) {
+            println(sample.format())
+        } else {
+            System.err.println("warm-up ${i + 1}: %.0f MiB/s".format(Locale.ROOT, sample.mibPerSecond))
+        }
     }
 }

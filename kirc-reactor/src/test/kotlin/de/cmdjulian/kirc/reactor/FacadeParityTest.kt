@@ -40,7 +40,11 @@ class FacadeParityTest {
             RegistryClient::class.java,
             ReactiveRegistryClient::class.java,
             plain = setOf("getMaxParallelTransfers", "images", "close"),
-            excluded = setOf("blob(RepositoryRef, Digest)", "blobRange(RepositoryRef, Digest, long)", "blobRange(RepositoryRef, Digest, long, Long)"),
+            excluded = setOf(
+                "blob(RepositoryRef, Digest)",
+                "blobRange(RepositoryRef, Digest, long)",
+                "blobRange(RepositoryRef, Digest, long, Long)",
+            ),
         )
     }
 
@@ -76,18 +80,33 @@ class FacadeParityTest {
             ReactiveImageArchive::class.java to ARCHIVE_PLAIN + "getBlocking",
         )
         for ([facade, plain] in facades) {
-            val methods = facade.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close") }
+            val methods =
+                facade.declaredMethods.filter {
+                    Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
+                }
             withClue(facade.simpleName) { methods.shouldNotBeEmpty() }
-            withClue("${facade.simpleName}: blocking methods") { methods.filter { it.name !in plain && !reactive(it) }.map(::signature).shouldBeEmpty() }
-            withClue("${facade.simpleName}: plain methods") { methods.filter { it.name in plain && it.returnType == Mono::class.java }.map(::signature).shouldBeEmpty() }
+            withClue("${facade.simpleName}: blocking methods") {
+                methods.filter { it.name !in plain && !reactive(it) }.map(::signature).shouldBeEmpty()
+            }
+            withClue("${facade.simpleName}: plain methods") {
+                methods.filter { it.name in plain && it.returnType == Mono::class.java }.map(::signature).shouldBeEmpty()
+            }
         }
-        ReactiveRegistryClient::class.java.getMethod("tagPages", de.cmdjulian.kirc.model.RepositoryRef::class.java, Int::class.java).returnType shouldBe Flux::class.java
+        val tagPages =
+            ReactiveRegistryClient::class.java.getMethod("tagPages", de.cmdjulian.kirc.model.RepositoryRef::class.java, Int::class.java)
+        tagPages.returnType shouldBe Flux::class.java
     }
 
     @Test
     fun `the check sees the methods`() {
-        publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll("manifest(ImageReference)", "blob(RepositoryRef, Digest, Path)")
-        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll("open(Path, ArchiveOption[])", "open(InputStream, ArchiveOption[])")
+        publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll(
+            "manifest(ImageReference)",
+            "blob(RepositoryRef, Digest, Path)",
+        )
+        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll(
+            "open(Path, ArchiveOption[])",
+            "open(InputStream, ArchiveOption[])",
+        )
         publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 34
     }
 
@@ -98,7 +117,13 @@ class FacadeParityTest {
      * Every public method of [blocking] not [excluded] has a twin with the same parameters in [facade], returning a
      * `Mono` unless its name is in [plain].
      */
-    private fun assertParity(blocking: Class<*>, facade: Class<*>, plain: Set<String> = emptySet(), excluded: Set<String> = emptySet(), static: Boolean = false) {
+    private fun assertParity(
+        blocking: Class<*>,
+        facade: Class<*>,
+        plain: Set<String> = emptySet(),
+        excluded: Set<String> = emptySet(),
+        static: Boolean = false,
+    ) {
         val methods = publicMethods(blocking, static)
         val missing = methods.filter { method ->
             signature(method) !in excluded && facade.methods.none { twin ->
@@ -108,7 +133,9 @@ class FacadeParityTest {
             }
         }
         withClue("methods of ${blocking.simpleName} without twin in ${facade.simpleName}") { missing.map(::signature).shouldBeEmpty() }
-        withClue("exclusions that are not methods of ${blocking.simpleName}") { (excluded - methods.map(::signature).toSet()).shouldBeEmpty() }
+        withClue("exclusions that are not methods of ${blocking.simpleName}") {
+            (excluded - methods.map(::signature).toSet()).shouldBeEmpty()
+        }
         withClue("plain names that are not methods of ${blocking.simpleName}") { (plain - methods.map { it.name }.toSet()).shouldBeEmpty() }
     }
 

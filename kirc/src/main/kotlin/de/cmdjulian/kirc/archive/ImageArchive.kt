@@ -66,7 +66,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
     internal val resolver = Resolver(Reader())
 
     init {
-        val manifestJson = content.entry(MANIFEST_JSON)?.let { ArchiveJson.manifest(content.read(it, ManifestResponse.MAX_SIZE, MANIFEST_JSON), file) }
+        val manifestJson = content.entry(MANIFEST_JSON)?.let {
+            ArchiveJson.manifest(content.read(it, ManifestResponse.MAX_SIZE, MANIFEST_JSON), file)
+        }
         val index = content.entry(INDEX_JSON)?.let { readIndex(it) }
         when {
             index != null && (index.manifests.isNotEmpty() || manifestJson.isNullOrEmpty()) -> {
@@ -74,10 +76,12 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 checkLayout()
                 images = layoutImages(index, manifestJson.orEmpty())
             }
+
             manifestJson != null -> {
                 format = ArchiveFormat.LEGACY
                 images = manifestJson.map(::legacyImage)
             }
+
             else -> corrupt("$file is no image archive: it has neither $MANIFEST_JSON nor $INDEX_JSON")
         }
     }
@@ -106,7 +110,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
     public fun image(name: String): ArchiveImage {
         val normalized = ImageReference.parseOrNull(name)
         return images.firstOrNull { image ->
-            image.refName == name || image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
+            image.refName == name ||
+                image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
         } ?: throw IllegalArgumentException("no image named $name in $file, available: ${names()}")
     }
 
@@ -181,7 +186,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
         generated[digest]?.let { it.inputStream().apply { skipNBytes(offset) } } ?: content.open(blobEntry(digest), offset)
 
     /** The compression blob [digest] starts with (magic bytes). */
-    internal fun compressionOf(digest: Digest): Compression = generated[digest]?.let { Compression.NONE } ?: Compression.sniff(blobEntry(digest).head)
+    internal fun compressionOf(digest: Digest): Compression =
+        generated[digest]?.let { Compression.NONE } ?: Compression.sniff(blobEntry(digest).head)
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
     internal fun diffIds(graph: List<Descriptor>): List<Pair<Descriptor, Digest>> = graph.flatMap { descriptor ->
@@ -204,7 +210,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
         for ([layer, diffId] in layers.sortedBy { ordinal(it.first.digest) }) {
             val entry = blobEntry(layer.digest)
             if (entry.size != layer.size) {
-                throw DigestMismatchException(layer.digest, null, "size mismatch for layer ${layer.digest} in $file: expected ${layer.size} bytes, got ${entry.size}")
+                throw DigestMismatchException(
+                    layer.digest,
+                    null,
+                    "size mismatch for layer ${layer.digest} in $file: expected ${layer.size} bytes, got ${entry.size}",
+                )
             }
             DigestingInputStream(content.open(entry), layer.digest, layer.size).use { raw ->
                 val compression = Compression.sniff(entry.head)
@@ -216,7 +226,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
                     corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
                 }
                 if (actual != diffId) {
-                    throw DigestMismatchException(diffId, actual, "diff id mismatch for layer ${layer.digest} in $file: its config lists $diffId, the content is $actual")
+                    throw DigestMismatchException(
+                        diffId,
+                        actual,
+                        "diff id mismatch for layer ${layer.digest} in $file: its config lists $diffId, the content is $actual",
+                    )
                 }
             }
         }
@@ -232,7 +246,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     private fun checkLayout() {
         val layout = content.entry(OCI_LAYOUT) ?: return
-        val version = Regex("\"imageLayoutVersion\"\\s*:\\s*\"([^\"]*)\"").find(content.read(layout, 4096, OCI_LAYOUT).decodeToString())?.groupValues?.get(1)
+        val text = content.read(layout, 4096, OCI_LAYOUT).decodeToString()
+        val version = Regex("\"imageLayoutVersion\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1)
         if (version == null || !version.startsWith("1.")) corrupt("unsupported $OCI_LAYOUT in $file: image layout version $version")
     }
 
@@ -243,12 +258,14 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val first = entries.first()
             val root = available(first.copy(annotations = first.annotations - Annotations.CONTAINERD_IMAGE_NAME - Annotations.REF_NAME))
             val names = entries.mapNotNull { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] }
-            val tags = names.mapNotNull { ImageReference.parseOrNull(it) }.filter { it.tag != null && it.digest == null }.map { it.familiarString }
+            val tags =
+                names.mapNotNull { ImageReference.parseOrNull(it) }.filter { it.tag != null && it.digest == null }.map { it.familiarString }
             val image = ArchiveImage(root, tags, names.firstOrNull(), entries.firstNotNullOfOrNull { it.annotations[Annotations.REF_NAME] })
             if (manifestJson.isEmpty()) return@map image
             // Docker also lists the tags in manifest.json, per config
             val configs = configsOf(root)
-            val listed = manifestJson.filter { entry -> configs.any { "${it.algorithm.value}/${it.hex}" == entry.config.removePrefix("blobs/") } }
+            val listed =
+                manifestJson.filter { entry -> configs.any { "${it.algorithm.value}/${it.hex}" == entry.config.removePrefix("blobs/") } }
             ArchiveImage(root, (tags + listed.flatMap { it.repoTags.orEmpty() }).distinct(), image.name, image.refName)
         }
     }
@@ -263,7 +280,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
     }
 
     /** Whether the archive has the manifest or blob [digest]. */
-    private fun has(digest: Digest): Boolean = digest in generated || content.entry(paths[digest] ?: "blobs/${digest.algorithm.value}/${digest.hex}") != null
+    private fun has(digest: Digest): Boolean =
+        digest in generated || content.entry(paths[digest] ?: "blobs/${digest.algorithm.value}/${digest.hex}") != null
 
     /**
      * The part of the image [root] the archive has. `docker save` with the containerd image store keeps the index of
@@ -293,7 +311,12 @@ public class ImageArchive private constructor(private val content: TarContent, p
      * Collects the image manifests (with their platform) and attestations of [index] that are in the archive, nested
      * indexes flattened; returns whether the archive has everything the index lists.
      */
-    private fun collectAvailable(index: ManifestResponse, depth: Int, images: MutableList<Descriptor>, attestations: MutableList<Descriptor>): Boolean {
+    private fun collectAvailable(
+        index: ManifestResponse,
+        depth: Int,
+        images: MutableList<Descriptor>,
+        attestations: MutableList<Descriptor>,
+    ): Boolean {
         if (depth > MAX_DEPTH) corrupt("image indexes nested deeper than $MAX_DEPTH levels at ${index.digest} in $file")
         val parsed = index.parsed as? ImageIndex ?: corrupt("${index.digest} in $file is not an image index")
         var complete = true
@@ -303,8 +326,12 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 continue
             }
             when {
-                MediaTypes.isIndex(entry.mediaType) -> complete = collectAvailable(resolver.manifest(entry), depth + 1, images, attestations) && complete
+                MediaTypes.isIndex(entry.mediaType) ->
+                    complete =
+                        collectAvailable(resolver.manifest(entry), depth + 1, images, attestations) && complete
+
                 entry.isAttestation || entry.platform?.let(::isUnknown) == true -> attestations += entry
+
                 MediaTypes.isImageManifest(entry.mediaType) && entry.artifactType == null -> {
                     val image = resolver.manifest(entry).parsed as? ImageManifest ?: continue
                     val platform = entry.platform ?: resolver.config(image.config).parsed.platform
@@ -344,7 +371,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val digest = when {
                 // written by Docker 25+ and kirc: the descriptor of the file
                 source != null && source.size == layer.size && Compression.ofLayer(source.mediaType) == compression -> source.digest
+
                 compression == Compression.NONE -> diffId
+
                 else -> digestOfPath(entry.layers[i]) ?: content.open(layer).use { Digest.compute(it) }
             }
             paths[digest] = layer.name
@@ -358,7 +387,13 @@ public class ImageArchive private constructor(private val content: TarContent, p
         val digest = Digest.of(manifest)
         generated[digest] = manifest
         val platform = config.platform.takeIf { it.os.isNotEmpty() && it.architecture.isNotEmpty() }
-        val root = Descriptor(if (docker) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST, digest, manifest.size.toLong(), platform = platform)
+        val root =
+            Descriptor(
+                if (docker) MediaTypes.DOCKER_MANIFEST else MediaTypes.OCI_MANIFEST,
+                digest,
+                manifest.size.toLong(),
+                platform = platform,
+            )
         val tags = entry.repoTags.orEmpty()
         return ArchiveImage(root, tags, tags.firstOrNull(), null)
     }
@@ -426,7 +461,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val image = manifest.parsed as? ImageManifest ?: corrupt("${manifest.digest} in $file is not an image manifest")
             val config = resolver.config(image.config)
             val platform = config.parsed.platform
-            if (index == null && filter.strict && filter.matcher?.matches(platform) == false) throw Resolver.notFound(filter, listOf(platform))
+            if (index == null && filter.strict &&
+                filter.matcher?.matches(platform) == false
+            ) {
+                throw Resolver.notFound(filter, listOf(platform))
+            }
             return ArchiveMetadata(index, manifest, config, platform, repoTags)
         }
 
@@ -468,7 +507,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
         override fun config(descriptor: Descriptor): ConfigResponse {
             descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
-            return wrapInvalid { ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest) }
+            return wrapInvalid {
+                ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest)
+            }
         }
 
         private inline fun <T> wrapInvalid(block: () -> T): T = try {
@@ -518,10 +559,13 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 val buffered = BufferedInputStream(input, Compression.BUFFER_SIZE)
                 val compression = Compression.sniff(buffered)
                 try {
-                    Files.newOutputStream(spool).use { out -> compression.decompress(buffered, settings.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE) }
+                    Files.newOutputStream(spool).use { out ->
+                        compression.decompress(buffered, settings.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE)
+                    }
                 } catch (e: IOException) {
                     // the spool file's channel or [input] was interrupted (a socket timeout is no interrupt)
-                    if (e is ClosedByInterruptException || e is InterruptedIOException && e !is SocketTimeoutException) throw interrupted(e)
+                    val interruptedIo = e is InterruptedIOException && e !is SocketTimeoutException
+                    if (e is ClosedByInterruptException || interruptedIo) throw interrupted(e)
                     corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
                 return create(TarContent.open(spool, Compression.NONE, settings, true), settings)

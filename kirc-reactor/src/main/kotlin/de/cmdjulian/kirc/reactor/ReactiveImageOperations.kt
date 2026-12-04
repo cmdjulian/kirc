@@ -37,10 +37,12 @@ public class ReactiveImageOperations internal constructor(
     public fun resolve(reference: String): Mono<ResolvedImage> = threads.mono { blocking.resolve(reference) }
 
     /** See [ImageOperations.resolve]. */
-    public fun resolve(reference: ImageReference, platform: Platform): Mono<ResolvedImage> = threads.mono { blocking.resolve(reference, platform) }
+    public fun resolve(reference: ImageReference, platform: Platform): Mono<ResolvedImage> =
+        threads.mono { blocking.resolve(reference, platform) }
 
     /** See [ImageOperations.resolve]. */
-    public fun resolve(reference: ImageReference, matcher: PlatformMatcher): Mono<ResolvedImage> = threads.mono { blocking.resolve(reference, matcher) }
+    public fun resolve(reference: ImageReference, matcher: PlatformMatcher): Mono<ResolvedImage> =
+        threads.mono { blocking.resolve(reference, matcher) }
 
     /** See [ImageOperations.resolve]. */
     public fun resolve(reference: String, platform: Platform): Mono<ResolvedImage> = threads.mono { blocking.resolve(reference, platform) }
@@ -70,13 +72,15 @@ public class ReactiveImageOperations internal constructor(
     public fun config(reference: String): Mono<ConfigResponse> = threads.mono { blocking.config(reference) }
 
     /** See [ImageOperations.config]. */
-    public fun config(reference: ImageReference, platform: Platform): Mono<ConfigResponse> = threads.mono { blocking.config(reference, platform) }
+    public fun config(reference: ImageReference, platform: Platform): Mono<ConfigResponse> =
+        threads.mono { blocking.config(reference, platform) }
 
     /** See [ImageOperations.config]. */
     public fun config(reference: String, platform: Platform): Mono<ConfigResponse> = threads.mono { blocking.config(reference, platform) }
 
     /** See [ImageOperations.config]. */
-    public fun config(reference: ImageReference, matcher: PlatformMatcher): Mono<ConfigResponse> = threads.mono { blocking.config(reference, matcher) }
+    public fun config(reference: ImageReference, matcher: PlatformMatcher): Mono<ConfigResponse> =
+        threads.mono { blocking.config(reference, matcher) }
 
     /** See [ImageOperations.deleteManifest]. */
     public fun deleteManifest(reference: ImageReference): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
@@ -106,8 +110,7 @@ public class ReactiveImageOperations internal constructor(
         threads.mono { blocking.push(reference, source, *options) }
 
     /** See [ImageOperations.push]. */
-    public fun push(source: Path, vararg options: PushOption): Mono<TransferResult> =
-        threads.mono { blocking.push(source, *options) }
+    public fun push(source: Path, vararg options: PushOption): Mono<TransferResult> = threads.mono { blocking.push(source, *options) }
 
     /** See [ImageOperations.push]; [source] is read on virtual threads. */
     public fun push(reference: ImageReference, source: ImageSource, vararg options: PushOption): Mono<TransferResult> =

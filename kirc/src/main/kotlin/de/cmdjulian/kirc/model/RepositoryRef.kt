@@ -35,8 +35,7 @@ public class RepositoryRef(registry: Registry, repository: Repository) {
     /** A reference to the manifest [digest] in this repository. */
     public fun withDigest(digest: Digest): ImageReference = ImageReference(registry, repository, null, digest)
 
-    override fun equals(other: Any?): Boolean =
-        other is RepositoryRef && other.registry == registry && other.repository == repository
+    override fun equals(other: Any?): Boolean = other is RepositoryRef && other.registry == registry && other.repository == repository
 
     override fun hashCode(): Int = 31 * registry.hashCode() + repository.hashCode()
 

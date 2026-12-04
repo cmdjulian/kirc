@@ -48,7 +48,7 @@ internal fun parseJson(bytes: ByteArray, what: String): JsonElement = try {
 private fun foldKeys(element: JsonElement, descriptor: SerialDescriptor): JsonElement = when {
     element is JsonObject && descriptor.kind == StructureKind.CLASS -> {
         val folded = LinkedHashMap<String, JsonElement>(element.size)
-        for ((key, value) in element) {
+        for ([key, value] in element) {
             var index = descriptor.getElementIndex(key)
             var name = key
             if (index < 0) {

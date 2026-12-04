@@ -39,7 +39,8 @@ class ImageOperationsIntegrationTest {
     private val arm64 = Platform("linux", "arm64")
     private val armV7 = Platform("linux", "arm", "v7")
 
-    private fun kinds(events: List<ProgressEvent>) = events.filter { it.kind != ProgressEvent.Kind.STARTED && it.kind != ProgressEvent.Kind.PROGRESS }.map { it.kind }.toSet()
+    private fun kinds(events: List<ProgressEvent>) =
+        events.filter { it.kind != ProgressEvent.Kind.STARTED && it.kind != ProgressEvent.Kind.PROGRESS }.map { it.kind }.toSet()
 
     private fun blob(layout: Path, digest: Digest): ByteArray = Files.readAllBytes(layout.resolve("blobs/sha256/${digest.hex}"))
 
@@ -91,7 +92,9 @@ class ImageOperationsIntegrationTest {
             val subset = images.copy(reference, copy.withTag("subset"), PlatformFilter.matching(amd64, arm64))
             subset.digest shouldNotBe image.digest
             val index = ImageIndex.parse(client.manifest(copy.withTag("subset")).bytes())
-            index.manifests.mapNotNull { it.platform }.shouldContainExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
+            index.manifests.mapNotNull {
+                it.platform
+            }.shouldContainExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
             images.resolve(copy.withTag("subset"), arm64).manifestDigest shouldBe expectedArm.digest
 
             // pushing again finds everything
@@ -138,7 +141,8 @@ class ImageOperationsIntegrationTest {
                 val events = CopyOnWriteArrayList<ProgressEvent>()
                 val target = destination.repository("cross").withTag("v1")
 
-                val copied = reader.images().copy(sourceRef, target, CopyOption.destinationClient(writer), TransferOption.progress { events += it })
+                val copied =
+                    reader.images().copy(sourceRef, target, CopyOption.destinationClient(writer), TransferOption.progress { events += it })
 
                 copied.digest shouldBe image.digest
                 kinds(events).shouldContainExactly(ProgressEvent.Kind.COMPLETED)
@@ -208,7 +212,8 @@ class ImageOperationsIntegrationTest {
             // and back from the layout by name
             val c = target.repository("layout").withTag("c")
             client.images().push(c, ImageSource.ociLayout(dir, "b")).digest shouldBe second.digest
-            client.images().push(c, ImageSource.ociLayout(dir, ImageReference(a.registry, a.repository, a.tag).toString())).digest shouldBe first.digest
+            client.images().push(c, ImageSource.ociLayout(dir, ImageReference(a.registry, a.repository, a.tag).toString())).digest shouldBe
+                first.digest
         }
     }
 

@@ -142,7 +142,12 @@ abstract class HttpTransportContract {
         val written = AtomicLong()
         server.handler = { exchange ->
             exchange.sendResponseHeaders(200, size)
-            exchange.responseBody.use { out -> Generated(size).forEachChunk { chunk, length -> out.write(chunk, 0, length); written.addAndGet(length.toLong()) } }
+            exchange.responseBody.use { out ->
+                Generated(size).forEachChunk { chunk, length ->
+                    out.write(chunk, 0, length)
+                    written.addAndGet(length.toLong())
+                }
+            }
         }
         val runtime = Runtime.getRuntime()
         System.gc()

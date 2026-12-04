@@ -63,14 +63,22 @@ class ImageOperationsExtensionsTest {
         // the member: the image for this machine
         images.pull(reference, dir.resolve("member")).manifests shouldHaveSize 1
         images.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all()).manifests shouldHaveSize 4
-        images.pull("${registry.registry}/app:v1", dir.resolve("amd64"), platforms = PlatformFilter.matching(amd64, Platform("linux", "arm64")), parallelism = 1)
+        images.pull(
+            "${registry.registry}/app:v1",
+            dir.resolve("amd64"),
+            platforms = PlatformFilter.matching(amd64, Platform("linux", "arm64")),
+            parallelism = 1,
+        )
             .manifests shouldHaveSize 3
         images.pull(reference, dir.resolve("lambda")) { events += it }
         events.map { it.kind }.shouldContain(ProgressEvent.Kind.COMPLETED)
 
         events.clear()
         images.pull("${registry.registry}/app:v1", ImageSink.ociLayout(dir.resolve("sink")), progress = listener).manifests shouldHaveSize 1
-        images.pull(reference, ImageSink.ociLayout(dir.resolve("sink2")), platforms = PlatformFilter.all()) { events += it }.manifests shouldHaveSize 4
+        images.pull(reference, ImageSink.ociLayout(dir.resolve("sink2")), platforms = PlatformFilter.all()) {
+            events += it
+        }.manifests shouldHaveSize
+            4
         events.shouldNotBeEmpty()
     }
 
@@ -141,7 +149,12 @@ class ImageOperationsExtensionsTest {
         FakeRegistry().use { other ->
             RecordingTransport().use { transport ->
                 other.client { transport(transport) }.use { destination ->
-                    images.copy(registry.reference("src:v1"), other.reference("app:v1"), destinationClient = destination, platforms = PlatformFilter.all())
+                    images.copy(
+                        registry.reference("src:v1"),
+                        other.reference("app:v1"),
+                        destinationClient = destination,
+                        platforms = PlatformFilter.all(),
+                    )
                 }
                 transport.threads.shouldNotBeEmpty()
             }
@@ -187,7 +200,9 @@ class ImageOperationsExtensionsTest {
         images.export(registry.reference("a:v1"), file)
 
         ImageArchive.open(file).use { it.images() shouldHaveSize 1 }
-        ImageArchive.open(file, verifyDiffIds = false, maxZstdWindow = 1L shl 20, maxMetadata = 1L shl 20).use { it.images() shouldHaveSize 1 }
+        ImageArchive.open(file, verifyDiffIds = false, maxZstdWindow = 1L shl 20, maxMetadata = 1L shl 20).use {
+            it.images() shouldHaveSize 1
+        }
         shouldThrow<CorruptArchiveException> { ImageArchive.open(file, maxEntries = 1) }.message shouldContain "entries"
         shouldThrow<IllegalArgumentException> { ImageArchive.open(file, maxEntries = 0) }
 

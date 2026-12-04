@@ -35,16 +35,19 @@ internal interface ContentReader {
 }
 
 /** Reads from [repository] through [client]. */
-internal class RegistryReader(private val client: RegistryClient, private val repository: RepositoryRef) :
-    ContentReader {
+internal class RegistryReader(private val client: RegistryClient, private val repository: RepositoryRef) : ContentReader {
     override fun manifest(descriptor: Descriptor): ManifestResponse {
         val response = client.manifest(repository.withDigest(descriptor.digest))
         // the registry's Content-Type may be missing or generic; the descriptor knows the type
-        return if (isKnownManifestType(response.contentType)) response else ManifestResponse(
-            response.rawBytes,
-            descriptor.mediaType,
-            descriptor.digest,
-        )
+        return if (isKnownManifestType(response.contentType)) {
+            response
+        } else {
+            ManifestResponse(
+                response.rawBytes,
+                descriptor.mediaType,
+                descriptor.digest,
+            )
+        }
     }
 
     override fun config(descriptor: Descriptor): ConfigResponse {
@@ -70,7 +73,9 @@ internal class SourceReader(private val source: ImageSource) : ContentReader {
 
 private fun checkConfigSize(descriptor: Descriptor) {
     if (descriptor.size > ManifestResponse.MAX_SIZE) {
-        throw InvalidManifestException("config ${descriptor.digest} too large: ${descriptor.size} bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
+        throw InvalidManifestException(
+            "config ${descriptor.digest} too large: ${descriptor.size} bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
+        )
     }
 }
 
@@ -88,11 +93,9 @@ internal class Resolver(private val reader: ContentReader) {
     private val manifests = ConcurrentHashMap<Digest, ManifestResponse>()
     private val configs = ConcurrentHashMap<Digest, ConfigResponse>()
 
-    fun manifest(descriptor: Descriptor): ManifestResponse =
-        manifests.getOrPut(descriptor.digest) { reader.manifest(descriptor) }
+    fun manifest(descriptor: Descriptor): ManifestResponse = manifests.getOrPut(descriptor.digest) { reader.manifest(descriptor) }
 
-    fun config(descriptor: Descriptor): ConfigResponse =
-        configs.getOrPut(descriptor.digest) { reader.config(descriptor) }
+    fun config(descriptor: Descriptor): ConfigResponse = configs.getOrPut(descriptor.digest) { reader.config(descriptor) }
 
     /** The config read so far for [digest], `null` if it was not read. */
     fun cachedConfig(digest: Digest): ConfigResponse? = configs[digest]
@@ -112,16 +115,10 @@ internal class Resolver(private val reader: ContentReader) {
      * `vnd.docker.reference.type`, `unknown/unknown`) and artifacts. Entries without platform get the platform of
      * their config, like containerd does.
      */
-    fun candidates(index: ManifestResponse): List<Candidate> =
-        ArrayList<Candidate>().also { collect(index, 0, it, null) }
+    fun candidates(index: ManifestResponse): List<Candidate> = ArrayList<Candidate>().also { collect(index, 0, it, null) }
 
     /** Like [candidates], also collecting the attestation manifests of every level into [attestations]. */
-    private fun collect(
-        index: ManifestResponse,
-        depth: Int,
-        into: MutableList<Candidate>,
-        attestations: MutableList<Descriptor>?,
-    ) {
+    private fun collect(index: ManifestResponse, depth: Int, into: MutableList<Candidate>, attestations: MutableList<Descriptor>?) {
         if (depth > MAX_DEPTH) throw InvalidManifestException("image indexes nested deeper than $MAX_DEPTH levels at ${index.digest}")
         val parsed =
             index.parsed as? ImageIndex ?: throw InvalidManifestException("${index.digest} is not an image index")
@@ -129,8 +126,11 @@ internal class Resolver(private val reader: ContentReader) {
             val platform = entry.platform
             when {
                 isAttestation(entry) -> attestations?.add(entry)
+
                 entry.artifactType != null -> Unit
+
                 MediaTypes.isIndex(entry.mediaType) -> collect(manifest(entry), depth + 1, into, attestations)
+
                 MediaTypes.isImageManifest(entry.mediaType) -> {
                     val actual = platform ?: platformOf(entry) ?: continue
                     // an attestation without platform and annotation shows itself by its config's unknown/unknown
@@ -144,8 +144,7 @@ internal class Resolver(private val reader: ContentReader) {
         }
     }
 
-    private fun isAttestation(entry: Descriptor): Boolean =
-        entry.isAttestation || entry.platform?.let(::isUnknown) == true
+    private fun isAttestation(entry: Descriptor): Boolean = entry.isAttestation || entry.platform?.let(::isUnknown) == true
 
     private fun isUnknown(platform: Platform): Boolean = platform.os == UNKNOWN && platform.architecture == UNKNOWN
 
@@ -190,9 +189,8 @@ internal class Resolver(private val reader: ContentReader) {
         if (filter.strict && filter.matcher?.matches(platform) == false) throw notFound(filter, listOf(platform))
     }
 
-    private fun imageOf(manifest: ManifestResponse): ImageManifest =
-        manifest.parsed as? ImageManifest
-            ?: throw InvalidManifestException("${manifest.digest} is not an image manifest")
+    private fun imageOf(manifest: ManifestResponse): ImageManifest = manifest.parsed as? ImageManifest
+        ?: throw InvalidManifestException("${manifest.digest} is not an image manifest")
 
     // ------------------------------------------------------------------------------------------------------- graphs
 
@@ -242,10 +240,15 @@ internal class Resolver(private val reader: ContentReader) {
         /** Adds the manifest [descriptor] and everything it refers to, children first. */
         fun addAll(descriptor: Descriptor, depth: Int) {
             if (descriptor.digest in nodes) return
-            if (depth > MAX_DEPTH) throw InvalidManifestException("image indexes nested deeper than $MAX_DEPTH levels at ${descriptor.digest}")
+            if (depth >
+                MAX_DEPTH
+            ) {
+                throw InvalidManifestException("image indexes nested deeper than $MAX_DEPTH levels at ${descriptor.digest}")
+            }
             val manifest = manifest(descriptor)
             when (val parsed = manifest.parsed) {
                 is ImageIndex -> parsed.manifests.forEach { addAll(it, depth + 1) }
+
                 is ImageManifest -> (listOf(parsed.config) + parsed.layers)
                     .filterNot { MediaTypes.isNonDistributable(it.mediaType) }
                     .forEach { blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null)) }
@@ -285,11 +288,10 @@ internal class Resolver(private val reader: ContentReader) {
         private const val MAX_DEPTH = 8
         private const val UNKNOWN = "unknown"
 
-        fun notFound(filter: PlatformFilter, available: List<Platform>): PlatformNotFoundException =
-            PlatformNotFoundException(
-                filter.requested,
-                available,
-                platformNotFound(filter.requested ?: filter.matcher!!, available),
-            )
+        fun notFound(filter: PlatformFilter, available: List<Platform>): PlatformNotFoundException = PlatformNotFoundException(
+            filter.requested,
+            available,
+            platformNotFound(filter.requested ?: filter.matcher!!, available),
+        )
     }
 }

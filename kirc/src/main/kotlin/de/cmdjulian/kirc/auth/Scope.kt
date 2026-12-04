@@ -7,8 +7,7 @@ package de.cmdjulian.kirc.auth
 internal class Scope(val type: String, val name: String, actions: Collection<String>) {
     val actions: Set<String> = actions.toSortedSet()
 
-    override fun equals(other: Any?): Boolean =
-        other is Scope && other.type == type && other.name == name && other.actions == actions
+    override fun equals(other: Any?): Boolean = other is Scope && other.type == type && other.name == name && other.actions == actions
 
     override fun hashCode(): Int = toString().hashCode()
 
@@ -38,7 +37,11 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
             if (typeEnd !in 1..<nameEnd) {
                 null
             } else {
-                Scope(scope.substring(0, typeEnd), scope.substring(typeEnd + 1, nameEnd), scope.substring(nameEnd + 1).split(',').filter { it.isNotEmpty() })
+                Scope(
+                    scope.substring(0, typeEnd),
+                    scope.substring(typeEnd + 1, nameEnd),
+                    scope.substring(nameEnd + 1).split(',').filter { it.isNotEmpty() },
+                )
             }
         }
 

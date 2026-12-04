@@ -65,10 +65,12 @@ public class SuspendingImageArchive private constructor(
     public suspend fun metadata(image: ArchiveImage): ArchiveMetadata = threads.onVirtualThread { image.metadata() }
 
     /** The metadata of [image] for [platform], see [ArchiveImage.metadata]. */
-    public suspend fun metadata(image: ArchiveImage, platform: Platform): ArchiveMetadata = threads.onVirtualThread { image.metadata(platform) }
+    public suspend fun metadata(image: ArchiveImage, platform: Platform): ArchiveMetadata =
+        threads.onVirtualThread { image.metadata(platform) }
 
     /** The metadata of [image] for the platform [matcher] prefers, see [ArchiveImage.metadata]. */
-    public suspend fun metadata(image: ArchiveImage, matcher: PlatformMatcher): ArchiveMetadata = threads.onVirtualThread { image.metadata(matcher) }
+    public suspend fun metadata(image: ArchiveImage, matcher: PlatformMatcher): ArchiveMetadata =
+        threads.onVirtualThread { image.metadata(matcher) }
 
     /** Calls [reader] on a virtual thread with the verifying stream of blob [digest], see [ImageArchive.blob]. */
     public suspend fun <T> blob(digest: Digest, reader: BlobReader<T>): T = threads.onVirtualThread { blocking.blob(digest, reader) }

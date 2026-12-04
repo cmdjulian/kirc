@@ -1,7 +1,7 @@
+import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 plugins {
@@ -49,14 +49,16 @@ allprojects {
         inputs.files(rootProject.file(".editorconfig")).withPathSensitivity(PathSensitivity.RELATIVE)
         val report = layout.buildDirectory.file("reports/ktlint/$name.txt")
         if (!format) outputs.file(report)
-        argumentProviders.add(CommandLineArgumentProvider {
-            listOfNotNull(
-                "--relative",
-                "--reporter=plain",
-                "--reporter=plain,output=${report.get().asFile.absolutePath}".takeUnless { format },
-                "-F".takeIf { format },
-            ) + patterns
-        })
+        argumentProviders.add(
+            CommandLineArgumentProvider {
+                listOfNotNull(
+                    "--relative",
+                    "--reporter=plain",
+                    "--reporter=plain,output=${report.get().asFile.absolutePath}".takeUnless { format },
+                    "-F".takeIf { format },
+                ) + patterns
+            },
+        )
     }
     registerKtlint("ktlintCheck", format = false)
     registerKtlint("ktlintFormat", format = true)
@@ -94,70 +96,74 @@ subprojects {
         }
     }
 
-    if (name in nativeModules) pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
-        reflectionGuard()
+    if (name in nativeModules) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            reflectionGuard()
+        }
     }
 
-    if (name in publishedModules) pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
-        configure<KotlinJvmProjectExtension> {
-            explicitApi()
-        }
-
-        val kdocCheck = tasks.register("kdocCheck") {
-            group = "verification"
-            description = "Fails if a public declaration of the main sources has no KDoc."
-            val sources = layout.projectDirectory.dir("src/main/kotlin")
-            inputs.dir(sources)
-            doLast {
-                val missing = sources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted()
-                    .flatMap { file -> undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(rootDir)}:$it" } }.toList()
-                if (missing.isNotEmpty()) throw GradleException("public declarations without KDoc:\n" + missing.joinToString("\n") { "  $it" })
+    if (name in publishedModules) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            configure<KotlinJvmProjectExtension> {
+                explicitApi()
             }
-        }
-        tasks.named("check") { dependsOn(kdocCheck) }
 
-        apply(plugin = "maven-publish")
-
-        configure<JavaPluginExtension> {
-            withSourcesJar()
-        }
-
-        configure<PublishingExtension> {
-            repositories {
-                maven {
-                    name = "GitHubPackages"
-                    url = uri("https://maven.pkg.github.com/cmdjulian/kirc")
-                    credentials {
-                        username = System.getenv("GITHUB_ACTOR")
-                        password = System.getenv("GITHUB_TOKEN")
-                    }
+            val kdocCheck = tasks.register("kdocCheck") {
+                group = "verification"
+                description = "Fails if a public declaration of the main sources has no KDoc."
+                val sources = layout.projectDirectory.dir("src/main/kotlin")
+                inputs.dir(sources)
+                doLast {
+                    val missing = sources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted()
+                        .flatMap { file -> undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(rootDir)}:$it" } }.toList()
+                    if (missing.isNotEmpty()) throw GradleException("public declarations without KDoc:\n" + missing.joinToString("\n") { "  $it" })
                 }
             }
-            publications {
-                create<MavenPublication>("maven") {
-                    from(components["java"])
-                    pom {
-                        name = project.name
-                        description = "Kotlin OCI / Docker container image registry client"
-                        url = "https://github.com/cmdjulian/kirc"
-                        licenses {
-                            license {
-                                name = "MIT License"
-                                url = "https://opensource.org/licenses/MIT"
+            tasks.named("check") { dependsOn(kdocCheck) }
+
+            apply(plugin = "maven-publish")
+
+            configure<JavaPluginExtension> {
+                withSourcesJar()
+            }
+
+            configure<PublishingExtension> {
+                repositories {
+                    maven {
+                        name = "GitHubPackages"
+                        url = uri("https://maven.pkg.github.com/cmdjulian/kirc")
+                        credentials {
+                            username = System.getenv("GITHUB_ACTOR")
+                            password = System.getenv("GITHUB_TOKEN")
+                        }
+                    }
+                }
+                publications {
+                    create<MavenPublication>("maven") {
+                        from(components["java"])
+                        pom {
+                            name = project.name
+                            description = "Kotlin OCI / Docker container image registry client"
+                            url = "https://github.com/cmdjulian/kirc"
+                            licenses {
+                                license {
+                                    name = "MIT License"
+                                    url = "https://opensource.org/licenses/MIT"
+                                }
+                            }
+                            scm {
+                                url = "https://github.com/cmdjulian/kirc"
                             }
                         }
-                        scm {
-                            url = "https://github.com/cmdjulian/kirc"
-                        }
                     }
                 }
             }
-        }
 
-        // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
-        // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
-        if (jitpack) {
-            tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
+            // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
+            // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
+            if (jitpack) {
+                tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
+            }
         }
     }
 }
@@ -209,12 +215,14 @@ fun Project.reflectionGuard() {
         }
         outputs.dir(agentOutput)
         outputs.upToDateWhen { false }
-        jvmArgumentProviders.add(CommandLineArgumentProvider {
-            listOf(
-                "-agentlib:native-image-agent=config-output-dir=${agentOutput.get().asFile.absolutePath}," +
-                    "caller-filter-file=${callerFilter.get().asFile.absolutePath}",
-            )
-        })
+        jvmArgumentProviders.add(
+            CommandLineArgumentProvider {
+                listOf(
+                    "-agentlib:native-image-agent=config-output-dir=${agentOutput.get().asFile.absolutePath}," +
+                        "caller-filter-file=${callerFilter.get().asFile.absolutePath}",
+                )
+            },
+        )
         doFirst {
             agentOutput.get().asFile.deleteRecursively()
             (systemProperties["java.io.tmpdir"] as String?)?.let { File(it).mkdirs() }
@@ -266,6 +274,7 @@ fun Project.reflectionGuard() {
  */
 fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
     is List<*> -> json.flatMap { recordedClasses(it) }
+
     is Map<*, *> -> json.flatMap { (key, value) ->
         when {
             key in setOf("parameterTypes", "condition", "resources", "bundles", "globs") -> emptyList()
@@ -274,6 +283,7 @@ fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
             else -> recordedClasses(value)
         }
     }
+
     else -> emptyList()
 }
 
@@ -308,8 +318,11 @@ fun undocumentedDeclarations(lines: List<String>): List<String> {
         val name = property.find(text)?.groupValues?.get(1)
         when {
             "public companion object" in text -> null
+
             kdocAbove(i) != null -> null
+
             name != null && insideParameterList(i) -> null
+
             name != null -> {
                 // the KDoc of the enclosing class may document it with @property
                 val indent = lines[i].indexOfFirst { !it.isWhitespace() }
@@ -320,6 +333,7 @@ fun undocumentedDeclarations(lines: List<String>): List<String> {
                 val documented = owner?.let(::kdocAbove)?.let { Regex("""@property\s+$name\b""").containsMatchIn(it) } == true
                 if (documented) null else "${i + 1}: $text"
             }
+
             else -> "${i + 1}: $text"
         }
     }

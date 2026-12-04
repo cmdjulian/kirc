@@ -16,7 +16,7 @@ data class Layer(val seed: Long, val size: Long, val digest: String) {
     override fun toString() = "$seed:$size:$digest"
 
     companion object {
-        fun parse(value: String): Layer = value.split(':', limit = 3).let { (seed, size, digest) ->
+        fun parse(value: String): Layer = value.split(':', limit = 3).let { [seed, size, digest] ->
             Layer(seed.toLong(), size.toLong(), digest)
         }
 
@@ -87,8 +87,7 @@ class RandomDataStream(seed: Long, private val size: Long) : InputStream() {
 class HashingInputStream(private val input: InputStream, private val digest: MessageDigest) : InputStream() {
     override fun read(): Int = input.read().also { if (it >= 0) digest.update(it.toByte()) }
 
-    override fun read(b: ByteArray, off: Int, len: Int): Int =
-        input.read(b, off, len).also { if (it > 0) digest.update(b, off, it) }
+    override fun read(b: ByteArray, off: Int, len: Int): Int = input.read(b, off, len).also { if (it > 0) digest.update(b, off, it) }
 
     override fun close() = input.close()
 }

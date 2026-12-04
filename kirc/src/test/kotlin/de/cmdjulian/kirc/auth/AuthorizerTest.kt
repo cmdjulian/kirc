@@ -101,7 +101,15 @@ class AuthorizerTest {
             server.handler = { exchange ->
                 when (exchange.requestURI.path) {
                     "/token" -> token(exchange)
-                    "/v2/" -> if (pingStatus == 401) exchange.respond(401, "", "WWW-Authenticate" to bearer()) else exchange.respond(pingStatus)
+
+                    "/v2/" -> if (pingStatus ==
+                        401
+                    ) {
+                        exchange.respond(401, "", "WWW-Authenticate" to bearer())
+                    } else {
+                        exchange.respond(pingStatus)
+                    }
+
                     else -> api(exchange)
                 }
             }
@@ -125,8 +133,10 @@ class AuthorizerTest {
             val granted = exchange.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.let(issued::get)
             when {
                 granted == null -> exchange.respond(401, "", "WWW-Authenticate" to bearer(required))
+
                 granted.none { it.type == "repository" && it.name == name && it.actions.containsAll(actions) } ->
                     exchange.respond(401, "", "WWW-Authenticate" to bearer(required, "insufficient_scope"))
+
                 else -> exchange.respond(200, "ok")
             }
         }
@@ -153,7 +163,10 @@ class AuthorizerTest {
     fun `wrong Basic credentials are asked for again once, then the 401 is returned`() {
         server.handler = { it.respond(401, "", "WWW-Authenticate" to "Basic realm=\"r\"") }
         val asked = AtomicInteger()
-        val authorizer = Authorizer(http, { asked.incrementAndGet(); Credentials.Basic("user", "wrong") }, clock = clock)
+        val authorizer = Authorizer(http, {
+            asked.incrementAndGet()
+            Credentials.Basic("user", "wrong")
+        }, clock = clock)
 
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 401
         shouldThrow<UnauthorizedException> {
@@ -297,7 +310,8 @@ class AuthorizerTest {
     @Test
     fun `an identity token is exchanged with an OAuth2 POST`() {
         val mock = TokenRegistry()
-        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"access_token":"tok-$n","refresh_token":"rotated-$n","expires_in":300}""") }
+        mock.tokenResponse =
+            { exchange, n, _ -> exchange.json(200, """{"access_token":"tok-$n","refresh_token":"rotated-$n","expires_in":300}""") }
         val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
 
         authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
@@ -403,8 +417,12 @@ class AuthorizerTest {
         val authorizer = authorizer()
 
         // asks for pull only, but PUT needs pull,push
-        val status = http.execute(HttpRequest("PUT", server.uri("/v2/a/manifests/latest")), AuthContext(authorizer, registry, setOf(Scope.pull("a"))))
-            .use { it.status }
+        val status =
+            http.execute(
+                HttpRequest("PUT", server.uri("/v2/a/manifests/latest")),
+                AuthContext(authorizer, registry, setOf(Scope.pull("a"))),
+            )
+                .use { it.status }
 
         status shouldBe 200
         mock.tokenRequests.map { it.query["scope"] }.shouldContainExactly(listOf("repository:a:pull"), listOf("repository:a:pull,push"))
@@ -509,10 +527,19 @@ class AuthorizerTest {
     @Test
     fun `credential providers are asked once per registry and chained`() {
         val asked = AtomicInteger()
-        val first = CredentialProvider { asked.incrementAndGet(); Credentials.Anonymous }
+        val first = CredentialProvider {
+            asked.incrementAndGet()
+            Credentials.Anonymous
+        }
         val chain = CredentialProvider.chain(first, CredentialProvider.of(registry.value, Credentials.Basic("u", "p")))
         server.handler = { exchange ->
-            if (exchange.requestHeaders.getFirst("Authorization") == basicHeader("u", "p")) exchange.respond(200) else exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"r\"")
+            if (exchange.requestHeaders.getFirst("Authorization") ==
+                basicHeader("u", "p")
+            ) {
+                exchange.respond(200)
+            } else {
+                exchange.respond(401, "", "WWW-Authenticate" to "Basic realm=\"r\"")
+            }
         }
         val authorizer = Authorizer(http, chain, clock = clock)
 

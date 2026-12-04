@@ -82,7 +82,8 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         results.clear()
     }
 
-    override fun toString(): String = "DockerConfigCredentialProvider(" + (config?.let { "static" } ?: configFile?.toString() ?: "default") + ")"
+    override fun toString(): String =
+        "DockerConfigCredentialProvider(" + (config?.let { "static" } ?: configFile?.toString() ?: "default") + ")"
 
     private fun read(): List<DockerConfig> {
         config?.let { return listOf(it) }

@@ -16,12 +16,12 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.BufferedOutputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 
 /** An image to export: what [reference] points to, restricted to the requested platforms, read by [resolver]. */
 internal class ExportImage(val reference: ImageReference, val graph: ImageGraph, val resolver: Resolver)
@@ -41,7 +41,13 @@ internal fun interface BlobDownloader {
  */
 internal class ArchiveWriter(private val options: ExportSettings) {
     /** A platform image (an image manifest with an image config) of [image]. */
-    private class PlatformImage(val image: ExportImage, val descriptor: Descriptor, val manifest: ImageManifest, val diffIds: List<Digest>, val platform: Platform)
+    private class PlatformImage(
+        val image: ExportImage,
+        val descriptor: Descriptor,
+        val manifest: ImageManifest,
+        val diffIds: List<Digest>,
+        val platform: Platform,
+    )
 
     /** Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image. */
     fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
@@ -56,7 +62,12 @@ internal class ArchiveWriter(private val options: ExportSettings) {
         }
     }
 
-    private fun write(tar: TarArchiveOutputStream, images: List<ExportImage>, platformImages: Map<ExportImage, List<PlatformImage>>, downloader: BlobDownloader): List<Long> {
+    private fun write(
+        tar: TarArchiveOutputStream,
+        images: List<ExportImage>,
+        platformImages: Map<ExportImage, List<PlatformImage>>,
+        downloader: BlobDownloader,
+    ): List<Long> {
         tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
         tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
         val written = HashSet<String>()
@@ -86,7 +97,9 @@ internal class ArchiveWriter(private val options: ExportSettings) {
             if (options.format == ArchiveFormat.LEGACY) {
                 platformImages.getValue(image).forEach { platformImage ->
                     blobs.putIfAbsent(configPath(platformImage.manifest.config.digest), i to platformImage.manifest.config)
-                    platformImage.manifest.layers.filterNot { MediaTypes.isNonDistributable(it.mediaType) }.forEach { blobs.putIfAbsent(layerPath(it.digest), i to it) }
+                    platformImage.manifest.layers.filterNot {
+                        MediaTypes.isNonDistributable(it.mediaType)
+                    }.forEach { blobs.putIfAbsent(layerPath(it.digest), i to it) }
                 }
             } else {
                 image.graph.blobs.sortedBy { if (isConfig(it)) 0 else 1 }.forEach { blobs.putIfAbsent(blobPath(it.digest), i to it) }
@@ -165,18 +178,34 @@ internal class ArchiveWriter(private val options: ExportSettings) {
         }
         return entries.values.map { platformImage ->
             val manifest = platformImage.manifest
-            val sources = if (manifest.layers.size == platformImage.diffIds.size) platformImage.diffIds.zip(manifest.layers).toMap() else null
+            val sources = if (manifest.layers.size ==
+                platformImage.diffIds.size
+            ) {
+                platformImage.diffIds.zip(manifest.layers).toMap()
+            } else {
+                null
+            }
             ManifestJsonEntry(
-                config = if (options.format == ArchiveFormat.LEGACY) configPath(manifest.config.digest) else blobPath(manifest.config.digest),
+                config = if (options.format ==
+                    ArchiveFormat.LEGACY
+                ) {
+                    configPath(manifest.config.digest)
+                } else {
+                    blobPath(manifest.config.digest)
+                },
                 repoTags = tags[platformImage.descriptor.digest]?.takeIf { it.isNotEmpty() },
                 layers = manifest.layers.map { if (options.format == ArchiveFormat.LEGACY) layerPath(it.digest) else blobPath(it.digest) },
-                layerSources = sources?.mapValues { (_, layer) -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
+                layerSources =
+                sources?.mapValues { [_, layer] -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
             )
         }
     }
 
     /** `repositories`: the top layer of every tagged image by repository and tag. */
-    private fun repositories(images: List<ExportImage>, platformImages: Map<ExportImage, List<PlatformImage>>): Map<String, Map<String, String>> {
+    private fun repositories(
+        images: List<ExportImage>,
+        platformImages: Map<ExportImage, List<PlatformImage>>,
+    ): Map<String, Map<String, String>> {
         val result = LinkedHashMap<String, MutableMap<String, String>>()
         for (image in images) {
             val tag = image.reference.tag ?: continue
@@ -195,7 +224,8 @@ internal class ArchiveWriter(private val options: ExportSettings) {
 
     private fun repoTag(reference: ImageReference): String? = reference.tag?.let { "${reference.familiarName}:${it.value}" }
 
-    private fun isConfig(descriptor: Descriptor) = descriptor.mediaType == MediaTypes.OCI_CONFIG || descriptor.mediaType == MediaTypes.DOCKER_CONFIG
+    private fun isConfig(descriptor: Descriptor) =
+        descriptor.mediaType == MediaTypes.OCI_CONFIG || descriptor.mediaType == MediaTypes.DOCKER_CONFIG
 
     private fun blobPath(digest: Digest) = "blobs/${digest.algorithm.value}/${digest.hex}"
 

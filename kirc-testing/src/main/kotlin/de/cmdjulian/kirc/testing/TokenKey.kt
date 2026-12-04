@@ -26,7 +26,11 @@ internal class TokenKey private constructor(val keyPair: KeyPair, val certificat
 
         /** A version 1 X.509 certificate of [keyPair]'s public key, issued by and for [commonName], valid for a year. */
         internal fun selfSigned(keyPair: KeyPair, commonName: String, now: Instant): ByteArray {
-            val sha256WithRsa = sequence(oid(byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x0b)), byteArrayOf(0x05, 0x00))
+            val sha256WithRsa =
+                sequence(
+                    oid(byteArrayOf(0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x0b)),
+                    byteArrayOf(0x05, 0x00),
+                )
             val name = sequence(set(sequence(oid(byteArrayOf(0x55, 0x04, 0x03)), tlv(0x0c, commonName.encodeToByteArray()))))
             val validity = sequence(utcTime(now.minus(Duration.ofHours(1))), utcTime(now.plus(Duration.ofDays(365))))
             val serial = tlv(0x02, BigInteger.valueOf(now.toEpochMilli()).toByteArray())

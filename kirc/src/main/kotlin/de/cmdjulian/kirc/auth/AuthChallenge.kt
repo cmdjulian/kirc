@@ -8,11 +8,7 @@ package de.cmdjulian.kirc.auth
  * @property parameters the auth parameters with lower case names; the first occurrence of a name wins
  * @property token68 the token68 form of the credentials (`Negotiate abc==`), if used instead of parameters
  */
-internal class AuthChallenge(
-    val scheme: String,
-    val parameters: Map<String, String> = emptyMap(),
-    val token68: String? = null,
-) {
+internal class AuthChallenge(val scheme: String, val parameters: Map<String, String> = emptyMap(), val token68: String? = null) {
     val realm: String? get() = parameters["realm"]
     val service: String? get() = parameters["service"]
     val scope: String? get() = parameters["scope"]
@@ -31,7 +27,7 @@ internal class AuthChallenge(
 
         /**
          * Parses the challenges of one `WWW-Authenticate` header [value]. Lenient like Docker's parser: case of
-         * scheme and parameter names is ignored, unquoted values may contain any character but `,` and whitespace,
+         * scheme and parameter names is ignored, unquoted values may contain any character but `, ` and whitespace,
          * malformed parts are skipped.
          */
         fun parse(value: String): List<AuthChallenge> = Parser(value).challenges()
@@ -141,8 +137,7 @@ internal class AuthChallenge(
             while (i < s.length && predicate(s[i])) i++
         }
 
-        private fun isTokenChar(c: Char): Boolean =
-            c.code in 33..126 && c !in "\"(),/:;<=>?@[\\]{}"
+        private fun isTokenChar(c: Char): Boolean = c.code in 33..126 && c !in "\"(),/:;<=>?@[\\]{}"
 
         private companion object {
             /**

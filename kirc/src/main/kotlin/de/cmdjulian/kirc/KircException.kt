@@ -77,8 +77,7 @@ public class UnexpectedStatusException @JvmOverloads constructor(
 ) : RegistryException(message, statusCode, errors, cause)
 
 /** The connection failed or broke (DNS, TCP, TLS, closed stream). */
-public class NetworkException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
-    KircException(message, cause)
+public class NetworkException @JvmOverloads constructor(message: String?, cause: Throwable? = null) : KircException(message, cause)
 
 /** A connect, request or idle-read timeout elapsed. */
 public class RequestTimeoutException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
@@ -123,11 +122,8 @@ internal fun platformNotFound(requested: Any, available: List<Platform>): String
  *
  * @property reference the rejected input
  */
-public class InvalidReferenceException @JvmOverloads constructor(
-    public val reference: String,
-    reason: String,
-    cause: Throwable? = null,
-) : KircException("invalid reference \"$reference\": $reason", cause)
+public class InvalidReferenceException @JvmOverloads constructor(public val reference: String, reason: String, cause: Throwable? = null) :
+    KircException("invalid reference \"$reference\": $reason", cause)
 
 /** A manifest, index or image config is not valid JSON, has an unsupported media type or misses required fields. */
 public class InvalidManifestException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
@@ -137,5 +133,4 @@ public class InvalidManifestException @JvmOverloads constructor(message: String?
  * Credentials could not be looked up: a Docker `config.json` is malformed (e.g. an `auth` field that is not base64)
  * or a credential helper failed. Messages never contain secrets.
  */
-public class CredentialsException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
-    KircException(message, cause)
+public class CredentialsException @JvmOverloads constructor(message: String?, cause: Throwable? = null) : KircException(message, cause)

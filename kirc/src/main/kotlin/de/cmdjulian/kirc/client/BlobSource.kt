@@ -41,7 +41,9 @@ public class BlobSource private constructor(
      */
     internal fun open(offset: Long, length: Long?): InputStream = when {
         ranged != null -> ranged.open(offset, length)
+
         bytes != null -> ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
+
         path != null -> {
             val channel = FileChannel.open(path, StandardOpenOption.READ)
             try {
@@ -51,6 +53,7 @@ public class BlobSource private constructor(
                 throw e
             }
         }
+
         else -> {
             val input = opener!!.open()
             try {
@@ -73,7 +76,11 @@ public class BlobSource private constructor(
                 else -> RequestBody.Stream(size, opener!!, OCTET_STREAM)
             }
         }
-        return RequestBody.Stream(length, { open(offset, length).let { if (length == null) it else LimitedInputStream(it, length) } }, OCTET_STREAM)
+        return RequestBody.Stream(
+            length,
+            { open(offset, length).let { if (length == null) it else LimitedInputStream(it, length) } },
+            OCTET_STREAM,
+        )
     }
 
     override fun toString(): String = "BlobSource(${path ?: if (bytes != null) "bytes" else "stream"}, size=$size, digest=$digest)"
@@ -83,8 +90,7 @@ public class BlobSource private constructor(
 
         /** The blob [bytes]; the digest is computed now. The array must not be modified afterwards. */
         @JvmStatic
-        public fun of(bytes: ByteArray): BlobSource =
-            BlobSource(bytes, null, null, null, bytes.size.toLong(), Digest.of(bytes))
+        public fun of(bytes: ByteArray): BlobSource = BlobSource(bytes, null, null, null, bytes.size.toLong(), Digest.of(bytes))
 
         /**
          * The content of [path], digest unknown. The file must not change until the push is done.

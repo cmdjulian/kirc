@@ -100,12 +100,15 @@ class ManifestTest {
             it.platform shouldBe Platform("unknown", "unknown")
             it.annotations shouldContainKey Annotations.DOCKER_REFERENCE_DIGEST
         }
-        attestations.first().annotations[Annotations.DOCKER_REFERENCE_DIGEST] shouldBe "sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"
+        attestations.first().annotations[Annotations.DOCKER_REFERENCE_DIGEST] shouldBe
+            "sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"
         val images = index.manifests.filterNot { it.isAttestation }
-        images.first().annotations["org.opencontainers.image.source"] shouldBe "https://github.com/alpinelinux/docker-alpine.git#0db70ae354ee747109ce0b9a0cfbcd3c907bc822:x86_64"
+        images.first().annotations["org.opencontainers.image.source"] shouldBe
+            "https://github.com/alpinelinux/docker-alpine.git#0db70ae354ee747109ce0b9a0cfbcd3c907bc822:x86_64"
         val selected = PlatformMatcher.only(Platform.parse("linux/amd64")).select(index.manifests.map { it.platform!! })
         selected shouldBe Platform("linux", "amd64")
-        PlatformMatcher.only(Platform.parse("linux/arm/v7")).select(index.manifests.map { it.platform!! }) shouldBe Platform("linux", "arm", "v7")
+        PlatformMatcher.only(Platform.parse("linux/arm/v7")).select(index.manifests.map { it.platform!! }) shouldBe
+            Platform("linux", "arm", "v7")
     }
 
     @Test
@@ -129,15 +132,19 @@ class ManifestTest {
             Platform("windows", "arm", osVersion = "10.0.17763.1040"),
         )
         val host = Platform("windows", "amd64", osVersion = "10.0.17763.5000")
-        PlatformMatcher.host(host).select(list.manifests.map { it.platform!! }) shouldBe Platform("windows", "amd64", osVersion = "10.0.17763.1040")
-        PlatformMatcher.only(Platform("windows", "amd64", osVersion = "10.0.20348.1")).select(list.manifests.map { it.platform!! }).shouldBeNull()
+        PlatformMatcher.host(host).select(list.manifests.map { it.platform!! }) shouldBe
+            Platform("windows", "amd64", osVersion = "10.0.17763.1040")
+        val newer = Platform("windows", "amd64", osVersion = "10.0.20348.1")
+        PlatformMatcher.only(newer).select(list.manifests.map { it.platform!! }).shouldBeNull()
 
         val manifest = ImageManifest.parse(Fixtures.bytes("windows-manifest-foreign-layers.json"))
         val layer = manifest.layers.single()
         layer.mediaType shouldBe MediaTypes.DOCKER_FOREIGN_LAYER_GZIP
         MediaTypes.isNonDistributable(layer.mediaType).shouldBeTrue()
         layer.size shouldBe 101145811
-        layer.urls.shouldContainExactly("https://mcr.microsoft.com/v2/windows/nanoserver/blobs/sha256:a35da61c356213336e646756218539950461ff2bf096badf307a23add6e70053")
+        layer.urls.shouldContainExactly(
+            "https://mcr.microsoft.com/v2/windows/nanoserver/blobs/sha256:a35da61c356213336e646756218539950461ff2bf096badf307a23add6e70053",
+        )
     }
 
     @Test
@@ -286,7 +293,8 @@ class ManifestTest {
     fun `an index is not parsed as an image manifest and the other way round`() {
         val index = Fixtures.bytes("oci-index-attestations.json")
         // as OCI allows it: no mediaType in the body (the manifests keep theirs)
-        val withoutMediaType = JsonObject(Json.parseToJsonElement(index.decodeToString()).jsonObject - "mediaType").toString().encodeToByteArray()
+        val withoutMediaType =
+            JsonObject(Json.parseToJsonElement(index.decodeToString()).jsonObject - "mediaType").toString().encodeToByteArray()
 
         shouldThrow<InvalidManifestException> {
             ImageManifest.parse(index)
@@ -395,7 +403,8 @@ class ManifestTest {
             MediaTypes.OCI_INDEX,
             listOf(Descriptor(MediaTypes.OCI_MANIFEST, Digest.parse(D), 3, platform = Platform("linux", "arm64", "v8"))),
         )
-        index.encode().decodeToString() shouldBe """{"schemaVersion":2,"mediaType":"${MediaTypes.OCI_INDEX}","manifests":[{"mediaType":"${MediaTypes.OCI_MANIFEST}",""" +
+        index.encode().decodeToString() shouldBe
+            """{"schemaVersion":2,"mediaType":"${MediaTypes.OCI_INDEX}","manifests":[{"mediaType":"${MediaTypes.OCI_MANIFEST}",""" +
             """"digest":"$D","size":3,"platform":{"architecture":"arm64","os":"linux","variant":"v8"}}]}"""
         Manifest.parse(index.encode(), null) shouldBe index
     }

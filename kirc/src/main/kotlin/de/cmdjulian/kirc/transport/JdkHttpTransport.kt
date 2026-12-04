@@ -85,7 +85,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                 bodies.forEach { it.close() }
             }
             val headers = Headers.builder()
-            response.headers().map().forEach { (name, values) ->
+            response.headers().map().forEach { [name, values] ->
                 if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
             }
             // The body is null when the proxy refused a CONNECT tunnel (e.g. 407); the response is the proxy's then.
@@ -132,7 +132,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
     private fun toJdk(request: HttpRequest, caller: Thread, bodies: MutableCollection<InterruptibleBody>): JdkRequest {
         val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies))
-        request.headers.toMap().forEach { (name, values) ->
+        request.headers.toMap().forEach { [name, values] ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
         val contentType = request.body.contentType
@@ -152,8 +152,11 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
     private fun publisher(body: RequestBody, caller: Thread, bodies: MutableCollection<InterruptibleBody>): BodyPublisher = when (body) {
         is RequestBody.Empty -> BodyPublishers.noBody()
+
         is RequestBody.Bytes -> BodyPublishers.ofByteArray(body.bytes)
+
         is RequestBody.File -> BodyPublishers.ofFile(body.path)
+
         is RequestBody.Stream -> {
             val stream = BodyPublishers.ofInputStream { InterruptibleBody(body.opener.open(), caller).also(bodies::add) }
             if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
@@ -264,7 +267,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         /** The TCP connect timeout, default 30 s; `null` waits as long as the operating system does. */
         public fun connectTimeout(timeout: Duration?): Builder = apply {
-            require(timeout == null || !timeout.isNegative && !timeout.isZero) { "invalid connect timeout: $timeout" }
+            require(timeout == null || (!timeout.isNegative && !timeout.isZero)) { "invalid connect timeout: $timeout" }
             connectTimeout = timeout
         }
 
@@ -374,10 +377,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
      * Skips verification for the hosts [hosts] considers insecure and lets [verifying] (which also checks the host
      * name) verify all others. The JDK client passes the `SSLEngine`, whose peer host and port name the server.
      */
-    private class SelectiveTrustManager(
-        private val verifying: X509ExtendedTrustManager,
-        private val hosts: RegistryHosts,
-    ) : X509ExtendedTrustManager() {
+    private class SelectiveTrustManager(private val verifying: X509ExtendedTrustManager, private val hosts: RegistryHosts) :
+        X509ExtendedTrustManager() {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) =
             verifying.checkClientTrusted(chain, authType)
 
@@ -415,15 +416,13 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
 
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
-            Unit
+        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
 
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) =
-            Unit
+        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }

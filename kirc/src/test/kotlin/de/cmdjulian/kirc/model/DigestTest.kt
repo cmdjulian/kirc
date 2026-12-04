@@ -39,7 +39,8 @@ class DigestTest {
     fun `computes sha256 and sha512`() {
         Digest.of(content).toString() shouldBe sha256
         Digest.compute(ByteArrayInputStream(content)).toString() shouldBe sha256
-        Digest.of(content, Digest.Algorithm.SHA512).toString() shouldBe "sha512:309ecc489c12d6eb4cc40f50c902f2b4d0ed77ee511a7c7a9bcd3ca86d4cd86f" +
+        Digest.of(content, Digest.Algorithm.SHA512).toString() shouldBe
+            "sha512:309ecc489c12d6eb4cc40f50c902f2b4d0ed77ee511a7c7a9bcd3ca86d4cd86f" +
             "989dd35bc5ff499670da34255b45b0cfd830e81f605dcf7dc5542e93ae9cd76f"
         Digest.of(ByteArray(0)).hex shouldBe "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     }

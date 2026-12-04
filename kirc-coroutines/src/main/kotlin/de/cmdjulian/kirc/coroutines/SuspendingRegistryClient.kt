@@ -69,7 +69,8 @@ public class SuspendingRegistryClient internal constructor(
         threads.onVirtualThread { blocking.catalogPage(registry, pageSize, last) }
 
     /** See [RegistryClient.catalogPage]. */
-    public suspend fun catalogPage(registry: Registry, pageSize: Int): Page = threads.onVirtualThread { blocking.catalogPage(registry, pageSize) }
+    public suspend fun catalogPage(registry: Registry, pageSize: Int): Page =
+        threads.onVirtualThread { blocking.catalogPage(registry, pageSize) }
 
     /**
      * The pages of the catalog of [registry], each fetched when the flow asks for it (see [RegistryClient.catalogPage]).
@@ -84,7 +85,8 @@ public class SuspendingRegistryClient internal constructor(
         threads.onVirtualThread { blocking.tagPage(repository, pageSize, last) }
 
     /** See [RegistryClient.tagPage]. */
-    public suspend fun tagPage(repository: RepositoryRef, pageSize: Int): Page = threads.onVirtualThread { blocking.tagPage(repository, pageSize) }
+    public suspend fun tagPage(repository: RepositoryRef, pageSize: Int): Page =
+        threads.onVirtualThread { blocking.tagPage(repository, pageSize) }
 
     /** The pages of the tags of [repository], each fetched when the flow asks for it (see [RegistryClient.tagPage]). */
     public fun tagPages(repository: RepositoryRef, pageSize: Int): Flow<Page> = pages { last -> tagPage(repository, pageSize, last) }
@@ -110,7 +112,8 @@ public class SuspendingRegistryClient internal constructor(
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
 
     /** See [RegistryClient.headBlob]. */
-    public suspend fun headBlob(repository: RepositoryRef, digest: Digest): Descriptor? = threads.onVirtualThread { blocking.headBlob(repository, digest) }
+    public suspend fun headBlob(repository: RepositoryRef, digest: Digest): Descriptor? =
+        threads.onVirtualThread { blocking.headBlob(repository, digest) }
 
     /** Downloads a blob to [target], verified; see [RegistryClient.blob]. */
     public suspend fun blob(repository: RepositoryRef, digest: Digest, target: Path): Long =
@@ -125,7 +128,8 @@ public class SuspendingRegistryClient internal constructor(
         threads.onVirtualThread { blocking.blob(repository, digest, reader) }
 
     /** See [RegistryClient.deleteBlob]. */
-    public suspend fun deleteBlob(repository: RepositoryRef, digest: Digest): Unit = threads.onVirtualThread { blocking.deleteBlob(repository, digest) }
+    public suspend fun deleteBlob(repository: RepositoryRef, digest: Digest): Unit =
+        threads.onVirtualThread { blocking.deleteBlob(repository, digest) }
 
     /** See [RegistryClient.mountBlob]. */
     public suspend fun mountBlob(repository: RepositoryRef, digest: Digest, from: RepositoryRef): MountResult =
@@ -139,13 +143,16 @@ public class SuspendingRegistryClient internal constructor(
         threads.onVirtualThread { blocking.uploadMonolithic(repository, digest, body) }
 
     /** See [RegistryClient.uploadChunk]. */
-    public suspend fun uploadChunk(session: UploadSession, body: RequestBody): UploadSession = threads.onVirtualThread { blocking.uploadChunk(session, body) }
+    public suspend fun uploadChunk(session: UploadSession, body: RequestBody): UploadSession =
+        threads.onVirtualThread { blocking.uploadChunk(session, body) }
 
     /** See [RegistryClient.uploadStream]. */
-    public suspend fun uploadStream(session: UploadSession, body: RequestBody): UploadSession = threads.onVirtualThread { blocking.uploadStream(session, body) }
+    public suspend fun uploadStream(session: UploadSession, body: RequestBody): UploadSession =
+        threads.onVirtualThread { blocking.uploadStream(session, body) }
 
     /** See [RegistryClient.completeUpload]. */
-    public suspend fun completeUpload(session: UploadSession, digest: Digest): Digest = threads.onVirtualThread { blocking.completeUpload(session, digest) }
+    public suspend fun completeUpload(session: UploadSession, digest: Digest): Digest =
+        threads.onVirtualThread { blocking.completeUpload(session, digest) }
 
     /** See [RegistryClient.completeUpload]. */
     public suspend fun completeUpload(session: UploadSession, digest: Digest, body: RequestBody): Digest =
@@ -158,7 +165,8 @@ public class SuspendingRegistryClient internal constructor(
     public suspend fun cancelUpload(session: UploadSession): Unit = threads.onVirtualThread { blocking.cancelUpload(session) }
 
     /** See [RegistryClient.pushBlob]. */
-    public suspend fun pushBlob(repository: RepositoryRef, source: BlobSource): PushedBlob = threads.onVirtualThread { blocking.pushBlob(repository, source) }
+    public suspend fun pushBlob(repository: RepositoryRef, source: BlobSource): PushedBlob =
+        threads.onVirtualThread { blocking.pushBlob(repository, source) }
 
     /** See [RegistryClient.pushBlob]. */
     public suspend fun pushBlob(repository: RepositoryRef, source: BlobSource, mountFrom: RepositoryRef?): PushedBlob =

@@ -40,7 +40,11 @@ class FacadeParityTest {
             RegistryClient::class.java,
             SuspendingRegistryClient::class.java,
             plain = setOf("getMaxParallelTransfers", "images", "close"),
-            excluded = setOf("blob(RepositoryRef, Digest)", "blobRange(RepositoryRef, Digest, long)", "blobRange(RepositoryRef, Digest, long, Long)"),
+            excluded = setOf(
+                "blob(RepositoryRef, Digest)",
+                "blobRange(RepositoryRef, Digest, long)",
+                "blobRange(RepositoryRef, Digest, long, Long)",
+            ),
         )
     }
 
@@ -61,7 +65,9 @@ class FacadeParityTest {
         metadata shouldHaveSize 3
         val missing = metadata.filter { method ->
             SuspendingImageArchive::class.java.methods.none { twin ->
-                twin.name == "metadata" && twin.parameterTypes.toList() == listOf(ImageArchive.ArchiveImage::class.java) + method.parameterTypes + Continuation::class.java
+                twin.name == "metadata" &&
+                    twin.parameterTypes.toList() ==
+                    listOf(ImageArchive.ArchiveImage::class.java) + method.parameterTypes + Continuation::class.java
             }
         }
         withClue("ArchiveImage methods without suspend twin") { missing.map(::signature).shouldBeEmpty() }
@@ -76,17 +82,30 @@ class FacadeParityTest {
             SuspendingImageArchive.Companion::class.java to emptySet(),
         )
         for ([facade, plain] in facades) {
-            val methods = facade.declaredMethods.filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close") }
+            val methods =
+                facade.declaredMethods.filter {
+                    Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
+                }
             withClue(facade.simpleName) { methods.shouldNotBeEmpty() }
-            withClue("${facade.simpleName}: blocking methods") { methods.filter { it.name !in plain && !suspends(it) }.map(::signature).shouldBeEmpty() }
-            withClue("${facade.simpleName}: plain methods") { methods.filter { it.name in plain && suspends(it) }.map(::signature).shouldBeEmpty() }
+            withClue("${facade.simpleName}: blocking methods") {
+                methods.filter { it.name !in plain && !suspends(it) }.map(::signature).shouldBeEmpty()
+            }
+            withClue("${facade.simpleName}: plain methods") {
+                methods.filter { it.name in plain && suspends(it) }.map(::signature).shouldBeEmpty()
+            }
         }
     }
 
     @Test
     fun `the check sees the methods`() {
-        publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll("manifest(ImageReference)", "blob(RepositoryRef, Digest, Path)")
-        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll("open(Path, ArchiveOption[])", "open(InputStream, ArchiveOption[])")
+        publicMethods(RegistryClient::class.java, static = false).map(::signature).shouldContainAll(
+            "manifest(ImageReference)",
+            "blob(RepositoryRef, Digest, Path)",
+        )
+        publicMethods(ImageArchive::class.java, static = true).map(::signature).shouldContainAll(
+            "open(Path, ArchiveOption[])",
+            "open(InputStream, ArchiveOption[])",
+        )
         publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 34
     }
 
@@ -118,7 +137,9 @@ class FacadeParityTest {
             signature(method) !in excluded && !found
         }
         withClue("methods of ${blocking.simpleName} without twin in ${facade.simpleName}") { missing.map(::signature).shouldBeEmpty() }
-        withClue("exclusions that are not methods of ${blocking.simpleName}") { (excluded - methods.map(::signature).toSet()).shouldBeEmpty() }
+        withClue("exclusions that are not methods of ${blocking.simpleName}") {
+            (excluded - methods.map(::signature).toSet()).shouldBeEmpty()
+        }
         withClue("plain names that are not methods of ${blocking.simpleName}") { (plain - methods.map { it.name }.toSet()).shouldBeEmpty() }
     }
 

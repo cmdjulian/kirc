@@ -32,9 +32,11 @@ fun Exec.smokeTest(binary: Provider<RegularFile>, state: String) {
     inputs.file(smokeScript)
     val stateDir = layout.buildDirectory.dir(state)
     commandLine("bash", smokeScript.absolutePath)
-    argumentProviders.add(CommandLineArgumentProvider {
-        listOf(binary.get().asFile.absolutePath, registriesScript.absolutePath, stateDir.get().asFile.absolutePath)
-    })
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(binary.get().asFile.absolutePath, registriesScript.absolutePath, stateDir.get().asFile.absolutePath)
+        },
+    )
     outputs.upToDateWhen { false }
 }
 

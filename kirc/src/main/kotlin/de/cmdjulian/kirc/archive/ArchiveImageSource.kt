@@ -33,7 +33,11 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
         for ([layer, diffId] in layers) {
             // an uncompressed layer is its diff id; it is verified while it is read
             if (archive.compressionOf(layer.digest) == Compression.NONE && layer.digest != diffId) {
-                throw DigestMismatchException(diffId, layer.digest, "diff id mismatch: uncompressed layer ${layer.digest} of $archive is listed as $diffId in its config")
+                throw DigestMismatchException(
+                    diffId,
+                    layer.digest,
+                    "diff id mismatch: uncompressed layer ${layer.digest} of $archive is listed as $diffId in its config",
+                )
             }
         }
         if (archive.verifyDiffIds) archive.verifyLayers(layers.filter { archive.compressionOf(it.first.digest) != Compression.NONE })
@@ -49,12 +53,16 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
             override fun conversion(descriptor: Descriptor): Conversion? {
                 if (!converts(descriptor)) return null
                 return Conversion(compression.layerMediaType(docker = descriptor.mediaType == MediaTypes.DOCKER_LAYER_TAR)) { track ->
-                    CompressingInputStream(DigestingInputStream(track(archive.open(descriptor.digest)), descriptor.digest, descriptor.size), compression)
+                    CompressingInputStream(
+                        DigestingInputStream(track(archive.open(descriptor.digest)), descriptor.digest, descriptor.size),
+                        compression,
+                    )
                 }
             }
         }
         val sequential = !archive.randomAccess
-        val ordered = if (sequential) ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archive.ordinal(it.digest) }) else graph
+        val ordered =
+            if (sequential) ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archive.ordinal(it.digest) }) else graph
         val maxParallel = when {
             sequential -> 1
             compression == Compression.ZSTD && graph.blobs.any(::converts) -> MAX_ZSTD_ENCODERS

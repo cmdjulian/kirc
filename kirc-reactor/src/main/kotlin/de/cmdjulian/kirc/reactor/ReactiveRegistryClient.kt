@@ -110,10 +110,12 @@ public class ReactiveRegistryClient internal constructor(
     public fun deleteManifest(reference: ImageReference): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
 
     /** See [RegistryClient.headBlob]; empty if the blob does not exist. */
-    public fun headBlob(repository: RepositoryRef, digest: Digest): Mono<Descriptor> = threads.mono { blocking.headBlob(repository, digest) }
+    public fun headBlob(repository: RepositoryRef, digest: Digest): Mono<Descriptor> =
+        threads.mono { blocking.headBlob(repository, digest) }
 
     /** Downloads a blob to [target], verified; see [RegistryClient.blob]. */
-    public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Mono<Long> = threads.mono { blocking.blob(repository, digest, target) }
+    public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Mono<Long> =
+        threads.mono { blocking.blob(repository, digest, target) }
 
     /** Writes a blob to [output] on the virtual thread, verified; see [RegistryClient.blob]. */
     public fun blob(repository: RepositoryRef, digest: Digest, output: OutputStream): Mono<Long> =
@@ -141,13 +143,16 @@ public class ReactiveRegistryClient internal constructor(
         threads.mono { blocking.uploadMonolithic(repository, digest, body) }
 
     /** See [RegistryClient.uploadChunk]. */
-    public fun uploadChunk(session: UploadSession, body: RequestBody): Mono<UploadSession> = threads.mono { blocking.uploadChunk(session, body) }
+    public fun uploadChunk(session: UploadSession, body: RequestBody): Mono<UploadSession> =
+        threads.mono { blocking.uploadChunk(session, body) }
 
     /** See [RegistryClient.uploadStream]. */
-    public fun uploadStream(session: UploadSession, body: RequestBody): Mono<UploadSession> = threads.mono { blocking.uploadStream(session, body) }
+    public fun uploadStream(session: UploadSession, body: RequestBody): Mono<UploadSession> =
+        threads.mono { blocking.uploadStream(session, body) }
 
     /** See [RegistryClient.completeUpload]. */
-    public fun completeUpload(session: UploadSession, digest: Digest): Mono<Digest> = threads.mono { blocking.completeUpload(session, digest) }
+    public fun completeUpload(session: UploadSession, digest: Digest): Mono<Digest> =
+        threads.mono { blocking.completeUpload(session, digest) }
 
     /** See [RegistryClient.completeUpload]. */
     public fun completeUpload(session: UploadSession, digest: Digest, body: RequestBody): Mono<Digest> =
@@ -160,14 +165,16 @@ public class ReactiveRegistryClient internal constructor(
     public fun cancelUpload(session: UploadSession): Mono<Void> = threads.void { blocking.cancelUpload(session) }
 
     /** See [RegistryClient.pushBlob]. */
-    public fun pushBlob(repository: RepositoryRef, source: BlobSource): Mono<PushedBlob> = threads.mono { blocking.pushBlob(repository, source) }
+    public fun pushBlob(repository: RepositoryRef, source: BlobSource): Mono<PushedBlob> =
+        threads.mono { blocking.pushBlob(repository, source) }
 
     /** See [RegistryClient.pushBlob]. */
     public fun pushBlob(repository: RepositoryRef, source: BlobSource, mountFrom: RepositoryRef?): Mono<PushedBlob> =
         threads.mono { blocking.pushBlob(repository, source, mountFrom) }
 
     /** See [RegistryClient.referrers]. */
-    public fun referrers(repository: RepositoryRef, subject: Digest): Mono<List<Descriptor>> = threads.mono { blocking.referrers(repository, subject) }
+    public fun referrers(repository: RepositoryRef, subject: Digest): Mono<List<Descriptor>> =
+        threads.mono { blocking.referrers(repository, subject) }
 
     /** See [RegistryClient.referrers]. */
     public fun referrers(repository: RepositoryRef, subject: Digest, artifactType: String?): Mono<List<Descriptor>> =
