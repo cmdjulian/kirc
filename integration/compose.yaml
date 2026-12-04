@@ -1,0 +1,78 @@
+# Registries for kirc's integration tests, started by integration/registries.sh (Gradle: startRegistries).
+# Every registry API port is published on a random loopback port; registries.sh writes the endpoints to a properties
+# file. The token service must be started first: its published port is part of the token realm (KIRC_IT_REALM).
+name: kirc-it
+
+x-registry2: &registry2
+  image: registry:2.8.3
+  tmpfs: [ /var/lib/registry ]
+  ports: [ "127.0.0.1::5000" ]
+
+x-zot: &zot
+  image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.23
+  tmpfs: [ /var/lib/registry ]
+  ports: [ "127.0.0.1::5000" ]
+
+x-token-env: &token-env
+  REGISTRY_STORAGE_DELETE_ENABLED: "true"
+  REGISTRY_AUTH: token
+  REGISTRY_AUTH_TOKEN_REALM: ${KIRC_IT_REALM:-http://127.0.0.1:1/auth}
+  REGISTRY_AUTH_TOKEN_SERVICE: kirc-it
+  REGISTRY_AUTH_TOKEN_ISSUER: kirc-it
+  REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /certs/token.crt
+
+services:
+  # Token service (cesanta/docker_auth); users in auth_config.yml.
+  auth:
+    image: cesanta/docker_auth:1.13.0
+    command: [ "/config/auth_config.yml" ]
+    ports: [ "127.0.0.1::5001" ]
+    volumes:
+      - ./auth_config.yml:/config/auth_config.yml:ro
+      - ${KIRC_IT_STATE:?}/certs:/certs:ro
+
+  registry2-anonymous:
+    <<: *registry2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+
+  registry2-basic:
+    <<: *registry2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_AUTH: htpasswd
+      REGISTRY_AUTH_HTPASSWD_REALM: kirc-it
+      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    volumes:
+      - ./htpasswd:/auth/htpasswd:ro
+
+  registry2-token:
+    <<: *registry2
+    environment: *token-env
+    volumes:
+      - ${KIRC_IT_STATE:?}/certs:/certs:ro
+
+  # registry:3 (distribution v3) cannot verify docker_auth tokens (key IDs changed), so only anonymous.
+  registry3-anonymous:
+    image: registry:3.1.2
+    tmpfs: [ /var/lib/registry ]
+    ports: [ "127.0.0.1::5000" ]
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+
+  zot-anonymous:
+    <<: *zot
+    volumes:
+      - ./zot-anonymous.json:/etc/zot/config.json:ro
+
+  zot-basic:
+    <<: *zot
+    volumes:
+      - ./zot-basic.json:/etc/zot/config.json:ro
+      - ./htpasswd:/etc/zot/htpasswd:ro
+
+  zot-token:
+    <<: *zot
+    volumes:
+      - ${KIRC_IT_STATE:?}/zot-token.json:/etc/zot/config.json:ro
+      - ${KIRC_IT_STATE:?}/certs:/certs:ro

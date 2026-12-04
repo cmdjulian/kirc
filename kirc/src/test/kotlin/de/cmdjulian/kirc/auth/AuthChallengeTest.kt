@@ -187,11 +187,12 @@ class ScopeTest {
 
     @Test
     fun `parses space separated scopes, names may contain colons`() {
-        assertThat(Scope.parseAll("repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y"))
+        assertThat(Scope.parseAll("repository:a/b:pull  repository:host:5000/c:pull,push registry:catalog:* broken :x:y repository::pull"))
             .containsExactly(
                 Scope.pull("a/b"),
                 Scope.push("host:5000/c"),
                 Scope.CATALOG,
+                Scope.pull(""),
             )
     }
 

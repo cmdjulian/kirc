@@ -32,7 +32,7 @@ public class ImageReference private constructor(parts: Parts) {
     public val repository: Repository = parts.repository
     public val tag: Tag? = parts.tag
     public val digest: Digest? = parts.digest
-    private val tagDefaulted: Boolean = parts.tagDefaulted
+    internal val tagDefaulted: Boolean = parts.tagDefaulted
 
     /**
      * Parses [reference] like [parse].
@@ -54,6 +54,9 @@ public class ImageReference private constructor(parts: Parts) {
 
     /** The repository name including the registry, e.g. `docker.io/library/ubuntu`. */
     public val name: String get() = "$registry/${repository.path}"
+
+    /** The repository this reference points into, without tag and digest; its `toString` is [name]. */
+    public val repositoryRef: RepositoryRef get() = RepositoryRef(registry, repository)
 
     /**
      * The name the Docker CLI shows, without tag and digest: `ubuntu` for `docker.io/library/ubuntu`,
