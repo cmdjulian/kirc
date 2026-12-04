@@ -1,5 +1,17 @@
+root = true
+
+# Kotlin code style, read by ktlint (./gradlew ktlintCheck / ktlintFormat) and IntelliJ.
+# ktlint_code_style = intellij_idea, not ktlint_official: it matches the existing code far better. Measured on the
+# unformatted sources with ktlint 2.0.0-ALPHA-5 (total violations): intellij_idea/140 2,732, intellij_idea/120 6,764,
+# ktlint_official/140 5,802, ktlint_official/120 10,422. ktlint_official would add chain-method-continuation,
+# string-template-indent and multiline-expression-wrapping rewrites throughout.
+# max_line_length = 140: the code already uses up to ~140 columns (about 1,080 lines are longer than 120, 350 longer
+# than 140), and max-line-length violations cannot be fixed automatically.
+# Trailing commas are used on nearly every multiline argument/parameter list, so ktlint keeps requiring them
+# (ij_kotlin_allow_trailing_comma*). Imports: no star imports except java.util.*, in IntelliJ's default order
+# (lexicographic with java, javax and kotlin last), which the code already follows.
 [*.{kt,kts}]
-max_line_length = 120
+max_line_length = 140
 ij_kotlin_name_count_to_use_star_import = 2147483647
 ij_kotlin_name_count_to_use_star_import_for_members = 2147483647
 ij_kotlin_keep_blank_lines_before_right_brace = 0
@@ -14,5 +26,6 @@ ktlint_function_signature_body_expression_wrapping = default
 ktlint_function_signature_rule_force_multiline_when_parameter_count_greater_or_equal_than = unset
 ktlint_ignore_back_ticked_identifier = false
 
+# Gradle build scripts: long configuration lines read better unwrapped
 [build.gradle.{kt,kts}]
 max_line_length = 200

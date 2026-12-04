@@ -20,6 +20,48 @@ val nativeModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reacto
 // dependencies between the modules' POMs resolvable there.
 val jitpack = System.getenv("JITPACK") == "true"
 
+// ktlint (code style and rules: .editorconfig) runs as its CLI: ktlintCheck reports violations, ktlintFormat fixes what
+// it can. The Gradle plugins (org.jlleitschuh.gradle.ktlint 14.2, Spotless 8.12) only support ktlint 1.x, whose parser
+// (Kotlin 2.2 PSI) fails on the Kotlin 2.5 destructuring syntax used here; ktlint 2.0 (alpha) parses it.
+allprojects {
+    val ktlint = configurations.create("ktlint") {
+        isCanBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+            attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+        }
+    }
+    dependencies { ktlint(rootProject.libs.ktlint.cli) }
+    // every project's Gradle Kotlin scripts and the Kotlin sources of all its source sets (main, test, resourceTest,
+    // ...); build/ (generated sources) is outside src/ and so left out. The root project has no sources of its own.
+    val patterns = listOf("*.gradle.kts") + if (this == rootProject) emptyList() else listOf("src/**/*.kt", "src/**/*.kts")
+    val sources = fileTree(projectDir) { include(patterns) }
+    fun registerKtlint(name: String, format: Boolean) = tasks.register<JavaExec>(name) {
+        group = if (format) "formatting" else "verification"
+        description = if (format) "Fixes the ktlint violations it can in the Kotlin sources." else "Checks the Kotlin sources with ktlint."
+        classpath = ktlint
+        mainClass = "io.github.ktlint.core.Main"
+        workingDir = projectDir
+        onlyIf("it has Kotlin sources") { !sources.isEmpty }
+        inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(rootProject.file(".editorconfig")).withPathSensitivity(PathSensitivity.RELATIVE)
+        val report = layout.buildDirectory.file("reports/ktlint/$name.txt")
+        if (!format) outputs.file(report)
+        argumentProviders.add(CommandLineArgumentProvider {
+            listOfNotNull(
+                "--relative",
+                "--reporter=plain",
+                "--reporter=plain,output=${report.get().asFile.absolutePath}".takeUnless { format },
+                "-F".takeIf { format },
+            ) + patterns
+        })
+    }
+    registerKtlint("ktlintCheck", format = false)
+    registerKtlint("ktlintFormat", format = true)
+}
+
 subprojects {
     group = if (jitpack) "com.github.cmdjulian.kirc" else "de.cmdjulian.kirc"
 
