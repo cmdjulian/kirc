@@ -1,7 +1,8 @@
 {
   "resources": {
     "includes": [
-      { "pattern": "\\Qfixtures/\\E.*\\.json" }
+      { "pattern": "\\Qfixtures/\\E.*\\.json" },
+      { "pattern": "\\Qtls/\\E.*\\.p12" }
     ]
   }
 }

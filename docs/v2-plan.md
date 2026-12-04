@@ -82,7 +82,7 @@ class HttpResponse(val status: Int, val headers: Headers, val body: InputStream)
 `JdkHttpTransport` (~150 lines):
 - HTTP/1.1 forced, `Redirect.NEVER`, executor = virtual threads.
 - TLS: custom truststore/keystore, `insecureSkipVerify` via no-op `X509ExtendedTrustManager` (no JVM-global properties).
-- Proxy via `ProxySelector`, proxy credentials via `Authenticator`.
+- Proxy via `ProxySelector`; proxy credentials as a preemptive `Proxy-Authorization` header sent only to proxies. Not via `Authenticator`: with one, the JDK client fails on a registry's `Basic` 401 ("No credentials provided") instead of returning it. Known JDK limitation for both: Basic credentials are stripped from `CONNECT` (https targets) unless the JVM is started with `-Djdk.http.auth.tunneling.disabledSchemes=`.
 - Interrupt of the calling thread aborts the exchange (verified by test).
 
 Above the transport, in kirc code: `Authorizer`, redirects (max 10, drop `Authorization` on cross-host hops), retries (network errors, 5xx, 429 with `Retry-After`, idempotent requests only), idle-read timeout watchdog that closes stalled bodies, User-Agent, logging, mapping of OCI error bodies to exceptions.
@@ -144,7 +144,7 @@ Rules:
 - Lookup order like Docker: `DOCKER_AUTH_CONFIG` → `$DOCKER_CONFIG/config.json` / `~/.docker/config.json` → (optional) podman `auth.json`; per host `credHelpers[key]` → `credsStore` → `auths`; exact key first, then hostname-normalized key.
 - `auth` field: base64, split at the first `:`; `identitytoken`, `registrytoken`.
 - Credential helper: run `docker-credential-<name>` via `ProcessBuilder` (no shell), JSON over stdin/stdout, timeout; "credentials not found" → anonymous; username `<token>` → identity token.
-- `RegistryHosts`: endpoint resolution (Hub → `registry-1.docker.io`, localhost/127.0.0.1/::1 and configured hosts are insecure / http).
+- `RegistryHosts` (in `transport`, phase 2): endpoint resolution (Hub → `registry-1.docker.io`, localhost/127.0.0.1/::1 and configured hosts are insecure: https without certificate verification via `JdkHttpTransport.Builder.insecureRegistries`, then http fallback, like the Docker daemon). Mirrors come with the pull path.
 
 ### High-level operations (`image`)
 
