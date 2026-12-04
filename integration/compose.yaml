@@ -1,6 +1,7 @@
 # Registries for kirc's integration tests, started by integration/registries.sh (Gradle: startRegistries).
 # Every registry API port is published on a random loopback port; registries.sh writes the endpoints to a properties
-# file. The token service must be started first: its published port is part of the token realm (KIRC_IT_REALM).
+# file. The token services must be started first: their published ports are part of the token realms (KIRC_IT_REALM,
+# KIRC_IT_REALM3).
 name: kirc-it
 
 x-registry2: &registry2
@@ -13,6 +14,11 @@ x-zot: &zot
   tmpfs: [ /var/lib/registry ]
   ports: [ "127.0.0.1::5000" ]
 
+x-registry3: &registry3
+  image: registry:3.1.2
+  tmpfs: [ /var/lib/registry ]
+  ports: [ "127.0.0.1::5000" ]
+
 x-token-env: &token-env
   REGISTRY_STORAGE_DELETE_ENABLED: "true"
   REGISTRY_AUTH: token
@@ -21,14 +27,31 @@ x-token-env: &token-env
   REGISTRY_AUTH_TOKEN_ISSUER: kirc-it
   REGISTRY_AUTH_TOKEN_ROOTCERTBUNDLE: /certs/token.crt
 
+x-basic-env: &basic-env
+  REGISTRY_STORAGE_DELETE_ENABLED: "true"
+  REGISTRY_AUTH: htpasswd
+  REGISTRY_AUTH_HTPASSWD_REALM: kirc-it
+  REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+
 services:
-  # Token service (cesanta/docker_auth); users in auth_config.yml.
+  # Token service (cesanta/docker_auth); users in auth_config.yml. Its tokens name the signing key with a libtrust key
+  # ID, which registry:2 and zot accept.
   auth:
-    image: cesanta/docker_auth:1.13.0
+    image: cesanta/docker_auth:1.14.0
     command: [ "/config/auth_config.yml" ]
     ports: [ "127.0.0.1::5001" ]
     volumes:
       - ./auth_config.yml:/config/auth_config.yml:ro
+      - ${KIRC_IT_STATE:?}/certs:/certs:ro
+
+  # The same token service for registry:3 (distribution v3), which looks signing keys up by their RFC 7638 JWK
+  # thumbprint: the same users and key, with `disable_legacy_key_id` (registries.sh writes auth3_config.yml).
+  auth3:
+    image: cesanta/docker_auth:1.14.0
+    command: [ "/config/auth_config.yml" ]
+    ports: [ "127.0.0.1::5001" ]
+    volumes:
+      - ${KIRC_IT_STATE:?}/auth3_config.yml:/config/auth_config.yml:ro
       - ${KIRC_IT_STATE:?}/certs:/certs:ro
 
   registry2-anonymous:
@@ -38,11 +61,7 @@ services:
 
   registry2-basic:
     <<: *registry2
-    environment:
-      REGISTRY_STORAGE_DELETE_ENABLED: "true"
-      REGISTRY_AUTH: htpasswd
-      REGISTRY_AUTH_HTPASSWD_REALM: kirc-it
-      REGISTRY_AUTH_HTPASSWD_PATH: /auth/htpasswd
+    environment: *basic-env
     volumes:
       - ./htpasswd:/auth/htpasswd:ro
 
@@ -52,13 +71,24 @@ services:
     volumes:
       - ${KIRC_IT_STATE:?}/certs:/certs:ro
 
-  # registry:3 (distribution v3) cannot verify docker_auth tokens (key IDs changed), so only anonymous.
   registry3-anonymous:
-    image: registry:3.1.2
-    tmpfs: [ /var/lib/registry ]
-    ports: [ "127.0.0.1::5000" ]
+    <<: *registry3
     environment:
       REGISTRY_STORAGE_DELETE_ENABLED: "true"
+
+  registry3-basic:
+    <<: *registry3
+    environment: *basic-env
+    volumes:
+      - ./htpasswd:/auth/htpasswd:ro
+
+  registry3-token:
+    <<: *registry3
+    environment:
+      <<: *token-env
+      REGISTRY_AUTH_TOKEN_REALM: ${KIRC_IT_REALM3:-http://127.0.0.1:1/auth}
+    volumes:
+      - ${KIRC_IT_STATE:?}/certs:/certs:ro
 
   zot-anonymous:
     <<: *zot

@@ -375,8 +375,11 @@ internal class TarContent private constructor(
 
 internal fun corrupt(message: String, cause: Throwable? = null): Nothing = throw CorruptArchiveException(message, cause)
 
-/** The `InterruptedException` of a file read that was aborted by an interrupt; the thread stays interrupted. */
-internal fun interrupted(cause: ClosedByInterruptException): InterruptedException {
+/**
+ * The `InterruptedException` of a read that was aborted by an interrupt (a file channel's
+ * [ClosedByInterruptException], a stream's `InterruptedIOException`); the thread stays interrupted.
+ */
+internal fun interrupted(cause: IOException): InterruptedException {
     Thread.currentThread().interrupt()
     return InterruptedException("interrupted while reading an archive").apply { initCause(cause) }
 }

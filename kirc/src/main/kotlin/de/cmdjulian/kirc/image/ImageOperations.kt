@@ -309,9 +309,10 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val graph = resolver.graph(root, resolver.manifest(root), options.platforms)
         val parallelism = options.parallelism ?: client.maxParallelTransfers
         if (source is ArchiveImageSource) {
-            // layers compressed on the fly, diff ids checked; a compressed archive is read one blob at a time
+            // layers compressed on the fly, diff ids checked; a compressed archive is read one blob at a time, at most
+            // two layers are compressed with zstd at once (its encoder buffers 8 MiB)
             val plan = source.plan(graph, resolver, options.layerCompression)
-            val pusher = Pusher(client, reference, if (plan.sequential) 1 else parallelism, options.progress, options.mountFrom)
+            val pusher = Pusher(client, reference, minOf(parallelism, plan.maxParallel), options.progress, options.mountFrom)
             return pusher.push(plan.graph, plan.blobs)
         }
         val pusher = Pusher(client, reference, parallelism, options.progress, options.mountFrom)

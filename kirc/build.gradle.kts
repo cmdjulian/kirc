@@ -81,6 +81,17 @@ fun Task.usesRegistries() {
     finalizedBy(stopRegistries)
 }
 
+// The registries keep what is pushed in memory (tmpfs) until they stop. The resource tests push several GiB each, so
+// they start them afresh: resourceTest and nativeResourceTest in one build then do not need the memory of both.
+fun Task.usesFreshRegistries() {
+    if (!integrationEnabled) return
+    usesRegistries()
+    // runs before the "up" of usesRegistries (doFirst prepends)
+    doFirst {
+        execOperations.exec { commandLine("bash", registriesScript.absolutePath, "down", registriesState.absolutePath) }
+    }
+}
+
 tasks.test {
     usesRegistries()
     if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
@@ -101,6 +112,8 @@ tasks.named("nativeTest") {
 // Bounded memory (docs/v2-plan.md, "Resources"): push, pull and copy of a ~2.75 GiB image with a 48 MiB heap, on the
 // JVM (resourceTest) and as native image (nativeResourceTest). A source set of its own keeps it out of test/nativeTest.
 val resourceTestSourceSet: SourceSet = sourceSets.create("resourceTest")
+// associated with main, so the test can read kirc's internal transfer thread counter (Transfers.alive)
+kotlin.target.compilations.named("resourceTest") { associateWith(kotlin.target.compilations.getByName("main")) }
 configurations["resourceTestImplementation"].extendsFrom(configurations.testImplementation.get(), configurations.implementation.get())
 configurations["resourceTestRuntimeOnly"].extendsFrom(configurations.testRuntimeOnly.get(), configurations.runtimeOnly.get())
 dependencies {
@@ -117,7 +130,7 @@ val resourceTest = tasks.register<Test>("resourceTest") {
     maxHeapSize = "48m"
     shouldRunAfter(tasks.test)
     testLogging.showStandardStreams = true
-    usesRegistries()
+    usesFreshRegistries()
     if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
 }
 
@@ -134,7 +147,7 @@ graalvmNative {
 }
 
 tasks.named("nativeResourceTest") {
-    usesRegistries()
+    usesFreshRegistries()
 }
 
 // Coverage comes from test; without this, kover would make check (and so build) run the slow resource test too.

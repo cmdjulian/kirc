@@ -27,6 +27,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.random.Random
+import java.util.concurrent.atomic.AtomicInteger
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -123,6 +124,35 @@ class ArchiveTransferTest {
         assertThat(none.digest).isEqualTo(generated.digest)
         assertThat(ImageManifest.parse(registry.manifest("none", "v1")!!.second).layers.map { it.mediaType }).containsOnly(MediaTypes.DOCKER_LAYER_TAR)
         assertLayersMatchDiffIds("none", none.digest)
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(Compression::class)
+    fun `at most two layers are compressed with zstd at once, others use the parallelism`(compression: Compression, @TempDir dir: Path) {
+        val layers = (1..6).map { ImageBuilder.layer("layer-$it", Compression.NONE) }
+        val archive = file(dir, ArchiveBuilder.docker25(Saved(ImageBuilder.image(amd64, layers = layers), "app:v1")))
+        // slow uploads, so the transfers overlap
+        registry.upload = { _, _ ->
+            Thread.sleep(100)
+            false
+        }
+        val running = AtomicInteger()
+        val maxRunning = AtomicInteger()
+        val listener = ProgressListener { event ->
+            when (event.kind) {
+                ProgressEvent.Kind.STARTED -> maxRunning.accumulateAndGet(running.incrementAndGet(), ::maxOf)
+                ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED -> running.decrementAndGet()
+                else -> Unit
+            }
+        }
+
+        images.push(registry.reference("app:v1"), archive, PushOptions.builder().parallelism(6).layerCompression(compression).progress(listener).build())
+
+        if (compression == Compression.ZSTD) {
+            assertThat(maxRunning.get()).isEqualTo(MAX_ZSTD_ENCODERS)
+        } else {
+            assertThat(maxRunning.get()).isGreaterThan(MAX_ZSTD_ENCODERS)
+        }
     }
 
     @ParameterizedTest(name = "{0}")

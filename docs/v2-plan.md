@@ -110,9 +110,47 @@ Rules:
 - Facade methods are one-liners; a reflection test asserts method parity across the three APIs.
 - Facades never return a raw `InputStream` (reading it would block the caller). Streaming goes through sinks/callbacks that run on the virtual thread: `blob(repo, digest, target: Path)`, `blob(repo, digest) { input -> … }`, `export(refs, out: OutputStream)`.
 - Cancellation (coroutine cancel / Reactor dispose) → `Thread.interrupt()` → exchange aborted.
-- MDC is copied into the virtual thread.
+- No MDC copying (phase 7, see below): callbacks run on new virtual threads without the caller's thread locals.
 - Locks are `ReentrantLock`, never `synchronized` (JDK 21 pinning).
 - Java ergonomics: overloads instead of default args, `Options` builders, `@JvmStatic` factories, `String` overloads for references.
+
+Decided in phase 7:
+- Entry points: `RegistryClient.suspending()` → `SuspendingRegistryClient`, `RegistryClient.reactive()` →
+  `ReactiveRegistryClient` (`KircReactor.reactive(client)` in Java); `images()` on a facade gives
+  `SuspendingImageOperations` / `ReactiveImageOperations` sharing its threads; `blocking` exposes the wrapped core.
+  Each call creates a facade with its own virtual-thread-per-task executor (threads `kirc-coroutines-N` /
+  `kirc-reactor-N`); closing the facade closes it and the client. Archives: `SuspendingImageArchive.open(…)`
+  (suspend) / `ReactiveImageArchive.open(…)` (`Mono`), each archive owning its executor; what reads the archive
+  (`metadata`, `blob`, `verify`) suspends or returns a `Mono`, index lookups (`images`, `image`, `repoTags`, `source`)
+  stay plain; `ArchiveImage.metadata` has twins `metadata(image[, platform|matcher])`.
+- Coroutines: `runInterruptible(dispatcher) { core.x(…) }` with the facade's `ExecutorCoroutineDispatcher`; a
+  cancelled call throws `CancellationException`. Reactor: `Mono.fromCallable { core.x(…) }.subscribeOn(scheduler)`
+  with `Schedulers.fromExecutorService(virtual-thread executor)`, lazy (every subscription calls again), `Mono<Void>`
+  for methods without result, empty for `null`; what an interrupted (disposed) call throws is swallowed, so Reactor
+  does not log it as a dropped error. Pages: `tagPages` / `catalogPages` as `Flow<Page>` / `Flux<Page>`, fetched on
+  demand.
+- No MDC copying (kirc has no logging framework): every call runs on a new virtual thread, so callbacks do not see
+  the caller's `ThreadLocal`s or the coroutine / Reactor context; documented on the facades.
+- No twins for the methods returning a raw `InputStream` (`blob(repository, digest)`, `blobRange`); the parity
+  tests (JVM only, `java.lang.reflect`) list them as the only exclusions besides the client's static factories.
+- Tests: the facades' tests use kirc's test helpers (mock registry), check that the core runs only on the facade's
+  virtual threads (a recording transport), never on `Dispatchers.Default/IO` or Reactor's `parallel` /
+  `boundedElastic` / `single`, and that cancel / dispose / timeout closes the connection the registry sees. Java
+  tests run 100 concurrent resolves on virtual threads against the token-auth `registry:3`, interrupt pull, export
+  and push (plain `InterruptedException`, all transfers aborted, no threads left) and record JFR
+  `jdk.VirtualThreadPinned` (any duration) during concurrent push, pull, copy, export and import: none (JVM only, with
+  a deliberately pinned control thread; events inside the JDK `HttpClient`'s own tasks, whose complete stack has no
+  kirc frame, are left out: JDK 21's HttpClient holds monitors in its internal schedulers and rarely pins its executor's
+  virtual thread for microseconds, which JEP 491 fixes in JDK 24). Leak checks compare the identities of the platform
+  threads kirc causes (the `HttpClient` selector threads and any new non-daemon thread, `TestThreads`), not counts of
+  all threads, which runtime threads started lazily on first use (pollers, carriers, cleaners, also in native images)
+  made flaky. Facade tests check the facade's behaviour after `close()` (`IllegalStateException` in both facades,
+  never a `CancellationException`), closing a Reactor archive on its own thread (`Mono.usingWhen`), on-demand pages
+  and cancelled exports and archive openings; they use a `java.io.tmpdir` of their own per test task (set at image
+  build time for native tests, where `Files.createTempFile` reads it then).
+- Integration: `registry3.basic` and `registry3.token`. Distribution v3 looks a token's signing key up by its RFC 7638
+  JWK thumbprint (or an `x5c` chain), not the libtrust key ID `cesanta/docker_auth` writes by default, so a second
+  `docker_auth` 1.14 (`auth3`) runs the same configuration with `token.disable_legacy_key_id: true` and the same key.
 
 ### Model (`model`)
 
@@ -211,7 +249,7 @@ Decided in phase 6:
 
 - gzip and zstd (de)compression stream with bounded windows; zstd decoding respects the frame window size and rejects windows above a configurable limit (default 128 MiB, like zstd's default max) so a hostile layer cannot exhaust memory.
 - Blobs always stream through a fixed buffer (64 KiB) per transfer: HTTP → digest check → destination.
-- Peak memory ≈ parallel transfers × (buffer + compression window) + manifests (≤ 4 MiB each). zstd windows are typically a few MiB (level 3 ≈ 8 MiB), so `resourceTest` sets its heap limit with that in mind. (Phase 6: the archive resource test checks every step on its own; steps that run aircompressor's zstd encoder or decoder get 10 MiB more old generation than the 32 MiB used for everything else (measured peaks: 33 MiB importing with zstd, 22 MiB exporting tar.zst, 24 MiB verifying zstd layers, 10–13 MiB for the others), for the encoder's input buffer of 4 windows (8 MiB, grown in humongous doubling steps) and the decoder's window.)
+- Peak memory ≈ parallel transfers × (buffer + compression window) + manifests (≤ 4 MiB each). zstd windows are typically a few MiB (level 3 ≈ 8 MiB), so `resourceTest` sets its heap limit with that in mind. (Phase 6: the archive resource test checks every step on its own; steps that run aircompressor's zstd encoder or decoder get 10 MiB more old generation than the 32 MiB used for everything else (measured peaks: 33 MiB importing with zstd, 22 MiB exporting tar.zst, 24 MiB verifying zstd layers, 10–13 MiB for the others), for the encoder's input buffer of 4 windows (8 MiB, grown in humongous doubling steps) and the decoder's window.) (Phase 7: a push compresses at most two layers with zstd at once, `MAX_ZSTD_ENCODERS` in `ArchiveImageSource.kt`, because each running encoder costs about 15 MiB of old generation until a collection; more would not fit a 48 MiB heap. The cap is per push: concurrent zstd pushes need about 30 MiB of heap each. `resourceTest` compares one 384 MiB layer with eight at once (parallelism 8): the old generation's peak may grow by at most 1 MiB per additional transfer; it also checks `/proc/self/fd` and new platform threads (`HttpClient` threads and any non-daemon thread) after every test, and that no transfer thread outlives an interrupted pull of eight layers (all eight running) or push of four. `resourceTest` and `nativeResourceTest` restart the integration registries first, so their in-memory storage does not add up.)
 - No temp files for pull, export or push from a `Path`; one spooled copy for `InputStream` sources.
 
 ### GraalVM

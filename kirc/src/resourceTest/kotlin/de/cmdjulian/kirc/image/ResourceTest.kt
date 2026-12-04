@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.TestThreads
 import de.cmdjulian.kirc.archive.Compression
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.BlobSource
@@ -28,9 +29,9 @@ import org.junit.jupiter.api.Timeout
  * Bounded resource usage (docs/v2-plan.md, "Resources"): a synthetic image with one 2 GiB and three 256 MiB layers,
  * generated on the fly and never held in memory, is pushed, pulled to an OCI layout and copied registry to registry
  * by a JVM (or native image) with a 48 MiB heap, exported to archives (plain, gzip and zstd) and imported back (layers
- * compressed while uploading, or verified by decompressing them); 8 layers transferred at once stay within the same
- * bound, and
- * interrupted transfers leave no files or threads behind. Run by the Gradle tasks `resourceTest` and `nativeResourceTest`.
+ * compressed while uploading, or verified by decompressing them); eight 384 MiB layers transferred at once need no
+ * more memory than one but a small allowance per transfer; interrupted transfers (also eight at once) leave no
+ * files, file descriptors or threads behind. Run by the Gradle tasks `resourceTest` and `nativeResourceTest`.
  */
 @Tag("resource")
 @Tag("integration")
@@ -125,34 +126,47 @@ class ResourceTest {
         }
     }
 
+    /**
+     * Push and pull of one 384 MiB layer, then of eight at once (parallelism 8, 3 GiB): the old generation's peak may
+     * grow by [PER_TRANSFER_ALLOWANCE] per additional transfer at most (buffers, connections), whatever the layers'
+     * size.
+     */
     @Test
-    fun `memory scales with parallel transfers, not size - 8 layers at once`() {
-        val sizes = List(8) { 256L shl 20 }
-        val image = SyntheticImage(sizes, seed = 100)
+    fun `memory scales with parallel transfers, not size - 8 layers of 384 MiB at once`() {
+        val single = SyntheticImage(listOf(LARGE_LAYER), seed = 100)
+        val eight = SyntheticImage(List(8) { LARGE_LAYER }, seed = 110)
         bounded { client, layout ->
-            val reference = SOURCE.repository("resource-parallel").withTag("v1")
-            val pushed = timed("push x8") { client.images().push(reference, image, PushOptions.builder().parallelism(8).build()) }
-            assertThat(pushed.digest).isEqualTo(image.root.digest)
-            val pulled = timed("pull x8") { client.images().pull(reference, layout, PullOptions.builder().parallelism(8).build()) }
-            assertThat(pulled.transferredBytes).isEqualTo(sizes.sum() + image.config.size)
+            fun pushAndPull(image: SyntheticImage, name: String): Long = measured("push and pull $name") {
+                val reference = PARALLEL.repository("resource-parallel").withTag(name)
+                val pushed = client.images().push(reference, image, PushOptions.builder().parallelism(8).build())
+                assertThat(pushed.digest).isEqualTo(image.root.digest)
+                val pulled = client.images().pull(reference, layout.resolve(name), PullOptions.builder().parallelism(8).build())
+                assertThat(pulled.transferredBytes).isEqualTo(image.layers.sumOf { it.size } + image.config.size)
+            }
+
+            val one = pushAndPull(single, "one")
+            val all = pushAndPull(eight, "eight")
+
+            println("peak old generation: ${one shr 10} KiB for one layer, ${all shr 10} KiB for eight at once")
+            assertThat(all).describedAs("peak of eight parallel transfers vs one").isLessThanOrEqualTo(one + 7 * PER_TRANSFER_ALLOWANCE)
         }
     }
 
     @Test
     fun `cancelled transfers leave no files or threads behind`() {
-        val pulledImage = SyntheticImage(List(4) { 128L shl 20 }, seed = 200)
+        val pulledImage = SyntheticImage(List(8) { 128L shl 20 }, seed = 200)
         val pushedImage = SyntheticImage(List(4) { 128L shl 20 }, seed = 300)
         bounded { client, layout ->
             val reference = SOURCE.repository("resource-cancel").withTag("v1")
-            client.images().push(reference, pulledImage)
+            client.images().push(reference, pulledImage, PushOptions.builder().parallelism(8).build())
 
-            interruptMidway("pull") { listener ->
-                client.images().pull(reference, layout, PullOptions.builder().parallelism(4).progress(listener).build())
+            interruptMidway("pull x8", pulledImage.layers.map { it.digest }) { listener ->
+                client.images().pull(reference, layout, PullOptions.builder().parallelism(8).progress(listener).build())
             }
             Files.walk(layout).use { files -> assertThat(files.filter { it.fileName.toString().endsWith(".part") }.toList()).describedAs("partial files").isEmpty() }
 
-            interruptMidway("push") { listener ->
-                client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, PushOptions.builder().progress(listener).build())
+            interruptMidway("push x4", pushedImage.layers.map { it.digest }) { listener ->
+                client.images().push(SOURCE.repository("resource-cancel-push").withTag("v1"), pushedImage, PushOptions.builder().parallelism(4).progress(listener).build())
             }
         }
     }
@@ -167,8 +181,8 @@ class ResourceTest {
         println("max heap: ${maxHeap shr 20} MiB")
         assertThat(maxHeap).describedAs("run with -Xmx48m").isLessThanOrEqualTo(64L shl 20)
         val tempEntries = tempDirectoryEntries()
-        val threads = platformThreads()
-        val threadNames = platformThreadNames()
+        val threads = TestThreads.platformThreads()
+        val descriptors = openFileDescriptors()
         val layout = Files.createTempDirectory("kirc-resource-")
         resetPeaks()
         try {
@@ -189,11 +203,51 @@ class ResourceTest {
         }
         assertThat(Files.exists(layout)).isFalse()
         assertThat(tempDirectoryEntries()).describedAs("temporary files left").isSubsetOf(tempEntries)
-        waitUntil({ "platform threads back to $threads, new: ${platformThreadNames() - threadNames}" }) { platformThreads() <= threads }
+        TestThreads.awaitEnded(threads)
+        if (descriptors != null) {
+            // closed connections and files release their descriptors at once; give the JDK's cleaners a moment
+            waitUntil({ "open file descriptors back to ${descriptors.size}, new: ${openFileDescriptors().orEmpty() - descriptors}" }) {
+                openFileDescriptors()!!.size <= descriptors.size
+            }
+        }
     }
 
-    /** Runs [operation] on a new thread and interrupts it after 64 MiB were transferred; it must stop promptly. */
-    private fun interruptMidway(name: String, operation: (ProgressListener) -> Unit) {
+    /**
+     * Measures the old generation's peak (the heap's if there is no old generation pool) while [block] runs; it must
+     * also stay below [OLD_GEN_LIMIT].
+     */
+    private fun measured(name: String, block: () -> Unit): Long {
+        resetPeaks()
+        timed(name, block)
+        val peaks = peaks()
+        val oldGen = peaks.filterKeys { isOldGen(it) }
+        val peak = if (oldGen.isNotEmpty()) oldGen.values.sum() else peaks.values.sum()
+        assertThat(peak).describedAs("peak of $name").isLessThan(if (oldGen.isNotEmpty()) OLD_GEN_LIMIT else HEAP_LIMIT)
+        return peak
+    }
+
+    /**
+     * The open file descriptors of this process with what they point to (`/proc/self/fd`, Linux only; `null`
+     * elsewhere): files, sockets, pipes and epoll instances of the `HttpClient`s. Devices are left out: the runtime
+     * opens `/dev/random` and `/dev/urandom` on first use (e.g. for `UUID`s) and keeps them for the process.
+     */
+    private fun openFileDescriptors(): Set<String>? {
+        val fds = File("/proc/self/fd")
+        if (!fds.isDirectory) return null
+        return fds.listFiles().orEmpty().mapNotNullTo(HashSet()) { fd ->
+            try {
+                Files.readSymbolicLink(fd.toPath()).toString().takeUnless { it.startsWith("/dev/") }?.let { "${fd.name} -> $it" }
+            } catch (_: java.io.IOException) {
+                null // closed while listing (e.g. the directory stream itself)
+            }
+        }
+    }
+
+    /**
+     * Runs [operation] on a new thread and interrupts it once all [layers] are being transferred at once and 64 MiB
+     * were transferred; it must stop promptly with `InterruptedException`, and no transfer thread may outlive it.
+     */
+    private fun interruptMidway(name: String, layers: List<Digest>, operation: (ProgressListener) -> Unit) {
         val transferred = java.util.concurrent.ConcurrentHashMap<Digest, Long>()
         val listener = ProgressListener { transferred[it.descriptor.digest] = it.bytes }
         val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
@@ -204,10 +258,14 @@ class ResourceTest {
                 failure.set(e)
             }
         }
-        waitUntil({ "$name transferred ${transferred.values.sum()} bytes" }) { transferred.values.sum() >= 64L shl 20 || !caller.isAlive }
+        waitUntil({ "$name transferred ${transferred.values.sum()} bytes, ${layers.count { (transferred[it] ?: 0) > 0 }} of ${layers.size} layers" }) {
+            (layers.all { (transferred[it] ?: 0) > 0 } && transferred.values.sum() >= 64L shl 20) || !caller.isAlive
+        }
         caller.interrupt()
         assertThat(caller.join(java.time.Duration.ofSeconds(30))).describedAs("$name stopped").isTrue()
         assertThat(failure.get()).describedAs("$name failure").isInstanceOf(InterruptedException::class.java)
+        // the operation returns only after all of its transfer threads ended
+        assertThat(Transfers.alive.get()).describedAs("$name: transfer threads alive").isZero()
         println("$name interrupted after ${transferred.values.sum() shr 20} MiB")
     }
 
@@ -313,15 +371,6 @@ class ResourceTest {
     private fun tempDirectoryEntries(): Set<String> = File(System.getProperty("java.io.tmpdir")).list().orEmpty()
         .filter { it.startsWith("kirc") }.toSet()
 
-    /**
-     * Live platform threads, without the virtual thread scheduler's carriers (they come and go with load) and the JDK's
-     * timer thread for sleeping virtual threads (started once, on first use).
-     */
-    private fun platformThreads(): Int = platformThreadNames().size
-
-    private fun platformThreadNames(): List<String> =
-        Thread.getAllStackTraces().keys.filter { it.isAlive && !it.isVirtual && it.name !in JDK_THREADS && !it.name.startsWith("ForkJoinPool") }.map { it.name }
-
     private fun waitUntil(what: () -> String, condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (!condition()) {
@@ -331,10 +380,20 @@ class ResourceTest {
     }
 
     private companion object {
-        val JDK_THREADS = setOf("VirtualThread-unparker")
-
         val SOURCE = Target.REGISTRY2_ANONYMOUS
         val DESTINATION = Target.REGISTRY3_ANONYMOUS
+
+        /** The registry of the parallel test, so the registries' in-memory storage is spread. */
+        val PARALLEL = Target.ZOT_ANONYMOUS
+
+        /** The layer size of the parallel test. */
+        const val LARGE_LAYER: Long = 384L shl 20
+
+        /**
+         * How much the old generation's peak may grow per additional parallel transfer: its buffers (64 KiB), the
+         * connection's and the pooled `HttpClient`'s buffers, a progress tracker. Far below one layer.
+         */
+        const val PER_TRANSFER_ALLOWANCE: Long = 1L shl 20
 
         /** The old generation's peak; a single 2 GiB layer, or even one of 256 MiB, could never fit. */
         const val OLD_GEN_LIMIT: Long = 32L shl 20
