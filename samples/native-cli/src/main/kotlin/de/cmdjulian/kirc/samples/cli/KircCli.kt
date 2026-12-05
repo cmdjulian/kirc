@@ -55,6 +55,15 @@ internal class KircCli : CliktCommand(name = "kirc") {
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
+    override fun helpEpilog(context: Context): String = """
+        |Transports (no prefix defaults to registry):
+        |  [docker://]<registry/repo[:tag|@digest]>   Remote OCI/Docker registry (default)
+        |  oci:<dir>[:tag]                           Local OCI image layout directory
+        |  oci-archive:<file.tar[.gz|.zst]>[:tag]    OCI image archive tarball
+        |  docker-archive:<file.tar[.gz|.zst]>[:tag] Docker image archive tarball
+        |  docker-daemon:<repo[:tag]>                Local Docker daemon via socket
+    """.trimMargin()
+
     override fun run() {
         if (debug) {
             System.setProperty("org.slf4j.simpleLogger.log.de.cmdjulian.kirc.http", "debug")
@@ -90,6 +99,17 @@ private class CopyCommand : CliktCommand(name = "copy") {
     private val destinationRaw: String by argument("DESTINATION", help = "Destination image location")
 
     override fun help(context: Context): String = "Copy an image from SOURCE to DESTINATION."
+
+    override fun helpEpilog(context: Context): String = """
+        |Transports: [docker://]ref, oci:dir[:tag], oci-archive:file[.tar|.tar.gz|.tar.zst],
+        |docker-archive:file[.tar|.tar.gz|.tar.zst], docker-daemon:ref.
+        |
+        |Examples:
+        |  kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
+        |  kirc copy alpine:3.21 oci:/tmp/alpine-layout
+        |  kirc copy alpine:3.21 docker-archive:alpine.tar.zst
+        |  kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
+    """.trimMargin()
 
     override fun run() = runBlocking {
         val src = parseImageLocation(sourceRaw)
