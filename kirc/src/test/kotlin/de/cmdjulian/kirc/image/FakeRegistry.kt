@@ -171,8 +171,13 @@ class FakeRegistry : AutoCloseable {
         }
         val inFlight = blobGetsInFlight.incrementAndGet()
         maxBlobGetsInFlight.accumulateAndGet(inFlight, ::maxOf)
+        var decremented = false
         try {
             if (blobGet(repository, digest, exchange)) return
+            // Decrement before sending the response so the client cannot finish and launch the next
+            // transfer before this handler exits, which would otherwise overcount in-flight gets.
+            blobGetsInFlight.decrementAndGet()
+            decremented = true
             val range = exchange.requestHeaders.getFirst("Range")?.removePrefix("bytes=")
             if (range != null) {
                 val start = range.substringBefore('-').toInt()
@@ -182,7 +187,7 @@ class FakeRegistry : AutoCloseable {
                 exchange.respond(200, bytes, "Content-Type" to "application/octet-stream", "Docker-Content-Digest" to digest.toString())
             }
         } finally {
-            blobGetsInFlight.decrementAndGet()
+            if (!decremented) blobGetsInFlight.decrementAndGet()
         }
     }
 
