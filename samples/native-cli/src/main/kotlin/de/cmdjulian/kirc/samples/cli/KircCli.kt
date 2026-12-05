@@ -76,6 +76,10 @@ private class CopyCommand : CliktCommand(name = "copy") {
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures of a multi-platform index").flag()
+    private val includeReferrers: Boolean by option(
+        "--include-referrers",
+        help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures)",
+    ).flag()
     private val format: String? by option("-f", "--format", help = "Manifest/archive format (oci, v2s2, v2s1)").choice(
         "oci",
         "v2s2",
@@ -126,6 +130,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                             dest.reference,
                             platforms = filter,
                             parallelism = parallelism,
+                            referrers = includeReferrers,
                             destinationClient = destClient,
                             progress = renderer::onEvent,
                         )
@@ -671,6 +676,11 @@ private class SyncCommand : CliktCommand(name = "sync") {
         "docker",
     )
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures").flag()
+    private val includeReferrers: Boolean by option(
+        "--include-referrers",
+        help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures)",
+    ).flag()
+    private val tagRegexRaw: String? by option("--tag-regex", help = "Only sync tags matching this regular expression")
     private val parallelism: Int by option(
         "-j",
         "--parallelism",
@@ -700,7 +710,15 @@ private class SyncCommand : CliktCommand(name = "sync") {
         val srcRepo = parseRepo(sourceRaw.removePrefix("docker://"))
 
         createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
-            val tags = srcClient.tags(srcRepo)
+            val tagPattern = tagRegexRaw?.let {
+                try {
+                    Regex(it)
+                } catch (e: IllegalArgumentException) {
+                    throw UsageError("invalid --tag-regex: ${e.message}")
+                }
+            }
+            val allTags = srcClient.tags(srcRepo)
+            val tags = if (tagPattern != null) allTags.filter { tagPattern.containsMatchIn(it) } else allTags
             if (dryRun) {
                 for (tag in tags) {
                     println("DRY-RUN: would sync ${srcRepo.withTag(Tag(tag))} -> $destinationRaw:$tag")
@@ -718,6 +736,7 @@ private class SyncCommand : CliktCommand(name = "sync") {
                                 destRepo.withTag(t),
                                 platforms = filter,
                                 parallelism = parallelism,
+                                referrers = includeReferrers,
                                 destinationClient = destClient,
                                 progress = renderer::onEvent,
                             )
