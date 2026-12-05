@@ -82,7 +82,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 images = manifestJson.map(::legacyImage)
             }
 
-            else -> corrupt("$file is no image archive: it has neither $MANIFEST_JSON nor $INDEX_JSON")
+            else -> ArchiveErrors.corrupt("$file is no image archive: it has neither $MANIFEST_JSON nor $INDEX_JSON")
         }
     }
 
@@ -176,7 +176,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** The entry holding blob [digest]. */
     internal fun blobEntry(digest: Digest): TarEntry = content.entry(paths[digest] ?: "blobs/${digest.algorithm.value}/${digest.hex}")
-        ?: corrupt("blob $digest missing in $file")
+        ?: ArchiveErrors.corrupt("blob $digest missing in $file")
 
     /** The position of blob [digest] in the archive, for reading blobs in archive order. */
     internal fun ordinal(digest: Digest): Int = if (digest in generated) -1 else blobEntry(digest).ordinal
@@ -197,7 +197,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
         if (layers.size != layers1.size) return@flatMap emptyList()
         val diffIds = resolver.config(config).parsed.rootfs.diffIds
         if (diffIds.size != layers.size) {
-            corrupt("image ${descriptor.digest} in $file has ${layers.size} layers but its config lists ${diffIds.size} diff ids")
+            ArchiveErrors.corrupt(
+                "image ${descriptor.digest} in $file has ${layers.size} layers but its config lists ${diffIds.size} diff ids",
+            )
         }
         layers.zip(diffIds, ::LayerDiffId).filterNot { MediaTypes.isNonDistributable(it.layer.mediaType) }
     }
@@ -221,9 +223,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 val actual = try {
                     compression.decompress(raw, options.maxZstdWindow).use { Digest.compute(it, diffId.algorithm) }
                 } catch (e: ClosedByInterruptException) {
-                    throw interrupted(e)
+                    throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
-                    corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
+                    ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
                 }
                 if (actual != diffId) {
                     throw DigestMismatchException(
@@ -241,14 +243,18 @@ public class ImageArchive private constructor(private val content: TarContent, p
     private fun readIndex(entry: TarEntry): ImageIndex = try {
         ImageIndex.parse(content.read(entry, ManifestResponse.MAX_SIZE, INDEX_JSON))
     } catch (e: InvalidManifestException) {
-        corrupt("invalid $INDEX_JSON in $file: ${e.message}", e)
+        ArchiveErrors.corrupt("invalid $INDEX_JSON in $file: ${e.message}", e)
     }
 
     private fun checkLayout() {
         val layout = content.entry(OCI_LAYOUT) ?: return
         val text = content.read(layout, 4096, OCI_LAYOUT).decodeToString()
         val version = Regex("\"imageLayoutVersion\"\\s*:\\s*\"([^\"]*)\"").find(text)?.groupValues?.get(1)
-        if (version == null || !version.startsWith("1.")) corrupt("unsupported $OCI_LAYOUT in $file: image layout version $version")
+        if (version == null ||
+            !version.startsWith("1.")
+        ) {
+            ArchiveErrors.corrupt("unsupported $OCI_LAYOUT in $file: image layout version $version")
+        }
     }
 
     /** The images of an OCI layout, one per distinct root (Docker writes one entry per tag), named by its annotations. */
@@ -296,7 +302,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
         val attestations = ArrayList<Descriptor>()
         val index = resolver.manifest(root)
         if (collectAvailable(index, 0, images, attestations)) return root
-        if (images.isEmpty()) corrupt("$file has no platform image of ${root.digest}: the manifests its index lists are missing")
+        if (images.isEmpty()) {
+            ArchiveErrors.corrupt(
+                "$file has no platform image of ${root.digest}: the manifests its index lists are missing",
+            )
+        }
         if (images.size == 1) return images.single()
         val digests = images.map { it.digest.toString() }.toSet()
         val entries = images + attestations.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in digests }
@@ -317,8 +327,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
         images: MutableList<Descriptor>,
         attestations: MutableList<Descriptor>,
     ): Boolean {
-        if (depth > MAX_DEPTH) corrupt("image indexes nested deeper than $MAX_DEPTH levels at ${index.digest} in $file")
-        val parsed = index.parsed as? ImageIndex ?: corrupt("${index.digest} in $file is not an image index")
+        if (depth > MAX_DEPTH) ArchiveErrors.corrupt("image indexes nested deeper than $MAX_DEPTH levels at ${index.digest} in $file")
+        val parsed = index.parsed as? ImageIndex ?: ArchiveErrors.corrupt("${index.digest} in $file is not an image index")
         var complete = true
         for (entry in parsed.manifests) {
             if (!has(entry.digest)) {
@@ -346,20 +356,22 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** An image of a `docker save` archive before Docker 25: its manifest is generated from `manifest.json`. */
     private fun legacyImage(entry: ManifestJsonEntry): ArchiveImage {
-        val configEntry = content.entry(entry.config) ?: corrupt("config ${entry.config} of $MANIFEST_JSON missing in $file")
+        val configEntry = content.entry(entry.config) ?: ArchiveErrors.corrupt("config ${entry.config} of $MANIFEST_JSON missing in $file")
         val configBytes = content.read(configEntry, ManifestResponse.MAX_SIZE, "config")
         val configDigest = Digest.of(configBytes)
         val config = try {
             ImageConfig.parse(configBytes)
         } catch (e: InvalidManifestException) {
-            corrupt("invalid config ${entry.config} in $file: ${e.message}", e)
+            ArchiveErrors.corrupt("invalid config ${entry.config} in $file: ${e.message}", e)
         }
         val diffIds = config.rootfs.diffIds
         if (diffIds.size != entry.layers.size) {
-            corrupt("image ${entry.config} in $file has ${entry.layers.size} layers but its config lists ${diffIds.size} diff ids")
+            ArchiveErrors.corrupt(
+                "image ${entry.config} in $file has ${entry.layers.size} layers but its config lists ${diffIds.size} diff ids",
+            )
         }
         paths[configDigest] = configEntry.name
-        val layerEntries = entry.layers.map { content.entry(it) ?: corrupt("layer $it of $MANIFEST_JSON missing in $file") }
+        val layerEntries = entry.layers.map { content.entry(it) ?: ArchiveErrors.corrupt("layer $it of $MANIFEST_JSON missing in $file") }
         val compressions = layerEntries.map { Compression.sniff(it.head) }
         // Docker schema 2 has no zstd media type: like containerd, such an image gets an OCI manifest
         val docker = Compression.ZSTD !in compressions
@@ -458,7 +470,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
             } else {
                 null to top
             }
-            val image = manifest.parsed as? ImageManifest ?: corrupt("${manifest.digest} in $file is not an image manifest")
+            val image = manifest.parsed as? ImageManifest ?: ArchiveErrors.corrupt("${manifest.digest} in $file is not an image manifest")
             val config = resolver.config(image.config)
             val platform = config.parsed.platform
             if (index == null && filter.strict &&
@@ -515,7 +527,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
         private inline fun <T> wrapInvalid(block: () -> T): T = try {
             block()
         } catch (e: InvalidManifestException) {
-            corrupt("${e.message} in $file", e)
+            ArchiveErrors.corrupt("${e.message} in $file", e)
         }
     }
 
@@ -565,8 +577,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: IOException) {
                     // the spool file's channel or [input] was interrupted (a socket timeout is no interrupt)
                     val interruptedIo = e is InterruptedIOException && e !is SocketTimeoutException
-                    if (e is ClosedByInterruptException || interruptedIo) throw interrupted(e)
-                    corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                    if (e is ClosedByInterruptException || interruptedIo) throw ArchiveErrors.interrupted(e)
+                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
                 return create(TarContent.open(spool, Compression.NONE, settings, true), settings)
             } catch (e: Throwable) {

@@ -50,9 +50,10 @@ public class CredentialHelper private constructor(builder: Builder) {
     /** The program on the search path, `null` if it is not installed. */
     public fun executable(): Path? {
         val names = if (windows) {
-            (pathExt?.takeIf { it.isNotBlank() } ?: ".COM;.EXE;.BAT;.CMD").split(';').filter { it.isNotBlank() }.map {
-                program + it.lowercase()
-            }
+            val path = pathExt?.takeIf(String::isNotBlank) ?: ".COM;.EXE;.BAT;.CMD"
+            path.split(';')
+                .filter(String::isNotBlank)
+                .map { program + it.lowercase() }
         } else {
             listOf(program)
         }
