@@ -13,6 +13,8 @@ import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
+import de.cmdjulian.kirc.image.RecordedProgress
+import de.cmdjulian.kirc.image.StoredManifest
 import de.cmdjulian.kirc.image.TestImage
 import de.cmdjulian.kirc.image.TestLayer
 import de.cmdjulian.kirc.image.TransferOption
@@ -96,15 +98,14 @@ class ArchiveTransferTest {
         shuffle: Random? = null,
     ): Path = Files.write(Files.createTempFile(dir, "archive", ".tar"), ArchiveBuilder.tar(entries, compression, shuffle))
 
-    private fun pushedManifest(repository: String, digest: Digest): Pair<String, ByteArray> =
-        registry.manifest(repository, digest.toString())!!
+    private fun pushedManifest(repository: String, digest: Digest): StoredManifest = registry.manifest(repository, digest.toString())!!
 
     private fun configOf(image: TestImage): ImageConfig =
         ImageConfig.parse(image.blobs.getValue(ImageManifest.parse(image.manifestBytes()).config.digest))
 
     /** Checks that every layer of the image manifest [digest] in [repository] unpacks to the diff ids of its config. */
     private fun assertLayersMatchDiffIds(repository: String, digest: Digest) {
-        val manifest = ImageManifest.parse(pushedManifest(repository, digest).second)
+        val manifest = ImageManifest.parse(pushedManifest(repository, digest).bytes)
         val config = ImageConfig.parse(registry.blob(repository, manifest.config.digest)!!)
         manifest.layers.map { layer ->
             val bytes = registry.blob(repository, layer.digest)!!
@@ -119,11 +120,11 @@ class ArchiveTransferTest {
     fun `legacy docker save - uncompressed layers are gzipped like docker push, deterministically`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app")), docker = true)
         val archive = file(dir, ArchiveBuilder.legacy(Saved(image, "app:v1")))
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         val pushed = images.push(registry.reference("app:v1"), archive, TransferOption.progress(listener))
 
-        val [mediaType, bytes] = registry.manifest("app", "v1")!!
+        (val mediaType, val bytes) = registry.manifest("app", "v1")!!
         mediaType shouldBe MediaTypes.DOCKER_MANIFEST
         Digest.of(bytes) shouldBe pushed.digest
         (val config, val layers) = ImageManifest.parse(bytes)
@@ -159,7 +160,7 @@ class ArchiveTransferTest {
         val archive = file(dir, ArchiveBuilder.legacy(Saved(image, "app:v1")))
 
         val zstd = images.push(registry.reference("zstd:v1"), archive, Compression.ZSTD)
-        val [zstdType, zstdBytes] = registry.manifest("zstd", "v1")!!
+        (val zstdType = mediaType, val zstdBytes = bytes) = registry.manifest("zstd", "v1")!!
         zstdType shouldBe MediaTypes.OCI_MANIFEST
         ImageManifest.parse(zstdBytes).config.mediaType shouldBe MediaTypes.OCI_CONFIG
         ImageManifest.parse(zstdBytes).layers.map { it.mediaType }.shouldContainOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
@@ -168,7 +169,7 @@ class ArchiveTransferTest {
         val none = images.push(registry.reference("none:v1"), archive, Compression.NONE)
         val generated = ImageArchive.open(archive).use { it.metadata().manifest }
         none.digest shouldBe generated.digest
-        ImageManifest.parse(registry.manifest("none", "v1")!!.second).layers.map { it.mediaType }.shouldContainOnly(
+        ImageManifest.parse(registry.manifest("none", "v1")!!.bytes).layers.map { it.mediaType }.shouldContainOnly(
             MediaTypes.DOCKER_LAYER_TAR,
         )
         assertLayersMatchDiffIds("none", none.digest)
@@ -211,11 +212,11 @@ class ArchiveTransferTest {
             "oci" to ArchiveBuilder.oci(Saved(image, "multi:v1")),
             "docker25" to ArchiveBuilder.docker25(Saved(image, "multi:v1")),
         )) {
-            val [listener, events] = events()
+            (val listener, val events) = events()
             val pushed =
                 images.push(registry.reference("$name:v1"), file(dir, entries, compression, Random(2)), TransferOption.progress(listener))
             pushed.digest shouldBe image.digest
-            registry.manifest(name, "v1")!!.second shouldBe image.manifestBytes()
+            registry.manifest(name, "v1")!!.bytes shouldBe image.manifestBytes()
             image.blobs.forEach { [digest, bytes] -> registry.blob(name, digest) shouldBe bytes }
             if (compression != Compression.NONE) {
                 // a compressed archive is read once more, one blob after the other
@@ -242,12 +243,12 @@ class ArchiveTransferTest {
 
         val pushed = images.push(registry.reference("multi:v1"), archive)
 
-        val index = ImageIndex.parse(registry.manifest("multi", "v1")!!.second)
+        val index = ImageIndex.parse(registry.manifest("multi", "v1")!!.bytes)
         pushed.digest shouldNotBe image.digest
         val manifests = index.manifests.filter { !it.isAttestation }
         manifests.map { it.platform }.shouldContainExactly(amd64, arm64)
         manifests.forEach { entry ->
-            ImageManifest.parse(pushedManifest("multi", entry.digest).second).layers.map {
+            ImageManifest.parse(pushedManifest("multi", entry.digest).bytes).layers.map {
                 it.mediaType
             }.shouldContainOnly(MediaTypes.OCI_LAYER_TAR_GZIP)
             assertLayersMatchDiffIds("multi", entry.digest)
@@ -305,7 +306,7 @@ class ArchiveTransferTest {
         // only the platform it has, its manifest unchanged
         val pushed = images.push(registry.reference("app:v1"), file(dir, entries, compression))
         pushed.digest shouldBe platforms[0].digest
-        registry.manifest("app", "v1")!!.second shouldBe platforms[0].manifestBytes()
+        registry.manifest("app", "v1")!!.bytes shouldBe platforms[0].manifestBytes()
         platforms[0].blobs.forEach { [digest, bytes] -> registry.blob("app", digest) shouldBe bytes }
 
         // a platform filter that the archive cannot serve
@@ -402,7 +403,7 @@ class ArchiveTransferTest {
         val name = "${registry.registry.value}/saved/app:v1"
         val archive = file(dir, ArchiveBuilder.docker25(Saved(image, name)))
         images.push(archive).reference.toString() shouldBe name
-        registry.manifest("saved/app", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("saved/app", "v1")!!.bytes shouldBe image.manifestBytes()
 
         images.push(registry.reference("layout:v1"), image.writeLayout(dir.resolve("layout"))).digest shouldBe image.digest
         images.push("${registry.registry.value}/archive:v1", archive).digest shouldBe image.digest
@@ -415,7 +416,7 @@ class ArchiveTransferTest {
         ImageArchive.open(file(dir, ArchiveBuilder.legacy(Saved(image, "one:v1"), Saved(two, "two:v1")))).use { archive2 ->
             shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), archive2.source()) }
             val pushed = images.push(registry.reference("two:v1"), archive2.image("two:v1").source())
-            ImageManifest.parse(registry.manifest("two", "v1")!!.second).config.digest shouldBe
+            ImageManifest.parse(registry.manifest("two", "v1")!!.bytes).config.digest shouldBe
                 ImageManifest.parse(two.manifestBytes()).config.digest
             pushed.root.platform shouldBe arm64
         }
@@ -442,7 +443,7 @@ class ArchiveTransferTest {
             }
             exchange.requestMethod == "PATCH"
         }
-        val [listener, events] = events()
+        (val listener, val events) = events()
         val failure = AtomicReference<Throwable>()
         ImageArchive.open(archive).use { opened ->
             val caller = Thread.ofVirtual().start {
@@ -493,7 +494,7 @@ class ArchiveTransferTest {
     fun `Docker 25 export has the layout docker save writes`() {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app", Compression.ZSTD)))
         registry.put("app", image, "v1")
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         val bytes =
             ByteArrayOutputStream().also {
@@ -521,7 +522,7 @@ class ArchiveTransferTest {
             "${registry.registry.value}/app",
             mapOf("v1" to manifest.layers.last().digest.hex),
         )
-        blobs.forEach { entries.getValue(ArchiveBuilder.blob(it)) shouldBe (image.manifests[it]?.second ?: image.blobs.getValue(it)) }
+        blobs.forEach { entries.getValue(ArchiveBuilder.blob(it)) shouldBe (image.manifests[it]?.bytes ?: image.blobs.getValue(it)) }
         events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest } shouldContainExactlyInAnyOrder blobs.drop(1)
     }
 
@@ -568,7 +569,7 @@ class ArchiveTransferTest {
                 if (format == ArchiveFormat.LEGACY) {
                     // no manifest in a legacy archive: the generated one has the same layers and config
                     val original = ImageManifest.parse(image.manifestBytes())
-                    val generated = ImageManifest.parse(registry.manifest("copy-${compression.name.lowercase()}", "v1")!!.second)
+                    val generated = ImageManifest.parse(registry.manifest("copy-${compression.name.lowercase()}", "v1")!!.bytes)
                     generated.layers.map { it.digest } shouldBe original.layers.map { it.digest }
                     generated.config.digest shouldBe original.config.digest
                 } else {
@@ -718,8 +719,8 @@ class ArchiveTransferTest {
         ).encode()
         registry.blobs("long")[Digest.of(config)] = config
         registry.blobs("long")[layerDigest] = gz
-        registry.manifests("long")["v1"] = MediaTypes.OCI_MANIFEST to manifest
-        registry.manifests("long")[Digest.of(manifest).toString()] = MediaTypes.OCI_MANIFEST to manifest
+        registry.manifests("long")["v1"] = StoredManifest(MediaTypes.OCI_MANIFEST, manifest)
+        registry.manifests("long")[Digest.of(manifest).toString()] = StoredManifest(MediaTypes.OCI_MANIFEST, manifest)
 
         for (format in ArchiveFormat.entries) {
             val bytes =
@@ -753,8 +754,8 @@ class ArchiveTransferTest {
         return result
     }
 
-    private fun events(): Pair<ProgressListener, MutableList<ProgressEvent>> {
+    private fun events(): RecordedProgress {
         val events = CopyOnWriteArrayList<ProgressEvent>()
-        return ProgressListener { events += it } to events
+        return RecordedProgress(ProgressListener { events += it }, events)
     }
 }

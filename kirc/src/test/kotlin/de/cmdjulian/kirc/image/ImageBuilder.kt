@@ -27,14 +27,17 @@ class TestLayer(val bytes: ByteArray, val diffId: Digest, val mediaType: String,
     val descriptor: Descriptor get() = Descriptor(mediaType, Digest.of(bytes), bytes.size.toLong())
 }
 
+/** A manifest or index as a registry stores it: its [bytes] and the [mediaType] it was pushed with. */
+class StoredManifest(val mediaType: String, val bytes: ByteArray)
+
 /**
  * An image held in memory: the [root] manifest or index and all manifests and blobs it refers to (by digest). Built
  * with [ImageBuilder]; written to an OCI layout, pushed with the low-level client or served by a [FakeRegistry].
  */
-class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, ByteArray>>, val blobs: Map<Digest, ByteArray>) {
+class TestImage(val root: Descriptor, val manifests: Map<Digest, StoredManifest>, val blobs: Map<Digest, ByteArray>) {
     val digest: Digest get() = root.digest
 
-    fun manifestBytes(digest: Digest = root.digest): ByteArray = manifests.getValue(digest).second
+    fun manifestBytes(digest: Digest = root.digest): ByteArray = manifests.getValue(digest).bytes
 
     /** This image's content plus [others]' (the root stays this one's). */
     fun with(vararg others: TestImage): TestImage =
@@ -44,7 +47,7 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
     fun writeLayout(directory: Path, name: String = "latest"): Path {
         Files.createDirectories(directory)
         Files.writeString(directory.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
-        (manifests.mapValues { it.value.second } + blobs).forEach { [digest, bytes] ->
+        (manifests.mapValues { it.value.bytes } + blobs).forEach { [digest, bytes] ->
             val path = directory.resolve("blobs/${digest.algorithm.value}/${digest.hex}")
             Files.createDirectories(path.parent)
             Files.write(path, bytes)
@@ -58,7 +61,7 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
     fun source(): ImageSource = object : ImageSource {
         override fun root(): Descriptor = root
 
-        override fun manifest(descriptor: Descriptor): ByteArray = manifests.getValue(descriptor.digest).second
+        override fun manifest(descriptor: Descriptor): ByteArray = manifests.getValue(descriptor.digest).bytes
 
         override fun blob(descriptor: Descriptor): BlobSource = BlobSource.of(blobs.getValue(descriptor.digest))
     }
@@ -68,22 +71,24 @@ class TestImage(val root: Descriptor, val manifests: Map<Digest, Pair<String, By
         val repository = reference.repositoryRef
         blobs.values.forEach { client.pushBlob(repository, BlobSource.of(it)) }
         for ([digest, manifest] in ordered()) {
-            if (digest != root.digest) client.putManifest(repository.withDigest(digest), manifest.second, manifest.first)
+            (val mediaType, val bytes) = manifest
+            if (digest != root.digest) client.putManifest(repository.withDigest(digest), bytes, mediaType)
         }
         client.putManifest(reference, manifestBytes(), root.mediaType)
     }
 
     /** The manifests, children before the indexes that refer to them. */
-    fun ordered(): List<Pair<Digest, Pair<String, ByteArray>>> {
-        val result = LinkedHashMap<Digest, Pair<String, ByteArray>>()
+    fun ordered(): Map<Digest, StoredManifest> {
+        val result = LinkedHashMap<Digest, StoredManifest>()
         fun visit(digest: Digest) {
             if (digest in result) return
-            val [mediaType, bytes] = manifests[digest] ?: return
+            val manifest = manifests[digest] ?: return
+            (val mediaType, val bytes) = manifest
             if (MediaTypes.isIndex(mediaType)) ImageIndex.parse(bytes).manifests.forEach { visit(it.digest) }
-            result[digest] = mediaType to bytes
+            result[digest] = manifest
         }
         manifests.keys.forEach(::visit)
-        return result.toList()
+        return result
     }
 }
 
@@ -162,7 +167,7 @@ object ImageBuilder {
         ).encode()
         val blobs = layers.associate { Digest.of(it.bytes) to it.bytes } + (Digest.of(config) to config)
         val root = Descriptor(manifestType, Digest.of(manifest), manifest.size.toLong(), platform = platform)
-        return TestImage(root, mapOf(root.digest to (manifestType to manifest)), blobs)
+        return TestImage(root, mapOf(root.digest to StoredManifest(manifestType, manifest)), blobs)
     }
 
     /** A BuildKit style attestation manifest for [image]: an in-toto layer, listed as `unknown/unknown` in indexes. */
@@ -195,7 +200,7 @@ object ImageBuilder {
         )
         return TestImage(
             root,
-            mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)),
+            mapOf(root.digest to StoredManifest(MediaTypes.OCI_MANIFEST, manifest)),
             mapOf(Digest.of(statement) to statement, Digest.of(config) to config),
         )
     }
@@ -214,7 +219,7 @@ object ImageBuilder {
         val descriptors = entries.map { if (withPlatforms || it.root.platform?.os == "unknown") it.root else it.root.copy(platform = null) }
         val bytes = ImageIndex(2, mediaType, null, descriptors, null, annotations).encode()
         val root = Descriptor(mediaType, Digest.of(bytes), bytes.size.toLong())
-        return TestImage(root, mapOf(root.digest to (mediaType to bytes)), emptyMap()).with(*entries.toTypedArray())
+        return TestImage(root, mapOf(root.digest to StoredManifest(mediaType, bytes)), emptyMap()).with(*entries.toTypedArray())
     }
 
     /** A multi-platform image like buildx builds it: amd64, arm64 and arm/v7, each with an attestation manifest. */
@@ -239,7 +244,7 @@ object ImageBuilder {
         val root = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong(), artifactType = artifactType)
         return TestImage(
             root,
-            mapOf(root.digest to (MediaTypes.OCI_MANIFEST to manifest)),
+            mapOf(root.digest to StoredManifest(MediaTypes.OCI_MANIFEST, manifest)),
             mapOf(Digest.of(payload) to payload, Descriptor.EMPTY.digest to "{}".encodeToByteArray()),
         )
     }

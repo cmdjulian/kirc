@@ -29,12 +29,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * API. Hooks let tests delay or break blob downloads and uploads.
  */
 class FakeRegistry : AutoCloseable {
+    /** An upload session of [repository]: what was uploaded so far. */
+    private class Upload(val repository: String, val content: ByteArrayOutputStream)
+
     val server: TestServer = TestServer.http()
     val registry: Registry = Registry(server.authority)
 
-    private val manifests = ConcurrentHashMap<String, ConcurrentHashMap<String, Pair<String, ByteArray>>>()
+    private val manifests = ConcurrentHashMap<String, ConcurrentHashMap<String, StoredManifest>>()
     private val blobs = ConcurrentHashMap<String, ConcurrentHashMap<Digest, ByteArray>>()
-    private val uploads = ConcurrentHashMap<String, Pair<String, ByteArrayOutputStream>>()
+    private val uploads = ConcurrentHashMap<String, Upload>()
 
     /** Upload session ids that were cancelled with `DELETE`. */
     val cancelledUploads: MutableList<String> = CopyOnWriteArrayList()
@@ -84,13 +87,13 @@ class FakeRegistry : AutoCloseable {
         if (tag != null) manifests(repository)[tag] = image.manifests.getValue(image.digest)
     }
 
-    fun manifest(repository: String, reference: String): Pair<String, ByteArray>? = manifests[repository]?.get(reference)
+    fun manifest(repository: String, reference: String): StoredManifest? = manifests[repository]?.get(reference)
 
     fun blob(repository: String, digest: Digest): ByteArray? = blobs[repository]?.get(digest)
 
     fun blobs(repository: String): ConcurrentHashMap<Digest, ByteArray> = blobs.computeIfAbsent(repository) { ConcurrentHashMap() }
 
-    fun manifests(repository: String): ConcurrentHashMap<String, Pair<String, ByteArray>> =
+    fun manifests(repository: String): ConcurrentHashMap<String, StoredManifest> =
         manifests.computeIfAbsent(repository) { ConcurrentHashMap() }
 
     private fun handle(exchange: HttpExchange) {
@@ -124,7 +127,7 @@ class FakeRegistry : AutoCloseable {
     private fun manifest(exchange: HttpExchange, method: String, repository: String, reference: String) {
         when (method) {
             "GET", "HEAD" -> {
-                val [mediaType, bytes] = manifests[repository]?.get(reference)
+                (val mediaType, val bytes) = manifests[repository]?.get(reference)
                     ?: return exchange.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN","message":"$reference"}]}""")
                 val headers =
                     listOfNotNull(
@@ -138,8 +141,9 @@ class FakeRegistry : AutoCloseable {
                 val bytes = exchange.requestBody.readAllBytes()
                 val mediaType = exchange.requestHeaders.getFirst("Content-Type")
                 val digest = Digest.of(bytes)
-                manifests(repository)[digest.toString()] = mediaType to bytes
-                if (!reference.startsWith("sha256:")) manifests(repository)[reference] = mediaType to bytes
+                val stored = StoredManifest(mediaType, bytes)
+                manifests(repository)[digest.toString()] = stored
+                if (!reference.startsWith("sha256:")) manifests(repository)[reference] = stored
                 val subject = Manifest.parse(bytes, mediaType).subject
                 val headers = listOfNotNull(
                     "Docker-Content-Digest" to digest.toString(),
@@ -201,11 +205,11 @@ class FakeRegistry : AutoCloseable {
                 }
             }
             val session = UUID.randomUUID().toString()
-            uploads[session] = repository to ByteArrayOutputStream()
+            uploads[session] = Upload(repository, ByteArrayOutputStream())
             return exchange.respond(202, "", "Location" to "/v2/$repository/blobs/uploads/$session", "Range" to "0-0")
         }
         if (upload(id, exchange)) return
-        val [_, content] = uploads[id] ?: return exchange.json(404, """{"errors":[{"code":"BLOB_UPLOAD_UNKNOWN","message":"$id"}]}""")
+        val content = uploads[id]?.content ?: return exchange.json(404, """{"errors":[{"code":"BLOB_UPLOAD_UNKNOWN","message":"$id"}]}""")
         when (method) {
             "PATCH" -> {
                 val size = synchronized(content) {
@@ -241,9 +245,9 @@ class FakeRegistry : AutoCloseable {
 
     private fun referrers(exchange: HttpExchange, repository: String, subject: Digest) {
         if (!referrersApi) return exchange.json(404, """{"errors":[{"code":"UNSUPPORTED","message":"no referrers API"}]}""")
-        val stored = manifests(repository).filterKeys { it.startsWith("sha256:") }.values.distinctBy { Digest.of(it.second) }
+        val stored = manifests(repository).filterKeys { it.startsWith("sha256:") }.values.distinctBy { Digest.of(it.bytes) }
         val referrers =
-            stored.mapNotNull { [mediaType, bytes] ->
+            stored.mapNotNull { (val mediaType, val bytes) ->
                 val manifest = Manifest.parse(bytes, mediaType)
                 if (manifest.subject?.digest != subject) return@mapNotNull null
                 val artifactType = manifest.artifactType ?: (manifest as? ImageManifest)?.config?.mediaType

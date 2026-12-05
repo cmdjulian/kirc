@@ -21,26 +21,29 @@ object IntegrationRegistries {
     const val READER = "reader"
     const val READER_PASSWORD = "reader-secret"
 
-    private val loaded: Pair<Properties?, String?> by lazy {
+    /** The [endpoints] of the running registries, or the [reason] they are unavailable. */
+    private class Loaded(val endpoints: Properties?, val reason: String?)
+
+    private val loaded: Loaded by lazy {
         val path = System.getProperty("kirc.it.endpoints")
-            ?: return@lazy null to "system property kirc.it.endpoints not set (run the tests with Gradle)"
+            ?: return@lazy Loaded(null, "system property kirc.it.endpoints not set (run the tests with Gradle)")
         val file = File(path)
-        if (!file.isFile) return@lazy null to "$path does not exist (Gradle task startRegistries did not run)"
+        if (!file.isFile) return@lazy Loaded(null, "$path does not exist (Gradle task startRegistries did not run)")
         val properties = Properties().apply { file.inputStream().use { load(it) } }
-        properties.getProperty("unavailable")?.let { return@lazy null to it }
-        properties to null
+        properties.getProperty("unavailable")?.let { return@lazy Loaded(null, it) }
+        Loaded(properties, null)
     }
 
     /** Skips the calling test if the registries are not running. */
     fun assumeAvailable() {
-        val reason = loaded.second
+        val reason = loaded.reason
         Assumptions.assumeTrue(reason == null) { "integration registries unavailable: $reason" }
     }
 
     /** `127.0.0.1:<port>` of the registry [key], e.g. `zot.basic`. */
     fun endpoint(key: String): String {
         assumeAvailable()
-        return requireNotNull(loaded.first!!.getProperty(key)) { "no registry $key in ${System.getProperty("kirc.it.endpoints")}" }
+        return requireNotNull(loaded.endpoints!!.getProperty(key)) { "no registry $key in ${System.getProperty("kirc.it.endpoints")}" }
     }
 
     /** A repository name no other test uses. */

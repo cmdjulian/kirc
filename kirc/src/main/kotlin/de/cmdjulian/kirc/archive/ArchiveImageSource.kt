@@ -30,7 +30,7 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
      */
     fun plan(graph: ImageGraph, resolver: Resolver, compression: Compression): PushPlan {
         val layers = archive.diffIds(graph.manifests.map { it.descriptor })
-        for ([layer, diffId] in layers) {
+        for ((val layer, val diffId) in layers) {
             // an uncompressed layer is its diff id; it is verified while it is read
             if (archive.compressionOf(layer.digest) == Compression.NONE && layer.digest != diffId) {
                 throw DigestMismatchException(
@@ -40,7 +40,7 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
                 )
             }
         }
-        if (archive.verifyDiffIds) archive.verifyLayers(layers.filter { archive.compressionOf(it.first.digest) != Compression.NONE })
+        if (archive.verifyDiffIds) archive.verifyLayers(layers.filter { archive.compressionOf(it.layer.digest) != Compression.NONE })
 
         fun converts(descriptor: Descriptor): Boolean = compression != Compression.NONE &&
             Compression.ofLayer(descriptor.mediaType) == Compression.NONE &&

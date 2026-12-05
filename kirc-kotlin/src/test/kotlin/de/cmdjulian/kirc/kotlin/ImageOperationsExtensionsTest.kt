@@ -119,10 +119,10 @@ class ImageOperationsExtensionsTest {
         // pushed to the repository tag of the archive's image
         images.push(archive, layerCompression = Compression.ZSTD).reference shouldBe registry.reference("plain:v1")
 
-        val [_, bytes] = registry.manifest("plain", "v1").shouldNotBeNull()
+        val bytes = registry.manifest("plain", "v1").shouldNotBeNull().bytes
         ImageManifest.parse(bytes).layers.single().mediaType shouldContain "zstd"
         images.push(registry.reference("gzip:v1"), archive, layerCompression = Compression.GZIP)
-        ImageManifest.parse(registry.manifest("gzip", "v1")!!.second).layers.single().mediaType shouldContain "gzip"
+        ImageManifest.parse(registry.manifest("gzip", "v1")!!.bytes).layers.single().mediaType shouldContain "gzip"
     }
 
     @Test
