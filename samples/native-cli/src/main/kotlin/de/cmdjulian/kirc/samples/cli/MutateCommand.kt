@@ -3,9 +3,7 @@ package de.cmdjulian.kirc.samples.cli
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
-import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
-import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.multiple
@@ -15,7 +13,6 @@ import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
-import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -27,30 +24,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
-
-internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
-    private val auth by AuthOptions()
-    private val tls by TlsOptions()
-    private val imageRaw: String by argument("IMAGE", help = "Source image reference")
-    private val newTagRaw: String by argument("NEW_TAG", help = "New tag name")
-
-    override fun help(context: Context): String = "Add a tag to an existing remote image without re-uploading blobs."
-
-    override suspend fun run() {
-        val src = parseRef(imageRaw.removePrefix("docker://"))
-        val newTag = try {
-            Tag(newTagRaw)
-        } catch (e: IllegalArgumentException) {
-            throw UsageError("invalid tag $newTagRaw: ${e.message}")
-        }
-        val dest = src.withTag(newTag)
-        createClient(auth, tls.verifyTls).use { client ->
-            val manifest = client.manifest(src)
-            val pushed = client.putManifest(dest, manifest)
-            println("$dest@${pushed.digest}")
-        }
-    }
-}
 
 internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     private val auth by AuthOptions()
@@ -143,7 +116,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 cmd = cmd?.split(',') ?: oldContainer.cmd,
             )
 
-            var manifest = resolved.manifest.parsed as ImageManifest
+            val manifest = resolved.manifest.parsed as ImageManifest
             val diffIds = oldConfig.rootfs.diffIds.toMutableList()
             val layers = manifest.layers.toMutableList()
 
@@ -193,46 +166,4 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     }
 
     private fun isGzip(bytes: ByteArray): Boolean = bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
-}
-
-internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
-    init {
-        subcommands(IndexCreateCommand())
-    }
-
-    override fun help(context: Context): String = "Manage multi-platform image indexes."
-
-    override suspend fun run() = Unit
-}
-
-private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
-    private val auth by AuthOptions()
-    private val tls by TlsOptions()
-    private val destinationRaw: String by argument("DESTINATION", help = "Destination index reference")
-    private val sourcesRaw: List<String> by argument("SOURCE", help = "Source image references").multiple(required = true)
-
-    override fun help(context: Context): String = "Merge multiple platform manifests into one OCI image index."
-
-    override suspend fun run() {
-        val dest = parseRef(destinationRaw.removePrefix("docker://"))
-        createClient(auth, tls.verifyTls).use { client ->
-            val descriptors = ArrayList<Descriptor>()
-            for (srcRaw in sourcesRaw) {
-                val src = parseRef(srcRaw.removePrefix("docker://"))
-                val resolved = client.images().resolve(src)
-                if (src.repositoryRef != dest.repositoryRef) {
-                    client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))
-                }
-                descriptors += Descriptor(
-                    mediaType = resolved.manifest.mediaType,
-                    digest = resolved.digest,
-                    size = resolved.manifest.size.toLong(),
-                    platform = resolved.platform,
-                )
-            }
-            val index = ImageIndex(MediaTypes.OCI_INDEX, descriptors)
-            val pushed = client.putManifest(dest, index.encode(), MediaTypes.OCI_INDEX)
-            println("$dest@${pushed.digest}")
-        }
-    }
 }

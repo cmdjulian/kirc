@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
+import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.KircException
@@ -10,50 +11,55 @@ import de.cmdjulian.kirc.UnauthorizedException
 import java.io.IOException
 import kotlin.system.exitProcess
 
+internal class CliExecutionError(message: String, statusCode: Int = 1) :
+    PrintMessage("kirc: $message", statusCode = statusCode, printError = true)
+
 /**
  * `kirc`, a Skopeo/crane-style registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt.
  */
 suspend fun main(args: Array<String>) {
     configureLogging()
     val cli = KircCli()
-    val code = try {
+    try {
         cli.parse(args)
-        0
     } catch (e: CliktError) {
         cli.echoFormattedHelp(e)
-        if (e is UsageError) 2 else e.statusCode
+        exitProcess(if (e is UsageError) 2 else e.statusCode)
     } catch (e: UnauthorizedException) {
-        System.err.println("kirc: ${e.message}")
         val hint = if (e.message?.contains("registry-1.docker.io") == true) {
             "authentication required or repository does not exist on docker.io " +
                 "(run 'kirc login', or include the registry host e.g. registry.example.com/repo:tag)"
         } else {
             "authentication required or credentials rejected (run 'kirc login <registry>')"
         }
-        System.err.println("hint: $hint")
-        1
+        val err = CliExecutionError("${e.message}\nhint: $hint")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (e: DeniedException) {
-        System.err.println("kirc: ${e.message}")
-        System.err.println("hint: access denied (check repository permissions or run 'kirc login <registry>')")
-        1
+        val err = CliExecutionError("${e.message}\nhint: access denied (check repository permissions or run 'kirc login <registry>')")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (e: NotFoundException) {
-        System.err.println("kirc: ${e.message}")
-        System.err.println("hint: image, tag, or manifest does not exist (verify the repository and tag name)")
-        1
+        val err = CliExecutionError("${e.message}\nhint: image, tag, or manifest does not exist (verify the repository and tag name)")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (e: KircException) {
-        System.err.println("kirc: ${e.message}")
-        1
+        val err = CliExecutionError(e.message ?: "registry error")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (e: IOException) {
-        System.err.println("kirc: I/O error: ${e.message}")
-        1
+        val err = CliExecutionError("I/O error: ${e.message}")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (e: IllegalArgumentException) {
-        System.err.println("kirc: ${e.message}")
-        2
+        val err = CliExecutionError(e.message ?: "invalid argument", statusCode = 2)
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     } catch (_: InterruptedException) {
-        System.err.println("kirc: interrupted")
-        130
+        val err = CliExecutionError("interrupted", statusCode = 130)
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
     }
-    exitProcess(code)
 }
 
 private fun configureLogging() {
