@@ -8,9 +8,13 @@ import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
+import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.RepositoryRef
+import java.io.ByteArrayOutputStream
 
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
@@ -44,6 +48,40 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         val selected = platform.selectedPlatform()
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
+                val directManifest = if (target.reference.digest != null) {
+                    runCatching { client.manifest(target.reference) }.getOrNull()
+                } else {
+                    null
+                }
+                val directImageManifest = directManifest?.parsed as? ImageManifest
+                if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
+                    if (digestOnly) {
+                        println(directManifest.digest)
+                        return
+                    }
+                    if (raw) {
+                        println(directManifest.text())
+                        return
+                    }
+                    val attBlobs = fetchManifestAttestationBlobs(client, target.reference.repositoryRef, directImageManifest)
+                    val viewData = buildViewData(
+                        repository = target.reference.repositoryRef.toString(),
+                        reference = target.reference.familiarString,
+                        digest = directManifest.digest.toString(),
+                        selectedManifestDigest = directManifest.digest.toString(),
+                        isIndex = false,
+                        mediaType = directManifest.mediaType,
+                        platformSelection = "attestation / artifact",
+                        manifest = directImageManifest,
+                        config = ImageConfig(architecture = "unknown", os = "unknown"),
+                        repoTags = emptyList(),
+                        platforms = emptyList(),
+                        annotations = directImageManifest.annotations,
+                        attestations = attBlobs,
+                    )
+                    if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
+                    return
+                }
                 val resolved = if (selected != null) {
                     client.images().resolve(target.reference, selected)
                 } else {
@@ -88,8 +126,9 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     println(CliJson.encodeToString(InspectOutput.serializer(), output))
                     return
                 }
-                val topLevel = runCatching { client.manifest(target.reference) }.getOrNull()
+                val topLevel = directManifest ?: runCatching { client.manifest(target.reference) }.getOrNull()
                 val index = topLevel?.parsed as? ImageIndex
+                val collectedAttestations = mutableListOf<AttestationBlob>()
                 val platformRows = index?.manifests.orEmpty().map { desc ->
                     val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
                         (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
@@ -99,8 +138,48 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     } else {
                         desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
                     }
-                    val media = if (isAttestation) "BuildKit attestation" else desc.mediaType.orEmpty()
+                    val media = if (isAttestation) {
+                        val attManifest = runCatching {
+                            client.manifest(target.reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
+                        }.getOrNull()
+                        if (attManifest != null) {
+                            val kinds = attManifest.layers.map { layer ->
+                                classifyAttestation(
+                                    layer.annotations["in-toto.io/predicate-type"],
+                                    layer.mediaType,
+                                    attManifest.artifactType,
+                                )
+                            }.distinct()
+                            val refMatchesSelected = desc.annotations["vnd.docker.reference.digest"] == null ||
+                                desc.annotations["vnd.docker.reference.digest"] == resolved.manifest.digest.toString()
+                            if (refMatchesSelected) {
+                                collectedAttestations += fetchManifestAttestationBlobs(
+                                    client,
+                                    target.reference.repositoryRef,
+                                    attManifest,
+                                )
+                            }
+                            if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
+                        } else {
+                            "BuildKit attestation"
+                        }
+                    } else {
+                        desc.mediaType.orEmpty()
+                    }
                     PlatformRow(plat, desc.digest.toString(), desc.size, media)
+                }
+                val referrers = runCatching { client.referrers(target.reference.repositoryRef, resolved.digest) }.getOrDefault(emptyList())
+                for (ref in referrers) {
+                    val refManifest = runCatching {
+                        client.manifest(target.reference.repositoryRef.withDigest(ref.digest)).parsed as? ImageManifest
+                    }.getOrNull()
+                    if (refManifest != null) {
+                        collectedAttestations += fetchManifestAttestationBlobs(
+                            client,
+                            target.reference.repositoryRef,
+                            refManifest,
+                        )
+                    }
                 }
                 val annotations = (index?.annotations.orEmpty()) + manifest.annotations
                 val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
@@ -117,6 +196,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     repoTags = tags,
                     platforms = platformRows,
                     annotations = annotations,
+                    attestations = collectedAttestations.distinctBy { it.digest },
                 )
                 if (plain) {
                     CliTables.renderInspectPlain(viewData)
@@ -207,6 +287,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         repoTags: List<String>,
         platforms: List<PlatformRow>,
         annotations: Map<String, String>,
+        attestations: List<AttestationBlob> = emptyList(),
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
             LayerRow(idx + 1, layer.digest.toString(), layer.mediaType.orEmpty(), layer.size)
@@ -242,6 +323,47 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             workingDir = container?.workingDir,
             user = container?.user,
             exposedPorts = container?.exposedPorts?.sorted().orEmpty(),
+            author = config.author,
+            attestations = attestations,
         )
+    }
+
+    private fun isAttestationOrArtifactManifest(manifest: ImageManifest): Boolean = manifest.artifactType != null ||
+        manifest.config.mediaType == "application/vnd.oci.empty.v1+json" ||
+        manifest.layers.any {
+            it.annotations.containsKey("in-toto.io/predicate-type") ||
+                it.mediaType.contains("in-toto") ||
+                it.mediaType.contains("spdx") ||
+                it.mediaType.contains("cyclonedx") ||
+                it.mediaType.contains("buildkit")
+        }
+
+    private suspend fun fetchManifestAttestationBlobs(
+        client: SuspendingRegistryClient,
+        repo: RepositoryRef,
+        manifest: ImageManifest,
+    ): List<AttestationBlob> = manifest.layers.map { layer ->
+        val pred = layer.annotations["in-toto.io/predicate-type"]
+        val media = layer.mediaType.orEmpty()
+        val kind = classifyAttestation(pred, media, manifest.artifactType)
+        val jsonContent = if (kind != "cache" && layer.size in 1..MAX_ATTESTATION_BYTES &&
+            (media.contains("json") || media.contains("in-toto") || pred != null)
+        ) {
+            fetchTextBlob(client, repo, layer.digest)
+        } else {
+            null
+        }
+        AttestationBlob(kind = kind, mediaType = media, predicateType = pred, digest = layer.digest.toString(), jsonContent = jsonContent)
+    }
+
+    private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest): String? = runCatching {
+        val out = ByteArrayOutputStream()
+        client.blob(repo, digest, out)
+        val text = out.toByteArray().decodeToString().trim()
+        text.takeIf { it.startsWith("{") || it.startsWith("[") }
+    }.getOrNull()
+
+    private companion object {
+        private const val MAX_ATTESTATION_BYTES = 512L * 1024L
     }
 }

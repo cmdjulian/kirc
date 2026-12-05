@@ -17,6 +17,7 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import kotlinx.serialization.json.JsonElement
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
@@ -26,6 +27,14 @@ internal data class PlatformRow(val platform: String, val digest: String, val si
 internal data class LayerRow(val index: Int, val digest: String, val mediaType: String, val sizeBytes: Long)
 
 internal data class HistoryRow(val index: Int, val created: String, val emptyLayer: Boolean, val command: String)
+
+internal data class AttestationBlob(
+    val kind: String,
+    val mediaType: String,
+    val predicateType: String?,
+    val digest: String,
+    val jsonContent: String?,
+)
 
 internal data class InspectViewData(
     val repository: String,
@@ -53,6 +62,8 @@ internal data class InspectViewData(
     val workingDir: String?,
     val user: String?,
     val exposedPorts: List<String>,
+    val author: String? = null,
+    val attestations: List<AttestationBlob> = emptyList(),
 )
 
 internal data class CatalogRow(
@@ -106,13 +117,27 @@ internal object CliTables {
                 row(gray("Digest"), data.digest)
                 row(gray("Media Type"), data.mediaType)
                 row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
-                val baseName = data.annotations["org.opencontainers.image.base.name"]
-                    ?: data.labels["org.opencontainers.image.base.name"]
-                val baseDigest = data.annotations["org.opencontainers.image.base.digest"]
-                    ?: data.labels["org.opencontainers.image.base.digest"]
+                val baseName = data.ociMeta("org.opencontainers.image.base.name")
+                val baseDigest = data.ociMeta("org.opencontainers.image.base.digest")
                 if (baseName != null || baseDigest != null) {
                     val baseText = listOfNotNull(baseName, baseDigest?.let { "@$it" }).joinToString("")
                     row(gray("Base Image"), cyan(baseText))
+                }
+                data.ociMeta("org.opencontainers.image.title")?.let { row(gray("Title"), bold(it)) }
+                data.ociMeta("org.opencontainers.image.description")?.let { row(gray("Description"), it) }
+                data.ociMeta("org.opencontainers.image.version")?.let { row(gray("Version"), it) }
+                data.ociMeta("org.opencontainers.image.revision")?.let { row(gray("Revision"), it) }
+                data.ociMeta("org.opencontainers.image.source")?.let { row(gray("Source"), cyan(it)) }
+                data.ociMeta("org.opencontainers.image.url")?.let { row(gray("URL"), cyan(it)) }
+                data.ociMeta("org.opencontainers.image.documentation")?.let { row(gray("Docs"), cyan(it)) }
+                data.ociMeta("org.opencontainers.image.licenses")?.let { row(gray("Licenses"), it) }
+                data.ociMeta("org.opencontainers.image.vendor")?.let { row(gray("Vendor"), it) }
+                val maintainer = listOfNotNull(
+                    data.author?.takeIf { it.isNotBlank() },
+                    data.ociMeta("org.opencontainers.image.authors")?.takeIf { it.isNotBlank() },
+                ).distinct().joinToString(" · ")
+                if (maintainer.isNotEmpty()) {
+                    row(gray("Maintainer"), maintainer)
                 }
                 if (data.created.isNotEmpty()) {
                     row(gray("Created"), data.created)
@@ -174,6 +199,7 @@ internal object CliTables {
             if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
         }
         renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        renderAttestations(data.attestations)
         terminal.println()
     }
 
@@ -183,6 +209,20 @@ internal object CliTables {
         println("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
         println("Digest: ${data.digest}")
         println("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
+        data.ociMeta("org.opencontainers.image.title")?.let { println("Title: $it") }
+        data.ociMeta("org.opencontainers.image.description")?.let { println("Description: $it") }
+        data.ociMeta("org.opencontainers.image.version")?.let { println("Version: $it") }
+        data.ociMeta("org.opencontainers.image.revision")?.let { println("Revision: $it") }
+        data.ociMeta("org.opencontainers.image.source")?.let { println("Source: $it") }
+        data.ociMeta("org.opencontainers.image.url")?.let { println("URL: $it") }
+        data.ociMeta("org.opencontainers.image.documentation")?.let { println("Docs: $it") }
+        data.ociMeta("org.opencontainers.image.licenses")?.let { println("Licenses: $it") }
+        data.ociMeta("org.opencontainers.image.vendor")?.let { println("Vendor: $it") }
+        val maintainer = listOfNotNull(
+            data.author?.takeIf { it.isNotBlank() },
+            data.ociMeta("org.opencontainers.image.authors")?.takeIf { it.isNotBlank() },
+        ).distinct().joinToString(" · ")
+        if (maintainer.isNotEmpty()) println("Maintainer: $maintainer")
         println("Created: ${data.created}")
         println("Size: ${data.totalSizeBytes}")
         println("Layers: ${data.layers.size}")
@@ -195,6 +235,14 @@ internal object CliTables {
         for ((k, v) in data.labels) println("Label: $k=$v")
         for ((k, v) in data.annotations) println("Annotation: $k=$v")
         for (e in data.env) println("Env: $e")
+        for (att in data.attestations) {
+            println("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
+            if (att.jsonContent != null) {
+                println(att.jsonContent)
+            } else if (att.kind == "cache") {
+                println("(BuildKit cache data — non-JSON blob)")
+            }
+        }
     }
 
     fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
@@ -327,38 +375,35 @@ internal object CliTables {
 
     private fun renderManifestTree(data: InspectViewData) {
         printSectionTitle("Manifest Tree")
-        val rootDigest = data.digest.removePrefix("sha256:").take(12)
-        val cfgDigest = data.configDigest.removePrefix("sha256:").take(12)
         val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
         val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
         if (data.isIndex && data.platforms.isNotEmpty()) {
-            terminal.println("  ${cyan(data.reference)} ${gray("(index sha256:$rootDigest · ${data.platforms.size} entries)")}")
+            terminal.println("  ${cyan(data.reference)} ${gray("(index ${data.digest} · ${data.platforms.size} entries)")}")
             val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
             data.platforms.forEachIndexed { idx, p ->
                 val isLast = idx == data.platforms.lastIndex
                 val branch = if (isLast) "└──" else "├──"
                 val childPrefix = if (isLast) "    " else "│   "
-                val shortDigest = p.digest.removePrefix("sha256:").take(12)
                 val isSelected = idx == selectedIdx
                 val marker = if (isSelected) green("▸ ") else "  "
                 val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
                 val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
                 terminal.println(
                     "  ${gray(branch)} $marker${bold(p.platform)} " +
-                        "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
+                        "${gray("(manifest ${p.digest} · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
-                    terminal.println("  ${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+                    terminal.println("  ${gray("$childPrefix├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
                     terminal.println("  ${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
                 }
             }
         } else {
             terminal.println(
-                "  ${cyan(data.reference)} ${gray("(manifest sha256:$rootDigest · ${data.os}/${data.architecture})")}  ${green(
+                "  ${cyan(data.reference)} ${gray("(manifest ${data.digest} · ${data.os}/${data.architecture})")}  ${green(
                     "[inspecting]",
                 )}",
             )
-            terminal.println("  ${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+            terminal.println("  ${gray("├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
             terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
     }
@@ -623,7 +668,49 @@ internal object CliTables {
             },
         )
     }
+
+    private fun renderAttestations(attestations: List<AttestationBlob>) {
+        if (attestations.isEmpty()) return
+        printSectionTitle("Attestations & SBOM (${attestations.size})")
+        attestations.forEachIndexed { idx, att ->
+            if (idx > 0) terminal.println()
+            val pred = att.predicateType?.let { " · $it" }.orEmpty()
+            terminal.println("  ${bold(cyan(att.kind))} ${gray("(${att.digest} · ${att.mediaType}$pred)")}")
+            when {
+                att.jsonContent != null -> {
+                    val formatted = formatJsonForDisplay(att.jsonContent)
+                    for (line in formatted.lineSequence()) {
+                        terminal.println("    $line")
+                    }
+                }
+
+                att.kind == "cache" -> terminal.println("    ${gray("(BuildKit cache data — non-JSON blob)")}")
+
+                else -> terminal.println("    ${gray("(non-JSON attestation payload)")}")
+            }
+        }
+    }
 }
+
+private fun InspectViewData.ociMeta(key: String): String? =
+    annotations[key]?.takeIf { it.isNotBlank() } ?: labels[key]?.takeIf { it.isNotBlank() }
+
+internal fun classifyAttestation(predicateType: String?, mediaType: String?, artifactType: String?): String {
+    val combined = listOfNotNull(predicateType, mediaType, artifactType).joinToString(" ").lowercase()
+    return when {
+        "spdx" in combined || "cyclonedx" in combined || "sbom" in combined || "syft" in combined -> "sbom"
+        "provenance" in combined || "slsa.dev" in combined -> "provenance"
+        "cache" in combined -> "cache"
+        "sigstore" in combined || "cosign" in combined -> "signature"
+        !predicateType.isNullOrBlank() -> predicateType.substringAfterLast('/').substringBefore('#').ifEmpty { "attestation" }
+        else -> "attestation"
+    }
+}
+
+private fun formatJsonForDisplay(raw: String): String = runCatching {
+    val element = CliJson.parseToJsonElement(raw)
+    CliJson.encodeToString(JsonElement.serializer(), element)
+}.getOrDefault(raw)
 
 private val SEMVER_REGEX = Regex("""^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
 
