@@ -372,7 +372,10 @@ internal object CliTables {
                 column(1) { whitespace = Whitespace.NOWRAP }
                 column(2) { whitespace = Whitespace.NOWRAP }
                 column(3) { whitespace = Whitespace.NOWRAP }
-                column(4) { whitespace = Whitespace.NOWRAP }
+                column(4) {
+                    width = ColumnWidth.Fixed(6)
+                    whitespace = Whitespace.NOWRAP
+                }
                 column(5) { whitespace = Whitespace.NOWRAP }
                 column(6) {
                     whitespace = Whitespace.NORMAL
@@ -454,11 +457,14 @@ internal object CliTables {
     }
 
     private fun printSectionTitle(title: String, leadingBlank: Boolean = true) {
-        if (leadingBlank) terminal.println()
+        if (leadingBlank) {
+            terminal.println()
+            terminal.println()
+        }
         val lineWidth = terminal.size.width.coerceIn(60, 100)
-        val prefix = "── "
+        val prefix = "══ "
         val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
-        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("─".repeat(suffixLen))}")
+        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
     }
 
     private fun sectionTable(init: TableBuilder.() -> Unit) = table {
