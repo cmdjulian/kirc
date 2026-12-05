@@ -3,13 +3,19 @@
 // the same script against the JVM build.
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.graalvm.native)
     application
 }
 
 dependencies {
     implementation(project(":kirc"))
+    implementation(project(":kirc-kotlin"))
     implementation(project(":kirc-coroutines"))
+    implementation(libs.clikt)
+    implementation(libs.clikt.markdown)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
     runtimeOnly(libs.slf4j.simple)
 }
@@ -17,12 +23,45 @@ dependencies {
 application {
     mainClass = "de.cmdjulian.kirc.samples.cli.MainKt"
     applicationName = "kirc"
+    applicationDefaultJvmArgs = listOf(
+        "--enable-native-access=ALL-UNNAMED",
+        "--sun-misc-unsafe-memory-access=allow",
+    )
 }
 
 graalvmNative {
+    val isQuickBuild = providers.gradleProperty("quickBuild").map(String::toBoolean).orElse(false)
     binaries.named("main") {
         imageName = "kirc"
         mainClass = application.mainClass
+        quickBuild = isQuickBuild
+        if (!isQuickBuild.get()) {
+            buildArgs.add("-O3")
+        }
+        buildArgs.add("-march=native")
+        if (System.getProperty("os.name").lowercase().contains("linux")) {
+            buildArgs.add("--static-nolibc")
+        }
+    }
+}
+
+tasks.register<Jar>("fatJar") {
+    group = "build"
+    description = "Builds a standalone runnable fat JAR."
+    archiveClassifier = "all"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+            "Main-Class" to application.mainClass.get(),
+            "Enable-Native-Access" to "ALL-UNNAMED",
+        )
+    }
+    from(sourceSets.main.get().output)
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }.map { zipTree(it) }
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     }
 }
 

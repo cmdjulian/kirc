@@ -192,7 +192,7 @@ public class ConfigResponse private constructor(bytes: ByteArray, public val dig
      *
      * @throws InvalidManifestException if the bytes are not a valid image config
      */
-    public val parsed: ImageConfig by lazy(LazyThreadSafetyMode.PUBLICATION) { ImageConfig.parse(content) }
+    public val parsed: ImageConfig by lazy { ImageConfig.parse(content) }
 
     override fun toString(): String = "ConfigResponse(digest=$digest, size=$size)"
 }

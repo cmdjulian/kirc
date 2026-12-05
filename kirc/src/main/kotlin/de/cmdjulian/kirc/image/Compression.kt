@@ -3,8 +3,8 @@ package de.cmdjulian.kirc.image
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.archive.ZstdWindowGuard
 import de.cmdjulian.kirc.model.MediaTypes
-import io.airlift.compress.zstd.ZstdInputStream
-import io.airlift.compress.zstd.ZstdOutputStream
+import io.airlift.compress.v3.zstd.ZstdJavaInputStream
+import io.airlift.compress.v3.zstd.ZstdJavaOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.Deflater
@@ -39,7 +39,7 @@ public enum class Compression :
     internal fun compress(output: OutputStream): OutputStream = when (this) {
         NONE -> output
         GZIP -> DeterministicGzipOutputStream(output)
-        ZSTD -> ZstdOutputStream(output)
+        ZSTD -> ZstdJavaOutputStream(output)
     }
 
     /**
@@ -57,7 +57,7 @@ public enum class Compression :
     internal fun decompress(input: InputStream, maxZstdWindow: Long): InputStream = when (this) {
         NONE -> input
         GZIP -> GZIPInputStream(input, BUFFER_SIZE)
-        ZSTD -> ZstdInputStream(ZstdWindowGuard(input, maxZstdWindow))
+        ZSTD -> ZstdJavaInputStream(ZstdWindowGuard(input, maxZstdWindow))
     }
 
     /** The media type of a layer compressed this way, in a Docker ([docker]) or OCI manifest. */

@@ -123,6 +123,20 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     }
 
     /**
+     * Verifies the configured credentials against [registry] by authenticating a `GET /v2/` request (Basic or Bearer
+     * token exchange without a repository scope). Succeeds if the registry accepts the credentials.
+     *
+     * @throws de.cmdjulian.kirc.UnauthorizedException if the credentials are rejected (401)
+     * @throws de.cmdjulian.kirc.DeniedException if access is denied (403)
+     * @throws NetworkException if the registry cannot be reached
+     */
+    @Throws(InterruptedException::class)
+    public fun verifyCredentials(registry: Registry) {
+        val response = http.send(registry, emptySet(), HttpRequest("GET", http.uri(registry, "/v2/")))
+        HttpExecutor.discard(response)
+    }
+
+    /**
      * One page of the repositories of [registry] (`GET /v2/_catalog?n=&last=`). Many registries restrict or disable
      * the catalog.
      *

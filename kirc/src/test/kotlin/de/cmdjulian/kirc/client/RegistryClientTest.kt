@@ -1189,4 +1189,13 @@ class RegistryClientTest {
         shouldThrow<UnexpectedStatusException> { client.tags(repository) }.message shouldContain "not a JSON object"
         shouldThrow<UnexpectedStatusException> { client.catalog(registry) }.message shouldContain "list too large"
     }
+
+    @Test
+    fun `verifyCredentials checks v2 ping endpoint`() {
+        route("GET", "/v2/") { it.respond(200) }
+        client.verifyCredentials(registry)
+
+        route("GET", "/v2/") { it.respond(401) }
+        shouldThrow<UnauthorizedException> { client.verifyCredentials(registry) }
+    }
 }

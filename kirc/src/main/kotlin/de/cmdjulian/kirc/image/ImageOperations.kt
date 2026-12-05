@@ -9,6 +9,7 @@ import de.cmdjulian.kirc.archive.ExportImage
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.docker.DaemonImageSource
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
@@ -20,6 +21,7 @@ import de.cmdjulian.kirc.model.PlatformMatcher
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.ByteArrayInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -162,45 +164,16 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val root = client.manifest(reference)
         val resolver = resolver(repository, root)
         val graph = resolver.graph(descriptorOf(root), root, settings.platforms)
-        val transferred = AtomicLong()
-        Transfers.run(
-            settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers),
-            graph.blobs.map { descriptor ->
-                { transferred.addAndGet(download(repository, descriptor, sink, resolver, settings.progress)) }
-            },
-        )
-        graph.manifests.forEach { sink.writeManifest(it.descriptor, it.bytes) }
-        sink.finish(reference, graph.root)
-        return TransferResult(
+        return pullGraph(
             reference,
-            graph.root,
-            graph.manifests.map { it.descriptor },
-            graph.blobs,
-            transferred.get(),
-        )
-    }
-
-    /** Downloads one blob into [sink]; returns the number of bytes downloaded. */
-    private fun download(
-        repository: RepositoryRef,
-        descriptor: Descriptor,
-        sink: ImageSink,
-        resolver: Resolver,
-        listener: ProgressListener,
-    ): Long {
-        val progress = BlobProgress(listener, descriptor)
-        if (sink.contains(descriptor)) {
-            progress.finished(ProgressEvent.Kind.EXISTED)
-            return 0
+            graph,
+            resolver,
+            sink,
+            settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers),
+            settings.progress,
+        ) { descriptor, consumer ->
+            client.blob(repository, descriptor.digest, consumer)
         }
-        val config = resolver.cachedConfig(descriptor.digest)
-        if (config != null) {
-            sink.writeBlob(descriptor, progress.track(ByteArrayInputStream(config.rawBytes)))
-        } else {
-            client.blob(repository, descriptor.digest) { sink.writeBlob(descriptor, progress.track(it)) }
-        }
-        progress.finished(ProgressEvent.Kind.COMPLETED)
-        return descriptor.size
     }
 
     // --------------------------------------------------------------------------------------------------------- push
@@ -267,10 +240,15 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val resolver = Resolver(SourceReader(source))
         val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
         val parallelism = settings.parallelism ?: client.maxParallelTransfers
-        if (source is ArchiveImageSource) {
+        val archiveSource = when (source) {
+            is ArchiveImageSource -> source
+            is DaemonImageSource -> source.archiveSource
+            else -> null
+        }
+        if (archiveSource != null) {
             // layers compressed on the fly, diff ids checked; a compressed archive is read one blob at a time, at most
             // two layers are compressed with zstd at once (its encoder buffers 8 MiB)
-            val plan = source.plan(graph, resolver, settings.layerCompression)
+            val plan = archiveSource.plan(graph, resolver, settings.layerCompression)
             val pusher =
                 Pusher(client, reference, minOf(parallelism, plan.maxParallel), settings.progress, settings.mountFrom)
             return pusher.push(plan.graph, plan.blobs)
@@ -439,8 +417,107 @@ public class ImageOperations internal constructor(private val client: RegistryCl
 
     override fun toString(): String = "ImageOperations($client)"
 
-    private companion object {
+    public companion object {
         /** Parallel downloads of `docker pull`. */
-        const val DOWNLOADS = 3
+        private const val DOWNLOADS = 3
+
+        /** Copies an image from [source] into the OCI image layout directory [target] without a registry. */
+        @Throws(IOException::class, InterruptedException::class)
+        public fun copy(source: ImageSource, target: Path, reference: ImageReference, vararg options: PullOption): TransferResult {
+            val settings = PullSettings.of(options)
+            return copy(source, ImageSink.ociLayout(target), reference, settings)
+        }
+
+        /** Copies an image from [source] into [sink] without a registry. */
+        @Throws(IOException::class, InterruptedException::class)
+        public fun copy(source: ImageSource, sink: ImageSink, reference: ImageReference, vararg options: PullOption): TransferResult =
+            copy(source, sink, reference, PullSettings.of(options))
+
+        private fun copy(source: ImageSource, sink: ImageSink, reference: ImageReference, settings: PullSettings): TransferResult {
+            val root = source.root()
+            val resolver = Resolver(SourceReader(source))
+            val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
+            return pullGraph(
+                reference,
+                graph,
+                resolver,
+                sink,
+                settings.parallelism ?: DOWNLOADS,
+                settings.progress,
+            ) { descriptor, consumer ->
+                source.blob(descriptor).open(0L, null).use(consumer)
+            }
+        }
+
+        /** Exports an image from [source] into an archive file [target] without a registry. */
+        @Throws(IOException::class, InterruptedException::class)
+        public fun export(source: ImageSource, reference: ImageReference, target: Path, vararg options: ExportOption): TransferResult {
+            val settings = ExportSettings.of(options)
+            lateinit var result: TransferResult
+            OciLayout.writeAtomically(target.toAbsolutePath()) { out ->
+                result = export(source, reference, out, settings)
+            }
+            return result
+        }
+
+        /** Exports an image from [source] into an archive written to [output] (not closed) without a registry. */
+        @Throws(IOException::class, InterruptedException::class)
+        public fun export(
+            source: ImageSource,
+            reference: ImageReference,
+            output: OutputStream,
+            vararg options: ExportOption,
+        ): TransferResult = export(source, reference, output, ExportSettings.of(options))
+
+        private fun export(
+            source: ImageSource,
+            reference: ImageReference,
+            output: OutputStream,
+            settings: ExportSettings,
+        ): TransferResult {
+            val root = source.root()
+            val resolver = Resolver(SourceReader(source))
+            val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
+            val transferred =
+                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
+                    source.blob(descriptor).open(0L, null).use(consumer)
+                }
+            return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.single())
+        }
+
+        private fun pullGraph(
+            reference: ImageReference,
+            graph: ImageGraph,
+            resolver: Resolver,
+            sink: ImageSink,
+            parallelism: Int,
+            listener: ProgressListener,
+            fetchBlob: (Descriptor, (InputStream) -> Unit) -> Unit,
+        ): TransferResult {
+            val transferred = AtomicLong()
+            Transfers.run(
+                parallelism,
+                graph.blobs.map { descriptor ->
+                    {
+                        val progress = BlobProgress(listener, descriptor)
+                        if (sink.contains(descriptor)) {
+                            progress.finished(ProgressEvent.Kind.EXISTED)
+                        } else {
+                            val config = resolver.cachedConfig(descriptor.digest)
+                            if (config != null) {
+                                sink.writeBlob(descriptor, progress.track(ByteArrayInputStream(config.rawBytes)))
+                            } else {
+                                fetchBlob(descriptor) { sink.writeBlob(descriptor, progress.track(it)) }
+                            }
+                            progress.finished(ProgressEvent.Kind.COMPLETED)
+                            transferred.addAndGet(descriptor.size)
+                        }
+                    }
+                },
+            )
+            graph.manifests.forEach { sink.writeManifest(it.descriptor, it.bytes) }
+            sink.finish(reference, graph.root)
+            return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.get())
+        }
     }
 }

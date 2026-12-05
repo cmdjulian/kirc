@@ -3,13 +3,16 @@ package de.cmdjulian.kirc.coroutines
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
+import de.cmdjulian.kirc.image.PullOption
 import de.cmdjulian.kirc.image.ResolvedImage
+import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.kotlin.copy
 import de.cmdjulian.kirc.kotlin.export
@@ -344,4 +347,77 @@ public class SuspendingImageOperations internal constructor(
         withProgress(progress) { listener -> threads.onVirtualThread { call(listener) } }
 
     override fun toString(): String = "SuspendingImageOperations($blocking)"
+
+    public companion object {
+        /** Copies an image from [source] into the OCI layout directory [target] without a registry. */
+        public suspend fun copy(
+            source: ImageSource,
+            target: Path,
+            reference: ImageReference,
+            platforms: PlatformFilter? = null,
+            parallelism: Int? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = copy(source, ImageSink.ociLayout(target), reference, platforms, parallelism, progress)
+
+        /** Copies an image from [source] into [sink] without a registry. */
+        public suspend fun copy(
+            source: ImageSource,
+            sink: ImageSink,
+            reference: ImageReference,
+            platforms: PlatformFilter? = null,
+            parallelism: Int? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = withProgress(progress) { listener ->
+            val options = buildList<PullOption> {
+                platforms?.let(::add)
+                parallelism?.let { add(TransferOption.parallelism(it)) }
+                listener?.let { add(TransferOption.progress(it)) }
+            }.toTypedArray()
+            VirtualThreads("kirc-local").use { threads ->
+                threads.onVirtualThread { ImageOperations.copy(source, sink, reference, *options) }
+            }
+        }
+
+        /** Exports an image from [source] into an archive file [target] without a registry. */
+        public suspend fun export(
+            source: ImageSource,
+            reference: ImageReference,
+            target: Path,
+            format: ArchiveFormat? = null,
+            compression: Compression? = null,
+            platforms: PlatformFilter? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = withProgress(progress) { listener ->
+            val options = buildList<ExportOption> {
+                format?.let(::add)
+                compression?.let(::add)
+                platforms?.let(::add)
+                listener?.let { add(TransferOption.progress(it)) }
+            }.toTypedArray()
+            VirtualThreads("kirc-local").use { threads ->
+                threads.onVirtualThread { ImageOperations.export(source, reference, target, *options) }
+            }
+        }
+
+        /** Exports an image from [source] into an archive written to [output] (not closed) without a registry. */
+        public suspend fun export(
+            source: ImageSource,
+            reference: ImageReference,
+            output: OutputStream,
+            format: ArchiveFormat? = null,
+            compression: Compression? = null,
+            platforms: PlatformFilter? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = withProgress(progress) { listener ->
+            val options = buildList<ExportOption> {
+                format?.let(::add)
+                compression?.let(::add)
+                platforms?.let(::add)
+                listener?.let { add(TransferOption.progress(it)) }
+            }.toTypedArray()
+            VirtualThreads("kirc-local").use { threads ->
+                threads.onVirtualThread { ImageOperations.export(source, reference, output, *options) }
+            }
+        }
+    }
 }

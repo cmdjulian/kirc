@@ -1,0 +1,92 @@
+package de.cmdjulian.kirc.samples.cli
+
+import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.image.ImageSink
+import de.cmdjulian.kirc.image.ImageSource
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.MediaTypes
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.ConcurrentHashMap
+
+/** [ImageSource] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, and `<hex>` blob files). */
+internal class DirImageSource(private val directory: Path) : ImageSource {
+    private val rootBytes: ByteArray by lazy {
+        val file = directory.resolve("manifest.json")
+        if (!Files.isRegularFile(file)) throw IOException("missing manifest.json in dir transport: $directory")
+        Files.readAllBytes(file)
+    }
+
+    private val rootDescriptor: Descriptor by lazy {
+        val json = Json.parseToJsonElement(rootBytes.decodeToString()) as? JsonObject
+            ?: throw IOException("invalid manifest.json in $directory")
+        val mediaType = json["mediaType"]?.jsonPrimitive?.contentOrNull
+            ?: if ("manifests" in json) MediaTypes.OCI_INDEX else MediaTypes.OCI_MANIFEST
+        Descriptor(mediaType, Digest.of(rootBytes), rootBytes.size.toLong())
+    }
+
+    override fun root(): Descriptor = rootDescriptor
+
+    override fun manifest(descriptor: Descriptor): ByteArray {
+        if (descriptor.digest == rootDescriptor.digest) return rootBytes
+        val hexFile = directory.resolve(descriptor.digest.hex)
+        if (Files.isRegularFile(hexFile)) return Files.readAllBytes(hexFile)
+        val prefixed = directory.resolve("manifest-${descriptor.digest.hex}.json")
+        if (Files.isRegularFile(prefixed)) return Files.readAllBytes(prefixed)
+        throw IOException("missing manifest ${descriptor.digest} in $directory")
+    }
+
+    override fun blob(descriptor: Descriptor): BlobSource {
+        val file = directory.resolve(descriptor.digest.hex)
+        if (!Files.isRegularFile(file)) throw IOException("missing blob ${descriptor.digest} in $directory")
+        return BlobSource.of(file, descriptor.digest)
+    }
+}
+
+/** [ImageSink] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, and `<hex>` blob files). */
+internal class DirImageSink(private val directory: Path) : ImageSink {
+    private val manifests = ConcurrentHashMap<Digest, ByteArray>()
+
+    override fun contains(descriptor: Descriptor): Boolean {
+        val file = directory.resolve(descriptor.digest.hex)
+        return Files.isRegularFile(file) && Files.size(file) == descriptor.size
+    }
+
+    override fun writeBlob(descriptor: Descriptor, content: InputStream) {
+        Files.createDirectories(directory)
+        val target = directory.resolve(descriptor.digest.hex)
+        val tmp = Files.createTempFile(directory, ".blob-", ".tmp")
+        try {
+            Files.newOutputStream(tmp).use { out -> content.copyTo(out) }
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+        } catch (t: Throwable) {
+            Files.deleteIfExists(tmp)
+            throw t
+        }
+    }
+
+    override fun writeManifest(descriptor: Descriptor, bytes: ByteArray) {
+        manifests[descriptor.digest] = bytes
+    }
+
+    override fun finish(reference: ImageReference, root: Descriptor) {
+        Files.createDirectories(directory)
+        val rootBytes = manifests[root.digest] ?: throw IOException("missing root manifest ${root.digest}")
+        Files.write(directory.resolve("manifest.json"), rootBytes)
+        for ((digest, bytes) in manifests) {
+            if (digest != root.digest) {
+                Files.write(directory.resolve(digest.hex), bytes)
+            }
+        }
+        Files.writeString(directory.resolve("version"), "Directory Transport Version 1.1\n")
+    }
+}
