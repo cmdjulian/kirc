@@ -2,6 +2,7 @@ package de.cmdjulian.kirc;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 import com.sun.net.httpserver.HttpServer;
 import de.cmdjulian.kirc.archive.ImageArchive;
@@ -281,6 +282,7 @@ class KircJavaLowLevelApiTest {
         try (RegistryClient client = RegistryClient.builder().maxAttempts(1).build()) {
             try {
                 client.catalog(nowhere);
+                fail("expected NetworkException");
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (NetworkException expected) {
@@ -288,6 +290,7 @@ class KircJavaLowLevelApiTest {
             }
             try {
                 client.deleteManifest(repository.withTag(new Tag("v1")));
+                fail("expected NetworkException");
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (NetworkException expected) {
@@ -295,6 +298,7 @@ class KircJavaLowLevelApiTest {
             }
             try {
                 client.images().deleteManifest(repository.withTag(new Tag("v1")));
+                fail("expected NetworkException");
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (NetworkException expected) {
