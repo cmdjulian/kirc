@@ -29,19 +29,19 @@ class ImageFixtureTest {
             ImageFixture.builder().platform("linux/arm64").layers(2).layerSize(3000).file("etc/motd", "hello\n").label("a", "b").cmd(
                 "/bin/sh",
             ).build()
-        val manifest = ImageManifest.parse(image.manifestBytes())
-        val config = ImageConfig.parse(image.blobBytes(manifest.config.digest))
+        (val configDescriptor = config, val layers) = ImageManifest.parse(image.manifestBytes())
+        val config = ImageConfig.parse(image.blobBytes(configDescriptor.digest))
 
         image.root().mediaType shouldBe MediaTypes.OCI_MANIFEST
         image.root().platform shouldBe Platform("linux", "arm64")
         config.platform shouldBe Platform("linux", "arm64")
         config.config!!.labels.shouldContain("a", "b")
         config.config!!.cmd.shouldContainExactly("/bin/sh")
-        manifest.layers.shouldHaveSize(3).forAll { it.mediaType shouldBe MediaTypes.OCI_LAYER_TAR_GZIP }
-        val tars = manifest.layers.map { GZIPInputStream(image.blobBytes(it.digest).inputStream()).readAllBytes() }
+        layers.shouldHaveSize(3).forAll { it.mediaType shouldBe MediaTypes.OCI_LAYER_TAR_GZIP }
+        val tars = layers.map { GZIPInputStream(image.blobBytes(it.digest).inputStream()).readAllBytes() }
         config.rootfs.diffIds shouldBe tars.map { Digest.of(it) }
-        image.blobBytes(manifest.config.digest).decodeToString() shouldContain """"rootfs":{"type":"layers","diff_ids":["""
-        image.blobDigests() shouldContainExactlyInAnyOrder manifest.layers.map { it.digest } + manifest.config.digest
+        image.blobBytes(configDescriptor.digest).decodeToString() shouldContain """"rootfs":{"type":"layers","diff_ids":["""
+        image.blobDigests() shouldContainExactlyInAnyOrder layers.map { it.digest } + configDescriptor.digest
 
         val entries = tars.map { tar ->
             TarArchiveInputStream(tar.inputStream()).use { input ->

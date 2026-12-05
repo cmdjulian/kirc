@@ -232,18 +232,18 @@ class ArchiveDockerParityTest(private val store: DockerImageStore) {
         val pushedZstd = ImageReference.parse("$REGISTRY/parity/archive-kirc-zstd:${unique()}")
         val pushed = ImageArchive.open(saved).use { client.images().push(pushedZstd, it.source(), Compression.ZSTD) }
         // the docker save of base keeps its index (with the containerd image store: the image and its attestation)
-        val pushedManifest = client.images().resolve(pushedZstd).imageManifest
+        (val layers, val mediaType, val configDescriptor = config) = client.images().resolve(pushedZstd).imageManifest
         if (containerdStore) {
             pushed.digest shouldBe Digest.parse(crane("digest", base.toString()).trim())
-            pushedManifest.layers.map { it.mediaType } shouldNotContain MediaTypes.OCI_LAYER_TAR_ZSTD
+            layers.map { it.mediaType } shouldNotContain MediaTypes.OCI_LAYER_TAR_ZSTD
         } else {
-            pushedManifest.mediaType shouldBe MediaTypes.OCI_MANIFEST
-            pushedManifest.layers.map { it.mediaType }.shouldContainOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
+            mediaType shouldBe MediaTypes.OCI_MANIFEST
+            layers.map { it.mediaType }.shouldContainOnly(MediaTypes.OCI_LAYER_TAR_ZSTD)
         }
         docker("pull", pushedZstd.toString())
         docker("image", "inspect", "--format", "{{json .RepoDigests}}", pushedZstd.toString()) shouldContain pushed.digest.toString()
         docker("run", "--rm", pushedZstd.toString()).trim() shouldBe "kirc"
-        val config = ImageConfig.parse(client.blob(pushedZstd.repositoryRef, pushedManifest.config.digest).use { it.readAllBytes() })
+        val config = ImageConfig.parse(client.blob(pushedZstd.repositoryRef, configDescriptor.digest).use { it.readAllBytes() })
         config.platform.os shouldBe Platform.current().os
     }
 

@@ -114,10 +114,10 @@ class TransferTest {
         (image.blobs + image.manifests.mapValues { it.value.bytes }).forEach { [digest, bytes] ->
             withClue("$digest") { Files.readAllBytes(blobFile(dir, digest)) shouldBe bytes }
         }
-        val entry = layoutIndex(dir).manifests.single()
-        entry.digest shouldBe image.digest
-        entry.mediaType shouldBe MediaTypes.OCI_INDEX
-        entry.annotations.shouldContain(Annotations.REF_NAME, "v1").shouldContain(
+        (val entryDigest = digest, val mediaType, val annotations) = layoutIndex(dir).manifests.single()
+        entryDigest shouldBe image.digest
+        mediaType shouldBe MediaTypes.OCI_INDEX
+        annotations.shouldContain(Annotations.REF_NAME, "v1").shouldContain(
             Annotations.CONTAINERD_IMAGE_NAME,
             "${registry.registry}/app:v1",
         )
@@ -154,9 +154,9 @@ class TransferTest {
         result.manifests shouldHaveSize 1
         result.blobs.map { it.digest } shouldContainExactlyInAnyOrder
             resolved.imageManifest.layers.map { it.digest } + resolved.config.digest
-        val entry = layoutIndex(dir).manifests.single()
-        entry.digest shouldBe resolved.manifestDigest
-        entry.platform shouldBe armV7
+        (val digest, val platform) = layoutIndex(dir).manifests.single()
+        digest shouldBe resolved.manifestDigest
+        platform shouldBe armV7
         Files.exists(blobFile(dir, image.digest)).shouldBeFalse()
 
         // a second image is added to the layout, the same name replaces its entry
@@ -177,13 +177,13 @@ class TransferTest {
         val result = images.pull(registry.reference("app"), dir, PlatformFilter.matching(amd64, arm64))
 
         result.digest shouldNotBe image.digest
-        val index = ImageIndex.parse(Files.readAllBytes(blobFile(dir, result.digest)))
-        index.mediaType shouldBe MediaTypes.OCI_INDEX
+        (val mediaType, val manifests) = ImageIndex.parse(Files.readAllBytes(blobFile(dir, result.digest)))
+        mediaType shouldBe MediaTypes.OCI_INDEX
         val original = ImageIndex.parse(image.manifestBytes()).manifests
         val kept = original.filter { it.platform == amd64 || it.platform == arm64 }
         val keptAttestations =
             original.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in kept.map { k -> k.digest.toString() } }
-        index.manifests shouldContainExactly kept + keptAttestations
+        manifests shouldContainExactly kept + keptAttestations
         Digest.of(Files.readAllBytes(blobFile(dir, result.digest))) shouldBe result.digest
 
         // all platforms matching keeps the original index

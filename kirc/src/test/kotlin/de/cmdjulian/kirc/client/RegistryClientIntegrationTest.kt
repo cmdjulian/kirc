@@ -73,10 +73,10 @@ class RegistryClientIntegrationTest {
             val image = pushImage(client, repository, "v1")
 
             image.pushed.digest shouldBe Digest.of(image.bytes)
-            val head = client.headManifest(repository.withTag("v1"))!!
-            head.digest shouldBe image.pushed.digest
-            head.mediaType shouldBe MediaTypes.OCI_MANIFEST
-            head.size shouldBe image.bytes.size.toLong()
+            (val digest, val mediaType, val size) = client.headManifest(repository.withTag("v1"))!!
+            digest shouldBe image.pushed.digest
+            mediaType shouldBe MediaTypes.OCI_MANIFEST
+            size shouldBe image.bytes.size.toLong()
 
             val byTag = client.manifest(repository.withTag("v1"))
             val byDigest = client.manifest(repository.withDigest(image.pushed.digest))

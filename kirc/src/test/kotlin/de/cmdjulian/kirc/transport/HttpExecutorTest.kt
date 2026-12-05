@@ -17,8 +17,8 @@ import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldBeIn
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainOnly
-import io.kotest.matchers.collections.shouldHaveAtLeastSize
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeGreaterThanOrEqualTo
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldBeNull
@@ -461,7 +461,7 @@ class HttpExecutorTest {
             }
         }
         try {
-            awaitRequests(1)
+            awaitRequest()
             thread.interrupt()
             thread.join(10_000)
             failure.get().shouldBeInstanceOf<InterruptedException>()
@@ -520,10 +520,10 @@ class HttpExecutorTest {
         shouldThrow<IllegalArgumentException> { HttpSettings(responseTimeout = Duration.ofSeconds(-1)) }
     }
 
-    private fun awaitRequests(count: Int) {
+    private fun awaitRequest() {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while (server.requests.size < count && System.nanoTime() < deadline) Thread.sleep(10)
-        server.requests shouldHaveAtLeastSize count
+        while (server.requests.isEmpty() && System.nanoTime() < deadline) Thread.sleep(10)
+        server.requests.shouldNotBeEmpty()
     }
 
     companion object {

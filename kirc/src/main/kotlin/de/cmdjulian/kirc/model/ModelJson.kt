@@ -45,8 +45,8 @@ internal fun parseJson(bytes: ByteArray, what: String): JsonElement = try {
 }
 
 /** Renames object keys that match a property of [descriptor] only case-insensitively to the property name. */
-private fun foldKeys(element: JsonElement, descriptor: SerialDescriptor): JsonElement = when {
-    element is JsonObject && descriptor.kind == StructureKind.CLASS -> {
+private fun foldKeys(element: JsonElement, descriptor: SerialDescriptor): JsonElement = when (element) {
+    is JsonObject if descriptor.kind == StructureKind.CLASS -> {
         val folded = LinkedHashMap<String, JsonElement>(element.size)
         for ([key, value] in element) {
             var index = descriptor.getElementIndex(key)
@@ -62,10 +62,10 @@ private fun foldKeys(element: JsonElement, descriptor: SerialDescriptor): JsonEl
         JsonObject(folded)
     }
 
-    element is JsonObject && descriptor.kind == StructureKind.MAP ->
+    is JsonObject if descriptor.kind == StructureKind.MAP ->
         JsonObject(element.mapValues { foldKeys(it.value, descriptor.getElementDescriptor(1)) })
 
-    element is JsonArray && descriptor.kind == StructureKind.LIST ->
+    is JsonArray if descriptor.kind == StructureKind.LIST ->
         JsonArray(element.map { foldKeys(it, descriptor.getElementDescriptor(0)) })
 
     else -> element

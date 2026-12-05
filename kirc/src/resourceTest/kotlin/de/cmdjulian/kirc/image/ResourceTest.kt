@@ -114,15 +114,15 @@ class ResourceTest {
                         client.images().push(target, archive.source(), compression)
                     }
                 }
-                val manifest = ImageManifest.parse(client.manifest(target).bytes())
-                manifest.config.digest shouldBe Digest.of(image.config)
+                (val config, val layers) = ImageManifest.parse(client.manifest(target).bytes())
+                config.digest shouldBe Digest.of(image.config)
                 val mediaType = when (compression) {
                     Compression.NONE -> MediaTypes.OCI_LAYER_TAR
                     Compression.GZIP -> MediaTypes.OCI_LAYER_TAR_GZIP
                     Compression.ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
                 }
-                manifest.layers.map { it.mediaType }.shouldContainOnly(mediaType)
-                imported.blobs.filter { it.digest != manifest.config.digest }.map { it.digest } shouldBe manifest.layers.map { it.digest }
+                layers.map { it.mediaType }.shouldContainOnly(mediaType)
+                imported.blobs.filter { it.digest != config.digest }.map { it.digest } shouldBe layers.map { it.digest }
                 if (compression == Compression.NONE) {
                     // pushed as they are: the same image
                     imported.digest shouldBe image.root.digest

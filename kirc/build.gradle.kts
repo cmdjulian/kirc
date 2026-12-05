@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.graalvm.native)
     alias(libs.plugins.kover)
+    idea
 }
 
 dependencies {
@@ -134,6 +135,13 @@ tasks.named("nativeTest") {
 // Bounded memory (docs/v2-plan.md, "Resources"): push, pull and copy of a ~2.75 GiB image with a 48 MiB heap, on the
 // JVM (resourceTest) and as native image (nativeResourceTest). A source set of its own keeps it out of test/nativeTest.
 val resourceTestSourceSet: SourceSet = sourceSets.create("resourceTest")
+// IntelliJ treats it as test code (the test inspections, e.g. backticked test names with commas)
+idea {
+    module {
+        testSources.from(kotlin.sourceSets["resourceTest"].kotlin.srcDirs)
+        testResources.from(resourceTestSourceSet.resources.srcDirs)
+    }
+}
 // associated with main, so the test can read kirc's internal transfer thread counter (Transfers.alive)
 kotlin.target.compilations.named("resourceTest") { associateWith(kotlin.target.compilations.getByName("main")) }
 configurations["resourceTestImplementation"].extendsFrom(configurations.testImplementation.get(), configurations.implementation.get())

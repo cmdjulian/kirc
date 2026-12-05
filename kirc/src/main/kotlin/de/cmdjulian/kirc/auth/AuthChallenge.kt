@@ -126,10 +126,9 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
             val out = StringBuilder()
             i++ // opening quote
             while (i < s.length) {
-                val c = s[i++]
-                when {
-                    c == '\\' && i < s.length -> out.append(s[i++])
-                    c == '"' -> return out.toString()
+                when (val c = s[i++]) {
+                    '\\' if i < s.length -> out.append(s[i++])
+                    '"' -> return out.toString()
                     else -> out.append(c)
                 }
             }

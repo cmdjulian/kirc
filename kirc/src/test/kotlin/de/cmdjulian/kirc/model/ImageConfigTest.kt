@@ -28,14 +28,14 @@ class ImageConfigTest {
         response.bytes() shouldBe bytes
         config.platform shouldBe Platform("linux", "amd64")
         config.created shouldBe "2021-04-14T19:20:05.338397761Z"
-        val container = config.config!!
-        container.env.shouldContainExactly("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
-        container.cmd.shouldContainExactly("/bin/sh")
-        container.entrypoint.shouldBeNull()
-        container.labels.shouldBeEmpty()
-        container.volumes.shouldBeEmpty()
-        container.onBuild.shouldBeEmpty()
-        container.user.shouldBeEmpty()
+        (val env, val cmd, val entrypoint, val labels, val volumes, val onBuild, val user) = config.config!!
+        env.shouldContainExactly("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+        cmd.shouldContainExactly("/bin/sh")
+        entrypoint.shouldBeNull()
+        labels.shouldBeEmpty()
+        volumes.shouldBeEmpty()
+        onBuild.shouldBeEmpty()
+        user.shouldBeEmpty()
         config.rootfs.type shouldBe "layers"
         config.rootfs.diffIds.shouldContainExactly(Digest.parse("sha256:9fb3aa2f8b8023a4bebbf92aa567caf88e38e969ada9f0ac12643b2847391635"))
         config.history shouldHaveSize 2
@@ -46,11 +46,11 @@ class ImageConfigTest {
 
     @Test
     fun `oci config written by buildkit`() {
-        val config = ConfigResponse(Fixtures.bytes("oci-config.json")).parsed
+        (val config, val history, val rootfs) = ConfigResponse(Fixtures.bytes("oci-config.json")).parsed
 
-        config.config!!.workingDir shouldBe "/"
-        config.history.map { it.comment }.shouldContainOnly("buildkit.dockerfile.v0")
-        config.rootfs.diffIds shouldHaveSize 1
+        config!!.workingDir shouldBe "/"
+        history.map { it.comment }.shouldContainOnly("buildkit.dockerfile.v0")
+        rootfs.diffIds shouldHaveSize 1
         // the digest of the config bytes is the one the manifest refers to
         Digest.of(Fixtures.bytes("oci-config.json")) shouldBe ImageManifest.parse(Fixtures.bytes("oci-manifest.json")).config.digest
     }
@@ -91,17 +91,20 @@ class ImageConfigTest {
 
         config.platform shouldBe Platform("linux", "arm", "v7", null, listOf("f"))
         config.author shouldBe "me"
-        val c = config.config!!
-        c.user shouldBe "1000:1000"
-        c.exposedPorts.toList().shouldContainExactly("80/tcp", "53/udp")
-        c.volumes.shouldContainExactly("/data")
-        c.entrypoint.shouldContainExactly("/entry")
-        c.labels.shouldContain("org.opencontainers.image.title", "t")
-        c.stopSignal shouldBe "SIGQUIT"
-        c.argsEscaped.shouldBeTrue()
-        c.healthcheck shouldBe Healthcheck(listOf("CMD-SHELL", "true"), 30_000_000_000, 5_000_000_000, 1_000_000_000, 2_000_000_000, 3)
-        c.onBuild.shouldContainExactly("RUN x")
-        c.shell.shouldContainExactly("/bin/bash", "-c")
+        (
+            val user, val exposedPorts, val volumes, val entrypoint, val labels,
+            val stopSignal, val argsEscaped, val healthcheck, val onBuild, val shell,
+        ) = config.config!!
+        user shouldBe "1000:1000"
+        exposedPorts.toList().shouldContainExactly("80/tcp", "53/udp")
+        volumes.shouldContainExactly("/data")
+        entrypoint.shouldContainExactly("/entry")
+        labels.shouldContain("org.opencontainers.image.title", "t")
+        stopSignal shouldBe "SIGQUIT"
+        argsEscaped.shouldBeTrue()
+        healthcheck shouldBe Healthcheck(listOf("CMD-SHELL", "true"), 30_000_000_000, 5_000_000_000, 1_000_000_000, 2_000_000_000, 3)
+        onBuild.shouldContainExactly("RUN x")
+        shell.shouldContainExactly("/bin/bash", "-c")
         ImageConfig.parse(config.encode()) shouldBe config
         config.encode().decodeToString() shouldContain """"ExposedPorts":{"80/tcp":{},"53/udp":{}}"""
     }

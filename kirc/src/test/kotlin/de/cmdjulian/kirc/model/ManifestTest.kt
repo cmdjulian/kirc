@@ -75,18 +75,19 @@ class ManifestTest {
 
     @Test
     fun `docker v2 manifest`() {
-        val manifest = ImageManifest.parse(Fixtures.bytes("docker-manifest-v2-arm-v7.json"))
+        (val mediaType, val config, val layers, val subject, val annotations) =
+            ImageManifest.parse(Fixtures.bytes("docker-manifest-v2-arm-v7.json"))
 
-        manifest.mediaType shouldBe MediaTypes.DOCKER_MANIFEST
-        manifest.config.mediaType shouldBe MediaTypes.DOCKER_CONFIG
-        manifest.config.size shouldBe 1470
-        manifest.layers.shouldBeSingleton {
-            it.mediaType shouldBe MediaTypes.DOCKER_LAYER_GZIP
-            it.size shouldBe 2380640
-            it.digest.hex shouldBe "d4d55e6ae67585b13795ba30b1b1c82afca9cc792b88def51e9e36c1da542443"
+        mediaType shouldBe MediaTypes.DOCKER_MANIFEST
+        config.mediaType shouldBe MediaTypes.DOCKER_CONFIG
+        config.size shouldBe 1470
+        layers.shouldBeSingleton { (val layerMediaType = mediaType, val size, val digest) ->
+            layerMediaType shouldBe MediaTypes.DOCKER_LAYER_GZIP
+            size shouldBe 2380640
+            digest.hex shouldBe "d4d55e6ae67585b13795ba30b1b1c82afca9cc792b88def51e9e36c1da542443"
         }
-        manifest.subject.shouldBeNull()
-        manifest.annotations.shouldBeEmpty()
+        subject.shouldBeNull()
+        annotations.shouldBeEmpty()
     }
 
     @Test
@@ -95,9 +96,9 @@ class ManifestTest {
 
         index.manifests shouldHaveSize 16
         val attestations = index.manifests.filter { it.isAttestation }
-        attestations.shouldHaveSize(8).forAll {
-            it.platform shouldBe Platform("unknown", "unknown")
-            it.annotations shouldContainKey Annotations.DOCKER_REFERENCE_DIGEST
+        attestations.shouldHaveSize(8).forAll { (val platform, val annotations) ->
+            platform shouldBe Platform("unknown", "unknown")
+            annotations shouldContainKey Annotations.DOCKER_REFERENCE_DIGEST
         }
         attestations.first().annotations[Annotations.DOCKER_REFERENCE_DIGEST] shouldBe
             "sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"
@@ -112,11 +113,11 @@ class ManifestTest {
 
     @Test
     fun `oci manifest and attestation manifest`() {
-        val manifest = ImageManifest.parse(Fixtures.bytes("oci-manifest.json"))
-        manifest.mediaType shouldBe MediaTypes.OCI_MANIFEST
-        manifest.config.mediaType shouldBe MediaTypes.OCI_CONFIG
-        manifest.layers.single().mediaType shouldBe MediaTypes.OCI_LAYER_TAR_GZIP
-        manifest.annotations.shouldContain("org.opencontainers.image.version", "3.20.10")
+        (val mediaType, val config, val layers, val annotations) = ImageManifest.parse(Fixtures.bytes("oci-manifest.json"))
+        mediaType shouldBe MediaTypes.OCI_MANIFEST
+        config.mediaType shouldBe MediaTypes.OCI_CONFIG
+        layers.single().mediaType shouldBe MediaTypes.OCI_LAYER_TAR_GZIP
+        annotations.shouldContain("org.opencontainers.image.version", "3.20.10")
 
         val attestation = ImageManifest.parse(Fixtures.bytes("oci-attestation-manifest.json"))
         attestation.layers.shouldHaveSize(2).forAll { it.mediaType shouldBe MediaTypes.IN_TOTO }
@@ -137,41 +138,42 @@ class ManifestTest {
         PlatformMatcher.only(newer).select(list.manifests.map { it.platform!! }).shouldBeNull()
 
         val manifest = ImageManifest.parse(Fixtures.bytes("windows-manifest-foreign-layers.json"))
-        val layer = manifest.layers.single()
-        layer.mediaType shouldBe MediaTypes.DOCKER_FOREIGN_LAYER_GZIP
-        MediaTypes.isNonDistributable(layer.mediaType).shouldBeTrue()
-        layer.size shouldBe 101145811
-        layer.urls.shouldContainExactly(
+        (val mediaType, val size, val urls) = manifest.layers.single()
+        mediaType shouldBe MediaTypes.DOCKER_FOREIGN_LAYER_GZIP
+        MediaTypes.isNonDistributable(mediaType).shouldBeTrue()
+        size shouldBe 101145811
+        urls.shouldContainExactly(
             "https://mcr.microsoft.com/v2/windows/nanoserver/blobs/sha256:a35da61c356213336e646756218539950461ff2bf096badf307a23add6e70053",
         )
     }
 
     @Test
     fun `cosign signature manifest`() {
-        val manifest = ImageManifest.parse(Fixtures.bytes("cosign-signature-manifest.json"))
+        (val layers, val artifactType) = ImageManifest.parse(Fixtures.bytes("cosign-signature-manifest.json"))
 
-        val layer = manifest.layers.single()
-        layer.mediaType shouldBe "application/vnd.dev.cosign.simplesigning.v1+json"
-        layer.annotations.shouldContainKeys("dev.cosignproject.cosign/signature", "dev.sigstore.cosign/bundle")
-        manifest.artifactType.shouldBeNull()
+        (val mediaType, val annotations) = layers.single()
+        mediaType shouldBe "application/vnd.dev.cosign.simplesigning.v1+json"
+        annotations.shouldContainKeys("dev.cosignproject.cosign/signature", "dev.sigstore.cosign/bundle")
+        artifactType.shouldBeNull()
     }
 
     @Test
     fun `referrer artifacts with subject, artifact type and empty config`() {
-        val bundle = ImageManifest.parse(Fixtures.bytes("cosign-bundle-referrer.json"))
-        bundle.artifactType shouldBe "application/vnd.dev.sigstore.bundle.v0.3+json"
-        bundle.config shouldBe Descriptor.EMPTY
-        bundle.config.decodeData() shouldBe "{}".encodeToByteArray()
-        Digest.of(bundle.config.decodeData()!!) shouldBe Descriptor.EMPTY.digest
-        bundle.subject shouldBe Descriptor(
+        (val bundleType = artifactType, val config, val bundleSubject = subject) =
+            ImageManifest.parse(Fixtures.bytes("cosign-bundle-referrer.json"))
+        bundleType shouldBe "application/vnd.dev.sigstore.bundle.v0.3+json"
+        config shouldBe Descriptor.EMPTY
+        config.decodeData() shouldBe "{}".encodeToByteArray()
+        Digest.of(config.decodeData()!!) shouldBe Descriptor.EMPTY.digest
+        bundleSubject shouldBe Descriptor(
             MediaTypes.OCI_MANIFEST,
             Digest.parse("sha256:c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"),
             1023,
         )
 
-        val sbom = ImageManifest.parse(Fixtures.bytes("sbom-referrer.json"))
-        sbom.artifactType shouldBe "application/spdx+json"
-        sbom.subject!!.digest shouldBe bundle.subject!!.digest
+        (val sbomType = artifactType, val sbomSubject = subject) = ImageManifest.parse(Fixtures.bytes("sbom-referrer.json"))
+        sbomType shouldBe "application/spdx+json"
+        sbomSubject!!.digest shouldBe bundleSubject!!.digest
 
         val referrers = ImageIndex.parse(Fixtures.bytes("oci-referrers-index.json"))
         referrers.manifests.map { it.artifactType }.shouldContainExactly(

@@ -215,7 +215,7 @@ class ImageReferencePropertyTest {
         const val SEPARATOR = "(?:[._]|__|[-]+)"
         const val DOMAIN_NAME_COMPONENT = "(?:[a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])"
         const val OPTIONAL_PORT = "(?::[0-9]+)?"
-        const val TAG = "[\\w][\\w.-]{0,127}"
+        const val TAG = "\\w[\\w.-]{0,127}"
         const val DIGEST = "[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*[:][0-9A-Fa-f]{32,}"
         const val IPV6_ADDRESS = "\\[(?:[a-fA-F0-9:]+)\\]"
         const val DOMAIN_NAME = "$DOMAIN_NAME_COMPONENT(?:\\.$DOMAIN_NAME_COMPONENT)*"

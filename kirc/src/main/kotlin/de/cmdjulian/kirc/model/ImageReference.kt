@@ -230,10 +230,14 @@ public class ImageReference private constructor(parts: Parts) {
         /** `splitDockerDomain` of normalize.go. */
         private fun splitDockerDomain(name: String): DomainSplit {
             val first = name.substringBefore('/', missingDelimiterValue = "")
-            val split = if (isDomain(first)) DomainSplit(first, name.substringAfter('/')) else DomainSplit(Registry.DOCKER_HUB_NAME, name)
-            val domain = if (split.domain == Registry.LEGACY_DOCKER_HUB) Registry.DOCKER_HUB_NAME else split.domain
-            val isOfficial = domain == Registry.DOCKER_HUB_NAME && '/' !in split.remainder
-            return DomainSplit(domain, if (isOfficial) OFFICIAL_REPO_PREFIX + split.remainder else split.remainder)
+            (val splitDomain = domain, val remainder) = if (isDomain(first)) {
+                DomainSplit(first, name.substringAfter('/'))
+            } else {
+                DomainSplit(Registry.DOCKER_HUB_NAME, name)
+            }
+            val domain = if (splitDomain == Registry.LEGACY_DOCKER_HUB) Registry.DOCKER_HUB_NAME else splitDomain
+            val isOfficial = domain == Registry.DOCKER_HUB_NAME && '/' !in remainder
+            return DomainSplit(domain, if (isOfficial) OFFICIAL_REPO_PREFIX + remainder else remainder)
         }
 
         /** Whether the first path component [component] is a registry: it has a `.` or `:`, is `localhost` or has uppercase letters. */
