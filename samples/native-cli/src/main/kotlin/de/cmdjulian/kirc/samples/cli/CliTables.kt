@@ -371,15 +371,30 @@ internal object CliTables {
 
         printIndented(
             sectionTable {
-                column(0) { whitespace = Whitespace.NOWRAP }
-                column(1) { whitespace = Whitespace.NOWRAP }
-                column(2) { whitespace = Whitespace.NOWRAP }
-                column(3) { whitespace = Whitespace.NOWRAP }
+                column(0) {
+                    width = ColumnWidth.Fixed(4)
+                    whitespace = Whitespace.NOWRAP
+                }
+                column(1) {
+                    width = ColumnWidth.Fixed(5)
+                    whitespace = Whitespace.NOWRAP
+                }
+                column(2) {
+                    width = ColumnWidth.Fixed(19)
+                    whitespace = Whitespace.NOWRAP
+                }
+                column(3) {
+                    width = ColumnWidth.Fixed(10)
+                    whitespace = Whitespace.NOWRAP
+                }
                 column(4) {
                     width = ColumnWidth.Fixed(6)
                     whitespace = Whitespace.NOWRAP
                 }
-                column(5) { whitespace = Whitespace.NOWRAP }
+                column(5) {
+                    width = ColumnWidth.Fixed(20)
+                    whitespace = Whitespace.NOWRAP
+                }
                 column(6) {
                     whitespace = Whitespace.NORMAL
                     overflowWrap = OverflowWrap.BREAK_WORD
@@ -460,8 +475,10 @@ internal object CliTables {
     }
 
     private fun printIndented(widget: Widget) {
-        for (line in terminal.render(widget).lines()) {
-            terminal.println(if (line.isEmpty()) "" else "  $line")
+        val contentWidth = (terminal.size.width - 2).coerceAtLeast(40)
+        for (line in terminal.render(widget, width = contentWidth).lines()) {
+            val trimmed = line.trimEnd()
+            terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
         }
     }
 
