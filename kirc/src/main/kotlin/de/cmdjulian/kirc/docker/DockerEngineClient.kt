@@ -17,30 +17,54 @@ import java.net.URI
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.SocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyFactory
+import java.security.KeyStore
+import java.security.PrivateKey
+import java.security.SecureRandom
+import java.security.cert.CertificateFactory
+import java.security.cert.X509Certificate
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Base64
+import javax.net.ssl.KeyManager
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.TrustManager
+import javax.net.ssl.TrustManagerFactory
+import javax.net.ssl.X509TrustManager
 
 /**
  * Minimal streaming HTTP/1.1 client over a Docker Engine socket (`unix://` via [UnixDomainSocketAddress] or `tcp://` /
- * `http://` via [InetSocketAddress]). Pure JDK 21 NIO, native-image safe.
+ * `http://` / `https://` via [InetSocketAddress], honoring `DOCKER_TLS_VERIFY` and `DOCKER_CERT_PATH`).
+ * Pure JDK 21 NIO, native-image safe.
  */
-internal class DockerEngineClient private constructor(private val address: SocketAddress, private val display: String) {
-    class Response(val status: Int, val headers: Map<String, String>, val body: InputStream, private val channel: SocketChannel) :
+internal class DockerEngineClient private constructor(
+    private val address: SocketAddress,
+    private val display: String,
+    private val sslContext: SSLContext? = null,
+    private val tlsVerify: Boolean = true,
+) {
+    class Response(val status: Int, val headers: Map<String, String>, val body: InputStream, private val connection: AutoCloseable) :
         AutoCloseable {
         override fun close() {
             try {
                 body.close()
             } finally {
-                channel.close()
+                connection.close()
             }
         }
     }
 
+    private data class OpenConnection(val input: InputStream, val output: OutputStream, val closeable: AutoCloseable)
+
     @Throws(InterruptedException::class)
     fun request(method: String, path: String, contentType: String? = null, body: ((OutputStream) -> Unit)? = null): Response {
         if (Thread.interrupted()) throw InterruptedException()
-        val channel = openChannel()
+        val conn = openConnection()
         try {
-            val out = Channels.newOutputStream(channel)
+            val out = conn.output
             val header = buildString {
                 append(method).append(' ').append(path).append(" HTTP/1.1\r\n")
                 append("Host: localhost\r\n")
@@ -57,7 +81,7 @@ internal class DockerEngineClient private constructor(private val address: Socke
             }
             out.flush()
 
-            val input = BufferedInputStream(Channels.newInputStream(channel), BUFFER_SIZE)
+            val input = BufferedInputStream(conn.input, BUFFER_SIZE)
             val statusLine = readLine(input) ?: throw EOFException("unexpected EOF reading status line from $display")
             val status = parseStatus(statusLine)
             val headers = readHeaders(input)
@@ -67,16 +91,16 @@ internal class DockerEngineClient private constructor(private val address: Socke
                 contentLength != null -> BoundedInputStream(input, contentLength)
                 else -> input
             }
-            return Response(status, headers, responseStream, channel)
+            return Response(status, headers, responseStream, conn.closeable)
         } catch (e: InterruptedIOException) {
-            closeQuietly(channel)
+            closeQuietly(conn.closeable)
             throw InterruptedException(e.message)
         } catch (e: IOException) {
-            closeQuietly(channel)
+            closeQuietly(conn.closeable)
             if (Thread.interrupted()) throw InterruptedException(e.message)
             throw NetworkException("docker daemon $method $path ($display): ${e.message}", e)
         } catch (t: Throwable) {
-            closeQuietly(channel)
+            closeQuietly(conn.closeable)
             throw t
         }
     }
@@ -90,17 +114,34 @@ internal class DockerEngineClient private constructor(private val address: Socke
         }
     }
 
-    private fun openChannel(): SocketChannel = try {
-        val channel = when (address) {
-            is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
-            else -> SocketChannel.open()
-        }
-        try {
-            channel.connect(address)
-            channel
-        } catch (t: Throwable) {
-            closeQuietly(channel)
-            throw t
+    private fun openConnection(): OpenConnection = try {
+        val inet = address as? InetSocketAddress
+        if (sslContext != null && inet != null) {
+            val socket = sslContext.socketFactory.createSocket(inet.hostString, inet.port) as SSLSocket
+            try {
+                if (tlsVerify) {
+                    socket.sslParameters = socket.sslParameters.apply {
+                        endpointIdentificationAlgorithm = "HTTPS"
+                    }
+                }
+                socket.startHandshake()
+                OpenConnection(socket.inputStream, socket.outputStream, socket)
+            } catch (t: Throwable) {
+                closeQuietly(socket)
+                throw t
+            }
+        } else {
+            val channel = when (address) {
+                is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
+                else -> SocketChannel.open()
+            }
+            try {
+                channel.connect(address)
+                OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
+            } catch (t: Throwable) {
+                closeQuietly(channel)
+                throw t
+            }
         }
     } catch (e: IOException) {
         if (Thread.interrupted()) throw InterruptedException(e.message)
@@ -118,20 +159,142 @@ internal class DockerEngineClient private constructor(private val address: Socke
         private const val BUFFER_SIZE = 64 * 1024
         private const val ERROR_BODY_LIMIT = 16 * 1024
 
-        fun parse(host: String): DockerEngineClient {
+        fun parse(host: String, env: Map<String, String> = System.getenv()): DockerEngineClient {
             val trimmed = host.trim()
             val uri = URI.create(trimmed)
-            val address: SocketAddress = when (uri.scheme?.lowercase()) {
+            val scheme = uri.scheme?.lowercase()
+            val address: SocketAddress = when (scheme) {
                 "unix" -> UnixDomainSocketAddress.of(Path.of(uri.path))
 
-                "tcp", "http" -> {
+                "tcp", "http", "https" -> {
                     require(!uri.host.isNullOrBlank() && uri.port > 0) { "docker host must include host and port: $host" }
                     InetSocketAddress(uri.host, uri.port)
                 }
 
-                else -> throw IllegalArgumentException("unsupported docker host scheme (expected unix:// or tcp://): $host")
+                else -> throw IllegalArgumentException(
+                    "unsupported docker host scheme (expected unix://, tcp://, http://, or https://): $host",
+                )
             }
-            return DockerEngineClient(address, trimmed)
+            if (scheme == "unix") {
+                return DockerEngineClient(address, trimmed)
+            }
+            val tlsVerifyEnv = env["DOCKER_TLS_VERIFY"]?.trim()
+            val explicitVerify = tlsVerifyEnv == "1" || tlsVerifyEnv.equals("true", ignoreCase = true)
+            val certPathRaw = env["DOCKER_CERT_PATH"]?.takeIf { it.isNotBlank() }
+            val useTls = scheme == "https" || explicitVerify || certPathRaw != null
+            if (!useTls) {
+                return DockerEngineClient(address, trimmed)
+            }
+            val verify = if (tlsVerifyEnv != null) explicitVerify else (scheme == "https")
+            val certDir = certPathRaw?.let { Path.of(it) }
+                ?: Path.of(System.getProperty("user.home"), ".docker").takeIf { Files.isDirectory(it) }
+            val sslContext = buildDockerSslContext(certDir, verify)
+            return DockerEngineClient(address, trimmed, sslContext, verify)
+        }
+
+        private fun buildDockerSslContext(certDir: Path?, verify: Boolean): SSLContext {
+            val trustManagers: Array<TrustManager>? = if (!verify) {
+                arrayOf(TrustAllManager)
+            } else {
+                val caFile = certDir?.resolve("ca.pem")?.takeIf { Files.isRegularFile(it) }
+                if (caFile != null) {
+                    val cf = CertificateFactory.getInstance("X.509")
+                    val certs = Files.newInputStream(caFile).use { cf.generateCertificates(it) }
+                    val trustStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+                        load(null, null)
+                        certs.forEachIndexed { idx, cert -> setCertificateEntry("ca-$idx", cert) }
+                    }
+                    TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply {
+                        init(trustStore)
+                    }.trustManagers
+                } else {
+                    null
+                }
+            }
+            val keyManagers: Array<KeyManager>? = if (certDir != null) {
+                val certFile = certDir.resolve("cert.pem").takeIf { Files.isRegularFile(it) }
+                val keyFile = certDir.resolve("key.pem").takeIf { Files.isRegularFile(it) }
+                if (certFile != null && keyFile != null) {
+                    loadClientKeyManagers(certFile, keyFile)
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+            return SSLContext.getInstance("TLS").apply { init(keyManagers, trustManagers, SecureRandom()) }
+        }
+
+        private fun loadClientKeyManagers(certFile: Path, keyFile: Path): Array<KeyManager> {
+            val cf = CertificateFactory.getInstance("X.509")
+            val certs = Files.newInputStream(certFile).use { cf.generateCertificates(it) }.toTypedArray()
+            val key = loadPrivateKey(Files.readString(keyFile))
+            val ks = KeyStore.getInstance("PKCS12").apply {
+                load(null, null)
+                setKeyEntry("docker", key, CharArray(0), certs)
+            }
+            return KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+                init(ks, CharArray(0))
+            }.keyManagers
+        }
+
+        private fun loadPrivateKey(pem: String): PrivateKey {
+            val pkcs8 = extractPemDer(pem, "PRIVATE KEY")
+            if (pkcs8 != null) {
+                return parsePkcs8Key(pkcs8)
+            }
+            val pkcs1 = extractPemDer(pem, "RSA PRIVATE KEY")
+            if (pkcs1 != null) {
+                return parsePkcs8Key(wrapPkcs1InPkcs8(pkcs1))
+            }
+            throw IllegalArgumentException("unsupported private key PEM format (expected PRIVATE KEY or RSA PRIVATE KEY)")
+        }
+
+        private fun parsePkcs8Key(der: ByteArray): PrivateKey {
+            val spec = PKCS8EncodedKeySpec(der)
+            for (alg in listOf("RSA", "EC")) {
+                try {
+                    return KeyFactory.getInstance(alg).generatePrivate(spec)
+                } catch (_: Exception) {
+                }
+            }
+            throw IllegalArgumentException("unable to decode PKCS#8 private key (tried RSA, EC)")
+        }
+
+        private fun extractPemDer(pem: String, label: String): ByteArray? {
+            val begin = "-----BEGIN $label-----"
+            val end = "-----END $label-----"
+            val startIdx = pem.indexOf(begin)
+            if (startIdx < 0) return null
+            val endIdx = pem.indexOf(end, startIdx + begin.length)
+            if (endIdx < 0) return null
+            val base64 = pem.substring(startIdx + begin.length, endIdx).replace(Regex("\\s+"), "")
+            return Base64.getDecoder().decode(base64)
+        }
+
+        private fun wrapPkcs1InPkcs8(pkcs1: ByteArray): ByteArray {
+            val algId = byteArrayOf(
+                0x30, 0x0d,
+                0x06, 0x09, 0x2a, 0x86.toByte(), 0x48, 0x86.toByte(), 0xf7.toByte(), 0x0d, 0x01, 0x01, 0x01,
+                0x05, 0x00,
+            )
+            val octetHeader = derTagAndLength(0x04, pkcs1.size)
+            val version = byteArrayOf(0x02, 0x01, 0x00)
+            val bodyLen = version.size + algId.size + octetHeader.size + pkcs1.size
+            val seqHeader = derTagAndLength(0x30, bodyLen)
+            return seqHeader + version + algId + octetHeader + pkcs1
+        }
+
+        private fun derTagAndLength(tag: Int, len: Int): ByteArray = when {
+            len < 128 -> byteArrayOf(tag.toByte(), len.toByte())
+            len < 256 -> byteArrayOf(tag.toByte(), 0x81.toByte(), len.toByte())
+            else -> byteArrayOf(tag.toByte(), 0x82.toByte(), (len shr 8).toByte(), len.toByte())
+        }
+
+        private object TrustAllManager : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
 
         fun socket(path: Path): DockerEngineClient = DockerEngineClient(UnixDomainSocketAddress.of(path), "unix://$path")

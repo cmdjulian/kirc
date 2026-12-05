@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.transport.TestServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -20,8 +21,15 @@ import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
+import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyStore
+import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.TrustManagerFactory
 
 class DockerDaemonTest {
     @Test
@@ -161,6 +169,68 @@ class DockerDaemonTest {
             }
         } finally {
             server.close()
+            thread.interrupt()
+        }
+    }
+
+    @Test
+    fun `DockerEngineClient honors DOCKER_TLS_VERIFY and DOCKER_CERT_PATH for mTLS`(@TempDir dir: Path) {
+        val ks = TestServer.keyStore("server.p12")
+        val cert = ks.getCertificate("server")
+        val key = ks.getKey("server", "changeit".toCharArray())
+        val enc = Base64.getMimeEncoder(64, "\n".toByteArray())
+        val certPem = "-----BEGIN CERTIFICATE-----\n${enc.encodeToString(cert.encoded)}\n-----END CERTIFICATE-----\n"
+        val keyPem = "-----BEGIN PRIVATE KEY-----\n${enc.encodeToString(key.encoded)}\n-----END PRIVATE KEY-----\n"
+        Files.writeString(dir.resolve("ca.pem"), certPem)
+        Files.writeString(dir.resolve("cert.pem"), certPem)
+        Files.writeString(dir.resolve("key.pem"), keyPem)
+
+        val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply {
+            init(ks, "changeit".toCharArray())
+        }
+        val ts = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null, null)
+            setCertificateEntry("client", cert)
+        }
+        val tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(ts) }
+        val sslCtx = SSLContext.getInstance("TLS").apply { init(kmf.keyManagers, tmf.trustManagers, null) }
+
+        val serverSocket = (sslCtx.serverSocketFactory.createServerSocket(0) as SSLServerSocket).apply {
+            needClientAuth = true
+        }
+        val port = serverSocket.localPort
+        val thread = Thread.startVirtualThread {
+            try {
+                while (true) {
+                    serverSocket.accept().use { sock ->
+                        val input = sock.inputStream.bufferedReader()
+                        while (true) {
+                            val line = input.readLine() ?: break
+                            if (line.isEmpty()) break
+                        }
+                        sock.outputStream.apply {
+                            write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+                            flush()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            val env = mapOf("DOCKER_TLS_VERIFY" to "1", "DOCKER_CERT_PATH" to dir.toString())
+            val client = DockerEngineClient.parse("tcp://127.0.0.1:$port", env)
+            client.request("GET", "/images/alpine%3A3.21/json").use { resp ->
+                resp.status shouldBe 200
+            }
+            val insecureEnv = mapOf("DOCKER_TLS_VERIFY" to "0", "DOCKER_CERT_PATH" to dir.toString())
+            val httpsClient = DockerEngineClient.parse("https://127.0.0.1:$port", insecureEnv)
+            httpsClient.request("GET", "/images/alpine%3A3.21/json").use { resp ->
+                resp.status shouldBe 200
+            }
+        } finally {
+            serverSocket.close()
             thread.interrupt()
         }
     }
