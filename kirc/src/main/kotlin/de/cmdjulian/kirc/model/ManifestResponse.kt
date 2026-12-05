@@ -55,7 +55,7 @@ public class ManifestResponse private constructor(
 
     internal val rawBytes: ByteArray get() = content
 
-    private val json: JsonObject by lazy(LazyThreadSafetyMode.PUBLICATION) { parseManifestObject(content) }
+    private val json: JsonObject by lazy { parseManifestObject(content) }
 
     /**
      * The effective media type: [contentType] (without parameters) if it is a known manifest media type, else the
@@ -64,14 +64,14 @@ public class ManifestResponse private constructor(
      *
      * @throws InvalidManifestException if the body is not a JSON object or the type cannot be determined
      */
-    public val mediaType: String by lazy(LazyThreadSafetyMode.PUBLICATION) { resolveManifestMediaType(contentType) { json } }
+    public val mediaType: String by lazy { resolveManifestMediaType(contentType) { json } }
 
     /**
      * The parsed manifest, chosen by [mediaType] and falling back to the structure for unknown media types.
      *
      * @throws InvalidManifestException if the manifest is not valid or of an unsupported media type (schema 1)
      */
-    public val parsed: Manifest by lazy(LazyThreadSafetyMode.PUBLICATION) { decodeManifest(json, mediaType) }
+    public val parsed: Manifest by lazy { decodeManifest(json, mediaType) }
 
     /**
      * Whether the manifest is an image index or manifest list, decided by [mediaType] (and the structure for unknown

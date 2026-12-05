@@ -1,3 +1,5 @@
+import com.adarshr.gradle.testlogger.TestLoggerExtension
+import com.adarshr.gradle.testlogger.theme.ThemeType
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
@@ -11,6 +13,8 @@ plugins {
     alias(libs.plugins.graalvm.native) apply false
     alias(libs.plugins.kover)
     alias(libs.plugins.sonarqube)
+    alias(libs.plugins.owasp.dependencycheck)
+    alias(libs.plugins.test.logger.gradle) apply false
 }
 
 val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
@@ -70,10 +74,18 @@ subprojects {
     group = if (jitpack) "com.github.cmdjulian.kirc" else "de.cmdjulian.kirc"
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        apply(plugin = "com.adarshr.test-logger")
+        configure<TestLoggerExtension> {
+            theme = ThemeType.MOCHA
+            showSummary = true
+            showStandardStreams = false
+            showFailedStandardStreams = true
+        }
+
         configure<KotlinJvmProjectExtension> {
-            jvmToolchain(21)
+            jvmToolchain(25)
             compilerOptions {
-                jvmTarget = JvmTarget.JVM_21
+                jvmTarget = JvmTarget.JVM_25
                 javaParameters = true
                 freeCompilerArgs.addAll("-Xjsr305=strict")
             }
@@ -90,6 +102,10 @@ subprojects {
 
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
+            jvmArgs(
+                "--enable-native-access=ALL-UNNAMED",
+                "--sun-misc-unsafe-memory-access=allow",
+            )
         }
     }
 
@@ -97,6 +113,10 @@ subprojects {
         // kirc must work natively without any reachability metadata, so the shared repository stays off.
         (the<GraalVMExtension>() as ExtensionAware).extensions.configure<GraalVMReachabilityMetadataRepositoryExtension> {
             enabled = false
+        }
+        // Native test binaries use quick-build mode (-Ob, no -O2) for faster local and CI feedback.
+        the<GraalVMExtension>().binaries.matching { it.name != "main" }.configureEach {
+            quickBuild = true
         }
         // graalvm-buildtools does not mark BuildNativeImageTask or NativeRunTask as @CacheableTask; opt them in so
         // unchanged modules (and unchanged commits on CI) restore native binaries and test results from the build cache.
@@ -287,7 +307,7 @@ fun Project.reflectionGuard() {
         // as in tests; applications and native images run without -ea, so the guard records what they would do
         systemProperty("kotlinx.coroutines.stacktrace.recovery", "false")
         javaLauncher = toolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(21)
+            languageVersion = JavaLanguageVersion.of(25)
             nativeImageCapable = true
         }
         outputs.dir(agentOutput)
@@ -332,8 +352,18 @@ fun Project.reflectionGuard() {
                 recordedClasses(groovy.json.JsonSlurper().parse(file))
                     .filter { (name, _) -> name.startsWith("de.cmdjulian.kirc") && name.substringBefore("$$") !in testClasses }
                     // JUnit's @EnumSource reads constants with Class.getEnumConstants, which native images support for
-                    // every enum: the agent records it as a call of values() on the enum
-                    .filterNot { (_, entry) -> entry.keys == setOf("name", "methods") && entry["methods"] == listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>())) }
+                    // every enum: the agent records it as a call of values() on the enum.
+                    // JDK 25 / Kotlin 2.5 SwitchBootstraps.typeSwitch ($$TypeSwitch/) and bare array types (Foo[])
+                    // without reflective members are also handled natively.
+                    .filterNot { (name, entry) ->
+                        val enumValuesOnly = listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>()))
+                        name.contains("\$\$TypeSwitch/") ||
+                            (name.endsWith("[]") && entry.keys == setOf("type")) ||
+                            (
+                                (entry.keys == setOf("type", "methods") || entry.keys == setOf("name", "methods")) &&
+                                    entry["methods"] == enumValuesOnly
+                                )
+                    }
                     .map { (name, _) -> "${file.name}: $name" }
             }.distinct()
             if (found.isNotEmpty()) {
@@ -356,7 +386,7 @@ fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
 
     is Map<*, *> -> json.flatMap { (key, value) ->
         when {
-            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs") -> emptyList()
+            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs", "lambda") -> emptyList()
             (key == "name" || key == "type") && value is String -> listOf(value to json)
             key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
             else -> recordedClasses(value)

@@ -467,6 +467,7 @@ class ReactiveRegistryClientTest {
         val reference = registry.reference("app:v1")
         // a client with a transport of its own: closing the facade closes it
         val own = registry.client().reactive()
+        own.verifyCredentials(registry.registry).block()
         own.manifest(reference).block()
 
         own.close()

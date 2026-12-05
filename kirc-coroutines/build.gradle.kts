@@ -34,6 +34,7 @@ graalvmNative {
         // Test image only: kirc itself does not use kotlin-reflect, and the other modules' native tests and the native
         // CLI keep the Kotlin standard library initialized at run time
         buildArgs.add("--initialize-at-build-time=kotlin")
+        buildArgs.add("--initialize-at-build-time=org.junit.platform.commons.util.KotlinReflectionUtils")
     }
 }
 tasks.named("nativeTestCompile") {

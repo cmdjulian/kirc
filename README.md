@@ -36,7 +36,7 @@ in [docs/v2-plan.md](docs/v2-plan.md).
 | `kirc-reactor` | `RegistryClient.reactive()` / `KircReactor.reactive(client)`: `Mono` twins, pages as `Flux` | kirc, reactor-core |
 | `kirc-testing` | Testcontainers registry (anonymous, Basic, token auth) and small image fixtures for tests | kirc, testcontainers |
 
-Requires Java 21. Published on [JitPack](https://jitpack.io/#cmdjulian/kirc) as `com.github.cmdjulian.kirc:<module>:<version>`:
+Requires Java 25. Published on [JitPack](https://jitpack.io/#cmdjulian/kirc) as `com.github.cmdjulian.kirc:<module>:<version>`:
 
 ```kotlin
 repositories {
@@ -363,6 +363,22 @@ unless the application sets `kotlin-logging.logStartupMessage` itself. Applicati
 `java.util.logging` with `-Dkotlin-logging-to-jul=true`. In a native image SLF4J finds its provider through the
 `ServiceLoader`, which GraalVM handles without configuration.
 
+## CLI (`samples/native-cli`)
+
+`samples/native-cli` provides a standalone GraalVM native CLI (`kirc`) combining Skopeo's multi-transport copy/sync/inspect/delete (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) with crane-style ergonomics (`ls`, `tag`, `mutate`, `index create`, `completion`) and rich terminal inspection (`Manifest Tree`, `Layers & Build History` with waterfall size bars, labels, annotations, and env). It also supports Unix stdio archive piping (`oci-archive:-` / `docker-archive:-`).
+
+```shell
+./gradlew :samples:native-cli:nativeCompile   # GraalVM native binary (uses -H:+StaticExecutableWithDynamicLibC on Linux)
+./gradlew :samples:native-cli:fatJar          # runnable fat JAR
+
+kirc inspect alpine:3.21
+kirc ls ghcr.io/org/app --wide
+kirc copy alpine:3.21 docker-archive:- | kirc copy docker-archive:- mirror.example.com/alpine:3.21
+kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
+```
+
+See [samples/native-cli/README.md](samples/native-cli/README.md) for all commands and piping examples.
+
 ## Testing with kirc-testing
 
 ```kotlin
@@ -394,14 +410,14 @@ ids), multi-platform indexes and Docker media types, and pushes them. JVM only. 
 
 ```shell
 ./gradlew build                 # tests incl. integration tests against registries started with docker compose
-./gradlew nativeTest            # the same tests as native image (GRAALVM_HOME = a GraalVM for JDK 21)
+./gradlew nativeTest            # the same tests as native image (GRAALVM_HOME = a GraalVM for JDK 25)
 ./gradlew resourceTest          # bounded memory with multi-GiB images (-Pkirc.resource.divisor=4 for less RAM)
 ./gradlew reflectionGuard       # no reachability metadata needed (GraalVM JDK)
 ./gradlew :samples:native-cli:nativeSmokeTest
 ./gradlew ktlintCheck           # code style (ktlintFormat fixes what it can)
 ```
 
-Only a JDK 21 and Docker are needed (GraalVM for JDK 21 for the native tasks). Integration tests run against
+Only a JDK 25 and Docker are needed (GraalVM for JDK 25 for the native tasks). Integration tests run against
 registries Gradle starts with `docker compose`; without Docker they are skipped (`-Pkirc.integration=false` skips them
 explicitly). See [integration/README.md](integration/README.md). The Docker parity tests (JVM only) run Docker
 (`docker:dind`, both image stores), crane and zstd in containers pinned by digest, so they need nothing else on the

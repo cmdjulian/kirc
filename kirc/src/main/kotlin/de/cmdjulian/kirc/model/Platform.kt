@@ -274,7 +274,7 @@ internal object HostPlatform {
     val arch: String = goArch(System.getProperty("os.arch").orEmpty())
 
     /** `v8` on arm64, the CPU's variant on arm, empty otherwise. */
-    val cpuVariant: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
+    val cpuVariant: String by lazy {
         when (arch) {
             "arm64" -> "v8"
             "arm" -> armVariant(readCpuInfo())

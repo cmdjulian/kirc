@@ -65,6 +65,9 @@ public class ReactiveRegistryClient internal constructor(
     /** See [RegistryClient.ping]. */
     public fun ping(registry: Registry): Mono<PingResult> = threads.mono { blocking.ping(registry) }
 
+    /** See [RegistryClient.verifyCredentials]. */
+    public fun verifyCredentials(registry: Registry): Mono<Void> = threads.void { blocking.verifyCredentials(registry) }
+
     /** See [RegistryClient.catalogPage]. */
     public fun catalogPage(registry: Registry, pageSize: Int, last: String?): Mono<Page> =
         threads.mono { blocking.catalogPage(registry, pageSize, last) }

@@ -3,7 +3,7 @@ kotlin = "2.5.0"
 kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
 reactor = "3.9.0"
-aircompressor = "2.0.3"
+aircompressor = "3.16"
 commons-compress = "1.28.0"
 kotlin-logging = "8.0.7"
 slf4j = "2.0.20"
@@ -18,12 +18,15 @@ sonarqube = "7.6.0.18749"
 # ktlint 2.0 (alpha, new group io.github.ktlint.core) is the first release whose parser reads Kotlin 2.5 syntax (name-based
 # and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
 ktlint = "2.0.0-ALPHA-5"
+clikt = "5.2.1"
+owasp-dependencycheck = "13.0.0"
+test-logger = "4.0.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
 reactor-core = { module = "io.projectreactor:reactor-core", version.ref = "reactor" }
-aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }
+aircompressor = { module = "io.airlift:aircompressor-v3", version.ref = "aircompressor" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 # kotlin-logging declares slf4j-api compileOnly only: kirc depends on slf4j-api itself
 kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
@@ -42,6 +45,8 @@ kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest"
 # Java tests only (src/test/java); the Kotlin tests use kotest assertions
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+clikt-markdown = { module = "com.github.ajalt.clikt:clikt-markdown", version.ref = "clikt" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
@@ -49,3 +54,5 @@ kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", versi
 graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-buildtools" }
 kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
+owasp-dependencycheck = { id = "org.owasp.dependencycheck", version.ref = "owasp-dependencycheck" }
+test-logger-gradle = { id = "com.adarshr.test-logger", version.ref = "test-logger" }
