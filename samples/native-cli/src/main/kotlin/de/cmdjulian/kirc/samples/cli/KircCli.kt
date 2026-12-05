@@ -70,6 +70,7 @@ internal class KircCli : CliktCommand(name = "kirc") {
         ||---|---|---|
         || *(none)* / `docker://` | Remote OCI/Docker registry | `alpine:3.21` |
         || `oci:` | Local OCI image layout directory | `oci:/tmp/alpine-layout` |
+        || `dir:` | Plain directory (`manifest.json` + `<hex>` blobs) | `dir:/tmp/alpine-dir` |
         || `oci-archive:` | OCI image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `oci-archive:alpine.tar.zst` |
         || `docker-archive:` | Docker image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `docker-archive:alpine.tar.gz` |
         || `docker-daemon:` | Local Docker daemon via socket | `docker-daemon:alpine:3.21` |
@@ -159,6 +160,19 @@ private class CopyCommand : CliktCommand(name = "copy") {
                 }
             }
 
+            src is ImageLocation.RegistryRefLoc && dest is ImageLocation.DirLoc -> {
+                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                    val result = client.images().pull(
+                        src.reference,
+                        DirImageSink(dest.path),
+                        platforms = filter,
+                        parallelism = parallelism,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("pulled", result)
+                }
+            }
+
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.OciArchive -> {
                 exportArchive(src.reference, dest.path, ArchiveFormat.OCI, filter, resolveCompression(dest.path), renderer)
             }
@@ -192,6 +206,20 @@ private class CopyCommand : CliktCommand(name = "copy") {
                     val result = client.images().push(
                         dest.reference,
                         src.path,
+                        platforms = filter,
+                        layerCompression = compression ?: Compression.GZIP,
+                        parallelism = parallelism,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("pushed", result)
+                }
+            }
+
+            src is ImageLocation.DirLoc && dest is ImageLocation.RegistryRefLoc -> {
+                createClient(destAuth, destTls.verifyTls, authfile).use { client ->
+                    val result = client.images().push(
+                        dest.reference,
+                        DirImageSource(src.path),
                         platforms = filter,
                         layerCompression = compression ?: Compression.GZIP,
                         parallelism = parallelism,
@@ -280,6 +308,18 @@ private class CopyCommand : CliktCommand(name = "copy") {
                     renderer.finish("copied", result)
                 }
 
+                is ImageLocation.DirLoc -> {
+                    val result = SuspendingImageOperations.copy(
+                        source,
+                        DirImageSink(dest.path),
+                        ref,
+                        platforms = filter,
+                        parallelism = parallelism,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("copied", result)
+                }
+
                 is ImageLocation.OciArchive -> {
                     val result = SuspendingImageOperations.export(
                         source,
@@ -337,6 +377,8 @@ private class CopyCommand : CliktCommand(name = "copy") {
                 val ref = src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
                 block(source, ref)
             }
+
+            is ImageLocation.DirLoc -> block(DirImageSource(src.path), fallbackRef)
 
             is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
                 val path = if (src is ImageLocation.OciArchive) src.path else (src as ImageLocation.DockerArchive).path

@@ -22,6 +22,7 @@ dependencies {
 application {
     mainClass = "de.cmdjulian.kirc.samples.cli.MainKt"
     applicationName = "kirc"
+    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
 }
 
 graalvmNative {
@@ -38,7 +39,10 @@ tasks.register<Jar>("fatJar") {
     archiveClassifier = "all"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
-        attributes("Main-Class" to application.mainClass.get())
+        attributes(
+            "Main-Class" to application.mainClass.get(),
+            "Enable-Native-Access" to "ALL-UNNAMED",
+        )
     }
     from(sourceSets.main.get().output)
     dependsOn(configurations.runtimeClasspath)

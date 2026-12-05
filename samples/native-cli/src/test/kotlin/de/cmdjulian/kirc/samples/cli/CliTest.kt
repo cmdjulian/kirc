@@ -29,6 +29,9 @@ class CliTest {
         oci.path shouldBe Path.of("/tmp/layout")
         oci.tag?.value shouldBe "v1"
 
+        val dir = parseImageLocation("dir:/tmp/dir").shouldBeInstanceOf<ImageLocation.DirLoc>()
+        dir.path shouldBe Path.of("/tmp/dir")
+
         val ociArchive = parseImageLocation("oci-archive:/tmp/img.tar.gz").shouldBeInstanceOf<ImageLocation.OciArchive>()
         ociArchive.path shouldBe Path.of("/tmp/img.tar.gz")
         ociArchive.tag shouldBe null

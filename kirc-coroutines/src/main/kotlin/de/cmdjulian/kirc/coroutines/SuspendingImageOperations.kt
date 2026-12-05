@@ -357,6 +357,16 @@ public class SuspendingImageOperations internal constructor(
             platforms: PlatformFilter? = null,
             parallelism: Int? = null,
             progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = copy(source, ImageSink.ociLayout(target), reference, platforms, parallelism, progress)
+
+        /** Copies an image from [source] into [sink] without a registry. */
+        public suspend fun copy(
+            source: ImageSource,
+            sink: ImageSink,
+            reference: ImageReference,
+            platforms: PlatformFilter? = null,
+            parallelism: Int? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
         ): TransferResult = withProgress(progress) { listener ->
             val options = buildList<PullOption> {
                 platforms?.let(::add)
@@ -364,7 +374,7 @@ public class SuspendingImageOperations internal constructor(
                 listener?.let { add(TransferOption.progress(it)) }
             }.toTypedArray()
             VirtualThreads("kirc-local").use { threads ->
-                threads.onVirtualThread { ImageOperations.copy(source, target, reference, *options) }
+                threads.onVirtualThread { ImageOperations.copy(source, sink, reference, *options) }
             }
         }
 

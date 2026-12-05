@@ -13,6 +13,8 @@ internal sealed interface ImageLocation {
 
     data class OciDir(val path: Path, val tag: Tag?) : ImageLocation
 
+    data class DirLoc(val path: Path) : ImageLocation
+
     data class OciArchive(val path: Path, val tag: String?) : ImageLocation
 
     data class DockerArchive(val path: Path, val tag: String?) : ImageLocation
@@ -35,6 +37,12 @@ internal fun parseImageLocation(raw: String): ImageLocation = when {
     raw.startsWith("oci:") -> {
         val (path, tag) = splitPathAndTag(raw.removePrefix("oci:"))
         ImageLocation.OciDir(Path.of(path), tag?.let { parseTag(it) })
+    }
+
+    raw.startsWith("dir:") -> {
+        val path = raw.removePrefix("dir:")
+        if (path.isEmpty()) throw UsageError("missing path after dir:")
+        ImageLocation.DirLoc(Path.of(path))
     }
 
     raw.startsWith("oci-archive:") -> {
