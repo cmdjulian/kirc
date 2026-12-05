@@ -87,9 +87,9 @@ class TransferTest {
     private val arm64 = Platform("linux", "arm64")
     private val armV7 = Platform("linux", "arm", "v7")
 
-    private fun events(): Pair<ProgressListener, MutableList<ProgressEvent>> {
+    private fun events(): RecordedProgress {
         val events = CopyOnWriteArrayList<ProgressEvent>()
-        return ProgressListener { events += it } to events
+        return RecordedProgress(ProgressListener { events += it }, events)
     }
 
     private fun blobFile(layout: Path, digest: Digest): Path = layout.resolve("blobs/sha256/${digest.hex}")
@@ -102,7 +102,7 @@ class TransferTest {
     fun `pull of all platforms writes an OCI layout with the original index`(@TempDir dir: Path) {
         val image = ImageBuilder.multiPlatform()
         registry.put("app", image, "v1")
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         val result = images.pull(registry.reference("app:v1"), dir, PlatformFilter.all(), TransferOption.progress(listener))
 
@@ -111,7 +111,7 @@ class TransferTest {
         result.blobs.map { it.digest } shouldContainExactlyInAnyOrder image.blobs.keys
         result.transferredBytes shouldBe image.blobs.values.sumOf { it.size.toLong() }
         Files.readString(dir.resolve("oci-layout")) shouldBe """{"imageLayoutVersion":"1.0.0"}"""
-        (image.blobs + image.manifests.mapValues { it.value.second }).forEach { [digest, bytes] ->
+        (image.blobs + image.manifests.mapValues { it.value.bytes }).forEach { [digest, bytes] ->
             withClue("$digest") { Files.readAllBytes(blobFile(dir, digest)) shouldBe bytes }
         }
         val entry = layoutIndex(dir).manifests.single()
@@ -292,7 +292,7 @@ class TransferTest {
     fun `chunked push reports progress across chunks`(@TempDir dir: Path) {
         val random = Random.nextBytes(3 * 1024 * 1024)
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(random, Digest.of(random), MediaTypes.OCI_LAYER_TAR)))
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         registry.client { chunkSize(1024L * 1024) }.use {
             it.images().push(registry.reference("chunked:v1"), image.writeLayout(dir), TransferOption.progress(listener))
@@ -314,7 +314,7 @@ class TransferTest {
             val layer = Digest.of(random)
             val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(random, layer, MediaTypes.OCI_LAYER_TAR)))
             registry.put("src", image, "v1")
-            val [listener, events] = events()
+            (val listener, val events) = events()
 
             registry.client(other) { chunkSize(1024L * 1024) }.use {
                 it.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), TransferOption.progress(listener))
@@ -337,7 +337,7 @@ class TransferTest {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a"), ImageBuilder.layer("b")))
         registry.put("src", image, "v1")
         registry.mountDenied += listOf("pushed", "copied")
-        val [listener, events] = events()
+        (val listener, val events) = events()
         val finals = setOf(ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED)
 
         images.push(
@@ -355,7 +355,7 @@ class TransferTest {
 
         events.filter { it.kind in finals }.map { it.kind }.shouldHaveSize(image.blobs.size).shouldContainOnly(ProgressEvent.Kind.COMPLETED)
         image.blobs.forEach { [digest, bytes] -> registry.blob("copied", digest) shouldBe bytes }
-        registry.manifest("copied", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("copied", "v1")!!.bytes shouldBe image.manifestBytes()
         val mounts =
             registry.server.requests.filter { it.method == "POST" && "/copied/" in it.path && "mount=" in it.uri.rawQuery.orEmpty() }
         mounts shouldHaveSize image.blobs.size
@@ -440,7 +440,7 @@ class TransferTest {
             digest in layers
         }
         val baseline = TestThreads.platformThreads()
-        val [listener, events] = events()
+        (val listener, val events) = events()
         val failure = AtomicReference<Throwable>()
         registry.client().use { own ->
             val caller = Thread.ofVirtual().start {
@@ -470,15 +470,15 @@ class TransferTest {
     fun `push of an OCI layout is byte-exact, then exists, then mounts`(@TempDir dir: Path) {
         val image = ImageBuilder.multiPlatform(docker = true)
         val layout = image.writeLayout(dir.resolve("layout"), "v1")
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         val result = images.push(registry.reference("pushed:v1"), layout, TransferOption.progress(listener))
 
         result.digest shouldBe image.digest
         registry.manifest("pushed", "v1").shouldNotBeNull()
-        registry.manifest("pushed", "v1")!!.second shouldBe image.manifestBytes()
-        registry.manifest("pushed", "v1")!!.first shouldBe MediaTypes.DOCKER_MANIFEST_LIST
-        image.manifests.forEach { [digest, manifest] -> registry.manifest("pushed", digest.toString())!!.second shouldBe manifest.second }
+        registry.manifest("pushed", "v1")!!.bytes shouldBe image.manifestBytes()
+        registry.manifest("pushed", "v1")!!.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
+        image.manifests.forEach { [digest, manifest] -> registry.manifest("pushed", digest.toString())!!.bytes shouldBe manifest.bytes }
         image.blobs.forEach { [digest, bytes] -> registry.blob("pushed", digest) shouldBe bytes }
         events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest } shouldContainExactlyInAnyOrder
             image.blobs.keys
@@ -502,7 +502,7 @@ class TransferTest {
         )
         events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.MOUNTED)
         mounted.transferredBytes.shouldBeZero()
-        registry.manifest("mounted", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("mounted", "v1")!!.bytes shouldBe image.manifestBytes()
     }
 
     @Test
@@ -513,7 +513,7 @@ class TransferTest {
         val result = images.push(registry.reference("single:v1"), ImageSource.ociLayout(layout), PlatformFilter.single(arm64))
 
         result.root.platform shouldBe arm64
-        Digest.of(registry.manifest("single", "v1")!!.second) shouldBe result.digest
+        Digest.of(registry.manifest("single", "v1")!!.bytes) shouldBe result.digest
         registry.blobs("single") shouldHaveSize 3
     }
 
@@ -590,7 +590,7 @@ class TransferTest {
      */
     private fun interrupted(blobs: List<Digest>, vararg others: FakeRegistry, operation: (RegistryClient, ProgressListener) -> Unit) {
         val baseline = TestThreads.platformThreads()
-        val [listener, events] = events()
+        (val listener, val events) = events()
         val failure = AtomicReference<Throwable>()
         registry.client(*others).use { own ->
             val caller = Thread.ofVirtual().start {
@@ -668,7 +668,7 @@ class TransferTest {
         images.push(registry.reference("app@${sbom.digest}"), sbom.source())
         images.push(registry.reference("app@${sbom.digest}"), sbom.source())
 
-        val [tagMediaType, tagBytes] = registry.manifest("app", "sha256-${image.digest.hex}")!!
+        (val tagMediaType = mediaType, val tagBytes = bytes) = registry.manifest("app", "sha256-${image.digest.hex}")!!
         tagMediaType shouldBe MediaTypes.OCI_INDEX
         val referrers = ImageIndex.parse(tagBytes).manifests
         referrers.map { it.digest }.shouldContainExactly(signature.digest, sbom.digest)
@@ -701,12 +701,12 @@ class TransferTest {
             val image = ImageBuilder.multiPlatform()
             registry.put("src", image, "v1")
             val both = registry.client(other).also { toClose += it }
-            val [listener, events] = events()
+            (val listener, val events) = events()
 
             val all = both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), TransferOption.progress(listener))
 
             all.digest shouldBe image.digest
-            other.manifest("dst", "v1")!!.second shouldBe image.manifestBytes()
+            other.manifest("dst", "v1")!!.bytes shouldBe image.manifestBytes()
             image.blobs.forEach { [digest, bytes] -> other.blob("dst", digest) shouldBe bytes }
             events.filter { it.kind == ProgressEvent.Kind.COMPLETED } shouldHaveSize image.blobs.size
 
@@ -716,7 +716,7 @@ class TransferTest {
                 PlatformFilter.matching(arm64, armV7),
             )
             subset.digest shouldNotBe image.digest
-            val armPlatforms = ImageIndex.parse(other.manifest("dst", "arm")!!.second).manifests.mapNotNull { it.platform }
+            val armPlatforms = ImageIndex.parse(other.manifest("dst", "arm")!!.bytes).manifests.mapNotNull { it.platform }
             armPlatforms.shouldContainAll(arm64, armV7) shouldNotContain amd64
 
             // the String overload, all platforms by default
@@ -731,7 +731,7 @@ class TransferTest {
     fun `copy within a registry mounts, with another destination client too`() {
         val image = ImageBuilder.multiPlatform()
         registry.put("src", image, "v1")
-        val [listener, events] = events()
+        (val listener, val events) = events()
 
         images.copy(registry.reference("src:v1"), registry.reference("dst:v1"), TransferOption.progress(listener))
 
@@ -740,7 +740,7 @@ class TransferTest {
             registry.server.requests.filter { it.method == "GET" && "/blobs/" in it.path }.map { it.path.substringAfterLast('/') }
                 .forAll { Digest.parse(it) shouldBeIn image.blobs.keys }
         }
-        registry.manifest("dst", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("dst", "v1")!!.bytes shouldBe image.manifestBytes()
 
         events.clear()
         registry.client().use { destination ->
@@ -753,7 +753,7 @@ class TransferTest {
             )
         }
         events.map { it.kind }.toSet().shouldContain(ProgressEvent.Kind.COMPLETED) shouldNotContain ProgressEvent.Kind.MOUNTED
-        registry.manifest("dst2", "v1")!!.second shouldBe image.manifestBytes()
+        registry.manifest("dst2", "v1")!!.bytes shouldBe image.manifestBytes()
     }
 
     @Test
@@ -773,8 +773,8 @@ class TransferTest {
 
             both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), CopyOption.INCLUDE_REFERRERS)
 
-            other.manifest("dst", signature.digest.toString())!!.second shouldBe signature.manifestBytes()
-            other.manifest("dst", signatureOfSignature.digest.toString())!!.second shouldBe signatureOfSignature.manifestBytes()
+            other.manifest("dst", signature.digest.toString())!!.bytes shouldBe signature.manifestBytes()
+            other.manifest("dst", signatureOfSignature.digest.toString())!!.bytes shouldBe signatureOfSignature.manifestBytes()
             // the destination has no referrers API: the referrers tags were written
             both.referrers(other.repository("dst"), image.digest).map { it.digest }.shouldContainExactly(signature.digest)
             both.referrers(other.repository("dst"), signature.digest).map { it.digest }.shouldContainExactly(signatureOfSignature.digest)
@@ -842,7 +842,7 @@ class TransferTest {
             val present = manifestOf(image).layers.first().digest
             other.blobs("dst")[present] = image.blobs.getValue(present)
             val both = registry.client(other).also { toClose += it }
-            val [listener, events] = events()
+            (val listener, val events) = events()
 
             val result = both.images().copy(registry.reference("src:v1"), other.reference("dst:v1"), TransferOption.progress(listener))
 

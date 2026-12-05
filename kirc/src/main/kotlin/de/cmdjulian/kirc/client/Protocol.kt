@@ -82,8 +82,11 @@ internal object Protocol {
         .firstOrNull { URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) == name }
         ?.let { URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8) }
 
-    /** A query string (with leading `?`) of the parameters whose value is not `null`, empty if there are none. */
-    fun query(vararg parameters: Pair<String, Any?>): String = parameters.filter { it.second != null }
+    /**
+     * A query string (with leading `?`) of the [parameters] (name to value, in iteration order) whose value is not
+     * `null`, empty if there are none.
+     */
+    fun query(parameters: Map<String, Any?>): String = parameters.entries.filter { it.value != null }
         .joinToString("&") { [name, value] -> encode(name) + "=" + encode(value.toString()) }
         .let { if (it.isEmpty()) "" else "?$it" }
 

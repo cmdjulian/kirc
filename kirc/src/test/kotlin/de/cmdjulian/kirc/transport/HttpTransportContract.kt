@@ -194,7 +194,7 @@ abstract class HttpTransportContract {
         val request = server.requests.single()
         request.headers["Content-Length"] shouldBe size.toString()
         request.headers["Transfer-Encoding"].shouldBeNull()
-        received.get() shouldBe (size to Generated(size).crc())
+        received.get() shouldBe ReceivedBody(size, Generated(size).crc())
     }
 
     @Test
@@ -208,7 +208,7 @@ abstract class HttpTransportContract {
         val request = server.requests.single()
         request.headers["Transfer-Encoding"] shouldBeEqualIgnoringCase "chunked"
         request.headers["Content-Length"].shouldBeNull()
-        received.get() shouldBe (size to Generated(size).crc())
+        received.get() shouldBe ReceivedBody(size, Generated(size).crc())
     }
 
     @Test
@@ -222,7 +222,7 @@ abstract class HttpTransportContract {
             client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, RequestBody.File(file))).close()
 
             server.requests.single().headers["Content-Length"] shouldBe size.toString()
-            received.get() shouldBe (size to Generated(size).crc())
+            received.get() shouldBe ReceivedBody(size, Generated(size).crc())
         } finally {
             Files.deleteIfExists(file)
         }
@@ -236,7 +236,7 @@ abstract class HttpTransportContract {
         repeat(2) { client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, body)).close() }
 
         server.requests shouldHaveSize 2
-        received.get().first shouldBe 5L
+        received.get().size shouldBe 5L
     }
 
     @Test
@@ -397,9 +397,12 @@ abstract class HttpTransportContract {
         }
     }
 
+    /** The [size] and [crc] of a request body the server received. */
+    private data class ReceivedBody(val size: Long, val crc: Long)
+
     /** Answers every request with `<bytes received>` and records size and CRC of the request body. */
-    private fun receiveUploads(): AtomicReference<Pair<Long, Long>> {
-        val received = AtomicReference<Pair<Long, Long>>()
+    private fun receiveUploads(): AtomicReference<ReceivedBody> {
+        val received = AtomicReference<ReceivedBody>()
         server.handler = { exchange ->
             val crc = CRC32()
             val buffer = ByteArray(64 * 1024)
@@ -412,7 +415,7 @@ abstract class HttpTransportContract {
                     total += n
                 }
             }
-            received.set(total to crc.value)
+            received.set(ReceivedBody(total, crc.value))
             exchange.respond(202)
         }
         return received

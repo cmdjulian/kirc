@@ -72,6 +72,9 @@ internal class Authorizer(
 
     private class Token(val value: String, val refreshAt: Instant, val refreshToken: String?)
 
+    /** A field of a token request: a query parameter of the `GET`, or a form field of the OAuth2 `POST`; repeatable. */
+    private data class FormField(val name: String, val value: String)
+
     /**
      * The auth challenges of the registry served at [endpoint]: pinged with `GET /v2/` on first use, then cached.
      * An empty list means no authentication is needed.
@@ -187,7 +190,7 @@ internal class Authorizer(
                 realm,
                 service,
                 scopes,
-                form = listOf("grant_type" to "refresh_token", "refresh_token" to (refreshToken ?: credentials.token)),
+                form = listOf(FormField("grant_type", "refresh_token"), FormField("refresh_token", refreshToken ?: credentials.token)),
                 fallbackAuthorization = basic(Credentials.Basic("", refreshToken ?: credentials.token)),
                 account = null,
             )
@@ -198,9 +201,9 @@ internal class Authorizer(
                     service,
                     scopes,
                     form = listOf(
-                        "grant_type" to "password",
-                        "username" to credentials.username,
-                        "password" to credentials.password,
+                        FormField("grant_type", "password"),
+                        FormField("username", credentials.username),
+                        FormField("password", credentials.password),
                     ),
                     fallbackAuthorization = basic(credentials),
                     account = credentials.username,
@@ -214,9 +217,9 @@ internal class Authorizer(
 
     private fun getToken(realm: URI, service: String?, scopes: List<String>, authorization: String?, account: String?): Token {
         val query = buildList {
-            service?.let { add("service" to it) }
-            scopes.forEach { add("scope" to it) }
-            account?.takeIf { it.isNotEmpty() }?.let { add("account" to it) }
+            service?.let { add(FormField("service", it)) }
+            scopes.forEach { add(FormField("scope", it)) }
+            account?.takeIf { it.isNotEmpty() }?.let { add(FormField("account", it)) }
         }
         val uri = if (query.isEmpty()) realm else URI(realm.toString() + (if (realm.rawQuery == null) "?" else "&") + formEncode(query))
         val request = HttpRequest("GET", uri, authorization?.let { Headers.of("Authorization", it) } ?: Headers.EMPTY)
@@ -230,15 +233,15 @@ internal class Authorizer(
         realm: URI,
         service: String?,
         scopes: List<String>,
-        form: List<Pair<String, String>>,
+        form: List<FormField>,
         fallbackAuthorization: String,
         account: String?,
     ): Token {
         val fields = buildList {
             addAll(form)
-            if (service != null) add("service" to service)
-            add("client_id" to clientId)
-            if (scopes.isNotEmpty()) add("scope" to scopes.joinToString(" "))
+            if (service != null) add(FormField("service", service))
+            add(FormField("client_id", clientId))
+            if (scopes.isNotEmpty()) add(FormField("scope", scopes.joinToString(" ")))
         }
         val body = RequestBody.Bytes(formEncode(fields).encodeToByteArray(), "application/x-www-form-urlencoded; charset=utf-8")
         val response = http.execute(HttpRequest("POST", realm, Headers.EMPTY, body))
@@ -345,7 +348,7 @@ internal class Authorizer(
         fun basic(credentials: Credentials.Basic): String =
             "Basic " + Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".encodeToByteArray())
 
-        fun formEncode(fields: List<Pair<String, String>>): String = fields.joinToString("&") { [name, value] ->
+        fun formEncode(fields: List<FormField>): String = fields.joinToString("&") { (val name, val value) ->
             URLEncoder.encode(name, Charsets.UTF_8) + "=" + URLEncoder.encode(value, Charsets.UTF_8)
         }
 

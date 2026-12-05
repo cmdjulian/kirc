@@ -59,7 +59,7 @@ class ResolveTest {
             resolved.platform shouldBe arm64
             resolved.manifest.mediaType shouldBe MediaTypes.OCI_MANIFEST
             resolved.config.parsed.architecture shouldBe "arm64"
-            resolved.indexDigest shouldBe registry.manifest(repo, "latest")!!.second.let(Digest::of)
+            resolved.indexDigest shouldBe registry.manifest(repo, "latest")!!.bytes.let(Digest::of)
             resolved.digest shouldBe resolved.indexDigest
             resolved.imageManifest.layers shouldHaveSize 2
             resolved.descriptor.platform shouldBe arm64

@@ -44,7 +44,7 @@ object ArchiveBuilder {
         entries["blobs/"] = DIRECTORY
         entries["blobs/sha256/"] = DIRECTORY
         for (saved in images) {
-            (saved.image.manifests.mapValues { it.value.second } + saved.image.blobs).forEach { [digest, bytes] ->
+            (saved.image.manifests.mapValues { it.value.bytes } + saved.image.blobs).forEach { [digest, bytes] ->
                 entries[blob(digest)] = bytes
             }
         }
@@ -165,8 +165,8 @@ object ArchiveBuilder {
 
     /** The image manifests of [image] (the root or the entries of its indexes), without attestations. */
     fun imageManifests(image: TestImage): List<ImageManifest> = image.manifests.values
-        .filter { MediaTypes.isImageManifest(it.first) }
-        .map { ImageManifest.parse(it.second) }
+        .filter { MediaTypes.isImageManifest(it.mediaType) }
+        .map { ImageManifest.parse(it.bytes) }
         .filter { manifest -> manifest.layers.none { it.mediaType == MediaTypes.IN_TOTO } }
 
     fun blob(digest: Digest) = "blobs/${digest.algorithm.value}/${digest.hex}"

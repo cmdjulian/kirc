@@ -135,7 +135,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun catalogPage(registry: Registry, pageSize: Int, last: String?): Page {
         require(pageSize > 0) { "pageSize must be positive: $pageSize" }
-        return listPage(registry, CATALOG, "/v2/_catalog" + Protocol.query("n" to pageSize, "last" to last), "repositories")
+        return listPage(registry, CATALOG, "/v2/_catalog" + Protocol.query(mapOf("n" to pageSize, "last" to last)), "repositories")
     }
 
     /** The first page of the repositories of [registry], see [catalogPage]. */
@@ -161,7 +161,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun tagPage(repository: RepositoryRef, pageSize: Int, last: String?): Page {
         require(pageSize > 0) { "pageSize must be positive: $pageSize" }
-        val path = "/v2/${repository.path}/tags/list" + Protocol.query("n" to pageSize, "last" to last)
+        val path = "/v2/${repository.path}/tags/list" + Protocol.query(mapOf("n" to pageSize, "last" to last))
         return listPage(repository.registry, pull(repository), path, "tags")
     }
 
@@ -486,7 +486,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun mountBlob(repository: RepositoryRef, digest: Digest, from: RepositoryRef): MountResult {
         require(from.registry == repository.registry) { "cannot mount across registries: $from -> $repository" }
-        val request = request("POST", repository, "blobs/uploads/" + Protocol.query("mount" to digest, "from" to from.path))
+        val request = request("POST", repository, "blobs/uploads/" + Protocol.query(mapOf("mount" to digest, "from" to from.path)))
         val scopes = Scope.merge(push(repository) + pull(from))
         val response = http.send(repository.registry, scopes, request)
         HttpExecutor.discard(response)
@@ -515,7 +515,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun uploadMonolithic(repository: RepositoryRef, digest: Digest, body: RequestBody): UploadSession? {
         val headers = Headers.of("Content-Type", body.contentType ?: BlobSource.OCTET_STREAM)
-        val request = request("POST", repository, "blobs/uploads/" + Protocol.query("digest" to digest), headers, body)
+        val request = request("POST", repository, "blobs/uploads/" + Protocol.query(mapOf("digest" to digest)), headers, body)
         val response = http.send(repository.registry, push(repository), request)
         HttpExecutor.discard(response)
         if (response.status != 201) return session(repository, request, response, 0)
@@ -770,7 +770,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun referrers(repository: RepositoryRef, subject: Digest, artifactType: String?): List<Descriptor> {
         val result = ArrayList<Descriptor>()
         val seen = HashSet<URI>()
-        var uri: URI? = uri(repository, "referrers/$subject" + Protocol.query("artifactType" to artifactType))
+        var uri: URI? = uri(repository, "referrers/$subject" + Protocol.query(mapOf("artifactType" to artifactType)))
         while (uri != null && seen.add(uri)) {
             val request = HttpRequest("GET", uri, Headers.of("Accept", MediaTypes.OCI_INDEX))
             val response = http.execute(repository.registry, pull(repository), request)

@@ -154,8 +154,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
      */
     @Throws(IOException::class)
     public fun verify() {
-        val layers = LinkedHashMap<Digest, Pair<Descriptor, Digest>>()
-        images.forEach { image -> diffIds(image.graph()).forEach { layers.putIfAbsent(it.first.digest, it) } }
+        val layers = LinkedHashMap<Digest, LayerDiffId>()
+        images.forEach { image -> diffIds(image.graph()).forEach { layers.putIfAbsent(it.layer.digest, it) } }
         verifyLayers(layers.values.toList())
     }
 
@@ -190,7 +190,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
         generated[digest]?.let { Compression.NONE } ?: Compression.sniff(blobEntry(digest).head)
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
-    internal fun diffIds(graph: List<Descriptor>): List<Pair<Descriptor, Digest>> = graph.flatMap { descriptor ->
+    internal fun diffIds(graph: List<Descriptor>): List<LayerDiffId> = graph.flatMap { descriptor ->
         (val config, val layers1 = layers) = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
         if (config.mediaType != MediaTypes.OCI_CONFIG && config.mediaType != MediaTypes.DOCKER_CONFIG) return@flatMap emptyList()
         val layers = layers1.filter { Compression.ofLayer(it.mediaType) != null }
@@ -199,15 +199,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
         if (diffIds.size != layers.size) {
             corrupt("image ${descriptor.digest} in $file has ${layers.size} layers but its config lists ${diffIds.size} diff ids")
         }
-        layers.zip(diffIds).filterNot { MediaTypes.isNonDistributable(it.first.mediaType) }
+        layers.zip(diffIds, ::LayerDiffId).filterNot { MediaTypes.isNonDistributable(it.layer.mediaType) }
     }
 
     /**
      * Reads every layer of [layers] (with its expected diff id) in archive order, checking its digest and the digest
      * of its decompressed content.
      */
-    internal fun verifyLayers(layers: List<Pair<Descriptor, Digest>>) {
-        for ([layer, diffId] in layers.sortedBy { ordinal(it.first.digest) }) {
+    internal fun verifyLayers(layers: List<LayerDiffId>) {
+        for ((val layer, val diffId) in layers.sortedBy { ordinal(it.layer.digest) }) {
             val entry = blobEntry(layer.digest)
             if (entry.size != layer.size) {
                 throw DigestMismatchException(
@@ -610,3 +610,6 @@ public class ArchiveMetadata internal constructor(
 
     override fun toString(): String = "ArchiveMetadata(${manifest.digest}, $platform, config=${config.digest}, repoTags=$repoTags)"
 }
+
+/** A [layer] of an image manifest with the [diffId] (digest of its uncompressed content) its config lists for it. */
+internal data class LayerDiffId(val layer: Descriptor, val diffId: Digest)

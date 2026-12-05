@@ -82,12 +82,15 @@ public class ImageFixture private constructor(
 
     /** Builds an image manifest with random layers; every option has a default. Not thread-safe. */
     public class Builder internal constructor() {
+        /** A file of its own layer, added with [file]. */
+        private class FixtureFile(val path: String, val content: ByteArray)
+
         private var platform: Platform = Platform.LINUX_AMD64
         private var layers = 1
         private var layerSize = 1024
         private var seed: Long? = null
         private var docker = false
-        private val files = ArrayList<Pair<String, ByteArray>>()
+        private val files = ArrayList<FixtureFile>()
         private val labels = LinkedHashMap<String, String>()
         private var cmd: List<String>? = null
 
@@ -121,7 +124,7 @@ public class ImageFixture private constructor(
         /** Adds a layer containing the file [path] (relative, e.g. `etc/motd`) with [content], after the random ones. */
         public fun file(path: String, content: ByteArray): Builder = apply {
             require(path.isNotEmpty() && !path.startsWith("/")) { "file path must be relative: $path" }
-            files += path to content.copyOf()
+            files += FixtureFile(path, content.copyOf())
         }
 
         /** Adds the label [key] = [value] to the image config. */
@@ -134,7 +137,7 @@ public class ImageFixture private constructor(
         public fun build(): ImageFixture {
             val random = Random(seed ?: SecureRandom().nextLong())
             val tars = List(layers) { i -> tar("fixture/layer-$i.bin", ByteArray(layerSize).also(random::nextBytes)) } +
-                files.map { [path, content] -> tar(path, content) }
+                files.map { (val path, val content) -> tar(path, content) }
             val layerBlobs = tars.map(::gzip)
             val config = ImageConfig(
                 architecture = platform.architecture,

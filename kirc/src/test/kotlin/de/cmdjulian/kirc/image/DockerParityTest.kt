@@ -110,7 +110,7 @@ class DockerParityTest(private val store: DockerImageStore) {
         val blobs =
             baseManifest.layers.associate { it.digest to blob(it.digest) } + (Digest.of(config) to config) +
                 (Digest.of(script.bytes) to script.bytes)
-        val image = TestImage(root, mapOf(root.digest to (mediaType to manifest)), blobs)
+        val image = TestImage(root, mapOf(root.digest to StoredManifest(mediaType, manifest)), blobs)
         val reference = ImageReference.parse("$REGISTRY/parity/hello:${unique()}")
 
         val pushed = client.images().push(reference, image.source())

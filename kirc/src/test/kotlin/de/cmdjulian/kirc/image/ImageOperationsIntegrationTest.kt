@@ -75,7 +75,7 @@ class ImageOperationsIntegrationTest {
             val layout = dir.resolve("pulled")
             val all = images.pull(reference, layout, PlatformFilter.all())
             all.digest shouldBe image.digest
-            (image.blobs + image.manifests.mapValues { it.value.second }).forEach { [digest, bytes] -> blob(layout, digest) shouldBe bytes }
+            (image.blobs + image.manifests.mapValues { it.value.bytes }).forEach { [digest, bytes] -> blob(layout, digest) shouldBe bytes }
             val v7 = images.pull(reference, dir.resolve("v7"), PlatformFilter.single(armV7))
             v7.root.platform shouldBe armV7
             blob(dir.resolve("v7"), v7.digest) shouldBe image.manifestBytes(v7.digest)

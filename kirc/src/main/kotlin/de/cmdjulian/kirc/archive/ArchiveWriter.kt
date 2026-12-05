@@ -41,6 +41,9 @@ internal fun interface BlobDownloader {
  * The small JSON files come first, so the archive can be read in one pass; Docker and containerd accept any order.
  */
 internal class ArchiveWriter(private val options: ExportSettings) {
+    /** A blob to write: [descriptor], downloaded from the image at [imageIndex] that first referenced it. */
+    private data class OwnedBlob(val imageIndex: Int, val descriptor: Descriptor)
+
     /** A platform image (an image manifest with an image config) of [image]. */
     private class PlatformImage(
         val image: ExportImage,
@@ -93,23 +96,25 @@ internal class ArchiveWriter(private val options: ExportSettings) {
             directory(tar, "blobs/sha256/")
             images.forEach { image -> image.graph.manifests.forEach { file(blobPath(it.descriptor.digest), it.bytes) } }
         }
-        val blobs = LinkedHashMap<String, Pair<Int, Descriptor>>()
+        val blobs = LinkedHashMap<String, OwnedBlob>()
         images.forEachIndexed { i, image ->
             if (options.format == ArchiveFormat.LEGACY) {
                 platformImages.getValue(image).forEach { platformImage ->
-                    blobs.putIfAbsent(configPath(platformImage.manifest.config.digest), i to platformImage.manifest.config)
+                    blobs.putIfAbsent(configPath(platformImage.manifest.config.digest), OwnedBlob(i, platformImage.manifest.config))
                     platformImage.manifest.layers.filterNot {
                         MediaTypes.isNonDistributable(it.mediaType)
-                    }.forEach { blobs.putIfAbsent(layerPath(it.digest), i to it) }
+                    }.forEach { blobs.putIfAbsent(layerPath(it.digest), OwnedBlob(i, it)) }
                 }
             } else {
-                image.graph.blobs.sortedBy { if (isConfig(it)) 0 else 1 }.forEach { blobs.putIfAbsent(blobPath(it.digest), i to it) }
+                image.graph.blobs.sortedBy { if (isConfig(it)) 0 else 1 }.forEach {
+                    blobs.putIfAbsent(blobPath(it.digest), OwnedBlob(i, it))
+                }
             }
         }
-        for ([path, owner] in blobs) {
+        for ([path, owned] in blobs) {
             if (path in written) continue
-            val [i, descriptor] = owner
-            val image = images[i]
+            (val imageIndex, val descriptor) = owned
+            val image = images[imageIndex]
             if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
             written += path
             val progress = BlobProgress(options.progress, descriptor)
@@ -119,7 +124,7 @@ internal class ArchiveWriter(private val options: ExportSettings) {
                     out.write(cached.bytes())
                 } else {
                     downloader.download(image, descriptor) { input -> progress.track(input).copyTo(out, Compression.BUFFER_SIZE) }
-                    transferred[i] += descriptor.size
+                    transferred[imageIndex] += descriptor.size
                 }
             }
             progress.finished(ProgressEvent.Kind.COMPLETED)
