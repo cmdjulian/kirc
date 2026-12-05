@@ -89,4 +89,14 @@ class CliTest {
         )
         sorted shouldBe listOf("latest", "5.3.0", "5.3.0-alpha.2", "4.11.0", "4.1.2", "3.5.0", "dev")
     }
+
+    @Test
+    fun `detectAppBuildStartIndex finds boundary from buildkit or timestamp gap`() {
+        val rows = listOf(
+            HistoryRow(1, "1970-01-01T00:00:00Z", false, "bazel build @trixie//base"),
+            HistoryRow(2, "2026-12-03T14:25:36Z", true, "ENV JAVA_HOME=/jre"),
+            HistoryRow(3, "2026-12-03T14:25:36Z", false, "COPY app.jar /app.jar # buildkit"),
+        )
+        detectAppBuildStartIndex(rows) shouldBe 1
+    }
 }

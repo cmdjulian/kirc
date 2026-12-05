@@ -17,6 +17,8 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import java.time.Duration
+import java.time.Instant
 import java.util.Locale
 
 internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
@@ -104,6 +106,14 @@ internal object CliTables {
                 row(gray("Digest"), data.digest)
                 row(gray("Media Type"), data.mediaType)
                 row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
+                val baseName = data.annotations["org.opencontainers.image.base.name"]
+                    ?: data.labels["org.opencontainers.image.base.name"]
+                val baseDigest = data.annotations["org.opencontainers.image.base.digest"]
+                    ?: data.labels["org.opencontainers.image.base.digest"]
+                if (baseName != null || baseDigest != null) {
+                    val baseText = listOfNotNull(baseName, baseDigest?.let { "@$it" }).joinToString("")
+                    row(gray("Base Image"), cyan(baseText))
+                }
                 if (data.created.isNotEmpty()) {
                     row(gray("Created"), data.created)
                 }
@@ -159,13 +169,11 @@ internal object CliTables {
         renderKeyValueTable("Labels (${data.labels.size})", data.labels)
         renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
 
-        if (data.env.isNotEmpty()) {
-            val envPairs = data.env.associate { entry ->
-                val eq = entry.indexOf('=')
-                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
-            }
-            renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        val envPairs = data.env.associate { entry ->
+            val eq = entry.indexOf('=')
+            if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
         }
+        renderKeyValueTable("Environment (${data.env.size})", envPairs)
         terminal.println()
     }
 
@@ -371,6 +379,7 @@ internal object CliTables {
         var layerIdx = 0
         var cumulativeBytes = 0L
         val emptyBar = gray("░".repeat(20))
+        val appStartIdx = detectAppBuildStartIndex(data.history)
 
         printIndented(
             sectionTable {
@@ -378,35 +387,79 @@ internal object CliTables {
                     width = ColumnWidth.Fixed(4)
                     whitespace = Whitespace.NOWRAP
                 }
-                column(1) {
-                    width = ColumnWidth.Fixed(5)
-                    whitespace = Whitespace.NOWRAP
-                }
-                column(2) {
-                    width = ColumnWidth.Fixed(19)
-                    whitespace = Whitespace.NOWRAP
-                }
-                column(3) {
-                    width = ColumnWidth.Fixed(10)
-                    whitespace = Whitespace.NOWRAP
-                }
-                column(4) {
-                    width = ColumnWidth.Fixed(6)
-                    whitespace = Whitespace.NOWRAP
-                }
-                column(5) {
-                    width = ColumnWidth.Fixed(20)
-                    whitespace = Whitespace.NOWRAP
-                }
-                column(6) {
-                    whitespace = Whitespace.NORMAL
-                    overflowWrap = OverflowWrap.BREAK_WORD
-                }
-                header {
-                    row(bold("Step"), bold("Layer"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Command"))
+                if (appStartIdx != null) {
+                    column(1) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(2) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(3) {
+                        width = ColumnWidth.Fixed(19)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(4) {
+                        width = ColumnWidth.Fixed(10)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(5) {
+                        width = ColumnWidth.Fixed(6)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(6) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(7) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("Step"),
+                            bold("Stage"),
+                            bold("Layer"),
+                            bold("Digest"),
+                            bold("Size"),
+                            bold("Share"),
+                            bold("Distribution"),
+                            bold("Command"),
+                        )
+                    }
+                } else {
+                    column(1) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(2) {
+                        width = ColumnWidth.Fixed(19)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(3) {
+                        width = ColumnWidth.Fixed(10)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(4) {
+                        width = ColumnWidth.Fixed(6)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(5) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(6) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(bold("Step"), bold("Layer"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Command"))
+                    }
                 }
                 body {
-                    for (h in data.history) {
+                    data.history.forEachIndexed { stepIdx, h ->
+                        val stageCell = if (stepIdx < (appStartIdx ?: 0)) gray("base") else cyan("app")
                         if (!h.emptyLayer && layerIdx < data.layers.size) {
                             val layer = data.layers[layerIdx]
                             val pct = layer.sizeBytes * 100.0 / totalLayersBytes
@@ -419,25 +472,29 @@ internal object CliTables {
                             )
                             cumulativeBytes += layer.sizeBytes
                             layerIdx++
-                            row(
-                                gray(h.index.toString()),
-                                cyan("#${layer.index}"),
-                                gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"),
-                                green(ProgressRenderer.formatBytes(layer.sizeBytes)),
-                                pctText,
-                                bar,
-                                h.command.ifEmpty { "-" },
-                            )
+                            val cells = buildList<Any> {
+                                add(gray(h.index.toString()))
+                                if (appStartIdx != null) add(stageCell)
+                                add(cyan("#${layer.index}"))
+                                add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
+                                add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
+                                add(pctText)
+                                add(bar)
+                                add(h.command.ifEmpty { "-" })
+                            }
+                            row(*cells.toTypedArray())
                         } else {
-                            row(
-                                gray(h.index.toString()),
-                                gray("-"),
-                                gray("-"),
-                                gray("-"),
-                                gray("-"),
-                                emptyBar,
-                                gray(h.command.ifEmpty { "-" }),
-                            )
+                            val cells = buildList<Any> {
+                                add(gray(h.index.toString()))
+                                if (appStartIdx != null) add(stageCell)
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(emptyBar)
+                                add(gray(h.command.ifEmpty { "-" }))
+                            }
+                            row(*cells.toTypedArray())
                         }
                     }
                     while (layerIdx < data.layers.size) {
@@ -452,16 +509,21 @@ internal object CliTables {
                         )
                         cumulativeBytes += layer.sizeBytes
                         layerIdx++
-                        row(
-                            gray("-"),
-                            cyan("#${layer.index}"),
-                            gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"),
-                            green(ProgressRenderer.formatBytes(layer.sizeBytes)),
-                            pctText,
-                            bar,
-                            gray("-"),
-                        )
+                        val cells = buildList<Any> {
+                            add(gray("-"))
+                            if (appStartIdx != null) add(gray("-"))
+                            add(cyan("#${layer.index}"))
+                            add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
+                            add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
+                            add(pctText)
+                            add(bar)
+                            add(gray("-"))
+                        }
+                        row(*cells.toTypedArray())
                     }
+                }
+                if (appStartIdx != null) {
+                    captionBottom(gray("Stage (base vs app) inferred heuristically from builder/timestamps"))
                 }
             },
         )
@@ -507,8 +569,11 @@ internal object CliTables {
     }
 
     private fun renderKeyValueTable(title: String, entries: Map<String, String>) {
-        if (entries.isEmpty()) return
         printSectionTitle(title)
+        if (entries.isEmpty()) {
+            terminal.println("  ${gray("(none)")}")
+            return
+        }
         printIndented(
             sectionTable {
                 column(0) {
@@ -566,3 +631,27 @@ internal fun sortTagsNewestFirst(tags: List<String>): List<String> = tags.sorted
         }
     },
 )
+
+internal fun detectAppBuildStartIndex(history: List<HistoryRow>): Int? {
+    if (history.size < 2) return null
+    val firstBuildkit = history.indexOfFirst { "# buildkit" in it.command }
+    if (firstBuildkit > 0) {
+        val start = (firstBuildkit downTo 1).firstOrNull { idx ->
+            val cmd = history[idx - 1].command
+            val tsPrev = history[idx - 1].created
+            val tsCur = history[idx].created
+            tsPrev.isNotEmpty() && tsCur.isNotEmpty() && tsPrev != tsCur && "# buildkit" !in cmd
+        }
+        if (start != null) return start
+        return firstBuildkit
+    }
+    val times = history.map { row -> runCatching { Instant.parse(row.created) }.getOrNull() }
+    for (i in 1 until times.size) {
+        val prev = times[i - 1]
+        val cur = times[i]
+        if (prev != null && cur != null && Duration.between(prev, cur).abs().toHours() >= 1) {
+            return i
+        }
+    }
+    return null
+}
