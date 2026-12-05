@@ -79,15 +79,13 @@ internal class ArchiveImageSource(private val archive: ImageArchive, private val
      * compressed with zstd on the fly.
      */
     class PushPlan(val graph: ImageGraph, val blobs: BlobProvider, val maxParallel: Int)
-
-    companion object {
-        /**
-         * The most layers compressed with zstd at once by one push (not per process: concurrent pushes each run up to this
-         * many). aircompressor's encoder buffers four windows of input (8 MiB at level 3), grown in doubling steps that are
-         * humongous (old generation) arrays in G1, so each running encoder costs about 15 MiB of old generation until a
-         * collection; more than two at once in one push would not fit a small heap (`resourceTest` runs one push at a time
-         * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip keeps a 32 KiB window and needs no limit.
-         */
-        internal const val MAX_ZSTD_ENCODERS: Int = 2
-    }
 }
+
+/**
+ * The most layers compressed with zstd at once by one push (not per process: concurrent pushes each run up to this
+ * many). aircompressor's encoder buffers four windows of input (8 MiB at level 3), grown in doubling steps that are
+ * humongous (old generation) arrays in G1, so each running encoder costs about 15 MiB of old generation until a
+ * collection; more than two at once in one push would not fit a small heap (`resourceTest` runs one push at a time
+ * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip keeps a 32 KiB window and needs no limit.
+ */
+internal const val MAX_ZSTD_ENCODERS: Int = 2
