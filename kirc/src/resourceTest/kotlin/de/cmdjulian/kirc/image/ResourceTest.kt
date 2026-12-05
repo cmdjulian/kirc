@@ -13,6 +13,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
+import de.cmdjulian.kirc.model.Tag
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -24,7 +25,6 @@ import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
 import io.kotest.matchers.ints.shouldBeZero
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.File
@@ -38,6 +38,7 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import org.junit.jupiter.api.Tag as JUnitTag
 
 /**
  * Bounded resource usage (docs/v2-plan.md, "Resources"): a synthetic image with one 2 GiB and three 256 MiB layers,
@@ -52,8 +53,8 @@ import java.util.concurrent.atomic.AtomicReference
  * layer size, down to at least [MIN_LAYER]: the largest layer then still has 512 MiB, ten times the heap, so the
  * proof that memory does not depend on the size holds.
  */
-@Tag("resource")
-@Tag("integration")
+@JUnitTag("resource")
+@JUnitTag("integration")
 @Timeout(value = 30, unit = TimeUnit.MINUTES)
 class ResourceTest {
     private val layerSizes = listOf(2L shl 30, 256L shl 20, 256L shl 20, 256L shl 20).map(::scaled)
@@ -63,7 +64,7 @@ class ResourceTest {
         val image = SyntheticImage(layerSizes, seed = 1)
         println("layers: ${layerSizes.joinToString { "${it shr 20} MiB" }} (${layerSizes.sum() shr 20} MiB, divisor $DIVISOR)")
         bounded { client, layout ->
-            val reference = SOURCE.repository("resource").withTag("v1")
+            val reference = SOURCE.repository("resource").withTag(Tag("v1"))
             val pushed = timed("push") { client.images().push(reference, image) }
             pushed.digest shouldBe image.root.digest
             pushed.transferredBytes shouldBe layerSizes.sum() + image.config.size
@@ -75,7 +76,7 @@ class ResourceTest {
                 Files.size(layout.resolve("blobs/sha256/${layer.digest.hex}")) shouldBe layer.size
             }
 
-            val target = DESTINATION.repository("resource").withTag("v1")
+            val target = DESTINATION.repository("resource").withTag(Tag("v1"))
             val copied = timed("copy") { client.images().copy(reference, target) }
             copied.transferredBytes shouldBe layerSizes.sum() + image.config.size
             client.images().manifestDigest(target) shouldBe image.root.digest
@@ -94,7 +95,7 @@ class ResourceTest {
         val image = SyntheticImage(layerSizes, seed = 400)
         println("layers: ${layerSizes.joinToString { "${it shr 20} MiB" }} (divisor $DIVISOR)")
         bounded(OLD_GEN_LIMIT + ZSTD_ALLOWANCE) { client, layout ->
-            val reference = SOURCE.repository("resource-archive").withTag("v1")
+            val reference = SOURCE.repository("resource-archive").withTag(Tag("v1"))
             step("push") { client.images().push(reference, image) }
             val targets = HashMap<Compression, ImageReference>()
             for (compression in Compression.entries) {
@@ -105,7 +106,7 @@ class ResourceTest {
                 Files.size(file) shouldBeGreaterThan layerSizes.sum()
 
                 val target =
-                    DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag("v1").also {
+                    DESTINATION.repository("resource-import-${compression.name.lowercase()}").withTag(Tag("v1")).also {
                         targets[compression] = it
                     }
                 val imported = step("import $compression", zstd) {
@@ -126,7 +127,7 @@ class ResourceTest {
                 if (compression == Compression.NONE) {
                     // pushed as they are: the same image
                     imported.digest shouldBe image.root.digest
-                    val spooled = DESTINATION.repository("resource-import-stream").withTag("v1")
+                    val spooled = DESTINATION.repository("resource-import-stream").withTag(Tag("v1"))
                     val streamed = step("import NONE from an input stream") {
                         Files.newInputStream(file).use { input ->
                             ImageArchive.open(input).use { client.images().push(spooled, it.source(), compression) }
@@ -144,7 +145,7 @@ class ResourceTest {
             val exported = step("export zstd layers") { client.images().export(zstdImage, file) }
             val reimported = step("import zstd layers", zstd = true) {
                 ImageArchive.open(file).use {
-                    client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag("v1"), it.source())
+                    client.images().push(DESTINATION.repository("resource-reimport-zstd").withTag(Tag("v1")), it.source())
                 }
             }
             reimported.digest shouldBe exported.digest
@@ -164,7 +165,7 @@ class ResourceTest {
         val eight = SyntheticImage(List(8) { scaled(LARGE_LAYER) }, seed = 110)
         bounded { client, layout ->
             fun pushAndPull(image: SyntheticImage, name: String): Long = measured("push and pull $name") {
-                val reference = PARALLEL.repository("resource-parallel").withTag(name)
+                val reference = PARALLEL.repository("resource-parallel").withTag(Tag(name))
                 val pushed = client.images().push(reference, image, TransferOption.parallelism(8))
                 pushed.digest shouldBe image.root.digest
                 val pulled = client.images().pull(reference, layout.resolve(name), TransferOption.parallelism(8))
@@ -184,7 +185,7 @@ class ResourceTest {
         val pulledImage = SyntheticImage(List(8) { scaled(128L shl 20) }, seed = 200)
         val pushedImage = SyntheticImage(List(4) { scaled(128L shl 20) }, seed = 300)
         bounded { client, layout ->
-            val reference = SOURCE.repository("resource-cancel").withTag("v1")
+            val reference = SOURCE.repository("resource-cancel").withTag(Tag("v1"))
             client.images().push(reference, pulledImage, TransferOption.parallelism(8))
 
             interruptMidway("pull x8", pulledImage.layers.map { it.digest }) { listener ->
@@ -196,7 +197,7 @@ class ResourceTest {
 
             interruptMidway("push x4", pushedImage.layers.map { it.digest }) { listener ->
                 client.images().push(
-                    SOURCE.repository("resource-cancel-push").withTag("v1"),
+                    SOURCE.repository("resource-cancel-push").withTag(Tag("v1")),
                     pushedImage,
                     TransferOption.parallelism(4),
                     TransferOption.progress(listener),

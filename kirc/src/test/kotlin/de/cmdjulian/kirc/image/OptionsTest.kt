@@ -58,7 +58,11 @@ class OptionsTest {
         val repository = RepositoryRef.parse("registry.example/team/base")
         val push =
             PushSettings.of(
-                arrayOf(Compression.ZSTD, PushOption.mountFrom("registry.example/team/base"), TransferOption.parallelism(2)),
+                arrayOf(
+                    Compression.ZSTD,
+                    PushOption.mountFrom(RepositoryRef.parse("registry.example/team/base")),
+                    TransferOption.parallelism(2),
+                ),
             )
         push.layerCompression shouldBe Compression.ZSTD
         push.mountFrom shouldBe repository

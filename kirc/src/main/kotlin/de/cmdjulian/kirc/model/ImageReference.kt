@@ -81,36 +81,15 @@ public class ImageReference private constructor(parts: Parts) {
     /** Returns a copy with [tag]; the digest is kept. */
     public fun withTag(tag: Tag): ImageReference = ImageReference(Parts(registry, repository, tag, digest, false))
 
-    /**
-     * Returns a copy with the tag [tag]; the digest is kept.
-     *
-     * @throws IllegalArgumentException if [tag] is not a valid tag
-     */
-    public fun withTag(tag: String): ImageReference = withTag(Tag(tag))
-
     /** Returns a copy with [digest]; an explicit tag is kept, the defaulted `latest` tag is dropped. */
     public fun withDigest(digest: Digest): ImageReference =
         ImageReference(Parts(registry, repository, if (tagDefaulted) null else tag, digest, false))
-
-    /**
-     * Returns a copy with the digest [digest]; an explicit tag is kept, the defaulted `latest` tag is dropped.
-     *
-     * @throws IllegalArgumentException if [digest] is not a valid digest
-     */
-    public fun withDigest(digest: String): ImageReference = withDigest(Digest.parse(digest))
 
     /**
      * Returns a copy on [registry]. Moving a single component repository to Docker Hub adds the `library/` prefix.
      */
     public fun withRegistry(registry: Registry): ImageReference =
         ImageReference(Parts.of(registry, repository, tag, digest).copy(tagDefaulted))
-
-    /**
-     * Returns a copy on [registry].
-     *
-     * @throws IllegalArgumentException if [registry] is not a valid registry
-     */
-    public fun withRegistry(registry: String): ImageReference = withRegistry(Registry(registry))
 
     override fun equals(other: Any?): Boolean = other is ImageReference &&
         other.registry == registry &&

@@ -83,7 +83,7 @@ RegistryClient.builder().dockerCredentials().build().use { client ->
 
     client.tags(reference.repositoryRef).forEach(::println)
     client.images().pull(reference, Path.of("alpine-layout"))       // OCI image layout, this machine's platform
-    client.images().copy("alpine:3.21", "registry.example.com/mirror/alpine:3.21")
+    client.images().copy(reference, ImageReference.parse("registry.example.com/mirror/alpine:3.21"))
 }
 ```
 
@@ -108,7 +108,8 @@ RegistryClient {
     transfers { maxParallel = 8 }
     timeouts { connect = 10.seconds }
 }.use { client ->
-    client.images().pull("alpine:3.21", Path.of("alpine"), platforms = PlatformFilter.all()) { event -> println(event) }
+    val alpine = ImageReference.parse("alpine:3.21")
+    client.images().pull(alpine, Path.of("alpine"), platforms = PlatformFilter.all()) { event -> println(event) }
 }
 ```
 
@@ -123,13 +124,15 @@ exchanges included) with a plain `InterruptedException`.
 import de.cmdjulian.kirc.client.RegistryClient;
 import de.cmdjulian.kirc.image.PlatformFilter;
 import de.cmdjulian.kirc.image.TransferOption;
+import de.cmdjulian.kirc.model.ImageReference;
 import java.nio.file.Path;
 import java.util.concurrent.Executors;
 
+ImageReference nginx = ImageReference.parse("nginx:1.27");
 try (RegistryClient client = RegistryClient.builder().dockerCredentials().build();
      var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-    var digest = executor.submit(() -> client.images().manifestDigest("nginx:1.27"));
-    var pulled = executor.submit(() -> client.images().pull("nginx:1.27", Path.of("nginx"),
+    var digest = executor.submit(() -> client.images().manifestDigest(nginx));
+    var pulled = executor.submit(() -> client.images().pull(nginx, Path.of("nginx"),
         PlatformFilter.all(), TransferOption.parallelism(4)));
     System.out.println(digest.get() + " " + pulled.get().getTransferredBytes());
 }
@@ -137,17 +140,18 @@ try (RegistryClient client = RegistryClient.builder().dockerCredentials().build(
 
 Every method that does I/O declares `InterruptedException` (and `IOException` where Java callers must handle it);
 the client is built with a builder, operation options are trailing varargs like `Files.copy(…, REPLACE_EXISTING)`,
-factories and constants are static, and every image reference parameter of the high-level `ImageOperations` has a
-`String` overload (the low-level `RegistryClient` methods take parsed references, e.g. `ImageReference.parse`).
+factories and constants are static. References, tags, digests and platforms are passed typed everywhere: parse a
+`String` once at the edge with `ImageReference.parse`, `Tag(…)`, `Digest.parse` or `Platform.parse`.
 
 ```java
 RegistryClient mirror = RegistryClient.builder()
     .credentials("registry.example.com", Credentials.basic("user", "secret"))
     .maxParallelTransfers(8)
     .build();
-client.images().copy("alpine:3.21", "registry.example.com/mirror/alpine:3.21",
+ImageReference alpine = ImageReference.parse("alpine:3.21");
+client.images().copy(alpine, ImageReference.parse("registry.example.com/mirror/alpine:3.21"),
     CopyOption.destinationClient(mirror), CopyOption.INCLUDE_REFERRERS, TransferOption.parallelism(8));
-client.images().export("alpine:3.21", Path.of("alpine.tar.zst"),
+client.images().export(alpine, Path.of("alpine.tar.zst"),
     Compression.ZSTD, PlatformFilter.all(), ExportOption.progress(event -> System.out.println(event)));
 ```
 
@@ -161,7 +165,7 @@ only accepts the options an operation understands; two options of one kind, or `
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 
 SuspendingRegistryClient { credentials { dockerConfig() } }.use { client ->   // or RegistryClient.suspending()
-    val image = client.images().resolve("ghcr.io/cmdjulian/kirc:latest")
+    val image = client.images().resolve(ImageReference.parse("ghcr.io/cmdjulian/kirc:latest"))
     client.tagPages(image.reference.repositoryRef, 100).collect { page -> println(page.items) }
     client.images().pull(image.reference, Path.of("kirc"), parallelism = 4) { event -> updateUi(event) }
 }
@@ -178,7 +182,7 @@ it (pending `PROGRESS` events of a blob are conflated, the others are all delive
 import de.cmdjulian.kirc.reactor.reactive
 
 val client = RegistryClient.builder().dockerCredentials().build().reactive()
-client.images().resolve("nginx:1.27")
+client.images().resolve(ImageReference.parse("nginx:1.27"))
     .map { it.digest }
     .subscribe(::println)
 ```
@@ -370,7 +374,7 @@ class MyTest {
     @Test
     fun `pushes and resolves`() {
         registry.client().use { client ->                     // reaches it over http with the generated credentials
-            val image = ImageFixture.multiPlatform("linux/amd64", "linux/arm64")
+            val image = ImageFixture.multiPlatform(Platform.LINUX_AMD64, Platform.LINUX_ARM64)
             image.push(client, registry.reference("team/app:1.0"))
             client.images().manifestDigest(registry.reference("team/app:1.0")) shouldBe image.digest
         }

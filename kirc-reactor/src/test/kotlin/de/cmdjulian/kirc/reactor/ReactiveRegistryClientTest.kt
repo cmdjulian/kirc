@@ -1,6 +1,5 @@
 package de.cmdjulian.kirc.reactor
 
-import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
@@ -139,7 +138,7 @@ class ReactiveRegistryClientTest {
         readerThread.get().isVirtual.shouldBeTrue()
 
         images.resolve(reference).block()!!.digest shouldBe image.digest
-        images.exists("${registry.registry}/app:v1").block().shouldBeTrue()
+        images.exists(registry.reference("app:v1")).block().shouldBeTrue()
         images.pull(reference, dir.resolve("layout")).block()!!.digest shouldBe image.digest
         images.push(registry.reference("copy:v1"), ImageSource.ociLayout(dir.resolve("layout"))).block()!!.digest shouldBe image.digest
         images.copy(reference, registry.reference("copied:v1")).block()!!.digest shouldBe image.digest
@@ -152,7 +151,6 @@ class ReactiveRegistryClientTest {
     @Test
     fun `errors are signalled unchanged`() {
         shouldThrowExactly<NotFoundException> { client.manifest(registry.reference("missing:v1")).block() }
-        shouldThrowExactly<InvalidReferenceException> { images.resolve("not a reference").block() }
     }
 
     @Test

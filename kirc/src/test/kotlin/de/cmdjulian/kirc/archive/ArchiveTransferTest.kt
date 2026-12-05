@@ -406,7 +406,7 @@ class ArchiveTransferTest {
         registry.manifest("saved/app", "v1")!!.bytes shouldBe image.manifestBytes()
 
         images.push(registry.reference("layout:v1"), image.writeLayout(dir.resolve("layout"))).digest shouldBe image.digest
-        images.push("${registry.registry.value}/archive:v1", archive).digest shouldBe image.digest
+        images.push(registry.reference("archive:v1"), archive).digest shouldBe image.digest
 
         val untagged = file(dir, ArchiveBuilder.oci(Saved(image, null)))
         shouldThrow<IllegalArgumentException> { images.push(untagged) }.message shouldContain "repository tag"
@@ -659,10 +659,10 @@ class ArchiveTransferTest {
                 val caller = Thread.ofVirtual().start {
                     try {
                         if (toPath) {
-                            images.export("${registry.registry.value}/app:v1", target, options)
+                            images.export(registry.reference("app:v1"), target, options)
                         } else {
                             images.export(
-                                "${registry.registry.value}/app:v1",
+                                registry.reference("app:v1"),
                                 ByteArrayOutputStream(),
                                 options,
                             )
@@ -686,7 +686,7 @@ class ArchiveTransferTest {
     fun `a reference by digest is exported without tags`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
-        val byDigest = "${registry.registry.value}/app@${image.digest}"
+        val byDigest = registry.reference("app@${image.digest}")
         for (format in ArchiveFormat.entries) {
             val bytes = ByteArrayOutputStream().also { images.export(byDigest, it, *options(format)) }.toByteArray()
             val entries = untar(bytes)
@@ -696,7 +696,8 @@ class ArchiveTransferTest {
             }
             if (format != ArchiveFormat.LEGACY) {
                 val entry = ImageIndex.parse(entries.getValue("index.json")).manifests.single()
-                entry.annotations.shouldContain(Annotations.CONTAINERD_IMAGE_NAME, byDigest) shouldNotContainKey Annotations.REF_NAME
+                entry.annotations.shouldContain(Annotations.CONTAINERD_IMAGE_NAME, byDigest.toString()) shouldNotContainKey
+                    Annotations.REF_NAME
             }
             ImageArchive.open(Files.write(dir.resolve("$format.tar"), bytes)).use { archive ->
                 archive.repoTags().shouldBeEmpty()
@@ -725,7 +726,7 @@ class ArchiveTransferTest {
 
         for (format in ArchiveFormat.entries) {
             val bytes =
-                ByteArrayOutputStream().also { images.export("${registry.registry.value}/long:v1", it, *options(format)) }.toByteArray()
+                ByteArrayOutputStream().also { images.export(registry.reference("long:v1"), it, *options(format)) }.toByteArray()
             val longName = if (format == ArchiveFormat.LEGACY) "${layerDigest.hex}/layer.tar" else "blobs/sha512/${layerDigest.hex}"
             longName.length shouldBeGreaterThan 100
             names(bytes) shouldContain longName

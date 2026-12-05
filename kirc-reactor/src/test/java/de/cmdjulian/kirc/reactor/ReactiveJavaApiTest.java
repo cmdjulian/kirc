@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.image.TransferOption;
 import de.cmdjulian.kirc.image.TransferResult;
 import de.cmdjulian.kirc.model.Digest;
 import de.cmdjulian.kirc.model.ImageManifest;
+import de.cmdjulian.kirc.model.ImageReference;
 import de.cmdjulian.kirc.model.Platform;
 import java.io.InputStream;
 import de.cmdjulian.kirc.transport.RegistryHosts;
@@ -43,7 +44,7 @@ class ReactiveJavaApiTest {
         try (FakeRegistry registry = new FakeRegistry()) {
             TestImage image = ImageBuilder.INSTANCE.image(AMD64, List.of(ImageBuilder.INSTANCE.layer("layer", Compression.GZIP)));
             registry.put("app", image, "v1");
-            String reference = "%s/app:v1".formatted(registry.getRegistry());
+            ImageReference reference = registry.reference("app:v1");
             RegistryClient blocking = RegistryClient.builder()
                     .registryHosts(RegistryHosts.builder().endpoint(registry.getRegistry(), registry.getServer().getBase()).build())
                     .build();

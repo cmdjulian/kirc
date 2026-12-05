@@ -108,7 +108,7 @@ class FacadeParityTest {
             "open(Path, ArchiveOption[])",
             "open(InputStream, ArchiveOption[])",
         )
-        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 34
+        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 20
     }
 
     /** Static methods (`open`) return a `Mono` too. */

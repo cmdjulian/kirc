@@ -38,8 +38,9 @@ hints. kirc still logs with kotlin-logging (`io.github.oshai:kotlin-logging-jvm`
 | `RegistryCredentials(username, password)` | `Credentials.basic(username, password)` (also `IdentityToken`, `RegistryToken`, `Anonymous`) |
 | `UploadMode.Stream` / `Chunked` | automatic; `RegistryClient.Builder.chunkSize(bytes)` forces chunked uploads |
 
-All methods of the 1.x interfaces take `(repository, reference)`; 2.0 takes one `ImageReference` (or a `String`) for
-images and a `RepositoryRef` for repositories (`reference.repositoryRef`).
+All methods of the 1.x interfaces take `(repository, reference)`; 2.0 takes one `ImageReference` for images and a
+`RepositoryRef` for repositories (`reference.repositoryRef`). There are no `String` overloads: parse once at the edge
+with `ImageReference.parse`, `RepositoryRef.parse`, `Tag(…)`, `Digest.parse` or `Platform.parse`.
 
 | 1.x `*ContainerImageRegistryClient` | 2.0 |
 |---|---|
@@ -143,7 +144,7 @@ val client = RegistryClient.builder()
     .credentials("registry.example.com", Credentials.basic("user", "secret"))
     .responseTimeout(Duration.ofSeconds(15))
     .build()
-client.images().exists("registry.example.com/team/app:1.0")
+client.images().exists(ImageReference.parse("registry.example.com/team/app:1.0"))
 
 // 2.0, Kotlin DSL (kirc-kotlin; the same block works for SuspendingRegistryClient { … } in kirc-coroutines)
 val client = RegistryClient {

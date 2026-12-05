@@ -54,9 +54,6 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun resolve(reference: ImageReference): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference) }
 
     /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: String): ResolvedImage = threads.onVirtualThread { blocking.resolve(reference) }
-
-    /** See [ImageOperations.resolve]. */
     public suspend fun resolve(reference: ImageReference, platform: Platform): ResolvedImage =
         threads.onVirtualThread { blocking.resolve(reference, platform) }
 
@@ -64,60 +61,29 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun resolve(reference: ImageReference, matcher: PlatformMatcher): ResolvedImage =
         threads.onVirtualThread { blocking.resolve(reference, matcher) }
 
-    /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: String, platform: Platform): ResolvedImage =
-        threads.onVirtualThread { blocking.resolve(reference, platform) }
-
-    /** See [ImageOperations.resolve]. */
-    public suspend fun resolve(reference: String, matcher: PlatformMatcher): ResolvedImage =
-        threads.onVirtualThread { blocking.resolve(reference, matcher) }
-
     /** See [ImageOperations.resolveAll]. */
     public suspend fun resolveAll(reference: ImageReference): List<ResolvedImage> =
         threads.onVirtualThread { blocking.resolveAll(reference) }
 
-    /** See [ImageOperations.resolveAll]. */
-    public suspend fun resolveAll(reference: String): List<ResolvedImage> = threads.onVirtualThread { blocking.resolveAll(reference) }
-
     /** See [ImageOperations.exists]. */
     public suspend fun exists(reference: ImageReference): Boolean = threads.onVirtualThread { blocking.exists(reference) }
-
-    /** See [ImageOperations.exists]. */
-    public suspend fun exists(reference: String): Boolean = threads.onVirtualThread { blocking.exists(reference) }
 
     /** See [ImageOperations.manifestDigest]. */
     public suspend fun manifestDigest(reference: ImageReference): Digest = threads.onVirtualThread { blocking.manifestDigest(reference) }
 
-    /** See [ImageOperations.manifestDigest]. */
-    public suspend fun manifestDigest(reference: String): Digest = threads.onVirtualThread { blocking.manifestDigest(reference) }
-
     /** See [ImageOperations.config]. */
     public suspend fun config(reference: ImageReference): ConfigResponse = threads.onVirtualThread { blocking.config(reference) }
-
-    /** See [ImageOperations.config]. */
-    public suspend fun config(reference: String): ConfigResponse = threads.onVirtualThread { blocking.config(reference) }
 
     /** See [ImageOperations.config]. */
     public suspend fun config(reference: ImageReference, platform: Platform): ConfigResponse =
         threads.onVirtualThread { blocking.config(reference, platform) }
 
     /** See [ImageOperations.config]. */
-    public suspend fun config(reference: String, platform: Platform): ConfigResponse =
-        threads.onVirtualThread { blocking.config(reference, platform) }
-
-    /** See [ImageOperations.config]. */
     public suspend fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse =
-        threads.onVirtualThread { blocking.config(reference, matcher) }
-
-    /** See [ImageOperations.config]. */
-    public suspend fun config(reference: String, matcher: PlatformMatcher): ConfigResponse =
         threads.onVirtualThread { blocking.config(reference, matcher) }
 
     /** See [ImageOperations.deleteManifest]. */
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
-
-    /** See [ImageOperations.deleteManifest]. */
-    public suspend fun deleteManifest(reference: String): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
 
     /**
      * Pulls [reference] into the OCI image layout directory [target], see [ImageOperations.pull].
@@ -129,23 +95,6 @@ public class SuspendingImageOperations internal constructor(
      */
     public suspend fun pull(
         reference: ImageReference,
-        target: Path,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.pull(
-            reference,
-            target,
-            platforms = platforms,
-            parallelism = parallelism,
-            progress = it,
-        )
-    }
-
-    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun pull(
-        reference: String,
         target: Path,
         platforms: PlatformFilter? = null,
         parallelism: Int? = null,
@@ -177,23 +126,6 @@ public class SuspendingImageOperations internal constructor(
         )
     }
 
-    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun pull(
-        reference: String,
-        sink: ImageSink,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.pull(
-            reference,
-            sink,
-            platforms = platforms,
-            parallelism = parallelism,
-            progress = it,
-        )
-    }
-
     /**
      * Pushes the image archive file or OCI layout directory [source] to [reference], see [ImageOperations.push].
      *
@@ -204,34 +136,12 @@ public class SuspendingImageOperations internal constructor(
      *   for [Compression.GZIP], see [de.cmdjulian.kirc.image.PushOption]
      * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them, see
      *   [de.cmdjulian.kirc.image.PushOption.mountFrom]; for a name use [RepositoryRef.parse], e.g.
-     *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")` (it takes no `String`, so that
-     *   the push overloads stay unambiguous)
+     *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")`
      * @param progress receives the progress of every blob in the caller's coroutine context, see
      *   [SuspendingImageOperations]
      */
     public suspend fun push(
         reference: ImageReference,
-        source: Path,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        layerCompression: Compression? = null,
-        mountFrom: RepositoryRef? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.push(
-            reference,
-            source,
-            platforms = platforms,
-            parallelism = parallelism,
-            layerCompression = layerCompression,
-            mountFrom = mountFrom,
-            progress = it,
-        )
-    }
-
-    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun push(
-        reference: String,
         source: Path,
         platforms: PlatformFilter? = null,
         parallelism: Int? = null,
@@ -293,27 +203,6 @@ public class SuspendingImageOperations internal constructor(
         )
     }
 
-    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun push(
-        reference: String,
-        source: ImageSource,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        layerCompression: Compression? = null,
-        mountFrom: RepositoryRef? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.push(
-            reference,
-            source,
-            platforms = platforms,
-            parallelism = parallelism,
-            layerCompression = layerCompression,
-            mountFrom = mountFrom,
-            progress = it,
-        )
-    }
-
     /**
      * Exports [reference] into the image archive file [target], see [ImageOperations.export].
      *
@@ -325,25 +214,6 @@ public class SuspendingImageOperations internal constructor(
      */
     public suspend fun export(
         reference: ImageReference,
-        target: Path,
-        format: ArchiveFormat? = null,
-        compression: Compression? = null,
-        platforms: PlatformFilter? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.export(
-            reference,
-            target,
-            format = format,
-            compression = compression,
-            platforms = platforms,
-            progress = it,
-        )
-    }
-
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun export(
-        reference: String,
         target: Path,
         format: ArchiveFormat? = null,
         compression: Compression? = null,
@@ -379,26 +249,6 @@ public class SuspendingImageOperations internal constructor(
         )
     }
 
-    /** See [export]; [references] are parsed with [ImageReference.parse]. */
-    @JvmName("exportNames")
-    public suspend fun export(
-        references: List<String>,
-        target: Path,
-        format: ArchiveFormat? = null,
-        compression: Compression? = null,
-        platforms: PlatformFilter? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): List<TransferResult> = transfer(progress) {
-        blocking.export(
-            references,
-            target,
-            format = format,
-            compression = compression,
-            platforms = platforms,
-            progress = it,
-        )
-    }
-
     /** Exports [reference] into an image archive written to [output] (on a virtual thread, not closed), see [export]. */
     public suspend fun export(
         reference: ImageReference,
@@ -418,48 +268,9 @@ public class SuspendingImageOperations internal constructor(
         )
     }
 
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    public suspend fun export(
-        reference: String,
-        output: OutputStream,
-        format: ArchiveFormat? = null,
-        compression: Compression? = null,
-        platforms: PlatformFilter? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.export(
-            reference,
-            output,
-            format = format,
-            compression = compression,
-            platforms = platforms,
-            progress = it,
-        )
-    }
-
     /** Exports [references] into one image archive written to [output] (on a virtual thread, not closed), see [export]. */
     public suspend fun export(
         references: List<ImageReference>,
-        output: OutputStream,
-        format: ArchiveFormat? = null,
-        compression: Compression? = null,
-        platforms: PlatformFilter? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): List<TransferResult> = transfer(progress) {
-        blocking.export(
-            references,
-            output,
-            format = format,
-            compression = compression,
-            platforms = platforms,
-            progress = it,
-        )
-    }
-
-    /** See [export]; [references] are parsed with [ImageReference.parse]. */
-    @JvmName("exportNames")
-    public suspend fun export(
-        references: List<String>,
         output: OutputStream,
         format: ArchiveFormat? = null,
         compression: Compression? = null,
@@ -513,29 +324,6 @@ public class SuspendingImageOperations internal constructor(
         )
     }
 
-    /** See [copy]; the references are parsed with [ImageReference.parse]. */
-    public suspend fun copy(
-        source: String,
-        destination: String,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        referrers: Boolean = false,
-        mount: Boolean = true,
-        destinationClient: RegistryClient? = null,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = transfer(progress) {
-        blocking.copy(
-            source,
-            destination,
-            platforms = platforms,
-            parallelism = parallelism,
-            referrers = referrers,
-            mount = mount,
-            destinationClient = destinationClient,
-            progress = it,
-        )
-    }
-
     /**
      * Copies [source] to [destination], writing it with [destinationClient] (not closed), e.g. one with other
      * credentials; see the overload with a blocking client for the other arguments.
@@ -543,18 +331,6 @@ public class SuspendingImageOperations internal constructor(
     public suspend fun copy(
         source: ImageReference,
         destination: ImageReference,
-        platforms: PlatformFilter? = null,
-        parallelism: Int? = null,
-        referrers: Boolean = false,
-        mount: Boolean = true,
-        destinationClient: SuspendingRegistryClient,
-        progress: (suspend (ProgressEvent) -> Unit)? = null,
-    ): TransferResult = copy(source, destination, platforms, parallelism, referrers, mount, destinationClient.blocking, progress)
-
-    /** See [copy]; the references are parsed with [ImageReference.parse]. */
-    public suspend fun copy(
-        source: String,
-        destination: String,
         platforms: PlatformFilter? = null,
         parallelism: Int? = null,
         referrers: Boolean = false,

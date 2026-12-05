@@ -63,7 +63,7 @@ class ImageOperationsExtensionsTest {
         images.pull(reference, dir.resolve("member")).manifests shouldHaveSize 1
         images.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all()).manifests shouldHaveSize 4
         images.pull(
-            "${registry.registry}/app:v1",
+            registry.reference("app:v1"),
             dir.resolve("amd64"),
             platforms = PlatformFilter.matching(amd64, Platform("linux", "arm64")),
             parallelism = 1,
@@ -73,7 +73,7 @@ class ImageOperationsExtensionsTest {
         events.map { it.kind }.shouldContain(ProgressEvent.Kind.COMPLETED)
 
         events.clear()
-        images.pull("${registry.registry}/app:v1", ImageSink.ociLayout(dir.resolve("sink")), progress = listener).manifests shouldHaveSize 1
+        images.pull(registry.reference("app:v1"), ImageSink.ociLayout(dir.resolve("sink")), progress = listener).manifests shouldHaveSize 1
         images.pull(reference, ImageSink.ociLayout(dir.resolve("sink2")), platforms = PlatformFilter.all()) {
             events += it
         }.manifests shouldHaveSize
@@ -103,10 +103,10 @@ class ImageOperationsExtensionsTest {
         events.map { it.kind }.shouldContain(ProgressEvent.Kind.MOUNTED)
 
         events.clear()
-        images.push("${registry.registry}/lambda:v1", layout) { events += it }
+        images.push(registry.reference("lambda:v1"), layout) { events += it }
         events.shouldNotBeEmpty()
         images.push(registry.reference("source:v1"), image.source(), parallelism = 1).digest shouldBe image.digest
-        images.push("${registry.registry}/source2:v1", image.source()) { events += it }.digest shouldBe image.digest
+        images.push(registry.reference("source2:v1"), image.source()) { events += it }.digest shouldBe image.digest
     }
 
     @Test
@@ -141,7 +141,7 @@ class ImageOperationsExtensionsTest {
         events.map { it.kind }.shouldContain(ProgressEvent.Kind.MOUNTED)
 
         events.clear()
-        images.copy("${registry.registry}/src:v1", "${registry.registry}/uploaded:v1", mount = false) { events += it }
+        images.copy(registry.reference("src:v1"), registry.reference("uploaded:v1"), mount = false) { events += it }
         events.map { it.kind }.shouldNotContain(ProgressEvent.Kind.MOUNTED)
         events.map { it.kind }.shouldContain(ProgressEvent.Kind.COMPLETED)
 
@@ -177,19 +177,19 @@ class ImageOperationsExtensionsTest {
             archive.compression shouldBe Compression.GZIP
         }
 
-        images.export("$a", dir.resolve("lambda.tar")) { events += it }
+        images.export(a, dir.resolve("lambda.tar")) { events += it }
         events.shouldNotBeEmpty()
 
         images.export(listOf(a, b), dir.resolve("refs.tar"), compression = Compression.ZSTD) shouldHaveSize 2
-        images.export(listOf("$a", "$b"), dir.resolve("names.tar")) shouldHaveSize 2
+        images.export(listOf(a, b), dir.resolve("names.tar")) shouldHaveSize 2
         ImageArchive.open(dir.resolve("names.tar")).use { it.images() shouldHaveSize 2 }
 
         val output = ByteArrayOutputStream()
         images.export(a, output, format = ArchiveFormat.LEGACY)
         output.size() shouldBeGreaterThan 0
-        ByteArrayOutputStream().also { images.export("$a", it, platforms = PlatformFilter.all()) }.size() shouldBeGreaterThan 0
+        ByteArrayOutputStream().also { images.export(a, it, platforms = PlatformFilter.all()) }.size() shouldBeGreaterThan 0
         ByteArrayOutputStream().also { images.export(listOf(a, b), it) { event -> events += event } }.size() shouldBeGreaterThan 0
-        ByteArrayOutputStream().also { images.export(listOf("$a", "$b"), it, compression = Compression.GZIP) }.size() shouldBeGreaterThan 0
+        ByteArrayOutputStream().also { images.export(listOf(a, b), it, compression = Compression.GZIP) }.size() shouldBeGreaterThan 0
     }
 
     @Test

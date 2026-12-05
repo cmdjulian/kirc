@@ -41,27 +41,9 @@ public fun ImageOperations.pull(
     progress: ProgressListener? = null,
 ): TransferResult = pull(reference, target, *pullOptions(platforms, parallelism, progress))
 
-/** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.pull(
-    reference: String,
-    target: Path,
-    platforms: PlatformFilter? = null,
-    parallelism: Int? = null,
-    progress: ProgressListener? = null,
-): TransferResult = pull(reference, target, *pullOptions(platforms, parallelism, progress))
-
 /** Pulls [reference] into [sink], see [ImageOperations.pull] and the overload with a layout directory for the arguments. */
 public fun ImageOperations.pull(
     reference: ImageReference,
-    sink: ImageSink,
-    platforms: PlatformFilter? = null,
-    parallelism: Int? = null,
-    progress: ProgressListener? = null,
-): TransferResult = pull(reference, sink, *pullOptions(platforms, parallelism, progress))
-
-/** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.pull(
-    reference: String,
     sink: ImageSink,
     platforms: PlatformFilter? = null,
     parallelism: Int? = null,
@@ -77,23 +59,11 @@ public fun ImageOperations.pull(
  *   for [Compression.GZIP], see [PushOption]
  * @param mountFrom a repository of the target registry to mount blobs from instead of uploading them, see
  *   [PushOption.mountFrom]; for a name use [RepositoryRef.parse], e.g.
- *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")` (it takes no `String`, so that
- *   the push overloads stay unambiguous)
+ *   `mountFrom = RepositoryRef.parse("registry.example.com/team/base")`
  * @param progress receives the progress of every blob, on the transfer threads (several at once)
  */
 public fun ImageOperations.push(
     reference: ImageReference,
-    source: Path,
-    platforms: PlatformFilter? = null,
-    parallelism: Int? = null,
-    layerCompression: Compression? = null,
-    mountFrom: RepositoryRef? = null,
-    progress: ProgressListener? = null,
-): TransferResult = push(reference, source, *pushOptions(platforms, parallelism, layerCompression, mountFrom, progress))
-
-/** See [push]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.push(
-    reference: String,
     source: Path,
     platforms: PlatformFilter? = null,
     parallelism: Int? = null,
@@ -126,17 +96,6 @@ public fun ImageOperations.push(
     progress: ProgressListener? = null,
 ): TransferResult = push(reference, source, *pushOptions(platforms, parallelism, layerCompression, mountFrom, progress))
 
-/** See [push]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.push(
-    reference: String,
-    source: ImageSource,
-    platforms: PlatformFilter? = null,
-    parallelism: Int? = null,
-    layerCompression: Compression? = null,
-    mountFrom: RepositoryRef? = null,
-    progress: ProgressListener? = null,
-): TransferResult = push(reference, source, *pushOptions(platforms, parallelism, layerCompression, mountFrom, progress))
-
 /**
  * Copies [source] to [destination], registry to registry, see [ImageOperations.copy].
  *
@@ -151,18 +110,6 @@ public fun ImageOperations.push(
 public fun ImageOperations.copy(
     source: ImageReference,
     destination: ImageReference,
-    platforms: PlatformFilter? = null,
-    parallelism: Int? = null,
-    referrers: Boolean = false,
-    mount: Boolean = true,
-    destinationClient: RegistryClient? = null,
-    progress: ProgressListener? = null,
-): TransferResult = copy(source, destination, *copyOptions(platforms, parallelism, referrers, mount, destinationClient, progress))
-
-/** See [copy]; the references are parsed with [ImageReference.parse]. */
-public fun ImageOperations.copy(
-    source: String,
-    destination: String,
     platforms: PlatformFilter? = null,
     parallelism: Int? = null,
     referrers: Boolean = false,
@@ -188,16 +135,6 @@ public fun ImageOperations.export(
     progress: ProgressListener? = null,
 ): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, progress))
 
-/** See [export]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.export(
-    reference: String,
-    target: Path,
-    format: ArchiveFormat? = null,
-    compression: Compression? = null,
-    platforms: PlatformFilter? = null,
-    progress: ProgressListener? = null,
-): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, progress))
-
 /** Exports [references] into one image archive file [target], see [ImageOperations.export] and the overload with one reference. */
 public fun ImageOperations.export(
     references: List<ImageReference>,
@@ -208,30 +145,9 @@ public fun ImageOperations.export(
     progress: ProgressListener? = null,
 ): List<TransferResult> = export(references, target, *exportOptions(format, compression, platforms, progress))
 
-/** See [export]; [references] are parsed with [ImageReference.parse]. */
-@JvmName("exportNames")
-public fun ImageOperations.export(
-    references: List<String>,
-    target: Path,
-    format: ArchiveFormat? = null,
-    compression: Compression? = null,
-    platforms: PlatformFilter? = null,
-    progress: ProgressListener? = null,
-): List<TransferResult> = export(references.map(ImageReference::parse), target, *exportOptions(format, compression, platforms, progress))
-
 /** Exports [reference] into an image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
     reference: ImageReference,
-    output: OutputStream,
-    format: ArchiveFormat? = null,
-    compression: Compression? = null,
-    platforms: PlatformFilter? = null,
-    progress: ProgressListener? = null,
-): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, progress))
-
-/** See [export]; [reference] is parsed with [ImageReference.parse]. */
-public fun ImageOperations.export(
-    reference: String,
     output: OutputStream,
     format: ArchiveFormat? = null,
     compression: Compression? = null,
@@ -248,17 +164,6 @@ public fun ImageOperations.export(
     platforms: PlatformFilter? = null,
     progress: ProgressListener? = null,
 ): List<TransferResult> = export(references, output, *exportOptions(format, compression, platforms, progress))
-
-/** See [export]; [references] are parsed with [ImageReference.parse]. */
-@JvmName("exportNames")
-public fun ImageOperations.export(
-    references: List<String>,
-    output: OutputStream,
-    format: ArchiveFormat? = null,
-    compression: Compression? = null,
-    platforms: PlatformFilter? = null,
-    progress: ProgressListener? = null,
-): List<TransferResult> = export(references.map(ImageReference::parse), output, *exportOptions(format, compression, platforms, progress))
 
 private fun pullOptions(platforms: PlatformFilter?, parallelism: Int?, progress: ProgressListener?): Array<PullOption> =
     listOfNotNull<PullOption>(

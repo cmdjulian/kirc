@@ -170,9 +170,8 @@ class ImageReferenceTest {
     @Test
     fun `invalid reference components`() {
         ImageReference.isValid("-foo").shouldBeFalse()
-        val reference = ImageReference.parse("busybox")
-        shouldThrow<IllegalArgumentException> { reference.withTag("-foo") }
-        shouldThrow<IllegalArgumentException> { reference.withDigest("foo") }
+        shouldThrow<IllegalArgumentException> { Tag("-foo") }
+        shouldThrow<IllegalArgumentException> { Digest.parse("foo") }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -252,9 +251,9 @@ class ImageReferenceTest {
         fun `with tag keeps the digest`() {
             val reference = ImageReference.parse("test.com:8000/foo@$digest")
 
-            reference.withTag("TAG5").toString() shouldBe "test.com:8000/foo:TAG5@$digest"
-            ImageReference.parse("test.com/foo").withTag("tag").toString() shouldBe "test.com/foo:tag"
-            ImageReference.parse("foo").withTag("tag2").toString() shouldBe "docker.io/library/foo:tag2"
+            reference.withTag(Tag("TAG5")).toString() shouldBe "test.com:8000/foo:TAG5@$digest"
+            ImageReference.parse("test.com/foo").withTag(Tag("tag")).toString() shouldBe "test.com/foo:tag"
+            ImageReference.parse("foo").withTag(Tag("tag2")).toString() shouldBe "docker.io/library/foo:tag2"
         }
 
         @Test
@@ -262,7 +261,6 @@ class ImageReferenceTest {
             val reference = ImageReference.parse("test.com:8000/foo:latest")
 
             reference.withDigest(digest).toString() shouldBe "test.com:8000/foo:latest@$digest"
-            reference.withDigest(digest.toString()).digest shouldBe digest
         }
 
         @Test
@@ -272,10 +270,10 @@ class ImageReferenceTest {
             implicit.toString() shouldBe "docker.io/library/ubuntu@$digest"
             implicit.familiarString shouldBe "ubuntu@$digest"
             implicit shouldBe ImageReference.parse("ubuntu@$digest")
-            ImageReference.parse("ubuntu").withRegistry("ghcr.io").withDigest(digest).tag.shouldBeNull()
+            ImageReference.parse("ubuntu").withRegistry(Registry("ghcr.io")).withDigest(digest).tag.shouldBeNull()
             ImageReference(Registry.DOCKER_HUB, Repository("ubuntu")).withDigest(digest).tag.shouldBeNull()
             ImageReference.parse("ubuntu:latest").withDigest(digest).tag shouldBe Tag.LATEST
-            ImageReference.parse("ubuntu").withTag("latest").withDigest(digest).tag shouldBe Tag.LATEST
+            ImageReference.parse("ubuntu").withTag(Tag("latest")).withDigest(digest).tag shouldBe Tag.LATEST
         }
 
         @Test
@@ -289,13 +287,13 @@ class ImageReferenceTest {
         fun `with registry`() {
             val reference = ImageReference.parse("ubuntu:22.04")
 
-            val moved = reference.withRegistry("ghcr.io")
+            val moved = reference.withRegistry(Registry("ghcr.io"))
             moved.toString() shouldBe "ghcr.io/library/ubuntu:22.04"
             moved.familiarName shouldBe "ghcr.io/library/ubuntu"
 
             val back = ImageReference.parse("localhost:5000/alpine").withRegistry(Registry.DOCKER_HUB)
             back.toString() shouldBe "docker.io/library/alpine:latest"
-            ImageReference.parse("foo/bar").withRegistry("index.docker.io").registry shouldBe Registry.DOCKER_HUB
+            ImageReference.parse("foo/bar").withRegistry(Registry("index.docker.io")).registry shouldBe Registry.DOCKER_HUB
         }
 
         @Test

@@ -87,7 +87,7 @@ class ArchiveDockerParityTest(private val store: DockerImageStore) {
         docker("tag", BUSYBOX_TAG, tagged)
         docker("push", tagged)
         val pushedByDocker = Digest.parse(crane("digest", tagged).trim())
-        val dockerConfig = client.images().resolve(tagged).config.digest
+        val dockerConfig = client.images().resolve(ImageReference.parse(tagged)).config.digest
 
         val saved = save(BUSYBOX_TAG, dir.resolve("busybox.tar"))
         val reference = ImageReference.parse("$REGISTRY/parity/busybox-import:${unique()}")

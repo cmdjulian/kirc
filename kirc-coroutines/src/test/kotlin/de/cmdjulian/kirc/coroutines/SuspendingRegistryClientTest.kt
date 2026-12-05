@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.coroutines
 
 import de.cmdjulian.kirc.CorruptArchiveException
-import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
@@ -134,7 +133,7 @@ class SuspendingRegistryClientTest {
         withClue("the reader runs on a virtual thread") { readerThread.get().isVirtual.shouldBeTrue() }
 
         images.resolve(reference).digest shouldBe image.digest
-        images.exists("${registry.registry}/app:v1").shouldBeTrue()
+        images.exists(registry.reference("app:v1")).shouldBeTrue()
         images.manifestDigest(reference) shouldBe image.digest
         val pulled = images.pull(reference, dir.resolve("layout"))
         pulled.digest shouldBe image.digest
@@ -150,7 +149,6 @@ class SuspendingRegistryClientTest {
     @Test
     suspend fun `exceptions are thrown unchanged`() {
         shouldThrowExactly<NotFoundException> { client.manifest(registry.reference("missing:v1")) }
-        shouldThrowExactly<InvalidReferenceException> { images.resolve("not a reference") }
     }
 
     @Test
@@ -452,13 +450,13 @@ class SuspendingRegistryClientTest {
             val ops = own.images()
             val events = CopyOnWriteArrayList<ProgressEvent>()
             ops.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all(), parallelism = 2).manifests shouldHaveSize 4
-            ops.pull("$reference", ImageSink.ociLayout(dir.resolve("sink"))) { events += it }
+            ops.pull(reference, ImageSink.ociLayout(dir.resolve("sink"))) { events += it }
             ops.push(registry.reference("pushed:v1"), dir.resolve("all"), mountFrom = registry.repository("app")) { events += it }
             events.map { it.kind } shouldContainAll listOf(ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.MOUNTED)
-            ops.push("${registry.registry}/source:v1", image.source(), platforms = PlatformFilter.all()).digest shouldBe image.digest
+            ops.push(registry.reference("source:v1"), image.source(), platforms = PlatformFilter.all()).digest shouldBe image.digest
             ops.copy(reference, registry.reference("copied:v1"), mount = false, referrers = true).digest shouldBe image.digest
-            ops.copy("$reference", "${registry.registry}/copied2:v1", destinationClient = own.blocking).digest shouldBe image.digest
-            ops.export(listOf("$reference"), dir.resolve("a.tar.zst"), compression = Compression.ZSTD) shouldHaveSize 1
+            ops.copy(reference, registry.reference("copied2:v1"), destinationClient = own.blocking).digest shouldBe image.digest
+            ops.export(listOf(reference), dir.resolve("a.tar.zst"), compression = Compression.ZSTD) shouldHaveSize 1
             ops.export(reference, dir.resolve("b.tar"), format = ArchiveFormat.OCI, platforms = PlatformFilter.all())
             ops.export(listOf(reference), ByteArrayOutputStream()) { events += it } shouldHaveSize 1
             SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = false).use {

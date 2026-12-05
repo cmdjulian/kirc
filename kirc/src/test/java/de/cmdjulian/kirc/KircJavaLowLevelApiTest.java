@@ -30,6 +30,7 @@ import de.cmdjulian.kirc.model.PlatformMatcher;
 import de.cmdjulian.kirc.model.Registry;
 import de.cmdjulian.kirc.model.Repository;
 import de.cmdjulian.kirc.model.RepositoryRef;
+import de.cmdjulian.kirc.model.Tag;
 import de.cmdjulian.kirc.transport.Headers;
 import de.cmdjulian.kirc.transport.HttpRequest;
 import de.cmdjulian.kirc.transport.HttpResponse;
@@ -94,7 +95,7 @@ class KircJavaLowLevelApiTest {
             RepositoryRef repository = registry.repository("java");
             TestImage image = ImageBuilder.INSTANCE.multiPlatform(false, false);
             registry.put("java", image, "v1");
-            ImageReference v1 = repository.withTag("v1");
+            ImageReference v1 = repository.withTag(new Tag("v1"));
 
             try {
                 assertThat(client.tags(repository)).contains("v1");
@@ -105,13 +106,14 @@ class KircJavaLowLevelApiTest {
                 Descriptor head = client.headManifest(v1);
                 assertThat(head).isNotNull();
                 assertThat(head.getDigest()).isEqualTo(index.getDigest());
-                assertThat(client.headManifest(repository.withTag("missing"))).isNull();
+                assertThat(client.headManifest(repository.withTag(new Tag("missing")))).isNull();
 
                 PushedBlob layer = client.pushBlob(repository, BlobSource.of(CONTENT));
                 assertThat(layer.getDigest()).isEqualTo(Digest.of(CONTENT));
-                PushedManifest pushed = client.putManifest(repository.withTag("v2"), index.bytes(), index.getMediaType());
+                PushedManifest pushed = client.putManifest(repository.withTag(new Tag("v2")), index.bytes(), index.getMediaType());
                 assertThat(pushed.getDigest()).isEqualTo(index.getDigest());
-                assertThat(client.putManifest(repository.withTag("v3"), client.manifest(repository.withTag("v2"))).getDigest())
+                ManifestResponse v2 = client.manifest(repository.withTag(new Tag("v2")));
+                assertThat(client.putManifest(repository.withTag(new Tag("v3")), v2).getDigest())
                         .isEqualTo(pushed.getDigest());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -285,14 +287,14 @@ class KircJavaLowLevelApiTest {
                 // nothing listens there
             }
             try {
-                client.deleteManifest(repository.withTag("v1"));
+                client.deleteManifest(repository.withTag(new Tag("v1")));
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (NetworkException expected) {
                 // nothing listens there
             }
             try {
-                client.images().deleteManifest(repository.withTag("v1").toString());
+                client.images().deleteManifest(repository.withTag(new Tag("v1")));
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (NetworkException expected) {

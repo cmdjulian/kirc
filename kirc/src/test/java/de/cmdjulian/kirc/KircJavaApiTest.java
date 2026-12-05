@@ -41,6 +41,7 @@ import de.cmdjulian.kirc.model.PlatformMatcher;
 import de.cmdjulian.kirc.model.Registry;
 import de.cmdjulian.kirc.model.Repository;
 import de.cmdjulian.kirc.model.RepositoryRef;
+import de.cmdjulian.kirc.model.Tag;
 import de.cmdjulian.kirc.transport.Headers;
 import de.cmdjulian.kirc.transport.HttpRequest;
 import de.cmdjulian.kirc.transport.HttpTransport;
@@ -117,7 +118,8 @@ class KircJavaApiTest {
         ImageReference reference = ImageReference.parse("ubuntu:22.04");
         assertThat(reference.getFamiliarString()).isEqualTo("ubuntu:22.04");
         assertThat(ImageReference.parseOrNull("Not Valid")).isNull();
-        assertThat(new RepositoryRef("localhost:5000", "a/b").withTag("v1")).isEqualTo(ImageReference.parse("localhost:5000/a/b:v1"));
+        assertThat(new RepositoryRef(new Registry("localhost:5000"), new Repository("a/b")).withTag(new Tag("v1")))
+                .isEqualTo(ImageReference.parse("localhost:5000/a/b:v1"));
         assertThat(RepositoryRef.parse("ubuntu")).isEqualTo(new RepositoryRef(Registry.DOCKER_HUB, new Repository("library/ubuntu")));
         assertThat(Platform.parse("linux/arm64/v8").normalize()).isEqualTo(ARM64);
         assertThat(PlatformMatcher.only(ARM64).select(List.of(Platform.LINUX_AMD64, Platform.LINUX_ARM64))).isEqualTo(Platform.LINUX_ARM64);
@@ -175,7 +177,7 @@ class KircJavaApiTest {
         ProgressOption progress = TransferOption.progress(ProgressListener.NONE);
         //noinspection UnnecessaryLocalVariable
         ExportOption exportProgress = progress;
-        PushOption mount = PushOption.mountFrom("registry.example/team/base");
+        PushOption mount = PushOption.mountFrom(RepositoryRef.parse("registry.example/team/base"));
         CopyOption referrers = CopyOption.INCLUDE_REFERRERS;
         CopyOption noMount = CopyOption.NO_MOUNT;
         ArchiveOption noDiffIds = ArchiveOption.NO_DIFF_ID_VERIFICATION;
@@ -199,13 +201,12 @@ class KircJavaApiTest {
             registry.put("app", image, "v1");
             ImageOperations images = client.images();
             ImageReference reference = registry.reference("app:v1");
-            String name = reference.toString();
 
-            ResolvedImage resolved = images.resolve(name, ARM64);
+            ResolvedImage resolved = images.resolve(reference, ARM64);
             assertThat(resolved.getPlatform()).isEqualTo(ARM64);
 
             // no options: the defaults
-            TransferResult current = images.pull(name, dir.resolve("current"));
+            TransferResult current = images.pull(reference, dir.resolve("current"));
             assertThat(current.getDigest()).isNotEqualTo(image.getDigest());
 
             AtomicInteger completed = new AtomicInteger();
@@ -218,7 +219,7 @@ class KircJavaApiTest {
             assertThat(all.getDigest()).isEqualTo(image.getDigest());
             assertThat(completed).hasValue(all.getBlobs().size());
 
-            TransferResult copied = images.copy(name, registry.reference("copy:v1").toString(),
+            TransferResult copied = images.copy(reference, registry.reference("copy:v1"),
                     CopyOption.INCLUDE_REFERRERS, CopyOption.NO_MOUNT, CopyOption.destinationClient(client), TransferOption.parallelism(1));
             assertThat(copied.getDigest()).isEqualTo(image.getDigest());
 
@@ -233,7 +234,7 @@ class KircJavaApiTest {
             List<TransferResult> both = images.export(List.of(reference, registry.reference("copy:v1")), dir.resolve("both.tar"));
             assertThat(both).hasSize(2);
             ByteArrayOutputStream legacy = new ByteArrayOutputStream();
-            images.export(name, legacy, ArchiveFormat.LEGACY);
+            images.export(reference, legacy, ArchiveFormat.LEGACY);
 
             try (ImageArchive archive = ImageArchive.open(file, ArchiveOption.maxZstdWindow(64L << 20), ArchiveOption.maxEntries(1000),
                     ArchiveOption.maxMetadata(1L << 20), ArchiveOption.NO_DIFF_ID_VERIFICATION)) {
@@ -252,7 +253,7 @@ class KircJavaApiTest {
             }
             // to the reference the archive was saved as
             assertThat(images.push(file).getReference()).isEqualTo(reference);
-            assertThat(images.push(name, file, TransferOption.parallelism(3)).getDigest()).isEqualTo(image.getDigest());
+            assertThat(images.push(reference, file, TransferOption.parallelism(3)).getDigest()).isEqualTo(image.getDigest());
         }
     }
 
@@ -261,14 +262,15 @@ class KircJavaApiTest {
         try (RegistryClient client = RegistryClient.create()) {
             ImageOperations images = client.images();
             Path target = dir.resolve("layout");
-            assertThatThrownBy(() -> images.pull("busybox", target, PlatformFilter.all(), PlatformFilter.current()))
+            ImageReference busybox = ImageReference.parse("busybox");
+            assertThatThrownBy(() -> images.pull(busybox, target, PlatformFilter.all(), PlatformFilter.current()))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("conflicting options");
-            assertThatThrownBy(() -> images.export("busybox", target, Compression.GZIP, Compression.ZSTD))
+            assertThatThrownBy(() -> images.export(busybox, target, Compression.GZIP, Compression.ZSTD))
                     .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> images.copy("a", "b", CopyOption.NO_MOUNT, CopyOption.NO_MOUNT))
+            assertThatThrownBy(() -> images.copy(busybox, busybox, CopyOption.NO_MOUNT, CopyOption.NO_MOUNT))
                     .isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> images.pull("busybox", target, (PullOption) null))
+            assertThatThrownBy(() -> images.pull(busybox, target, (PullOption) null))
                     .isInstanceOf(IllegalArgumentException.class);
             // open rejects the options before it opens anything, there is no archive to close
             //noinspection resource
@@ -287,7 +289,7 @@ class KircJavaApiTest {
         try (RegistryClient client = RegistryClient.builder().maxAttempts(1).build()) {
             assertThatThrownBy(() -> client.ping(nowhere)).isInstanceOf(NetworkException.class);
             try {
-                client.manifest(repository.withTag("v1"));
+                client.manifest(repository.withTag(new Tag("v1")));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError(e);
@@ -302,14 +304,14 @@ class KircJavaApiTest {
                 // nothing listens there
             }
             try {
-                client.images().pull(repository.withTag("v1"), dir.resolve("layout"), PlatformFilter.all());
+                client.images().pull(repository.withTag(new Tag("v1")), dir.resolve("layout"), PlatformFilter.all());
             } catch (IOException | InterruptedException e) {
                 throw new AssertionError(e);
             } catch (KircException expected) {
                 // nothing listens there
             }
             try {
-                client.images().copy(repository.withTag("v1"), repository.withTag("v2"));
+                client.images().copy(repository.withTag(new Tag("v1")), repository.withTag(new Tag("v2")));
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             } catch (KircException expected) {

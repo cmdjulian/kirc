@@ -13,19 +13,20 @@ import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.Tag
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Files
 import java.nio.file.Path
+import org.junit.jupiter.api.Tag as JUnitTag
 
 /** Import and export against real registries: auth {anonymous, basic, token} x {registry:2, registry:3, zot}. */
-@Tag("integration")
+@JUnitTag("integration")
 @Timeout(180)
 class ArchiveIntegrationTest {
     @BeforeEach
@@ -39,7 +40,7 @@ class ArchiveIntegrationTest {
         target.client().use { client ->
             val images = client.images()
             val image = ImageBuilder.multiPlatform()
-            val reference = target.repository("archive").withTag("v1")
+            val reference = target.repository("archive").withTag(Tag("v1"))
             images.push(reference, image.source())
 
             // all platforms: the index survives a round trip in the OCI based formats
@@ -47,7 +48,7 @@ class ArchiveIntegrationTest {
                 val file = dir.resolve("all-$format.tar")
                 val exported = images.export(listOf(reference), file, format, compression, PlatformFilter.all()).single()
                 exported.digest shouldBe image.digest
-                val copy = target.repository("archive-$format".lowercase()).withTag("v1")
+                val copy = target.repository("archive-$format".lowercase()).withTag(Tag("v1"))
                 ImageArchive.open(file).use { archive ->
                     archive.repoTags().shouldContainExactly(reference.familiarString)
                     images.push(copy, archive.source()).digest shouldBe image.digest
@@ -62,7 +63,7 @@ class ArchiveIntegrationTest {
                 ImageManifest.parse(
                     client.manifest(reference.repositoryRef.withDigest(images.resolve(reference, arm64).manifestDigest)).bytes(),
                 )
-            val copy = target.repository("archive-legacy").withTag("v1")
+            val copy = target.repository("archive-legacy").withTag(Tag("v1"))
             val pushed = images.push(copy, legacy)
             (val generatedConfig = config, val generatedLayers = layers) = ImageManifest.parse(client.manifest(copy).bytes())
             generatedConfig.digest shouldBe originalConfig.digest
@@ -88,7 +89,7 @@ class ArchiveIntegrationTest {
                     ArchiveBuilder.tar(ArchiveBuilder.legacy(Saved(image, "app:v1")), Compression.ZSTD),
                 )
             for (compression in listOf(Compression.GZIP, Compression.ZSTD)) {
-                val reference = target.repository("legacy-${compression.name.lowercase()}").withTag("v1")
+                val reference = target.repository("legacy-${compression.name.lowercase()}").withTag(Tag("v1"))
                 val pushed = images.push(reference, archive, compression)
                 val layout = dir.resolve("pulled-$compression")
                 val pulled = images.pull(reference, layout, PlatformFilter.all())

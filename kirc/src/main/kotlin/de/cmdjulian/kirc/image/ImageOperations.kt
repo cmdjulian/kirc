@@ -37,10 +37,10 @@ import java.util.concurrent.atomic.AtomicLong
  * report progress to a [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the
  * calling thread aborts all transfers and throws `InterruptedException`, no thread outlives a call.
  *
- * Every operation of this class that takes an [ImageReference] has an overload taking a `String` (parsed with
- * [ImageReference.parse]); the low-level methods of [RegistryClient] take parsed references only. Pulls, pushes, copies and exports take their
- * options as trailing arguments, like `java.nio.file.Files.copy` does ([PullOption], [PushOption], [CopyOption],
- * [ExportOption]): `images.pull("busybox", target, PlatformFilter.all(), TransferOption.parallelism(4))` in Kotlin and
+ * References are passed parsed: turn a `String` into an [ImageReference] with [ImageReference.parse]. Pulls, pushes,
+ * copies and exports take their options as trailing arguments, like `java.nio.file.Files.copy` does ([PullOption],
+ * [PushOption], [CopyOption], [ExportOption]):
+ * `images.pull(ImageReference.parse("busybox"), target, PlatformFilter.all(), TransferOption.parallelism(4))` in Kotlin and
  * Java alike; options left out keep their defaults, an option kind given twice throws `IllegalArgumentException`.
  *
  * Thread-safe; all methods block.
@@ -62,10 +62,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     @Throws(InterruptedException::class)
     public fun resolve(reference: ImageReference): ResolvedImage = resolve(reference, PlatformFilter.current())
 
-    /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun resolve(reference: String): ResolvedImage = resolve(ImageReference.parse(reference))
-
     /**
      * The image [reference] points to for [platform], chosen like `docker pull --platform` ([PlatformMatcher.only]:
      * `linux/arm64` also accepts `linux/arm/v8` and lower if there is no `arm64` image, the closest first). A single
@@ -81,14 +77,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     @Throws(InterruptedException::class)
     public fun resolve(reference: ImageReference, matcher: PlatformMatcher): ResolvedImage =
         resolve(reference, PlatformFilter.single(matcher))
-
-    /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun resolve(reference: String, platform: Platform): ResolvedImage = resolve(ImageReference.parse(reference), platform)
-
-    /** See [resolve]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun resolve(reference: String, matcher: PlatformMatcher): ResolvedImage = resolve(ImageReference.parse(reference), matcher)
 
     private fun resolve(reference: ImageReference, filter: PlatformFilter): ResolvedImage {
         val root = client.manifest(reference)
@@ -109,17 +97,9 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         return resolver.candidates(root).map { resolver.image(reference, root, it) }
     }
 
-    /** See [resolveAll]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun resolveAll(reference: String): List<ResolvedImage> = resolveAll(ImageReference.parse(reference))
-
     /** Whether [reference] exists (a `HEAD` of the manifest). */
     @Throws(InterruptedException::class)
     public fun exists(reference: ImageReference): Boolean = client.headManifest(reference) != null
-
-    /** See [exists]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun exists(reference: String): Boolean = exists(ImageReference.parse(reference))
 
     /**
      * The digest of the manifest or index [reference] points to: `HEAD`, or a `GET` and its sha256 if the registry
@@ -131,44 +111,22 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     public fun manifestDigest(reference: ImageReference): Digest =
         client.headManifest(reference)?.digest ?: throw NotFoundException("manifest $reference not found")
 
-    /** See [manifestDigest]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun manifestDigest(reference: String): Digest = manifestDigest(ImageReference.parse(reference))
-
     /** The config of the image of [reference] for this machine, see [resolve]. */
     @Throws(InterruptedException::class)
     public fun config(reference: ImageReference): ConfigResponse = resolve(reference).config
-
-    /** See [config]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun config(reference: String): ConfigResponse = config(ImageReference.parse(reference))
 
     /** The config of the image of [reference] for [platform], see [resolve]. */
     @Throws(InterruptedException::class)
     public fun config(reference: ImageReference, platform: Platform): ConfigResponse = resolve(reference, platform).config
 
-    /** See [config]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun config(reference: String, platform: Platform): ConfigResponse = config(ImageReference.parse(reference), platform)
-
     /** The config of the image of [reference] [matcher] prefers, see [resolve]. */
     @Throws(InterruptedException::class)
     public fun config(reference: ImageReference, matcher: PlatformMatcher): ConfigResponse = resolve(reference, matcher).config
-
-    /** See [config]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun config(reference: String, matcher: PlatformMatcher): ConfigResponse = config(ImageReference.parse(reference), matcher)
 
     /** Deletes the manifest [reference] points to; a tag is resolved to its digest first, see [RegistryClient.deleteManifest]. */
     @Throws(InterruptedException::class)
     public fun deleteManifest(reference: ImageReference) {
         client.deleteManifest(reference)
-    }
-
-    /** See [deleteManifest]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun deleteManifest(reference: String) {
-        deleteManifest(ImageReference.parse(reference))
     }
 
     // --------------------------------------------------------------------------------------------------------- pull
@@ -183,11 +141,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val settings = PullSettings.of(options)
         return pull(reference, ImageSink.ociLayout(target), settings)
     }
-
-    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: String, target: Path, vararg options: PullOption): TransferResult =
-        pull(ImageReference.parse(reference), target, *options)
 
     /**
      * Pulls [reference] into [sink]: downloads every blob the sink lacks (in parallel, digests verified, streamed into
@@ -226,11 +179,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             transferred.get(),
         )
     }
-
-    /** See [pull]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun pull(reference: String, sink: ImageSink, vararg options: PullOption): TransferResult =
-        pull(ImageReference.parse(reference), sink, *options)
 
     /** Downloads one blob into [sink]; returns the number of bytes downloaded. */
     private fun download(
@@ -271,11 +219,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         if (!Files.isRegularFile(source)) return push(reference, ImageSource.ociLayout(source), settings)
         return ImageArchive.open(source).use { push(reference, it.source(), settings) }
     }
-
-    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: String, source: Path, vararg options: PushOption): TransferResult =
-        push(ImageReference.parse(reference), source, *options)
 
     /**
      * Pushes the image of [source] (an image archive file or OCI layout directory, see the overload with a reference)
@@ -341,22 +284,12 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         )
     }
 
-    /** See [push]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun push(reference: String, source: ImageSource, vararg options: PushOption): TransferResult =
-        push(ImageReference.parse(reference), source, *options)
-
     // ------------------------------------------------------------------------------------------------------- export
 
     /** Exports [reference] to [output], see the overload with several references. */
     @Throws(IOException::class, InterruptedException::class)
     public fun export(reference: ImageReference, output: OutputStream, vararg options: ExportOption): TransferResult =
         export(listOf(reference), output, *options).single()
-
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, output: OutputStream, vararg options: ExportOption): TransferResult =
-        export(ImageReference.parse(reference), output, *options)
 
     /**
      * Exports [references] into one image archive written to [output] (not closed), like `docker save` does with
@@ -408,11 +341,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     @Throws(IOException::class, InterruptedException::class)
     public fun export(reference: ImageReference, target: Path, vararg options: ExportOption): TransferResult =
         export(listOf(reference), target, *options).single()
-
-    /** See [export]; [reference] is parsed with [ImageReference.parse]. */
-    @Throws(IOException::class, InterruptedException::class)
-    public fun export(reference: String, target: Path, vararg options: ExportOption): TransferResult =
-        export(ImageReference.parse(reference), target, *options)
 
     /**
      * Exports [references] into the archive file [target], see the overload with an `OutputStream`. The archive is
@@ -467,11 +395,6 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         }
         return result
     }
-
-    /** See [copy]; the references are parsed with [ImageReference.parse]. */
-    @Throws(InterruptedException::class)
-    public fun copy(source: String, destination: String, vararg options: CopyOption): TransferResult =
-        copy(ImageReference.parse(source), ImageReference.parse(destination), *options)
 
     private fun copyGraph(graph: ImageGraph, resolver: Resolver, repository: RepositoryRef, pusher: Pusher): TransferResult =
         pusher.push(graph, SourceStreams(client, repository, resolver))

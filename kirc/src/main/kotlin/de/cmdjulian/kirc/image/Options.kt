@@ -45,10 +45,6 @@ public sealed interface PushOption {
          */
         @JvmStatic
         public fun mountFrom(repository: RepositoryRef): PushOption = MountFrom(repository)
-
-        /** See [mountFrom]; [repository] is parsed with [RepositoryRef.parse], e.g. `registry.example.com/team/base`. */
-        @JvmStatic
-        public fun mountFrom(repository: String): PushOption = mountFrom(RepositoryRef.parse(repository))
     }
 }
 

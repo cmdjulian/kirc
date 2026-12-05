@@ -719,8 +719,8 @@ class TransferTest {
             val armPlatforms = ImageIndex.parse(other.manifest("dst", "arm")!!.bytes).manifests.mapNotNull { it.platform }
             armPlatforms.shouldContainAll(arm64, armV7) shouldNotContain amd64
 
-            // the String overload, all platforms by default
-            val allAgain = both.images().copy("${registry.registry}/src:v1", "${other.registry}/dst:again")
+            // all platforms by default
+            val allAgain = both.images().copy(registry.reference("src:v1"), other.reference("dst:again"))
             allAgain.digest shouldBe image.digest
             val one = both.images().copy(registry.reference("src:v1"), other.reference("dst:one"), PlatformFilter.single(amd64))
             one.digest shouldBe both.images().resolve(registry.reference("src:v1"), amd64).manifestDigest

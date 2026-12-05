@@ -26,7 +26,10 @@ class ImageFixtureTest {
     @Test
     fun `layers are gzip compressed tars whose digests are the config's diff ids`() {
         val image =
-            ImageFixture.builder().platform("linux/arm64").layers(2).layerSize(3000).file("etc/motd", "hello\n").label("a", "b").cmd(
+            ImageFixture.builder().platform(Platform.parse("linux/arm64")).layers(2).layerSize(3000).file("etc/motd", "hello\n").label(
+                "a",
+                "b",
+            ).cmd(
                 "/bin/sh",
             ).build()
         (val configDescriptor = config, val layers) = ImageManifest.parse(image.manifestBytes())
@@ -66,7 +69,7 @@ class ImageFixtureTest {
 
     @Test
     fun `indexes list their images with platforms and serve all their content`() {
-        val index = ImageFixture.multiPlatform("linux/amd64", "linux/arm64", "linux/arm/v7")
+        val index = ImageFixture.multiPlatform(Platform.parse("linux/amd64"), Platform.parse("linux/arm64"), Platform.parse("linux/arm/v7"))
         val parsed = ImageIndex.parse(index.manifestBytes())
 
         index.root().mediaType shouldBe MediaTypes.OCI_INDEX
