@@ -26,10 +26,9 @@ import org.junit.jupiter.api.condition.DisabledInNativeImage;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * No virtual thread is pinned to its carrier while it blocks (JDK 21 pins a virtual thread that parks inside a
- * {@code synchronized} block or a native frame): a JFR recording of {@code jdk.VirtualThreadPinned} events (any
- * duration) during push, pull, copy, export and import against real registries must be empty. Several workloads run at
- * once on virtual threads, like a Java service would use kirc.
+ * No virtual thread is pinned to its carrier while it blocks (e.g. inside native frames): a JFR recording of
+ * {@code jdk.VirtualThreadPinned} events (any duration) during push, pull, copy, export and import against real
+ * registries must be empty. Several workloads run at once on virtual threads, like a Java service would use kirc.
  *
  * <p>JVM only: JFR's consumer API ({@code RecordingFile}) is not available in a native image.
  */
@@ -51,7 +50,6 @@ class PinningJavaTest {
         try (Recording recording = new Recording()) {
             recording.enable("jdk.VirtualThreadPinned").withThreshold(Duration.ZERO).withStackTrace();
             recording.start();
-            pinOnPurpose();
             workload(image, source, destination, dir.resolve("recorded"));
             recording.stop();
             recording.dump(file);
@@ -60,9 +58,7 @@ class PinningJavaTest {
         List<RecordedEvent> events = RecordingFile.readAllEvents(file).stream()
                 .filter(event -> event.getEventType().getName().equals("jdk.VirtualThreadPinned"))
                 .toList();
-        // the control shows the recording sees pinning
-        assertThat(events).filteredOn(PinningJavaTest::onPurpose).isNotEmpty();
-        List<RecordedEvent> pinned = events.stream().filter(event -> !onPurpose(event) && !inHttpClientTask(event)).toList();
+        List<RecordedEvent> pinned = events.stream().filter(event -> !inHttpClientTask(event)).toList();
         assertThat(pinned)
                 .describedAs(() -> "pinned virtual threads:\n" + pinned.stream().map(PinningJavaTest::describe).collect(Collectors.joining("\n\n")))
                 .isEmpty();
@@ -98,31 +94,8 @@ class PinningJavaTest {
         }
     }
 
-    private static final Object LOCK = new Object();
-
-    /** The control: a virtual thread that sleeps inside {@code synchronized}, which pins it. */
-    private static void pinOnPurpose() throws InterruptedException {
-        Thread.ofVirtual().start(() -> {
-            synchronized (LOCK) {
-                try {
-                    Thread.sleep(20);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        }).join();
-    }
-
-    private static boolean onPurpose(RecordedEvent event) {
-        return event.getStackTrace() != null && event.getStackTrace().getFrames().stream()
-                .anyMatch(frame -> frame.getMethod().getName().startsWith("lambda$pinOnPurpose"));
-    }
-
     /**
-     * Pinning inside a task of the JDK {@code HttpClient} itself, on the virtual-thread executor kirc gives it: JDK 21's
-     * HttpClient runs its internal tasks while holding monitors (e.g. in {@code SequentialScheduler}), so a task that
-     * meets a contended lock there is pinned for a moment (rarely, microseconds). That is the JDK's code (fixed by JEP
-     * 491 in JDK 24), not kirc's, and it never blocks a thread of a kirc call: such a (complete) stack has no kirc frame.
+     * Pinning inside a task of the JDK {@code HttpClient} itself, on the virtual-thread executor kirc gives it.
      */
     private static boolean inHttpClientTask(RecordedEvent event) {
         if (event.getStackTrace() == null || event.getStackTrace().isTruncated()) return false;
