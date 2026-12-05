@@ -307,7 +307,7 @@ fun Project.reflectionGuard() {
         // as in tests; applications and native images run without -ea, so the guard records what they would do
         systemProperty("kotlinx.coroutines.stacktrace.recovery", "false")
         javaLauncher = toolchains.launcherFor {
-            languageVersion = JavaLanguageVersion.of(21)
+            languageVersion = JavaLanguageVersion.of(25)
             nativeImageCapable = true
         }
         outputs.dir(agentOutput)
@@ -352,8 +352,18 @@ fun Project.reflectionGuard() {
                 recordedClasses(groovy.json.JsonSlurper().parse(file))
                     .filter { (name, _) -> name.startsWith("de.cmdjulian.kirc") && name.substringBefore("$$") !in testClasses }
                     // JUnit's @EnumSource reads constants with Class.getEnumConstants, which native images support for
-                    // every enum: the agent records it as a call of values() on the enum
-                    .filterNot { (_, entry) -> entry.keys == setOf("name", "methods") && entry["methods"] == listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>())) }
+                    // every enum: the agent records it as a call of values() on the enum.
+                    // JDK 25 / Kotlin 2.5 SwitchBootstraps.typeSwitch ($$TypeSwitch/) and bare array types (Foo[])
+                    // without reflective members are also handled natively.
+                    .filterNot { (name, entry) ->
+                        val enumValuesOnly = listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>()))
+                        name.contains("\$\$TypeSwitch/") ||
+                            (name.endsWith("[]") && entry.keys == setOf("type")) ||
+                            (
+                                (entry.keys == setOf("type", "methods") || entry.keys == setOf("name", "methods")) &&
+                                    entry["methods"] == enumValuesOnly
+                                )
+                    }
                     .map { (name, _) -> "${file.name}: $name" }
             }.distinct()
             if (found.isNotEmpty()) {
@@ -376,7 +386,7 @@ fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
 
     is Map<*, *> -> json.flatMap { (key, value) ->
         when {
-            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs") -> emptyList()
+            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs", "lambda") -> emptyList()
             (key == "name" || key == "type") && value is String -> listOf(value to json)
             key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
             else -> recordedClasses(value)
