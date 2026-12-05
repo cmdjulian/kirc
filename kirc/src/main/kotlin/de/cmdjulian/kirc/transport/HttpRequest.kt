@@ -1,0 +1,42 @@
+package de.cmdjulian.kirc.transport
+
+import java.net.URI
+
+/**
+ * An HTTP request handed to an [HttpTransport].
+ *
+ * @property method the request method in upper case, e.g. `GET`
+ * @property uri the absolute `http` or `https` URI
+ * @property headers the request headers; `Content-Length`, `Host`, `Connection`, `Expect` and `Upgrade` are managed by
+ *   the transport and ignored if present
+ * @property body the request body
+ */
+public class HttpRequest @JvmOverloads constructor(
+    public val method: String,
+    public val uri: URI,
+    public val headers: Headers = Headers.EMPTY,
+    public val body: RequestBody = RequestBody.Empty,
+) {
+    init {
+        require(method.isNotEmpty() && method.all { it in 'A'..'Z' }) { "invalid method: \"$method\"" }
+        require(uri.isAbsolute && uri.scheme.lowercase() in setOf("http", "https") && uri.host != null) {
+            "not an absolute http(s) URI: ${uri.redacted()}"
+        }
+    }
+
+    /** Returns a copy with other headers. */
+    public fun withHeaders(headers: Headers): HttpRequest = HttpRequest(method, uri, headers, body)
+
+    /** Returns a copy with another URI. */
+    public fun withUri(uri: URI): HttpRequest = HttpRequest(method, uri, headers, body)
+
+    /** Method and URI without its query, which may hold signed upload state. Headers are never included. */
+    override fun toString(): String = "$method ${uri.redacted()}"
+}
+
+/** The URI without user info, query and fragment, safe to log and to put into exception messages. */
+internal fun URI.redacted(): String = buildString {
+    append(scheme).append("://").append(host)
+    if (port >= 0) append(':').append(port)
+    append(rawPath ?: "")
+}

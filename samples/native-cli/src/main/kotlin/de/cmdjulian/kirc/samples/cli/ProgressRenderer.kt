@@ -1,0 +1,133 @@
+package de.cmdjulian.kirc.samples.cli
+
+import de.cmdjulian.kirc.image.ProgressEvent
+import de.cmdjulian.kirc.image.TransferResult
+import java.io.PrintStream
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Renders [ProgressEvent]s to [out]. On an interactive TTY (`console = true`), draws a throttled ANSI progress bar
+ * per active blob; when redirected (`console = false`), prints one line per completed/existing/mounted blob.
+ */
+internal class ProgressRenderer(
+    private val quiet: Boolean,
+    private val console: Boolean = System.console() != null,
+    private val out: PrintStream = System.err,
+) {
+    private data class BlobProgress(
+        val digest: String,
+        val total: Long,
+        @Volatile var transferred: Long = 0L,
+        @Volatile var status: String? = null,
+    )
+
+    private val blobs = ConcurrentHashMap<String, BlobProgress>()
+    private val order = ArrayList<String>()
+    private val lastDrawNanos = AtomicLong(0L)
+    private val drawnLines = AtomicInteger(0)
+    private val lock = Any()
+
+    fun onEvent(event: ProgressEvent) {
+        if (quiet) return
+        val key = event.descriptor.digest.hex.take(12)
+        if (!console) {
+            when (event.kind) {
+                ProgressEvent.Kind.COMPLETED -> out.println("  $key: done (${event.total} bytes)")
+                ProgressEvent.Kind.EXISTED -> out.println("  $key: exists")
+                ProgressEvent.Kind.MOUNTED -> out.println("  $key: mounted")
+                else -> Unit
+            }
+            return
+        }
+        synchronized(lock) {
+            val state = blobs.getOrPut(key) {
+                order += key
+                BlobProgress(key, event.total)
+            }
+            when (event.kind) {
+                ProgressEvent.Kind.STARTED -> state.transferred = event.bytes
+
+                ProgressEvent.Kind.PROGRESS -> state.transferred = event.bytes
+
+                ProgressEvent.Kind.COMPLETED -> {
+                    state.transferred = event.total
+                    state.status = "done"
+                }
+
+                ProgressEvent.Kind.EXISTED -> state.status = "exists"
+
+                ProgressEvent.Kind.MOUNTED -> state.status = "mounted"
+            }
+            val now = System.nanoTime()
+            val terminalEvent = state.status != null
+            if (terminalEvent || now - lastDrawNanos.get() >= REDRAW_INTERVAL_NANOS) {
+                lastDrawNanos.set(now)
+                redraw()
+            }
+        }
+    }
+
+    fun finish(action: String, result: TransferResult) {
+        if (quiet) return
+        if (console) {
+            synchronized(lock) {
+                redraw()
+                out.println()
+            }
+        }
+        out.println("  ${result.manifests.size} manifests, ${result.blobs.size} blobs, ${result.transferredBytes} bytes $action")
+    }
+
+    private fun redraw() {
+        val prev = drawnLines.get()
+        if (prev > 0) {
+            out.print("\u001B[${prev}A")
+        }
+        var lines = 0
+        for (key in order) {
+            val state = blobs[key] ?: continue
+            out.print("\r\u001B[K")
+            out.println(formatLine(state))
+            lines++
+        }
+        out.flush()
+        drawnLines.set(lines)
+    }
+
+    companion object {
+        private const val REDRAW_INTERVAL_NANOS = 100_000_000L
+        private const val BAR_WIDTH = 20
+
+        internal fun formatBytes(bytes: Long): String = when {
+            bytes >= 1L shl 30 -> "%.1f GiB".format(Locale.ROOT, bytes / (1L shl 30).toDouble())
+            bytes >= 1L shl 20 -> "%.1f MiB".format(Locale.ROOT, bytes / (1L shl 20).toDouble())
+            bytes >= 1L shl 10 -> "%.1f KiB".format(Locale.ROOT, bytes / (1L shl 10).toDouble())
+            else -> "$bytes B"
+        }
+
+        private fun formatLine(state: BlobProgress): String {
+            val status = state.status
+            if (status != null) {
+                val sizeText = if (state.total > 0) " (${formatBytes(state.total)})" else ""
+                return "  ${state.digest}: $status$sizeText"
+            }
+            val total = state.total
+            if (total <= 0L) {
+                return "  ${state.digest}: ${formatBytes(state.transferred)}"
+            }
+            val ratio = (state.transferred.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
+            val filled = (ratio * BAR_WIDTH).toInt()
+            val bar = "=".repeat(filled) + if (filled < BAR_WIDTH) ">" + " ".repeat(BAR_WIDTH - filled - 1) else ""
+            val pct = (ratio * 100).toInt()
+            return "  ${state.digest} [$bar] %3d%% %s / %s".format(
+                Locale.ROOT,
+                pct,
+                formatBytes(state.transferred),
+                formatBytes(total),
+            )
+        }
+    }
+}

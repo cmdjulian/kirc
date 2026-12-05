@@ -1,0 +1,21 @@
+{
+  "distSpecVersion": "1.1.1",
+  "storage": { "rootDirectory": "/var/lib/registry", "gc": false, "dedupe": true },
+  "http": {
+    "address": "0.0.0.0",
+    "port": "5000",
+    "compat": ["docker2s2"],
+    "auth": { "htpasswd": { "path": "/etc/zot/htpasswd" } },
+    "accessControl": {
+      "repositories": {
+        "**": {
+          "policies": [
+            { "users": ["kirc"], "actions": ["read", "create", "update", "delete"] },
+            { "users": ["reader"], "actions": ["read"] }
+          ]
+        }
+      }
+    }
+  },
+  "log": { "level": "warn" }
+}

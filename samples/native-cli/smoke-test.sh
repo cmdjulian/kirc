@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Smoke test of the sample CLI: runs Skopeo-style commands against the integration registries.
+#
+#   smoke-test.sh <kirc binary> <integration/registries.sh> <state-dir>
+set -euo pipefail
+
+kirc=${1:?usage: smoke-test.sh <kirc binary> <registries.sh> <state-dir>}
+registries=${2:?registries.sh missing}
+state=${3:?state dir missing}
+work=$state/work
+
+dind_cid=""
+cleanup() {
+  [ -n "$dind_cid" ] && docker rm -f "$dind_cid" > /dev/null 2>&1 || true
+  bash "$registries" down "$state"
+}
+KIRC_IT_REQUIRED=true bash "$registries" up "$state"
+trap cleanup EXIT
+rm -rf "$work"
+mkdir -p "$work"
+endpoint() { grep "^$1=" "$state/endpoints.properties" | cut -d= -f2; }
+R2=$(endpoint registry2.anonymous)
+R3=$(endpoint registry3.anonymous)
+BASIC=$(endpoint registry2.basic)
+TOKEN=$(endpoint registry3.token)
+
+export DOCKER_CONFIG=$work/docker-anonymous
+mkdir -p "$DOCKER_CONFIG"
+echo '{}' > "$DOCKER_CONFIG/config.json"
+unset DOCKER_AUTH_CONFIG
+
+step() { echo; echo "==> $*"; }
+fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }
+expect() { grep -q -- "$1" "$2" || { cat "$2" >&2; fail "expected '$1' in $2"; }; }
+sha() { sha256sum "$1" | cut -d' ' -f1; }
+code() { local c=0; "$@" > /dev/null 2>&1 || c=$?; echo "$c"; }
+expect_code() { local expected=$1; shift; local c; c=$(code "$@"); [ "$c" = "$expected" ] || fail "expected exit code $expected, got $c: $*"; }
+
+step "help and version"
+"$kirc" --help > "$work/help.txt"
+expect "Commands:" "$work/help.txt"
+expect "copy" "$work/help.txt"
+expect "inspect" "$work/help.txt"
+expect "ls" "$work/help.txt"
+expect "tag" "$work/help.txt"
+expect "mutate" "$work/help.txt"
+expect "index" "$work/help.txt"
+expect "login" "$work/help.txt"
+expect "logout" "$work/help.txt"
+expect "sync" "$work/help.txt"
+expect "completion" "$work/help.txt"
+"$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
+"$kirc" version | grep -q '^kirc version ' || fail "version"
+"$kirc" version --output-format json | grep -q '"version"' || fail "version json"
+expect_code 2 "$kirc" frobnicate
+expect_code 2 "$kirc" copy
+
+step "build an OCI layout with shell tools"
+layout=$work/layout
+mkdir -p "$layout/blobs/sha256" "$work/rootfs"
+echo "hello from the kirc smoke test" > "$work/rootfs/hello.txt"
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/rootfs" -cf "$work/layer.tar" hello.txt
+diff_id=$(sha "$work/layer.tar")
+gzip -n -c "$work/layer.tar" > "$work/layer.tar.gz"
+layer=$(sha "$work/layer.tar.gz")
+cp "$work/layer.tar.gz" "$layout/blobs/sha256/$layer"
+printf '{"architecture":"amd64","os":"linux","config":{"Cmd":["/hello.txt"]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "$diff_id" > "$work/config.json"
+config=$(sha "$work/config.json")
+cp "$work/config.json" "$layout/blobs/sha256/$config"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"sha256:%s","size":%d}]}' \
+  "$config" "$(stat -c %s "$work/config.json")" "$layer" "$(stat -c %s "$work/layer.tar.gz")" > "$work/manifest.json"
+manifest=$(sha "$work/manifest.json")
+cp "$work/manifest.json" "$layout/blobs/sha256/$manifest"
+echo '{"imageLayoutVersion":"1.0.0"}' > "$layout/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"1"}}]}' \
+  "$manifest" "$(stat -c %s "$work/manifest.json")" > "$layout/index.json"
+
+step "copy oci -> registry (default-to-registry convention)"
+"$kirc" copy "oci:$layout" "$R2/smoke/app:1" 2> "$work/copy-push.txt"
+expect "1 manifests, 2 blobs" "$work/copy-push.txt"
+
+step "ls, tag, and inspect (--digest, --raw, --config, table)"
+"$kirc" ls --plain "$R2/smoke/app" > "$work/ls-tags.txt"
+expect "^1$" "$work/ls-tags.txt"
+"$kirc" list-tags "$R2/smoke/app" > "$work/tags.json"
+expect '"Repository":' "$work/tags.json"
+expect '"1"' "$work/tags.json"
+"$kirc" tag "$R2/smoke/app:1" v2 > /dev/null
+"$kirc" ls --plain "$R2/smoke/app" > "$work/ls-tags2.txt"
+expect "^v2$" "$work/ls-tags2.txt"
+"$kirc" ls --wide "$R2/smoke/app" > "$work/ls-table.txt"
+expect "linux/amd64" "$work/ls-table.txt"
+"$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
+
+step "mutate (label, env, and attach referrer on registry:3) and index create"
+"$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:mutated" > "$work/mutated-cfg.json"
+expect '"org.example":"yes"' "$work/mutated-cfg.json"
+expect '"FOO=bar"' "$work/mutated-cfg.json"
+echo "sbom-data" > "$work/sbom.json"
+"$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
+expect "application/spdx+json" "$work/referrers.json"
+"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" > /dev/null
+
+step "inspect (table, --json, --raw, --config)"
+if command -v script > /dev/null; then
+  script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
+  expect "Image Details" "$work/inspect-tty.txt"
+fi
+"$kirc" inspect "$R2/smoke/app:1" > "$work/inspect-table.txt"
+expect "Image Details" "$work/inspect-table.txt"
+expect "Single Image Manifest" "$work/inspect-table.txt"
+expect "Manifest Tree" "$work/inspect-table.txt"
+expect "linux/amd64" "$work/inspect-table.txt"
+expect "auto-selected" "$work/inspect-table.txt"
+"$kirc" inspect "$R2/smoke/app:idx" > "$work/inspect-idx.txt"
+expect "Multi-platform Index" "$work/inspect-idx.txt"
+expect "\\[inspecting\\]" "$work/inspect-idx.txt"
+"$kirc" inspect --json "$R2/smoke/app:1" > "$work/inspect.json"
+expect "\"Digest\": \"sha256:$manifest\"" "$work/inspect.json"
+expect '"Architecture": "amd64"' "$work/inspect.json"
+expect '"Os": "linux"' "$work/inspect.json"
+expect "\"sha256:$layer\"" "$work/inspect.json"
+"$kirc" inspect --raw "docker://$R2/smoke/app:1" > "$work/raw.json"
+expect "application/vnd.oci.image.manifest.v1+json" "$work/raw.json"
+"$kirc" inspect --config "$R2/smoke/app:1" > "$work/cfg.json"
+expect "/hello.txt" "$work/cfg.json"
+
+step "copy across registries"
+"$kirc" copy "docker://$R2/smoke/app:1" "$R3/smoke/app:copied" 2> "$work/copy.txt"
+expect "1 manifests, 2 blobs" "$work/copy.txt"
+
+step "copy registry -> oci layout"
+"$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
+expect "1 manifests, 2 blobs" "$work/pull.txt"
+[ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
+
+step "copy local-to-local (oci -> dir -> oci-archive -> oci)"
+"$kirc" copy "oci:$work/pulled" "dir:$work/dir-out" 2> "$work/local-dir.txt"
+expect "1 manifests, 2 blobs" "$work/local-dir.txt"
+[ -f "$work/dir-out/manifest.json" ] && [ -f "$work/dir-out/$layer" ] || fail "dir transport missing files"
+"$kirc" copy "dir:$work/dir-out" "oci-archive:$work/local.tar.gz" 2> "$work/local-arc.txt"
+expect "1 manifests, 2 blobs" "$work/local-arc.txt"
+"$kirc" copy "oci-archive:$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
+expect "1 manifests, 2 blobs" "$work/local-oci.txt"
+[ "$(sha "$work/local-oci/blobs/sha256/$layer")" = "$layer" ] || fail "local-to-local layer differs"
+
+step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect archive"
+for archive in image.tar image.tar.gz image.tar.zst; do
+  "$kirc" copy "$R3/smoke/app:copied" "docker-archive:$work/$archive" 2> "$work/export.txt"
+  expect "1 manifests, 2 blobs" "$work/export.txt"
+  "$kirc" inspect --json "docker-archive:$work/$archive" > "$work/inspect-arc.json"
+  expect '"Architecture": "amd64"' "$work/inspect-arc.json"
+  name=$(echo "$archive" | tr . -)
+  "$kirc" copy "docker-archive:$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
+  expect "1 manifests, 2 blobs" "$work/import.txt"
+done
+case "$(head -c 4 "$work/image.tar.zst" | od -An -tx1 | tr -d ' ')" in 28b52ffd) ;; *) fail "image.tar.zst is not zstd" ;; esac
+
+step "sync and delete"
+"$kirc" sync --src docker --dest docker "$R2/smoke/app" "$R3/smoke/synced" 2> "$work/sync.txt"
+"$kirc" list-tags "$R3/smoke/synced" > "$work/synced-tags.json"
+expect '"1"' "$work/synced-tags.json"
+"$kirc" delete "$R3/smoke/synced:1"
+
+step "login and logout with authfile"
+authfile=$work/auth.json
+echo '{}' > "$authfile"
+"$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$BASIC" | grep -q 'Login Succeeded!' || fail "basic login"
+"$kirc" login --get-login --authfile "$authfile" "$BASIC" | grep -q '^kirc$' || fail "get-login"
+"$kirc" copy --dest-authfile "$authfile" "$R2/smoke/app:1" "$BASIC/smoke/auth:1" > /dev/null
+"$kirc" list-tags --authfile "$authfile" "$BASIC/smoke/auth" > "$work/basic-tags.json"
+expect '"1"' "$work/basic-tags.json"
+"$kirc" logout --authfile "$authfile" "$BASIC" > /dev/null
+
+"$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$TOKEN" | grep -q 'Login Succeeded!' || fail "token login"
+"$kirc" copy --dest-authfile "$authfile" "$R2/smoke/app:1" "$TOKEN/smoke/auth:1" > /dev/null
+"$kirc" logout --all --authfile "$authfile" > /dev/null
+
+step "pipe archives via stdout/stdin (-)"
+"$kirc" copy "$R3/smoke/app:copied" "docker-archive:-" 2> "$work/pipe-out.txt" | "$kirc" copy "docker-archive:-" "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
+expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
+expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
+"$kirc" copy "$R3/smoke/app:copied" "oci-archive:-" 2> /dev/null | "$kirc" inspect --json "oci-archive:-" > "$work/pipe-inspect.json"
+expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
+
+step "docker-daemon via dind (tcp:// and http://)"
+dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:27-dind)
+dind_port=$(docker port "$dind_cid" 2375/tcp | tail -n 1 | sed 's/.*://')
+dind_ready=false
+for _ in $(seq 1 60); do
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$dind_port/_ping" || true)" = "200" ]; then
+    dind_ready=true
+    break
+  fi
+  sleep 0.5
+done
+[ "$dind_ready" = "true" ] || fail "dind daemon did not become ready on port $dind_port"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:$R3/smoke/app:copied" 2> "$work/dind-push.txt"
+expect "1 manifests, 2 blobs" "$work/dind-push.txt"
+DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:$R3/smoke/app:copied" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
+expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
+"$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
+expect '"Architecture": "amd64"' "$work/dind-inspect.json"
+
+step "completion"
+"$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
+
+echo
+echo "smoke test passed: $kirc"
