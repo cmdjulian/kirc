@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
+import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.KircVersion
 import de.cmdjulian.kirc.auth.Credentials
@@ -33,6 +34,8 @@ import de.cmdjulian.kirc.model.Tag
 import kotlinx.coroutines.runBlocking
 import java.nio.file.Files
 import java.nio.file.Path
+
+private const val DEFAULT_PARALLELISM = 5
 
 internal class KircCli : CliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()
@@ -77,6 +80,11 @@ private class CopyCommand : CliktCommand(name = "copy") {
         "--dest-compress-format",
         help = "Compression format for destination archive (gzip, zstd)",
     ).choice("gzip", "zstd")
+    private val parallelism: Int by option(
+        "-j",
+        "--parallelism",
+        help = "Maximum parallel blob transfers",
+    ).int().default(DEFAULT_PARALLELISM)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val sourceRaw: String by argument("SOURCE", help = "Source image location")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination image location")
@@ -98,6 +106,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                             src.reference,
                             dest.reference,
                             platforms = filter,
+                            parallelism = parallelism,
                             destinationClient = destClient,
                             progress = renderer::onEvent,
                         )
@@ -112,6 +121,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                         src.reference,
                         dest.path,
                         platforms = filter,
+                        parallelism = parallelism,
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pulled", result)
@@ -153,6 +163,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                         src.path,
                         platforms = filter,
                         layerCompression = compression ?: Compression.GZIP,
+                        parallelism = parallelism,
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pushed", result)
@@ -176,6 +187,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                             image.source(),
                             platforms = filter,
                             layerCompression = compression ?: Compression.GZIP,
+                            parallelism = parallelism,
                             progress = renderer::onEvent,
                         )
                         renderer.finish("pushed", result)
@@ -192,6 +204,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                                 source,
                                 platforms = filter,
                                 layerCompression = compression ?: Compression.GZIP,
+                                parallelism = parallelism,
                                 progress = renderer::onEvent,
                             )
                             renderer.finish("pushed", result)
@@ -495,6 +508,11 @@ private class SyncCommand : CliktCommand(name = "sync") {
         "docker",
     )
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures").flag()
+    private val parallelism: Int by option(
+        "-j",
+        "--parallelism",
+        help = "Maximum parallel blob transfers",
+    ).int().default(DEFAULT_PARALLELISM)
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
@@ -526,6 +544,7 @@ private class SyncCommand : CliktCommand(name = "sync") {
                                 srcRepo.withTag(t),
                                 destRepo.withTag(t),
                                 platforms = filter,
+                                parallelism = parallelism,
                                 destinationClient = destClient,
                                 progress = renderer::onEvent,
                             )
@@ -542,6 +561,7 @@ private class SyncCommand : CliktCommand(name = "sync") {
                             srcRepo.withTag(t),
                             baseDir.resolve(tagName),
                             platforms = filter,
+                            parallelism = parallelism,
                             progress = renderer::onEvent,
                         )
                         renderer.finish("synced $tagName", result)
