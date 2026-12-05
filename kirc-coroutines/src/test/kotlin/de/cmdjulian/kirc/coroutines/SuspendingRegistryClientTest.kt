@@ -103,7 +103,9 @@ class SuspendingRegistryClientTest {
         transport.threads.shouldNotBeEmpty()
         transport.threads.forAll { thread ->
             withClue("$thread is virtual") { thread.isVirtual.shouldBeTrue() }
-            thread.name shouldMatch "kirc-coroutines-\\d+|kirc-transfer-\\d+"
+            // with assertions on, kotlinx.coroutines' debug mode appends " @coroutine#N" to the name while a coroutine
+            // runs on the thread, and the name may still carry it when it is read here
+            thread.name shouldMatch "(kirc-coroutines-\\d+|kirc-transfer-\\d+)( @coroutine#\\d+)?"
         }
     }
 
