@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.transport
 
 import java.io.IOException
-import java.io.InputStream
 
 /**
  * Executes single HTTP exchanges. kirc implements redirects, retries, authentication, timeouts on stalled bodies and
