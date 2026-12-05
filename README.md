@@ -1,4 +1,7 @@
 [![](https://jitpack.io/v/cmdjulian/kirc.svg)](https://jitpack.io/#cmdjulian/kirc)
+[![Build](https://github.com/cmdjulian/kirc/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cmdjulian/kirc/actions/workflows/build.yml)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=cmdjulian_kirc)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=coverage)](https://sonarcloud.io/summary/new_code?id=cmdjulian_kirc)
 
 # kirc – (k)container image registry client
 
@@ -340,9 +343,6 @@ Everything kirc throws is a `KircException` (unchecked, sealed), except `Interru
 
 Idempotent requests are retried on network errors, 5xx and 429 (honoring `Retry-After`), `maxAttempts` times.
 
-## Testing with kirc-testing
-
-```kotlin
 ## Logging
 
 kirc logs with [kotlin-logging](https://github.com/oshai/kotlin-logging) over the SLF4J 2 API, so its output goes
@@ -359,6 +359,9 @@ unless the application sets `kotlin-logging.logStartupMessage` itself. Applicati
 `java.util.logging` with `-Dkotlin-logging-to-jul=true`. In a native image SLF4J finds its provider through the
 `ServiceLoader`, which GraalVM handles without configuration.
 
+## Testing with kirc-testing
+
+```kotlin
 @Testcontainers
 class MyTest {
     @Container
@@ -399,7 +402,8 @@ registries Gradle starts with `docker compose`; without Docker they are skipped 
 explicitly). See [integration/README.md](integration/README.md). The Docker parity tests (JVM only) run Docker
 (`docker:dind`, both image stores), crane and zstd in containers pinned by digest, so they need nothing else on the
 host; `-Pkirc.dockerParity=false` leaves them out, as CI's native job does, since `nativeTest` runs the JVM tests
-first. What is tested, and how, is described in the [test plan](docs/test-plan.md).
+first. What is tested, and how, is described in the [test plan](docs/test-plan.md); CI (test results, Kover coverage,
+SonarQube Cloud quality gate) in its [CI pipeline](docs/test-plan.md#ci-pipeline) section.
 
 ## License
 

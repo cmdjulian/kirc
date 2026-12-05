@@ -14,6 +14,7 @@ kotest = "6.2.7"
 assertj = "3.27.7"
 graalvm-buildtools = "1.1.20"
 kover = "0.9.11"
+sonarqube = "7.6.0.18749"
 # ktlint 2.0 (alpha, new group io.github.ktlint.core) is the first release whose parser reads Kotlin 2.5 syntax (name-based
 # and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
 ktlint = "2.0.0-ALPHA-5"
@@ -24,12 +25,12 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 reactor-core = { module = "io.projectreactor:reactor-core", version.ref = "reactor" }
 aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
-ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 # kotlin-logging declares slf4j-api compileOnly only: kirc depends on slf4j-api itself
 kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
 # tests only: an SLF4J provider, so the tests do not print the "no SLF4J providers" notice
 slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
@@ -45,3 +46,4 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 graalvm-native = { id = "org.graalvm.buildtools.native", version.ref = "graalvm-buildtools" }
 kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
+sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
