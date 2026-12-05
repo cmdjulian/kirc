@@ -70,10 +70,9 @@ internal class VirtualThreadScheduler(name: String) : AutoCloseable {
         if (clear) Thread.interrupted()
     }
 
-    /** Rejects new calls and shuts down the executor gracefully once any already-finished signal completes. */
+    /** Rejects new calls and shuts down the executor gracefully without interrupting the current thread. */
     fun shutdown() {
         closed = true
-        scheduler.dispose()
         executor.shutdown()
     }
 }
