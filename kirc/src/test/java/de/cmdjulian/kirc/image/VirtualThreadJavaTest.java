@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.ImageManifest;
 import de.cmdjulian.kirc.model.ImageReference;
 import de.cmdjulian.kirc.model.MediaTypes;
 import de.cmdjulian.kirc.model.Platform;
+import de.cmdjulian.kirc.model.Tag;
 import de.cmdjulian.kirc.transport.RegistryHosts;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -30,7 +31,6 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,7 +44,7 @@ class VirtualThreadJavaTest {
     private static final Platform AMD64 = new Platform("linux", "amd64");
 
     @Test
-    @Tag("integration")
+    @org.junit.jupiter.api.Tag("integration") // qualified: the model Tag is imported
     void hundredConcurrentResolvesOnVirtualThreads() throws Exception {
         IntegrationRegistries.INSTANCE.assumeAvailable();
         // token auth: the first requests of the 100 share one token fetch
@@ -52,7 +52,7 @@ class VirtualThreadJavaTest {
         TestImage image = ImageBuilder.INSTANCE.multiPlatform(false, true);
         Set<Thread> baseline = TestThreads.INSTANCE.platformThreads();
         try (RegistryClient client = RegistryClient.builder().credentials(target.admin()).build()) {
-            ImageReference reference = target.repository("concurrent").withTag("v1");
+            ImageReference reference = target.repository("concurrent").withTag(new Tag("v1"));
             image.push(client, reference);
             List<Callable<ResolvedImage>> resolves = new ArrayList<>();
             for (int i = 0; i < 100; i++) resolves.add(() -> client.images().resolve(reference, AMD64));
@@ -103,7 +103,8 @@ class VirtualThreadJavaTest {
                 return true;
             });
             Path target = dir.resolve("app.tar.gz");
-            assertInterrupted(registry, 1, aborted, client -> client.images().export("%s/app:v1".formatted(registry.getRegistry()), target, Compression.GZIP));
+            ImageReference reference = registry.reference("app:v1");
+            assertInterrupted(registry, 1, aborted, client -> client.images().export(reference, target, Compression.GZIP));
             assertThat(target).doesNotExist();
             try (var files = Files.list(dir)) {
                 assertThat(files).describedAs("no partial archive").isEmpty();

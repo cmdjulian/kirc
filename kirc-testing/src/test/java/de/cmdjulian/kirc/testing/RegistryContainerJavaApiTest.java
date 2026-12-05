@@ -36,7 +36,7 @@ class RegistryContainerJavaApiTest {
         ImageFixture index = ImageFixture.index(image, ImageFixture.random(1, 8));
         assertThat(index.root().getMediaType()).isEqualTo(MediaTypes.OCI_INDEX);
         assertThat(index.images()).hasSize(2);
-        assertThat(ImageFixture.multiPlatform("linux/amd64", "linux/arm64").images()).hasSize(2);
+        assertThat(ImageFixture.multiPlatform(Platform.LINUX_AMD64, Platform.LINUX_ARM64).images()).hasSize(2);
         // a fixture is the source of a push: client.images().push(reference, fixture, PlatformFilter.all()); the typed
         // local proves the assignability from Java
         //noinspection UnnecessaryLocalVariable

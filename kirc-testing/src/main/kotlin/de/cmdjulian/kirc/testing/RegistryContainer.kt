@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RegistryHosts
 import org.testcontainers.containers.GenericContainer
@@ -139,7 +140,7 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
     public fun reference(name: String): ImageReference = ImageReference.parse("$endpoint/$name")
 
     /** The repository [name] (e.g. `team/app`) in this registry. */
-    public fun repository(name: String): RepositoryRef = RepositoryRef(registry.value, name)
+    public fun repository(name: String): RepositoryRef = RepositoryRef(registry, Repository(name))
 
     /** Endpoint configuration that reaches this registry over plain HTTP, for [RegistryClient.Builder.registryHosts]. */
     public fun registryHosts(): RegistryHosts = RegistryHosts.builder().endpoint(registry, baseUri).build()

@@ -15,6 +15,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.RequestBody
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
@@ -31,7 +32,6 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -41,9 +41,10 @@ import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
+import org.junit.jupiter.api.Tag as JUnitTag
 
 /** The low-level client against real registries: auth {anonymous, basic, token} x {registry:2, registry:3, zot}. */
-@Tag("integration")
+@JUnitTag("integration")
 @Timeout(120)
 class RegistryClientIntegrationTest {
     @BeforeEach
@@ -73,12 +74,12 @@ class RegistryClientIntegrationTest {
             val image = pushImage(client, repository, "v1")
 
             image.pushed.digest shouldBe Digest.of(image.bytes)
-            (val digest, val mediaType, val size) = client.headManifest(repository.withTag("v1"))!!
+            (val digest, val mediaType, val size) = client.headManifest(repository.withTag(Tag("v1")))!!
             digest shouldBe image.pushed.digest
             mediaType shouldBe MediaTypes.OCI_MANIFEST
             size shouldBe image.bytes.size.toLong()
 
-            val byTag = client.manifest(repository.withTag("v1"))
+            val byTag = client.manifest(repository.withTag(Tag("v1")))
             val byDigest = client.manifest(repository.withDigest(image.pushed.digest))
             byTag.bytes() shouldBe image.bytes
             byDigest.bytes() shouldBe image.bytes
@@ -96,15 +97,15 @@ class RegistryClientIntegrationTest {
                     ),
                 ),
             ).encode()
-            val pushedList = client.putManifest(repository.withTag("list"), list, MediaTypes.DOCKER_MANIFEST_LIST)
-            client.manifest(repository.withTag("list")).mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
+            val pushedList = client.putManifest(repository.withTag(Tag("list")), list, MediaTypes.DOCKER_MANIFEST_LIST)
+            client.manifest(repository.withTag(Tag("list"))).mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
 
-            client.deleteManifest(repository.withTag("list"))
+            client.deleteManifest(repository.withTag(Tag("list")))
             client.headManifest(repository.withDigest(pushedList.digest)).shouldBeNull()
-            client.deleteManifest(repository.withTag("v1"))
-            client.headManifest(repository.withTag("v1")).shouldBeNull()
+            client.deleteManifest(repository.withTag(Tag("v1")))
+            client.headManifest(repository.withTag(Tag("v1"))).shouldBeNull()
             shouldThrow<NotFoundException> { client.manifest(repository.withDigest(image.pushed.digest)) }
-            shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag("v1")) }
+            shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag(Tag("v1"))) }
         }
     }
 
@@ -114,7 +115,7 @@ class RegistryClientIntegrationTest {
         target.client().use { client ->
             val repository = target.repository("tags")
             val image = pushImage(client, repository, "a")
-            listOf("b", "c", "d", "e").forEach { client.putManifest(repository.withTag(it), image.bytes, MediaTypes.OCI_MANIFEST) }
+            listOf("b", "c", "d", "e").forEach { client.putManifest(repository.withTag(Tag(it)), image.bytes, MediaTypes.OCI_MANIFEST) }
 
             // registry:2 does not sort its tags
             client.tags(repository).shouldContainExactlyInAnyOrder("a", "b", "c", "d", "e")
@@ -271,7 +272,7 @@ class RegistryClientIntegrationTest {
                 // no referrers API: maintain the fallback tag like a client must
                 signature.subject.shouldBeNull()
                 val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(signature.descriptor, sbom.descriptor)).encode()
-                client.putManifest(repository.withTag("sha256-${subject.pushed.digest.hex}"), index, MediaTypes.OCI_INDEX)
+                client.putManifest(repository.withTag(Tag("sha256-${subject.pushed.digest.hex}")), index, MediaTypes.OCI_INDEX)
             }
 
             client.referrers(repository, subject.pushed.digest).map { it.digest }
@@ -291,16 +292,16 @@ class RegistryClientIntegrationTest {
         // anonymous: no push (and no pull, except public/* on the token service)
         target.client(CredentialProvider.anonymous()).use { client ->
             shouldThrow<UnauthorizedException> { client.startUpload(repository) }
-            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag("v1")) }
+            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag(Tag("v1"))) }
         }
         // wrong password
         target.client(target.credentials(IntegrationRegistries.USER, "wrong")).use { client ->
-            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag("v1")) }
+            shouldThrow<UnauthorizedException> { client.manifest(repository.withTag(Tag("v1"))) }
         }
         // the reader may pull, but not push or delete; registry:2 and registry:3 with htpasswd have no permissions,
         // every user may do everything
         target.client(target.reader()).use { client ->
-            client.manifest(repository.withTag("v1")).bytes() shouldBe image.bytes
+            client.manifest(repository.withTag(Tag("v1"))).bytes() shouldBe image.bytes
             if (target.kind == Kind.ZOT || target.auth == Auth.TOKEN) {
                 // the token services leave out the actions the user may not do, so the registry answers 401
                 // insufficient_scope; zot checks its access control after authentication and answers 403
@@ -308,7 +309,7 @@ class RegistryClientIntegrationTest {
                 shouldThrowAny {
                     client.pushBlob(repository, BlobSource.of(Random.nextBytes(10)))
                 }.javaClass shouldBe denied
-                shouldThrowAny { client.deleteManifest(repository.withTag("v1")) }.javaClass shouldBe denied
+                shouldThrowAny { client.deleteManifest(repository.withTag(Tag("v1"))) }.javaClass shouldBe denied
             }
         }
         // anonymous pull of a public repository through the token service
@@ -316,7 +317,7 @@ class RegistryClientIntegrationTest {
             val public = RepositoryRef(target.registry, Repository(IntegrationRegistries.uniqueName("public").replace("it/", "public/")))
             val publicImage = target.client().use { pushImage(it, public, "v1") }
             target.client(CredentialProvider.anonymous()).use { client ->
-                client.manifest(public.withTag("v1")).bytes() shouldBe publicImage.bytes
+                client.manifest(public.withTag(Tag("v1"))).bytes() shouldBe publicImage.bytes
                 shouldThrow<UnauthorizedException> { client.catalog(target.registry) }
             }
         }
@@ -347,7 +348,7 @@ class RegistryClientIntegrationTest {
                 listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(layer), layer.size.toLong())),
             )
             val bytes = manifest.encode()
-            return Image(manifest, bytes, client.putManifest(repository.withTag(tag), bytes, MediaTypes.OCI_MANIFEST))
+            return Image(manifest, bytes, client.putManifest(repository.withTag(Tag(tag)), bytes, MediaTypes.OCI_MANIFEST))
         }
 
         /** Pushes an artifact manifest of [artifactType] referring to [subject], by digest. */

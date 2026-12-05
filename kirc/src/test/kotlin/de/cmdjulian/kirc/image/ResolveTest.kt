@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
@@ -166,7 +167,7 @@ class ResolveTest {
         val index = ImageBuilder.index(listOf(ImageBuilder.image(Platform.current()), ImageBuilder.image(Platform("plan9", "386"))))
         registry.put("current", index)
 
-        images.resolve(registry.reference("current").toString()).platform shouldBe Platform.current()
+        images.resolve(registry.reference("current")).platform shouldBe Platform.current()
         images.config(registry.reference("current"), PlatformMatcher.current()).parsed.os shouldBe Platform.current().os
     }
 
@@ -182,7 +183,7 @@ class ResolveTest {
         shouldThrow<NotFoundException> { images.manifestDigest(registry.reference("app:v2")) }
 
         registry.sendDigest = false
-        images.manifestDigest(registry.reference("app:v1").toString()) shouldBe image.digest
+        images.manifestDigest(registry.reference("app:v1")) shouldBe image.digest
     }
 
     @Test

@@ -106,7 +106,7 @@ class FacadeParityTest {
             "open(Path, ArchiveOption[])",
             "open(InputStream, ArchiveOption[])",
         )
-        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 34
+        publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 20
     }
 
     private fun suspends(method: Method) = method.parameterTypes.lastOrNull() == Continuation::class.java

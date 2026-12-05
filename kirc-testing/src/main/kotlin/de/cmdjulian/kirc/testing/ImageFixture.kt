@@ -66,10 +66,6 @@ public class ImageFixture private constructor(
     @Throws(InterruptedException::class)
     public fun push(client: RegistryClient, reference: ImageReference): TransferResult = client.images().push(reference, this)
 
-    /** Pushes this image to [reference], e.g. `localhost:5000/app:1.0`. */
-    @Throws(InterruptedException::class)
-    public fun push(client: RegistryClient, reference: String): TransferResult = push(client, ImageReference.parse(reference))
-
     /** The descriptor of the image manifest (with its platform) or index. */
     override fun root(): Descriptor = root
 
@@ -96,9 +92,6 @@ public class ImageFixture private constructor(
 
         /** The platform of the image (config and index entry), default `linux/amd64`. */
         public fun platform(platform: Platform): Builder = apply { this.platform = platform }
-
-        /** The platform of the image, e.g. `linux/arm64/v8`. */
-        public fun platform(platform: String): Builder = platform(Platform.parse(platform))
 
         /** The number of random layers (each with one random file), default 1. */
         public fun layers(count: Int): Builder = apply {
@@ -198,10 +191,6 @@ public class ImageFixture private constructor(
         /** A `linux/amd64` image with [layers] random layers of [layerSize] bytes each. */
         @JvmStatic
         public fun random(layers: Int, layerSize: Int): ImageFixture = builder().layers(layers).layerSize(layerSize).build()
-
-        /** A multi-platform image: an OCI index of one random image per platform (`linux/amd64`, `linux/arm64/v8`, …). */
-        @JvmStatic
-        public fun multiPlatform(vararg platforms: String): ImageFixture = index(platforms.map { builder().platform(it).build() })
 
         /** A multi-platform image: an OCI index of one random image per platform. */
         @JvmStatic

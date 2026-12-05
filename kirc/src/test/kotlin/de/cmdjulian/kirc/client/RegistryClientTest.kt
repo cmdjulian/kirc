@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.Recorded
 import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.RequestBody
@@ -284,7 +285,7 @@ class RegistryClientTest {
     fun `manifest requests accept all manifest types in Docker's order`() {
         serveManifest("v1")
 
-        val manifest = client.manifest(repository.withTag("v1"))
+        val manifest = client.manifest(repository.withTag(Tag("v1")))
 
         manifest.bytes() shouldBe manifestBytes
         manifest.digest shouldBe manifestDigest
@@ -299,7 +300,7 @@ class RegistryClientTest {
     fun `head uses the HEAD headers`() {
         serveManifest("v1")
 
-        val descriptor = client.headManifest(repository.withTag("v1"))!!
+        val descriptor = client.headManifest(repository.withTag(Tag("v1")))!!
 
         descriptor shouldBe Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
         requests("GET", manifestPath("v1")).shouldBeEmpty()
@@ -310,7 +311,7 @@ class RegistryClientTest {
     fun `head falls back to GET without Docker-Content-Digest`() {
         serveManifest("v1", withDigest = false)
 
-        val descriptor = client.headManifest(repository.withTag("v1"))!!
+        val descriptor = client.headManifest(repository.withTag(Tag("v1")))!!
 
         descriptor shouldBe Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
         requests("GET", manifestPath("v1")) shouldHaveSize 1
@@ -321,9 +322,9 @@ class RegistryClientTest {
         route("HEAD", manifestPath("nope")) { it.respond(404) }
         route("GET", manifestPath("nope")) { it.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN","message":"unknown"}]}""") }
 
-        client.headManifest(repository.withTag("nope")).shouldBeNull()
+        client.headManifest(repository.withTag(Tag("nope"))).shouldBeNull()
         shouldThrow<NotFoundException> {
-            client.manifest(repository.withTag("nope"))
+            client.manifest(repository.withTag(Tag("nope")))
         }.errorCodes.shouldContainExactly(ErrorCode.MANIFEST_UNKNOWN)
     }
 
@@ -343,8 +344,8 @@ class RegistryClientTest {
         serveManifest("v1", digest = Digest.of(byteArrayOf(1)))
         serveManifest("v2", withDigest = false)
 
-        shouldThrow<DigestMismatchException> { client.manifest(repository.withTag("v1")) }
-        client.manifest(repository.withTag("v2")).digest shouldBe manifestDigest
+        shouldThrow<DigestMismatchException> { client.manifest(repository.withTag(Tag("v1"))) }
+        client.manifest(repository.withTag(Tag("v2"))).digest shouldBe manifestDigest
     }
 
     @Test
@@ -357,10 +358,10 @@ class RegistryClientTest {
         }
 
         shouldThrow<InvalidManifestException> {
-            client.manifest(repository.withTag("announced"))
+            client.manifest(repository.withTag(Tag("announced")))
         }.message shouldContain "too large"
         shouldThrow<InvalidManifestException> {
-            client.manifest(repository.withTag("chunked"))
+            client.manifest(repository.withTag(Tag("chunked")))
         }.message shouldContain "too large"
     }
 
@@ -377,7 +378,7 @@ class RegistryClientTest {
             it.respond(201, "", "Docker-Content-Digest" to Digest.of(byteArrayOf(9)).toString())
         }
 
-        val pushed = client.putManifest(repository.withTag("v1"), manifestBytes, MediaTypes.OCI_MANIFEST)
+        val pushed = client.putManifest(repository.withTag(Tag("v1")), manifestBytes, MediaTypes.OCI_MANIFEST)
 
         pushed.digest shouldBe manifestDigest
         pushed.subject shouldBe subject
@@ -401,7 +402,7 @@ class RegistryClientTest {
         serveManifest("v1")
         route("DELETE", manifestPath(manifestDigest.toString())) { it.respond(202) }
 
-        client.deleteManifest(repository.withTag("v1"))
+        client.deleteManifest(repository.withTag(Tag("v1")))
 
         server.requests.map { "${it.method} ${it.path}" }.filter { it.contains("manifests") }
             .shouldContainExactly("HEAD ${manifestPath("v1")}", "DELETE ${manifestPath(manifestDigest.toString())}")
@@ -422,7 +423,7 @@ class RegistryClientTest {
         shouldThrow<UnexpectedStatusException> {
             client.deleteBlob(repository, manifestDigest)
         }.message shouldContain "does not support deleting blobs"
-        shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag("missing")) }
+        shouldThrow<NotFoundException> { client.deleteManifest(repository.withTag(Tag("missing"))) }
     }
 
     // ----------------------------------------------------------------------------------------------------- blobs
@@ -755,7 +756,7 @@ class RegistryClientTest {
         // the upload used the session the declined mount opened
         server.requests.filter { it.method == "POST" } shouldHaveSize 3
         shouldThrow<IllegalArgumentException> {
-            client.mountBlob(repository, digest, RepositoryRef("other.example", "x"))
+            client.mountBlob(repository, digest, RepositoryRef(Registry("other.example"), Repository("x")))
         }
     }
 
@@ -1016,7 +1017,7 @@ class RegistryClientTest {
             it.sendResponseHeaders(200, -1)
         }
 
-        client.headManifest(repository.withTag("v1")) shouldBe
+        client.headManifest(repository.withTag(Tag("v1"))) shouldBe
             Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifestBytes.size.toLong())
         requests("GET", manifestPath("v1")) shouldHaveSize 1
     }

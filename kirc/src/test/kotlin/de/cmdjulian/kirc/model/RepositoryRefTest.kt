@@ -9,8 +9,8 @@ class RepositoryRefTest {
     @Test
     fun `parses and normalizes like references`() {
         RepositoryRef.parse("ubuntu").toString() shouldBe "docker.io/library/ubuntu"
-        RepositoryRef.parse("localhost:5000/a/b") shouldBe RepositoryRef("localhost:5000", "a/b")
-        RepositoryRef("docker.io", "alpine").repository.path shouldBe "library/alpine"
+        RepositoryRef.parse("localhost:5000/a/b") shouldBe RepositoryRef(Registry("localhost:5000"), Repository("a/b"))
+        RepositoryRef(Registry("docker.io"), Repository("alpine")).repository.path shouldBe "library/alpine"
         RepositoryRef.parse("ghcr.io/a/b").registry shouldBe Registry("ghcr.io")
     }
 
@@ -26,7 +26,7 @@ class RepositoryRefTest {
         val repository = RepositoryRef.parse("ghcr.io/a/b")
         val digest = Digest.of(byteArrayOf(1))
 
-        repository.withTag("v1").toString() shouldBe "ghcr.io/a/b:v1"
+        repository.withTag(Tag("v1")).toString() shouldBe "ghcr.io/a/b:v1"
         repository.withDigest(digest).toString() shouldBe "ghcr.io/a/b@$digest"
         ImageReference.parse("ghcr.io/a/b:v1@$digest").repositoryRef shouldBe repository
     }

@@ -7,6 +7,7 @@ import de.cmdjulian.kirc.client.IntegrationRegistries
 import de.cmdjulian.kirc.client.IntegrationRegistries.Target
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.client.RegistryClientIntegrationTest
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.HttpRequest
 import de.cmdjulian.kirc.transport.HttpResponse
 import de.cmdjulian.kirc.transport.HttpTransport
@@ -27,7 +28,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -45,9 +45,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.net.http.HttpRequest as JdkRequest
 import java.net.http.HttpResponse as JdkResponse
+import org.junit.jupiter.api.Tag as JUnitTag
 
 /** [RegistryClient] with credentials from Docker configs against the basic and token registries of the integration matrix. */
-@Tag("integration")
+@JUnitTag("integration")
 @Timeout(120)
 @DisabledOnOs(OS.WINDOWS)
 class DockerConfigIntegrationTest {
@@ -73,7 +74,7 @@ class DockerConfigIntegrationTest {
     private fun pushAndPull(client: RegistryClient, target: Target) {
         val repository = target.repository("docker-config")
         val image = RegistryClientIntegrationTest.pushImage(client, repository, "v1")
-        client.manifest(repository.withTag("v1")).bytes() shouldBe image.bytes
+        client.manifest(repository.withTag(Tag("v1"))).bytes() shouldBe image.bytes
     }
 
     @ParameterizedTest(name = "{displayName} [{0}]")

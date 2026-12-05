@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.client
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.HttpResponse
 import java.net.URI
 import java.net.URISyntaxException
@@ -120,5 +121,5 @@ internal object Protocol {
      * The referrers tag of [subject] for registries without referrers API: `<alg>-<ref>`, the algorithm truncated to
      * 32 and the hex to 64 characters, as the distribution spec defines it (e.g. `sha256-<hex>`).
      */
-    fun referrersTag(subject: Digest): String = "${subject.algorithm.value.take(32)}-${subject.hex.take(64)}"
+    fun referrersTag(subject: Digest): Tag = Tag("${subject.algorithm.value.take(32)}-${subject.hex.take(64)}")
 }

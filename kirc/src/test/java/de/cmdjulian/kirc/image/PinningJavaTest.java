@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.archive.ImageArchive;
 import de.cmdjulian.kirc.client.IntegrationRegistries;
 import de.cmdjulian.kirc.client.RegistryClient;
 import de.cmdjulian.kirc.model.ImageReference;
+import de.cmdjulian.kirc.model.Tag;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,7 +20,6 @@ import java.util.stream.Collectors;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
-import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.condition.DisabledInNativeImage;
@@ -33,7 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
  *
  * <p>JVM only: JFR's consumer API ({@code RecordingFile}) is not available in a native image.
  */
-@Tag("integration")
+@org.junit.jupiter.api.Tag("integration") // qualified: the model Tag is imported
 @DisabledInNativeImage
 @Timeout(300)
 class PinningJavaTest {
@@ -78,17 +78,18 @@ class PinningJavaTest {
             for (int i = 0; i < 4; i++) {
                 Path work = Files.createDirectories(dir.resolve("run-" + i));
                 runs.add(() -> {
-                    ImageReference reference = source.repository("pinning").withTag("v1");
+                    ImageReference reference = source.repository("pinning").withTag(new Tag("v1"));
                     ImageOperations images = sourceClient.images();
                     images.push(reference, image.source(), PlatformFilter.all());
                     images.pull(reference, work.resolve("layout"), PlatformFilter.all());
-                    images.copy(reference, destination.repository("pinning").withTag("v1"), CopyOption.destinationClient(destinationClient));
+                    ImageReference copy = destination.repository("pinning").withTag(new Tag("v1"));
+                    images.copy(reference, copy, CopyOption.destinationClient(destinationClient));
                     Path gzip = work.resolve("image.tar.gz");
                     images.export(reference, gzip, Compression.GZIP);
                     images.export(reference, work.resolve("image.tar.zst"), Compression.ZSTD);
                     try (ImageArchive archive = ImageArchive.open(gzip)) {
                         archive.verify();
-                        destinationClient.images().push(destination.repository("pinning-import").withTag("v1"), archive.source());
+                        destinationClient.images().push(destination.repository("pinning-import").withTag(new Tag("v1")), archive.source());
                     }
                     return null;
                 });

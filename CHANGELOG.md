@@ -23,7 +23,7 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
   varargs (`pull(ref, dir, PlatformFilter.all(), TransferOption.parallelism(4))`): sealed `PullOption`, `PushOption`,
   `CopyOption`, `ExportOption`, `TransferOption` and `ArchiveOption` with static factories and constants
   (`CopyOption.INCLUDE_REFERRERS`, `CopyOption.destinationClient(client)`, `ArchiveOption.maxEntries(n)`, …); two options
-  of one kind are an `IllegalArgumentException`; `String` overloads for every reference of `ImageOperations`
+  of one kind are an `IllegalArgumentException`
 - `kirc-kotlin` (opt-in, blocking Kotlin): `RegistryClient { … }` configuration DSL and named arguments for the
   operations' options; `kirc-coroutines` builds on it (`SuspendingRegistryClient { … }`, named options and a suspending
   progress lambda run in the caller's coroutine context)
@@ -48,6 +48,10 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 - New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
   verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
   `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
+- References, tags, digests and platforms are passed typed, with one way to create each from a `String`:
+  `ImageReference.parse`, `RepositoryRef.parse`, `Tag(…)`, `Digest.parse`, `Platform.parse`. No operation, facade,
+  `kirc-kotlin` extension or `kirc-testing` helper has a `String` overload for them (`withTag(String)`,
+  `images().pull(String, …)`, `PushOption.mountFrom(String)`, `ImageFixture.multiPlatform(String…)` are gone)
 - High-level image operations in `de.cmdjulian.kirc.image` (`RegistryClient.images()`): `resolve`, `resolveAll`,
   `exists`, `manifestDigest`, `config`, `deleteManifest`, `pull`, `push`, `copy`, `export`; archives in
   `de.cmdjulian.kirc.archive` (`ImageArchive`)

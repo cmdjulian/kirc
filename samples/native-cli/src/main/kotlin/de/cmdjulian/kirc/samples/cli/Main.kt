@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -302,7 +303,7 @@ private suspend fun login(client: SuspendingRegistryClient, arguments: Arguments
     arguments.expect(2..2)
     val registry = runCatching { Registry(arguments.positional(1, "registry")) }
         .getOrElse { throw UsageException("invalid registry ${arguments.positional[1]}") }
-    val repository = runCatching { RepositoryRef(registry.value, arguments.positional(2, "repository")) }
+    val repository = runCatching { RepositoryRef(registry, Repository(arguments.positional(2, "repository"))) }
         .getOrElse { throw UsageException("invalid repository ${arguments.positional[2]}") }
     val ping = client.ping(registry)
     if (!ping.requiresAuthentication) {

@@ -11,6 +11,7 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.Tag
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
@@ -18,7 +19,6 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.junit.jupiter.api.BeforeEach
-import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
@@ -27,9 +27,10 @@ import org.junit.jupiter.params.provider.MethodSource
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.jupiter.api.Tag as JUnitTag
 
 /** Resolve, pull, push and copy against real registries: auth {anonymous, basic, token} x {registry:2, registry:3, zot}. */
-@Tag("integration")
+@JUnitTag("integration")
 @Timeout(180)
 class ImageOperationsIntegrationTest {
     @BeforeEach
@@ -51,7 +52,7 @@ class ImageOperationsIntegrationTest {
             val images = client.images()
             val image = ImageBuilder.multiPlatform()
             val repository = target.repository("multi")
-            val reference = repository.withTag("v1")
+            val reference = repository.withTag(Tag("v1"))
             val events = CopyOnWriteArrayList<ProgressEvent>()
 
             val pushed = images.push(reference, image.writeLayout(dir.resolve("source")), TransferOption.progress { events += it })
@@ -82,20 +83,20 @@ class ImageOperationsIntegrationTest {
 
             // copy within the registry mounts every blob and keeps the digest
             events.clear()
-            val copy = target.repository("multi-copy").withTag("v1")
+            val copy = target.repository("multi-copy").withTag(Tag("v1"))
             val copied = images.copy(reference, copy, TransferOption.progress { events += it })
             copied.digest shouldBe image.digest
             kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
             images.manifestDigest(copy) shouldBe image.digest
 
             // a subset is a new index
-            val subset = images.copy(reference, copy.withTag("subset"), PlatformFilter.matching(amd64, arm64))
+            val subset = images.copy(reference, copy.withTag(Tag("subset")), PlatformFilter.matching(amd64, arm64))
             subset.digest shouldNotBe image.digest
-            val index = ImageIndex.parse(client.manifest(copy.withTag("subset")).bytes())
+            val index = ImageIndex.parse(client.manifest(copy.withTag(Tag("subset"))).bytes())
             index.manifests.mapNotNull {
                 it.platform
             }.shouldContainExactly(amd64, arm64, Platform("unknown", "unknown"), Platform("unknown", "unknown"))
-            images.resolve(copy.withTag("subset"), arm64).manifestDigest shouldBe expectedArm.digest
+            images.resolve(copy.withTag(Tag("subset")), arm64).manifestDigest shouldBe expectedArm.digest
 
             // pushing again finds everything
             events.clear()
@@ -110,7 +111,7 @@ class ImageOperationsIntegrationTest {
         target.client().use { client ->
             val images = client.images()
             val image = ImageBuilder.multiPlatform(docker = true, attestations = false)
-            val first = target.repository("docker").withTag("v1")
+            val first = target.repository("docker").withTag(Tag("v1"))
             image.push(client, first)
 
             val resolved = images.resolve(first, amd64)
@@ -120,7 +121,7 @@ class ImageOperationsIntegrationTest {
             pulled.root.mediaType shouldBe MediaTypes.DOCKER_MANIFEST_LIST
 
             val events = CopyOnWriteArrayList<ProgressEvent>()
-            val second = target.repository("docker").withTag("v1")
+            val second = target.repository("docker").withTag(Tag("v1"))
             images.push(second, dir, PushOption.mountFrom(first.repositoryRef), TransferOption.progress { events += it })
             kinds(events).shouldContainExactly(ProgressEvent.Kind.MOUNTED)
             client.manifest(second).bytes() shouldBe image.manifestBytes()
@@ -132,14 +133,14 @@ class ImageOperationsIntegrationTest {
         val source = Target.REGISTRY2_BASIC
         val destination = Target.ZOT_TOKEN
         val image = ImageBuilder.multiPlatform()
-        val sourceRef = source.repository("cross").withTag("v1")
+        val sourceRef = source.repository("cross").withTag(Tag("v1"))
         source.client().use { image.push(it, sourceRef) }
 
         // a reader for the source, an admin for the destination
         RegistryClient.builder().credentials(source.reader()).build().use { reader ->
             destination.client().use { writer ->
                 val events = CopyOnWriteArrayList<ProgressEvent>()
-                val target = destination.repository("cross").withTag("v1")
+                val target = destination.repository("cross").withTag(Tag("v1"))
 
                 val copied =
                     reader.images().copy(sourceRef, target, CopyOption.destinationClient(writer), TransferOption.progress { events += it })
@@ -160,7 +161,7 @@ class ImageOperationsIntegrationTest {
             ),
         )
         RegistryClient.builder().credentials(credentials).build().use { client ->
-            val target = destination.repository("cross-single").withTag("arm")
+            val target = destination.repository("cross-single").withTag(Tag("arm"))
             val copied = client.images().copy(sourceRef, target, PlatformFilter.single(arm64))
             copied.root.platform shouldBe arm64
             client.images().resolve(target).platform shouldBe arm64
@@ -174,21 +175,21 @@ class ImageOperationsIntegrationTest {
         RegistryClient.builder().build().use { client ->
             val image = ImageBuilder.multiPlatform(attestations = false)
             val sourceRepo = source.repository("referrers")
-            image.push(client, sourceRepo.withTag("v1"))
+            image.push(client, sourceRepo.withTag(Tag("v1")))
             val signature = ImageBuilder.artifact(image.root, "application/vnd.example.signature")
             // registry:2 has no referrers API: the push maintains the referrers tag
             client.images().push(sourceRepo.withDigest(signature.digest), signature.source())
-            client.headManifest(sourceRepo.withTag("sha256-${image.digest.hex}")).shouldNotBeNull()
+            client.headManifest(sourceRepo.withTag(Tag("sha256-${image.digest.hex}"))).shouldNotBeNull()
             client.referrers(sourceRepo, image.digest).map { it.digest }.shouldContainExactly(signature.digest)
 
-            val target = destination.repository("referrers").withTag("v1")
-            client.images().copy(sourceRepo.withTag("v1"), target, CopyOption.INCLUDE_REFERRERS)
+            val target = destination.repository("referrers").withTag(Tag("v1"))
+            client.images().copy(sourceRepo.withTag(Tag("v1")), target, CopyOption.INCLUDE_REFERRERS)
 
             val referrers = client.referrers(target.repositoryRef, image.digest)
             referrers.map { it.digest }.shouldContainExactly(signature.digest)
             referrers.single().artifactType shouldBe "application/vnd.example.signature"
             // zot has the referrers API, so no referrers tag was needed
-            client.headManifest(target.repositoryRef.withTag("sha256-${image.digest.hex}")).shouldBeNull()
+            client.headManifest(target.repositoryRef.withTag(Tag("sha256-${image.digest.hex}"))).shouldBeNull()
         }
     }
 
@@ -198,8 +199,8 @@ class ImageOperationsIntegrationTest {
         target.client().use { client ->
             val first = ImageBuilder.image(amd64)
             val second = ImageBuilder.image(arm64)
-            val a = target.repository("layout").withTag("a")
-            val b = target.repository("layout").withTag("b")
+            val a = target.repository("layout").withTag(Tag("a"))
+            val b = target.repository("layout").withTag(Tag("b"))
             first.push(client, a)
             second.push(client, b)
 
@@ -210,7 +211,7 @@ class ImageOperationsIntegrationTest {
             entries.map { it.annotations[Annotations.REF_NAME] }.shouldContainExactly("a", "b")
             entries.map { it.digest }.shouldContainExactly(first.digest, second.digest)
             // and back from the layout by name
-            val c = target.repository("layout").withTag("c")
+            val c = target.repository("layout").withTag(Tag("c"))
             client.images().push(c, ImageSource.ociLayout(dir, "b")).digest shouldBe second.digest
             client.images().push(c, ImageSource.ociLayout(dir, ImageReference(a.registry, a.repository, a.tag).toString())).digest shouldBe
                 first.digest
