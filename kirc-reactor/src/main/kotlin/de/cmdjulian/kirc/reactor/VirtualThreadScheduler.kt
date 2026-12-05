@@ -25,7 +25,9 @@ internal class VirtualThreadScheduler(name: String) : AutoCloseable {
         }
     }
 
-    val scheduler: Scheduler = Schedulers.fromExecutorService(Executors.newThreadPerTaskExecutor(factory), name)
+    private val executor = Executors.newThreadPerTaskExecutor(factory)
+
+    val scheduler: Scheduler = Schedulers.fromExecutorService(executor, name)
 
     @Volatile
     private var closed = false
@@ -64,6 +66,14 @@ internal class VirtualThreadScheduler(name: String) : AutoCloseable {
         val current = Thread.currentThread()
         val clear = own.get() == true && !current.isInterrupted
         scheduler.dispose()
+        executor.shutdownNow()
         if (clear) Thread.interrupted()
+    }
+
+    /** Rejects new calls and shuts down the executor gracefully once any already-finished signal completes. */
+    fun shutdown() {
+        closed = true
+        scheduler.dispose()
+        executor.shutdown()
     }
 }
