@@ -805,20 +805,30 @@ private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                             selectedRepos.mapIndexed { idx, repoName ->
                                 async {
                                     semaphore.withPermit {
+                                        val repoRef = RepositoryRef(registry, Repository(repoName))
                                         val tags = runCatching {
-                                            sortTagsNewestFirst(client.tags(RepositoryRef(registry, Repository(repoName))))
+                                            sortTagsNewestFirst(client.tags(repoRef))
                                         }.getOrNull()
+                                        val newest = if (wide && !tags.isNullOrEmpty()) {
+                                            fetchTagRow(client, repoRef, tags.first())
+                                        } else {
+                                            null
+                                        }
                                         CatalogRow(
                                             index = idx + 1,
                                             repository = repoName,
                                             tagCount = tags?.size,
-                                            sampleTags = tags.orEmpty().take(3),
+                                            sampleTags = tags.orEmpty().take(if (wide) 6 else 3),
+                                            latestDigest = newest?.digest.orEmpty(),
+                                            latestPlatforms = newest?.platforms.orEmpty(),
+                                            latestSizeBytes = newest?.sizeBytes,
+                                            latestCreated = newest?.created.orEmpty(),
                                         )
                                     }
                                 }
                             }.awaitAll()
                         }
-                        CliTables.renderCatalogTable(registry.value, rows, repos.size)
+                        CliTables.renderCatalogTable(registry.value, rows, wide, repos.size)
                     }
                 }
             } else {

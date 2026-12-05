@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.BorderType
 import com.github.ajalt.mordant.rendering.OverflowWrap
+import com.github.ajalt.mordant.rendering.TextAlign
 import com.github.ajalt.mordant.rendering.TextColors.blue
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
@@ -54,7 +55,16 @@ internal data class InspectViewData(
     val exposedPorts: List<String>,
 )
 
-internal data class CatalogRow(val index: Int, val repository: String, val tagCount: Int?, val sampleTags: List<String>)
+internal data class CatalogRow(
+    val index: Int,
+    val repository: String,
+    val tagCount: Int?,
+    val sampleTags: List<String>,
+    val latestDigest: String = "",
+    val latestPlatforms: String = "",
+    val latestSizeBytes: Long? = null,
+    val latestCreated: String = "",
+)
 
 internal data class TagRow(
     val tag: String,
@@ -114,38 +124,13 @@ internal object CliTables {
             Panel(
                 content = summary,
                 title = Text(bold(cyan("Image Details"))),
+                titleAlign = TextAlign.LEFT,
                 borderType = BorderType.ROUNDED,
-                expand = true,
+                expand = false,
             ),
         )
 
         renderManifestTree(data)
-
-        if (data.platforms.isNotEmpty()) {
-            printSectionTitle("Platforms (${data.platforms.size})")
-            terminal.println(
-                sectionTable {
-                    column(0) { whitespace = Whitespace.NOWRAP }
-                    column(1) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    column(2) { whitespace = Whitespace.NOWRAP }
-                    column(3) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("Platform"), bold("Digest"), bold("Size"), bold("Media Type"))
-                    }
-                    body {
-                        for (p in data.platforms) {
-                            row(cyan(p.platform), p.digest, ProgressRenderer.formatBytes(p.sizeBytes), gray(p.mediaType))
-                        }
-                    }
-                },
-            )
-        }
 
         val hasConfig = data.entrypoint.isNotEmpty() ||
             data.cmd.isNotEmpty() ||
@@ -212,18 +197,69 @@ internal object CliTables {
         for (e in data.env) println("Env: $e")
     }
 
-    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, totalRepos: Int) {
+    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
         printSectionTitle("Repositories in $registry ($totalRepos)")
         terminal.println(
             sectionTable {
-                header {
-                    row(bold("#"), bold("Repository"), bold("Tags"), bold("Sample Tags"))
-                }
-                body {
-                    for (r in rows) {
-                        val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
-                        val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
-                        row(gray(r.index.toString()), cyan(r.repository), countText, sampleText)
+                column(0) { whitespace = Whitespace.NOWRAP }
+                column(1) { whitespace = Whitespace.NOWRAP }
+                column(2) { whitespace = Whitespace.NOWRAP }
+                if (wide) {
+                    column(3) { whitespace = Whitespace.NOWRAP }
+                    column(4) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    column(5) { whitespace = Whitespace.NOWRAP }
+                    column(6) { whitespace = Whitespace.NOWRAP }
+                    column(7) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("#"),
+                            bold("Repository"),
+                            bold("Tags"),
+                            bold("Latest Digest"),
+                            bold("Platforms"),
+                            bold("Size"),
+                            bold("Created"),
+                            bold("Latest Tags"),
+                        )
+                    }
+                    body {
+                        for (r in rows) {
+                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
+                            val shortDigest = if (r.latestDigest.isNotEmpty()) r.latestDigest.removePrefix("sha256:").take(12) else "-"
+                            val sizeText = r.latestSizeBytes?.let { green(ProgressRenderer.formatBytes(it)) } ?: gray("-")
+                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
+                            row(
+                                gray(r.index.toString()),
+                                cyan(r.repository),
+                                countText,
+                                gray(shortDigest),
+                                r.latestPlatforms.ifEmpty { "-" },
+                                sizeText,
+                                gray(r.latestCreated.ifEmpty { "-" }),
+                                sampleText,
+                            )
+                        }
+                    }
+                } else {
+                    column(3) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(bold("#"), bold("Repository"), bold("Tags"), bold("Latest Tags"))
+                    }
+                    body {
+                        for (r in rows) {
+                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
+                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
+                            row(gray(r.index.toString()), cyan(r.repository), countText, sampleText)
+                        }
                     }
                 }
                 if (rows.size < totalRepos) {
@@ -304,9 +340,10 @@ internal object CliTables {
                 val isSelected = idx == selectedIdx
                 val marker = if (isSelected) green("▸ ") else "  "
                 val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
+                val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
                 terminal.println(
                     "${gray(branch)} $marker${bold(p.platform)} " +
-                        "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)})")}$badge",
+                        "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
                     terminal.println("${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
