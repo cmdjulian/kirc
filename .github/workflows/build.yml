@@ -148,8 +148,9 @@ jobs:
           # sets JAVA_HOME and GRAALVM_HOME; Gradle's toolchain finds it for the reflection guard too
           # Liberica NIK (GraalVM for JDK 21 with current JDK 21 updates), as used locally. graalvm-community stops at
           # 21.0.2, whose Thread.getAllStackTraces() crashes the native image while virtual threads are around
-          # ("Only running java.lang.Thread objects have a IsolateThread").
-          java-version: 21
+          # ("Only running java.lang.Thread objects have a IsolateThread"). Pinned to the version developers use
+          # (sdk install java 23.1.5.r21-nik); setup-graalvm cannot resolve the newest Liberica NIK 21 asset.
+          java-version: 21.0.5
           distribution: liberica
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@v6
