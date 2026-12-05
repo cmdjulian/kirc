@@ -46,7 +46,7 @@ import kotlinx.coroutines.sync.withPermit
 import java.nio.file.Files
 import java.nio.file.Path
 
-private const val DEFAULT_PARALLELISM = 5
+private const val DEFAULT_PARALLELISM = 8
 private val STDIN_STDOUT_PATH: Path = Path.of("-")
 
 internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {

@@ -61,9 +61,10 @@ internal class DockerEngineClient private constructor(private val address: Socke
             val statusLine = readLine(input) ?: throw EOFException("unexpected EOF reading status line from $display")
             val status = parseStatus(statusLine)
             val headers = readHeaders(input)
+            val contentLength = headers["content-length"]?.toLongOrNull()
             val responseStream = when {
                 headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true -> ChunkedInputStream(input)
-                headers["content-length"] != null -> BoundedInputStream(input, headers["content-length"]!!.toLong())
+                contentLength != null -> BoundedInputStream(input, contentLength)
                 else -> input
             }
             return Response(status, headers, responseStream, channel)

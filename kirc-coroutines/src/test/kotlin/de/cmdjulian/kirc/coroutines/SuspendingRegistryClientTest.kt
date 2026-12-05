@@ -446,6 +446,7 @@ class SuspendingRegistryClientTest {
             transfers { maxParallel = 6 }
         }
         dsl.use { own ->
+            own.verifyCredentials(registry.registry)
             own.maxParallelTransfers shouldBe 6
             val ops = own.images()
             val events = CopyOnWriteArrayList<ProgressEvent>()
@@ -466,9 +467,113 @@ class SuspendingRegistryClientTest {
             shouldThrow<CorruptArchiveException> { SuspendingImageArchive.open(dir.resolve("b.tar"), maxEntries = 1) }
             // the archive was exported for all platforms, without its layout (a.tar.zst) this machine's only
             ops.push(dir.resolve("b.tar"), layerCompression = Compression.GZIP).reference shouldBe reference
+            // local-to-local copy and export
+            SuspendingImageOperations.copy(
+                image.source(),
+                dir.resolve("local-copy"),
+                reference,
+                platforms = PlatformFilter.all(),
+            ).digest shouldBe image.digest
+            SuspendingImageOperations.copy(
+                image.source(),
+                ImageSink.ociLayout(dir.resolve("local-sink")),
+                reference,
+                platforms = PlatformFilter.all(),
+            ).digest shouldBe image.digest
+            SuspendingImageOperations.export(
+                image.source(),
+                reference,
+                dir.resolve("local.tar"),
+                platforms = PlatformFilter.all(),
+            ).digest shouldBe image.digest
+            val streamOut = ByteArrayOutputStream()
+            SuspendingImageOperations.export(
+                image.source(),
+                reference,
+                streamOut,
+                platforms = PlatformFilter.all(),
+            ).digest shouldBe image.digest
+            streamOut.size() shouldBe dir.resolve("local.tar").toFile().length().toInt()
         }
         // closing the facade closed the DSL's client
         shouldThrowAny { dsl.blocking.manifest(reference) }.message shouldContain "closed"
+    }
+
+    @Test
+    suspend fun `suspending docker daemon works over a Unix domain socket`() {
+        val ref = de.cmdjulian.kirc.model.ImageReference.parse("alpine:3.21")
+        val tarBytes = ByteArrayOutputStream().also { out ->
+            SuspendingImageOperations.export(ImageBuilder.image(amd64).source(), ref, out, format = ArchiveFormat.DOCKER_25)
+        }.toByteArray()
+        val sockDir = java.nio.file.Files.createTempDirectory(Path.of("/tmp"), "kirc-sock-")
+        val socketPath = sockDir.resolve("docker.sock")
+        val server = java.net.UnixDomainSocketAddress.of(socketPath).let { addr ->
+            java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX).apply { bind(addr) }
+        }
+        val thread = Thread.startVirtualThread {
+            try {
+                while (true) {
+                    server.accept().use { ch ->
+                        val input = java.nio.channels.Channels.newInputStream(ch).bufferedReader()
+                        val req = input.readLine() ?: return@use
+                        var chunked = false
+                        while (true) {
+                            val h = input.readLine() ?: break
+                            if (h.isEmpty()) break
+                            if (h.equals("Transfer-Encoding: chunked", ignoreCase = true)) chunked = true
+                        }
+                        if (chunked) {
+                            while (true) {
+                                val size = (input.readLine() ?: break).trim().toInt(16)
+                                if (size == 0) {
+                                    input.readLine()
+                                    break
+                                }
+                                repeat(size) { input.read() }
+                                input.readLine()
+                            }
+                        }
+                        val out = java.nio.channels.Channels.newOutputStream(ch)
+                        when {
+                            req.startsWith("GET /images/alpine%3A3.21/json") ->
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+
+                            req.startsWith("GET /images/alpine%3A3.21/get") -> {
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: ${tarBytes.size}\r\n\r\n".encodeToByteArray())
+                                out.write(tarBytes)
+                            }
+
+                            req.startsWith("POST /images/load") ->
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+
+                            req.startsWith("DELETE /images/alpine%3A3.21") ->
+                                out.write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]".encodeToByteArray())
+
+                            else ->
+                                out.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".encodeToByteArray())
+                        }
+                        out.flush()
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            SuspendingDockerDaemon.connect(socketPath).use { daemon ->
+                daemon.exists(ref).shouldBeTrue()
+                daemon.source(ref).use { src ->
+                    src.root().size shouldBe src.manifest(src.root()).size.toLong()
+                }
+                daemon.load(ImageBuilder.image(amd64).source(), ref)
+                daemon.load(java.io.ByteArrayInputStream(byteArrayOf(1, 2)))
+                daemon.remove(ref)
+            }
+        } finally {
+            server.close()
+            thread.interrupt()
+            sockDir.toFile().deleteRecursively()
+        }
     }
 
     private suspend fun Job.cancelAndJoinQuietly() {

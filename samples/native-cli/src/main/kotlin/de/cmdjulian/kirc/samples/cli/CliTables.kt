@@ -478,8 +478,8 @@ internal object CliTables {
     }
 
     private fun printIndented(widget: Widget) {
-        val contentWidth = (terminal.size.width - 8).coerceIn(60, 120)
-        val scoped = Terminal(ansiLevel = terminal.info.ansiLevel, width = contentWidth)
+        val contentWidth = (terminal.size.width - 8).coerceAtLeast(40)
+        val scoped = Terminal(ansiLevel = terminal.terminalInfo.ansiLevel, width = contentWidth)
         for (line in scoped.render(widget).lines()) {
             val trimmed = line.trimEnd()
             terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
@@ -489,7 +489,7 @@ internal object CliTables {
     private fun printSectionTitle(title: String) {
         terminal.println()
         terminal.println()
-        val lineWidth = terminal.size.width.coerceIn(60, 122)
+        val lineWidth = (terminal.size.width - 6).coerceAtLeast(40)
         val prefix = "══ "
         val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
         terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")

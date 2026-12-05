@@ -79,16 +79,6 @@ jobs:
           include_time_in_summary: true
           # forks: no check run (read-only token), only annotations and the job summary
           annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
-      - name: Coverage
-        if: ${{ !cancelled() && hashFiles('build/reports/kover/report.xml') != '' }}
-        uses: madrapps/jacoco-report@e51ce1f46f7f8b5331593f935e59cbaf44b84920 # v1.8.0
-        with:
-          paths: build/reports/kover/report.xml
-          token: ${{ secrets.GITHUB_TOKEN }}
-          title: Coverage (Kover)
-          update-comment: true
-          # the sticky comment only on pull requests from this repository; forks can't comment
-          comment-type: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && 'both' || 'summary' }}
       - name: Upload coverage report
         if: ${{ !cancelled() && hashFiles('build/reports/kover/html/index.html') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

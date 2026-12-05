@@ -1,24 +1,35 @@
-# kirc sample CLI
+# kirc CLI (`samples/native-cli`)
 
-A small registry CLI on the published API of `kirc` and `kirc-coroutines`, compiled to a GraalVM native image without
-any reachability metadata. Not published; it is the native smoke test of the build.
+A Skopeo + crane-style container registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt (`CoreSuspendingCliktCommand` + `suspend fun main`), compiled to a GraalVM native executable (using `-H:+StaticExecutableWithDynamicLibC` on Linux) without any reachability metadata.
+
+**Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`) and rich terminal inspection (`Manifest Tree`, `Layers & Build History` with waterfall size bars, labels, annotations, and env) in a single ~48 MB native binary.
 
 ```shell
 ./gradlew :samples:native-cli:nativeCompile          # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 21)
 ./gradlew :samples:native-cli:installDist            # JVM variant: build/install/kirc/bin/kirc
+./gradlew :samples:native-cli:fatJar                 # standalone fat JAR: build/libs/native-cli-*-all.jar
 
-kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21
-kirc copy alpine:3.21 oci:./alpine-layout --all
+# Inspect & list (rich terminal views by default; --json / --plain / -1 for scripts)
+kirc inspect alpine:3.21                             # Manifest Tree + Layers & Build History waterfall + config/labels/env
+kirc inspect --platform linux/arm64 nginx:1.27       # inspect a specific platform from a multi-arch index
+kirc inspect --json alpine:3.21 | jq .Digest         # Skopeo-compatible JSON output
+kirc ls docker.io/library/alpine --limit 10          # newest SemVer tags with sizes, platforms, and layer counts
+kirc ls ecr.eta-1.com --wide                         # catalog with tag counts, latest digest, platforms, size, and created
+
+# Copy, sync, mutate, tag, and index management
+kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21 -j 8
+kirc copy alpine:3.21 oci:./alpine-layout --platform linux/amd64,linux/arm64
 kirc copy alpine:3.21 docker-archive:alpine.tar.zst
-kirc inspect --platform linux/arm64 nginx:1.27
-kirc ls docker.io/library/alpine
+kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app --tag-regex '^v5\.'
 kirc tag registry.example.com/team/app:1.0 latest
-kirc mutate --label org.example=yes registry.example.com/team/app:1.0
+kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:1.0
+kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
 kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
-kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc login registry.example.com
 kirc completion zsh
 ```
+
+Default blob parallelism is `-j 8` (benchmarked against local registries on an 8 x 16 MiB multi-layer image: `0.62s` at `-j 1` down to `0.32s` at `-j 8`, plateauing at `0.31s` for `-j 12..16`). Note that `docker-archive:` / `oci-archive:` tar exports write a single sequential tar stream.
 
 ### Piping via stdout / stdin (`-`)
 

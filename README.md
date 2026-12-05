@@ -363,6 +363,22 @@ unless the application sets `kotlin-logging.logStartupMessage` itself. Applicati
 `java.util.logging` with `-Dkotlin-logging-to-jul=true`. In a native image SLF4J finds its provider through the
 `ServiceLoader`, which GraalVM handles without configuration.
 
+## CLI (`samples/native-cli`)
+
+`samples/native-cli` provides a standalone GraalVM native CLI (`kirc`) combining Skopeo's multi-transport copy/sync/inspect/delete (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) with crane-style ergonomics (`ls`, `tag`, `mutate`, `index create`, `completion`) and rich terminal inspection (`Manifest Tree`, `Layers & Build History` with waterfall size bars, labels, annotations, and env). It also supports Unix stdio archive piping (`oci-archive:-` / `docker-archive:-`).
+
+```shell
+./gradlew :samples:native-cli:nativeCompile   # GraalVM native binary (uses -H:+StaticExecutableWithDynamicLibC on Linux)
+./gradlew :samples:native-cli:fatJar          # runnable fat JAR
+
+kirc inspect alpine:3.21
+kirc ls ghcr.io/org/app --wide
+kirc copy alpine:3.21 docker-archive:- | kirc copy docker-archive:- mirror.example.com/alpine:3.21
+kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
+```
+
+See [samples/native-cli/README.md](samples/native-cli/README.md) for all commands and piping examples.
+
 ## Testing with kirc-testing
 
 ```kotlin

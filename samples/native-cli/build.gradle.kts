@@ -31,6 +31,9 @@ graalvmNative {
         imageName = "kirc"
         mainClass = application.mainClass
         buildArgs.addAll("-O3", "-march=native")
+        if (System.getProperty("os.name").lowercase().contains("linux")) {
+            buildArgs.add("-H:+StaticExecutableWithDynamicLibC")
+        }
     }
 }
 
