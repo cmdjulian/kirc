@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.samples.cli
 
+import com.github.ajalt.clikt.completion.CompletionCommand
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
@@ -56,6 +57,7 @@ internal class KircCli : CliktCommand(name = "kirc") {
             LogoutCommand(),
             SyncCommand(),
             VersionCommand(),
+            CompletionCommand(),
         )
     }
 
