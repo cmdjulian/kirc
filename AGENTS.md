@@ -21,6 +21,10 @@
 - **JDK 25** is the project baseline (set `JAVA_HOME` to GraalVM 25 when running `nativeCompile` / `nativeSmokeTest`).
 - **Docker** is required for integration tests (`integration/registries.sh`) and CLI smoke tests (`smokeTest` / `nativeSmokeTest`, including `docker:27-dind`).
 
-## Git
+## Code & Quality Standards
 
-- Commit locally; do not push unless explicitly asked.
+- **Imports**: Always use explicit `import` statements (no inline fully-qualified class names).
+- **No `Unsafe` / JNI**: Avoid `sun.misc.Unsafe` and native/JNI code in library code; the GraalVM native binary should run with zero `Unsafe` or native-access warnings.
+- **GraalVM compatibility**: Prefer dependencies that work with GraalVM `native-image` out of the box without manual reflection hints.
+- **Coverage**: Keep Sonar New Code coverage >= 80% by adding unit tests for new or modified code.
+- **CLI smoke tests**: Keep `samples/native-cli/smoke-test.sh` covering all CLI commands and transports (including `docker-daemon` via `dind`).
