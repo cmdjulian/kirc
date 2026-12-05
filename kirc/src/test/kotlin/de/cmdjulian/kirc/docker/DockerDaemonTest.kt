@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.ServerSocket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -211,11 +212,7 @@ class DockerDaemonTest {
             try {
                 while (true) {
                     serverSocket.accept().use { sock ->
-                        val input = sock.inputStream.bufferedReader()
-                        while (true) {
-                            val line = input.readLine() ?: break
-                            if (line.isEmpty()) break
-                        }
+                        drainHttpRequest(sock.inputStream)
                         sock.outputStream.apply {
                             write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
                             flush()
@@ -306,17 +303,7 @@ class DockerDaemonTest {
                 while (!server.isClosed) {
                     val raw = synchronized(responses) { responses.removeFirstOrNull() } ?: break
                     server.accept().use { sock ->
-                        val input = sock.inputStream
-                        val headerBuf = ByteArrayOutputStream()
-                        var prev = -1
-                        while (true) {
-                            val b = input.read()
-                            if (b == -1) break
-                            headerBuf.write(b)
-                            if (prev == '\n'.code && b == '\n'.code) break
-                            if (headerBuf.toString().endsWith("\r\n\r\n")) break
-                            prev = b
-                        }
+                        drainHttpRequest(sock.inputStream)
                         sock.outputStream.apply {
                             write(raw.encodeToByteArray())
                             flush()
@@ -376,6 +363,27 @@ class DockerDaemonTest {
         } finally {
             server.close()
             thread.interrupt()
+        }
+    }
+
+    private fun drainHttpRequest(input: InputStream) {
+        val headerBuf = ByteArrayOutputStream()
+        var prev = -1
+        while (true) {
+            val b = input.read()
+            if (b == -1) break
+            headerBuf.write(b)
+            if (prev == '\n'.code && b == '\n'.code) break
+            if (headerBuf.toString().endsWith("\r\n\r\n")) break
+            prev = b
+        }
+        if (headerBuf.toString().contains("Transfer-Encoding: chunked", ignoreCase = true)) {
+            val bodyBuf = ByteArrayOutputStream()
+            while (!bodyBuf.toString().endsWith("0\r\n\r\n")) {
+                val b = input.read()
+                if (b == -1) break
+                bodyBuf.write(b)
+            }
         }
     }
 }

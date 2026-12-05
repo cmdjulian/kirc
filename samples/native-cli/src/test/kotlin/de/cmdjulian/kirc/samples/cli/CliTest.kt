@@ -11,6 +11,8 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.nio.file.Path
 
 class CliTest {
@@ -98,5 +100,81 @@ class CliTest {
             HistoryRow(3, "2026-12-03T14:25:36Z", false, "COPY app.jar /app.jar # buildkit"),
         )
         detectAppBuildStartIndex(rows) shouldBe 1
+    }
+
+    @Test
+    fun `classifyAttestation identifies sbom, provenance, cache, and signature`() {
+        classifyAttestation("https://spdx.dev/Document", "application/vnd.in-toto+json", null) shouldBe "sbom"
+        classifyAttestation(null, "application/vnd.cyclonedx+json", null) shouldBe "sbom"
+        classifyAttestation("https://slsa.dev/provenance/v1", "application/vnd.in-toto+json", null) shouldBe "provenance"
+        classifyAttestation("https://mobyproject.org/buildkit@v1#cache", null, null) shouldBe "cache"
+        classifyAttestation(null, null, "application/vnd.dev.sigstore.bundle.v0.3+json") shouldBe "signature"
+    }
+
+    @Test
+    fun `renderInspectPlain outputs OCI metadata, maintainer, and SBOM attestation content`() {
+        val fullDigest = "sha256:" + "a".repeat(64)
+        val view = InspectViewData(
+            repository = "ghcr.io/example/app",
+            reference = "ghcr.io/example/app:1.0.0",
+            digest = fullDigest,
+            selectedManifestDigest = fullDigest,
+            isIndex = false,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 123,
+            architecture = "amd64",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026-01-01T00:00:00Z",
+            totalSizeBytes = 456,
+            layers = emptyList(),
+            history = emptyList(),
+            repoTags = listOf("1.0.0"),
+            platforms = emptyList(),
+            labels = mapOf(
+                "org.opencontainers.image.title" to "My App",
+                "org.opencontainers.image.version" to "1.0.0",
+                "org.opencontainers.image.authors" to "team@example.com",
+            ),
+            annotations = emptyMap(),
+            env = emptyList(),
+            entrypoint = emptyList(),
+            cmd = emptyList(),
+            workingDir = null,
+            user = null,
+            exposedPorts = emptyList(),
+            author = "Alice <alice@example.com>",
+            attestations = listOf(
+                AttestationBlob(
+                    kind = "sbom",
+                    mediaType = "application/vnd.in-toto+json",
+                    predicateType = "https://spdx.dev/Document",
+                    digest = "sha256:" + "c".repeat(64),
+                    jsonContent = """{"spdxVersion":"SPDX-2.3"}""",
+                ),
+                AttestationBlob(
+                    kind = "cache",
+                    mediaType = "application/vnd.buildkit.cacheconfig.v0",
+                    predicateType = null,
+                    digest = "sha256:" + "d".repeat(64),
+                    jsonContent = null,
+                ),
+            ),
+        )
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf))
+            CliTables.renderInspectPlain(view)
+        } finally {
+            System.setOut(prev)
+        }
+        val text = buf.toString()
+        text shouldContain "Title: My App"
+        text shouldContain "Version: 1.0.0"
+        text shouldContain "Maintainer: Alice <alice@example.com> · team@example.com"
+        text shouldContain """{"spdxVersion":"SPDX-2.3"}"""
+        text shouldContain "(BuildKit cache data — non-JSON blob)"
     }
 }
