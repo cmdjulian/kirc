@@ -23,7 +23,10 @@ dependencies {
 application {
     mainClass = "de.cmdjulian.kirc.samples.cli.MainKt"
     applicationName = "kirc"
-    applicationDefaultJvmArgs = listOf("--enable-native-access=ALL-UNNAMED")
+    applicationDefaultJvmArgs = listOf(
+        "--enable-native-access=ALL-UNNAMED",
+        "--sun-misc-unsafe-memory-access=allow",
+    )
 }
 
 graalvmNative {
