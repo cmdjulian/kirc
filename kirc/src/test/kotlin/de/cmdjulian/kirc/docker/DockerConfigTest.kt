@@ -310,6 +310,15 @@ class DockerConfigTest {
         DockerConfig.normalizeKey(key) shouldBe normalized
     }
 
+    // Found by DockerConfigPropertyTest: whitespace around the key was trimmed, whitespace before the path was not, so a
+    // normalized key (`ghcr.io\t`) normalized again to another one (`ghcr.io`).
+    @ParameterizedTest
+    @CsvSource("'ghcr.io /v2/', ghcr.io", "'http:// ghcr.io', ghcr.io", "'cos\t/..tDr', cos")
+    fun `whitespace around the host name is trimmed, so normalizing is idempotent`(key: String, normalized: String) {
+        DockerConfig.normalizeKey(key) shouldBe normalized
+        DockerConfig.normalizeKey(normalized) shouldBe normalized
+    }
+
     @Test
     fun `keys without host are rejected`() {
         shouldThrow<IllegalArgumentException> { DockerConfig.normalizeKey("https://") }

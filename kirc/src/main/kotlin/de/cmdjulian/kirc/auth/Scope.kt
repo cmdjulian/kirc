@@ -13,7 +13,12 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
 
     override fun toString(): String = "$type:$name:${actions.joinToString(",")}"
 
+    /** A scope's resource, the key [merge] groups by. */
+    private data class Resource(val type: String, val name: String)
+
     companion object {
+        private val SCOPE = Regex("(?<type>[^:]+):(?<name>.*):(?<actions>[^:]*)", RegexOption.DOT_MATCHES_ALL)
+
         /** `registry:catalog:*`, needed to list repositories. */
         val CATALOG: Scope = Scope("registry", "catalog", listOf("*"))
 
@@ -31,24 +36,19 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
          * contain `:` and may be empty (zot asks for `repository::pull` to list its catalog); malformed entries are
          * skipped.
          */
-        fun parseAll(value: String): List<Scope> = value.split(' ').filter { it.isNotBlank() }.mapNotNull { scope ->
-            val typeEnd = scope.indexOf(':')
-            val nameEnd = scope.lastIndexOf(':')
-            if (typeEnd !in 1..<nameEnd) {
-                null
-            } else {
-                Scope(
-                    scope.substring(0, typeEnd),
-                    scope.substring(typeEnd + 1, nameEnd),
-                    scope.substring(nameEnd + 1).split(',').filter { it.isNotEmpty() },
-                )
-            }
+        fun parseAll(value: String): List<Scope> = value.split(' ').filter { it.isNotBlank() }.mapNotNull(::parseOrNull)
+
+        /** `type:name:actions`; the type ends at the first `:`, the actions start after the last one. */
+        private fun parseOrNull(scope: String): Scope? {
+            val match = SCOPE.matchEntire(scope) ?: return null
+            val actions = match.groups["actions"]!!.value.split(',').filter { it.isNotEmpty() }
+            return Scope(match.groups["type"]!!.value, match.groups["name"]!!.value, actions)
         }
 
         /** Merges scopes for the same resource into one with the union of their actions, sorted by text. */
         fun merge(scopes: Collection<Scope>): Set<Scope> = scopes
-            .groupBy { it.type to it.name }
-            .map { [resource, group] -> Scope(resource.first, resource.second, group.flatMap { it.actions }) }
+            .groupBy { Resource(it.type, it.name) }
+            .map { [resource, group] -> Scope(resource.type, resource.name, group.flatMap { it.actions }) }
             .sortedBy { it.toString() }
             .toCollection(LinkedHashSet())
     }

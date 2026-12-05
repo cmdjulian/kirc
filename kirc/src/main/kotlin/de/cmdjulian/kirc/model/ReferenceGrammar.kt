@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.model
 
 /**
- * The reference grammar of `github.com/distribution/reference` (regexp.go), translated to Java regex syntax.
+ * The reference grammar of `github.com/distribution/reference` v0.6.0 (regexp.go), translated to Java regex syntax.
+ * The constants keep the names of regexp.go; the captures of `ReferenceRegexp` and `anchoredNameRegexp` are named
+ * groups here (`name`, `tag`, `digest`, `domain`, `path`).
  *
  * Go uses RE2, which never backtracks. Java's backtracking engine recurses once per repetition of a group with
  * alternatives, so long inputs would overflow the stack. The repeated groups are therefore possessive (`*+`) and the
@@ -34,8 +36,11 @@ internal object ReferenceGrammar {
      */
     const val REFERENCE_TOTAL_LENGTH_MAX: Int = 1024
 
-    val reference: Regex = Regex("^($NAME)(?::($TAG))?(?:@($DIGEST))?$")
-    val anchoredName: Regex = Regex("^(?:($DOMAIN_AND_PORT)/)?($REMOTE_NAME)$")
+    /** `ReferenceRegexp`: `name[:tag][@digest]` with the groups `name`, `tag` and `digest`. */
+    val reference: Regex = Regex("^(?<name>$NAME)(?::(?<tag>$TAG))?(?:@(?<digest>$DIGEST))?$")
+
+    /** `anchoredNameRegexp`: `[domain/]path` with the groups `domain` and `path`. */
+    val anchoredName: Regex = Regex("^(?:(?<domain>$DOMAIN_AND_PORT)/)?(?<path>$REMOTE_NAME)$")
     val anchoredDomain: Regex = Regex("^$DOMAIN_AND_PORT$")
     val anchoredPath: Regex = Regex("^$REMOTE_NAME$")
     val anchoredTag: Regex = Regex("^$TAG$")

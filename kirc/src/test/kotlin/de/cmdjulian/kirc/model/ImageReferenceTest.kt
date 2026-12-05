@@ -191,6 +191,16 @@ class ImageReferenceTest {
         }.message shouldContain "64-byte hexadecimal"
     }
 
+    // Found by ImageReferencePropertyTest: splitDockerDomain takes `a_b.c` for a registry (it has a dot), the grammar
+    // does not (`_` is no domain character) and matches the whole name as path, so there is no registry. Docker gets a
+    // reference without domain it cannot pull; kirc threw IllegalArgumentException("invalid registry: \"\"").
+    @ParameterizedTest
+    @ValueSource(strings = ["a_b.c/x", "iyf.kg6_qrdn/8/ex8:6RHooj_", "a.b_c/d:tag"])
+    fun `first components that only splitDockerDomain takes for a registry are invalid references`(input: String) {
+        shouldThrow<InvalidReferenceException> { ImageReference.parse(input) }.message shouldContain "invalid reference format"
+        ImageReference.parseOrNull(input).shouldBeNull()
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("splitHostnames")
     fun `normalized split hostname`(input: String, domain: String, path: String) {

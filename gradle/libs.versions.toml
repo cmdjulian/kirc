@@ -37,6 +37,8 @@ junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 kotest-assertions-core = { module = "io.kotest:kotest-assertions-core", version.ref = "kotest" }
+# property-based tests of the parsers (kirc)
+kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest" }
 # Java tests only (src/test/java); the Kotlin tests use kotest assertions
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
