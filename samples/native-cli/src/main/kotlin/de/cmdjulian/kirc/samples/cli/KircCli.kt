@@ -20,11 +20,13 @@ import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
+import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.coroutines.suspending
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
@@ -255,7 +257,105 @@ private class CopyCommand : CliktCommand(name = "copy") {
                 echo("Loaded $archivePath into Docker daemon")
             }
 
+            src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc -> {
+                copyLocal(src, dest, filter, renderer)
+            }
+
             else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
+        }
+    }
+
+    private suspend fun copyLocal(src: ImageLocation, dest: ImageLocation, filter: PlatformFilter?, renderer: ProgressRenderer) {
+        withLocalSource(src) { source, ref ->
+            when (dest) {
+                is ImageLocation.OciDir -> {
+                    val result = SuspendingImageOperations.copy(
+                        source,
+                        dest.path,
+                        ref,
+                        platforms = filter,
+                        parallelism = parallelism,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("copied", result)
+                }
+
+                is ImageLocation.OciArchive -> {
+                    val result = SuspendingImageOperations.export(
+                        source,
+                        ref,
+                        dest.path,
+                        format = ArchiveFormat.OCI,
+                        compression = resolveCompression(dest.path),
+                        platforms = filter,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("exported", result)
+                }
+
+                is ImageLocation.DockerArchive -> {
+                    val archiveFormat = when (format) {
+                        "oci" -> ArchiveFormat.OCI
+                        "v2s1" -> ArchiveFormat.LEGACY
+                        else -> ArchiveFormat.DOCKER_25
+                    }
+                    val result = SuspendingImageOperations.export(
+                        source,
+                        ref,
+                        dest.path,
+                        format = archiveFormat,
+                        compression = resolveCompression(dest.path),
+                        platforms = filter,
+                        progress = renderer::onEvent,
+                    )
+                    renderer.finish("exported", result)
+                }
+
+                is ImageLocation.DockerDaemonLoc -> {
+                    SuspendingDockerDaemon.connect().use { daemon ->
+                        val result = daemon.load(
+                            source,
+                            dest.reference,
+                            platforms = filter,
+                            layerCompression = resolveCompression() ?: Compression.NONE,
+                            progress = renderer::onEvent,
+                        )
+                        renderer.finish("loaded", result)
+                    }
+                }
+
+                is ImageLocation.RegistryRefLoc -> error("unreachable")
+            }
+        }
+    }
+
+    private suspend fun withLocalSource(src: ImageLocation, block: suspend (ImageSource, ImageReference) -> Unit) {
+        val fallbackRef = ImageReference.parse("localhost/local:latest")
+        when (src) {
+            is ImageLocation.OciDir -> {
+                val source = if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path)
+                val ref = src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
+                block(source, ref)
+            }
+
+            is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
+                val path = if (src is ImageLocation.OciArchive) src.path else (src as ImageLocation.DockerArchive).path
+                val tag = if (src is ImageLocation.OciArchive) src.tag else (src as ImageLocation.DockerArchive).tag
+                SuspendingImageArchive.open(path).use { archive ->
+                    val image = if (tag != null) archive.image(tag) else archive.image()
+                    block(image.source(), image.reference ?: fallbackRef)
+                }
+            }
+
+            is ImageLocation.DockerDaemonLoc -> {
+                SuspendingDockerDaemon.connect().use { daemon ->
+                    daemon.source(src.reference).use { source ->
+                        block(source, src.reference)
+                    }
+                }
+            }
+
+            is ImageLocation.RegistryRefLoc -> error("unreachable")
         }
     }
 

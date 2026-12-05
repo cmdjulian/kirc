@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.ExportOption
+import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.Descriptor
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.URLEncoder
@@ -87,7 +89,18 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
      * (`POST /images/load`) via a pipe, without writing a temporary archive file.
      */
     @Throws(IOException::class, InterruptedException::class)
-    public fun load(client: RegistryClient, reference: ImageReference, vararg options: ExportOption): TransferResult {
+    public fun load(client: RegistryClient, reference: ImageReference, vararg options: ExportOption): TransferResult =
+        streamLoad { out -> client.images().export(reference, out, ArchiveFormat.DOCKER_25, *options) }
+
+    /**
+     * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`) via a
+     * pipe, without writing a temporary archive file.
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun load(source: ImageSource, reference: ImageReference, vararg options: ExportOption): TransferResult =
+        streamLoad { out -> ImageOperations.export(source, reference, out, ArchiveFormat.DOCKER_25, *options) }
+
+    private fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
         checkOpen()
         val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
         val pipeOut = PipedOutputStream(pipeIn)
@@ -96,7 +109,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         val exporter = Thread.startVirtualThread {
             try {
                 pipeOut.use { out ->
-                    result.set(client.images().export(reference, out, ArchiveFormat.DOCKER_25, *options))
+                    result.set(export(out))
                 }
             } catch (t: Throwable) {
                 exportError.set(t)

@@ -94,6 +94,13 @@ step "copy registry -> oci layout"
 expect "1 manifests, 2 blobs" "$work/pull.txt"
 [ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
 
+step "copy local-to-local (oci -> oci-archive -> oci)"
+"$kirc" copy "oci:$work/pulled" "oci-archive:$work/local.tar.gz" 2> "$work/local-arc.txt"
+expect "1 manifests, 2 blobs" "$work/local-arc.txt"
+"$kirc" copy "oci-archive:$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
+expect "1 manifests, 2 blobs" "$work/local-oci.txt"
+[ "$(sha "$work/local-oci/blobs/sha256/$layer")" = "$layer" ] || fail "local-to-local layer differs"
+
 step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect archive"
 for archive in image.tar image.tar.gz image.tar.zst; do
   "$kirc" copy "$R3/smoke/app:copied" "docker-archive:$work/$archive" 2> "$work/export.txt"

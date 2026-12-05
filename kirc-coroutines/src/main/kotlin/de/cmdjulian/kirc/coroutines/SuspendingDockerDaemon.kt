@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.docker.DaemonImageSource
 import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ExportOption
+import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferOption
@@ -44,6 +45,25 @@ public class SuspendingDockerDaemon private constructor(
             listener?.let { add(TransferOption.progress(it)) }
         }.toTypedArray()
         threads.onVirtualThread { blocking.load(client.blocking, reference, *options) }
+    }
+
+    /**
+     * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`),
+     * with [progress] running in the caller's coroutine context.
+     */
+    public suspend fun load(
+        source: ImageSource,
+        reference: ImageReference,
+        platforms: PlatformFilter? = null,
+        layerCompression: Compression = Compression.NONE,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = withProgress(progress) { listener ->
+        val options = buildList<ExportOption> {
+            platforms?.let(::add)
+            if (layerCompression != Compression.NONE) add(layerCompression)
+            listener?.let { add(TransferOption.progress(it)) }
+        }.toTypedArray()
+        threads.onVirtualThread { blocking.load(source, reference, *options) }
     }
 
     /** See [DockerDaemon.exists]. */
