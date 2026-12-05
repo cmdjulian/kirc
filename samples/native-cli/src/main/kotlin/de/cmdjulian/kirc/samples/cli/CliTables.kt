@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.BorderType
 import com.github.ajalt.mordant.rendering.OverflowWrap
-import com.github.ajalt.mordant.rendering.TextAlign
 import com.github.ajalt.mordant.rendering.TextColors.blue
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
@@ -17,8 +16,6 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
-import com.github.ajalt.mordant.widgets.Panel
-import com.github.ajalt.mordant.widgets.Text
 import java.util.Locale
 
 internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
@@ -120,15 +117,8 @@ internal object CliTables {
                 }
             }
         }
-        terminal.println(
-            Panel(
-                content = summary,
-                title = Text(bold(cyan("Image Details"))),
-                titleAlign = TextAlign.LEFT,
-                borderType = BorderType.ROUNDED,
-                expand = false,
-            ),
-        )
+        printSectionTitle("Image Details", leadingBlank = false)
+        terminal.println(summary)
 
         renderManifestTree(data)
 
@@ -463,9 +453,12 @@ internal object CliTables {
         return "$prefix$fill$suffix"
     }
 
-    private fun printSectionTitle(title: String) {
-        terminal.println()
-        terminal.println(bold(title))
+    private fun printSectionTitle(title: String, leadingBlank: Boolean = true) {
+        if (leadingBlank) terminal.println()
+        val lineWidth = terminal.size.width.coerceIn(60, 100)
+        val prefix = "── "
+        val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
+        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("─".repeat(suffixLen))}")
     }
 
     private fun sectionTable(init: TableBuilder.() -> Unit) = table {
