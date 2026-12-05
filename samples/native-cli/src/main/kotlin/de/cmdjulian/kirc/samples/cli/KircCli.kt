@@ -681,7 +681,16 @@ private class SyncCommand : CliktCommand(name = "sync") {
     private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
-    override fun help(context: Context): String = "Synchronize images between repositories or directories."
+    override fun help(context: Context): String = "Synchronize all tags of a repository to another repository or directory."
+
+    override fun helpEpilog(context: Context): String = """
+        |**Transports** (selected via --src / --dest):
+        |
+        || Transport | Side | Target | Example |
+        ||---|---|---|---|
+        || docker | src, dest | Remote OCI/Docker repository | ghcr.io/org/alpine |
+        || oci | dest | Local directory (one OCI layout per tag) | /tmp/alpine-mirror |
+    """.trimMargin()
 
     override fun run() = runBlocking {
         if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
