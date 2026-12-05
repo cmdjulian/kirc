@@ -110,7 +110,13 @@ public class ReactiveImageArchive private constructor(
             val threads = VirtualThreadScheduler("kirc-archive")
             threads.mono(open)
                 .map { ReactiveImageArchive(it, threads) }
-                .doFinally { if (it != SignalType.ON_COMPLETE) threads.close() }
+                .doFinally {
+                    when (it) {
+                        SignalType.ON_COMPLETE -> Unit
+                        SignalType.ON_ERROR -> threads.shutdown()
+                        else -> threads.close()
+                    }
+                }
         }.doOnDiscard(AutoCloseable::class.java) { it.close() }
     }
 }
