@@ -55,9 +55,9 @@ object ArchiveBuilder {
     fun docker25(vararg images: Saved): LinkedHashMap<String, ByteArray> {
         val entries = oci(*images)
         val manifestJson = images.flatMap { saved ->
-            imageManifests(saved.image).map { manifest ->
+            imageManifests(saved.image).map { (val config, val layers) ->
                 val tags = saved.name?.let { listOf(ImageReference.parse(it).familiarString) }.orEmpty()
-                ManifestJsonEntry(blob(manifest.config.digest), tags.ifEmpty { null }, manifest.layers.map { blob(it.digest) })
+                ManifestJsonEntry(blob(config.digest), tags.ifEmpty { null }, layers.map { blob(it.digest) })
             }
         }
         entries["manifest.json"] = ArchiveJson.encodeManifest(manifestJson)
@@ -73,12 +73,12 @@ object ArchiveBuilder {
     fun legacy(vararg images: Saved, compressedLayers: Boolean = false, layerSources: Boolean = false): LinkedHashMap<String, ByteArray> {
         val entries = LinkedHashMap<String, ByteArray>()
         val manifestJson = images.map { saved ->
-            val manifest = ImageManifest.parse(saved.image.manifestBytes())
-            val config = saved.image.blobs.getValue(manifest.config.digest)
-            entries["${manifest.config.digest.hex}.json"] = config
+            (val configDescriptor = config, val manifestLayers = layers) = ImageManifest.parse(saved.image.manifestBytes())
+            val config = saved.image.blobs.getValue(configDescriptor.digest)
+            entries["${configDescriptor.digest.hex}.json"] = config
             val diffIds = ImageConfig.parse(config).rootfs.diffIds
-            val layers = manifest.layers.mapIndexed { i, layer ->
-                val id = Digest.of("v1 ${diffIds[i]} ${manifest.config.digest}".encodeToByteArray()).hex
+            val layers = manifestLayers.mapIndexed { i, layer ->
+                val id = Digest.of("v1 ${diffIds[i]} ${configDescriptor.digest}".encodeToByteArray()).hex
                 val bytes = saved.image.blobs.getValue(layer.digest)
                 entries["$id/"] = DIRECTORY
                 entries["$id/VERSION"] = "1.0".encodeToByteArray()
@@ -86,9 +86,9 @@ object ArchiveBuilder {
                 entries["$id/layer.tar"] = if (compressedLayers) bytes else decompress(bytes)
                 "$id/layer.tar"
             }
-            val sources = if (layerSources) diffIds.zip(manifest.layers).toMap() else null
+            val sources = if (layerSources) diffIds.zip(manifestLayers).toMap() else null
             val tags = saved.name?.let { listOf(ImageReference.parse(it).familiarString) }
-            ManifestJsonEntry("${manifest.config.digest.hex}.json", tags, layers, sources)
+            ManifestJsonEntry("${configDescriptor.digest.hex}.json", tags, layers, sources)
         }
         entries["manifest.json"] = ArchiveJson.encodeManifest(manifestJson)
         entries["repositories"] = ArchiveJson.encodeRepositories(repositories(*images))

@@ -17,7 +17,9 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -271,7 +273,8 @@ private suspend fun export(client: SuspendingRegistryClient, arguments: Argument
         progress = progress,
     )
         .forEach { report("exported", it) }
-    System.err.println("wrote $output ($format, $compression, ${Files.size(output)} bytes)")
+    val size = withContext(Dispatchers.IO) { Files.size(output) }
+    System.err.println("wrote $output ($format, $compression, $size bytes)")
     return 0
 }
 

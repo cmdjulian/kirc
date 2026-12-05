@@ -130,7 +130,9 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         val message = buildString {
             append(request).append(": ").append(status)
             if (errors.isNotEmpty()) {
-                append(": ").append(errors.joinToString("; ") { e -> e.code.value + (e.message?.let { ": $it" } ?: "") })
+                append(": ").append(
+                    errors.joinToString("; ") { (val code, val detail = message) -> code.value + (detail?.let { ": $it" } ?: "") },
+                )
             } else if (body.isNotEmpty()) {
                 append(": ").append(body.decodeToString().take(200).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim())
             }

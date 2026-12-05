@@ -170,7 +170,9 @@ class SuspendingProgressTest {
         }
 
         failure.message shouldBe "boom"
-        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the download aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
         waitUntil { registry.blobGetsInFlight.get() == 0 }
     }
 
@@ -195,7 +197,9 @@ class SuspendingProgressTest {
 
         // with assertions on, kotlinx.coroutines recovers the stack trace: the thrown exception is a copy, its cause the original
         generateSequence<Throwable>(failure) { it.cause }.any { it is TimeoutCancellationException }.shouldBeTrue()
-        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the download aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
         waitUntil { registry.blobGetsInFlight.get() == 0 }
     }
 
@@ -231,7 +235,9 @@ class SuspendingProgressTest {
             job.isCancelled.shouldBeTrue()
             lambdaCancelled.await().shouldBeTrue()
         }
-        withClue("the registry saw the downloads aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the downloads aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
     }
 
     @Test

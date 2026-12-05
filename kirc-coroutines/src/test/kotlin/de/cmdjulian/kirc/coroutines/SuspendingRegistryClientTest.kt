@@ -114,23 +114,23 @@ class SuspendingRegistryClientTest {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
-        val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
+        (val layerDigest = digest, val layerSize = size) = ImageManifest.parse(image.manifestBytes()).layers.single()
 
         client.manifest(reference).digest shouldBe image.digest
         client.headManifest(reference)!!.digest shouldBe image.digest
         client.headManifest(registry.reference("app:missing")).shouldBeNull()
         client.tags(registry.repository("app")).shouldContainExactly("v1")
-        client.blob(registry.repository("app"), layer.digest, dir.resolve("layer")) shouldBe layer.size
-        Files.readAllBytes(dir.resolve("layer")) shouldBe image.blobs.getValue(layer.digest)
+        client.blob(registry.repository("app"), layerDigest, dir.resolve("layer")) shouldBe layerSize
+        withContext(Dispatchers.IO) { Files.readAllBytes(dir.resolve("layer")) } shouldBe image.blobs.getValue(layerDigest)
         val output = ByteArrayOutputStream()
-        client.blob(registry.repository("app"), layer.digest, output)
-        output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
+        client.blob(registry.repository("app"), layerDigest, output)
+        output.toByteArray() shouldBe image.blobs.getValue(layerDigest)
         val readerThread = AtomicReference<Thread>()
-        val read = client.blob(registry.repository("app"), layer.digest) { input ->
+        val read = client.blob(registry.repository("app"), layerDigest) { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
         }
-        read shouldBe image.blobs.getValue(layer.digest)
+        read shouldBe image.blobs.getValue(layerDigest)
         withClue("the reader runs on a virtual thread") { readerThread.get().isVirtual.shouldBeTrue() }
 
         images.resolve(reference).digest shouldBe image.digest
@@ -212,7 +212,9 @@ class SuspendingRegistryClientTest {
             withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
         }
         failure.get().shouldBeInstanceOf<CancellationException>()
-        withClue("the registry saw the connection closed") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the connection closed") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
     }
 
     @Test
@@ -236,8 +238,12 @@ class SuspendingRegistryClientTest {
         }
 
         started shouldContainAll layers
-        withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
-        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
+        withClue("the registry saw every download aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
+        withContext(Dispatchers.IO) {
+            Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList() }
+        }.shouldBeEmpty()
     }
 
     @Test
@@ -271,7 +277,9 @@ class SuspendingRegistryClientTest {
             withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
-        withClue("the registry saw the upload aborted") { aborted.await(15, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the upload aborted") {
+            withContext(Dispatchers.IO) { aborted.await(15, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
         registry.manifest("app", "v1").shouldBeNull()
     }
 
@@ -329,7 +337,7 @@ class SuspendingRegistryClientTest {
             archive.blob(config) { it.readAllBytes() } shouldBe image.blobs.getValue(config)
             images.push(registry.reference("imported:v1"), archive.source()).digest shouldBe image.digest
         }
-        Files.newInputStream(file).use { input ->
+        withContext(Dispatchers.IO) { Files.newInputStream(file) }.use { input ->
             SuspendingImageArchive.open(input).use { archive -> archive.metadata().manifest.digest shouldBe image.digest }
         }
         withClue("spooled archives are deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
@@ -361,17 +369,17 @@ class SuspendingRegistryClientTest {
         val bytes = ByteArray(8 shl 20).also { Random(1).nextBytes(it) }
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)))
         registry.put("app", image, "v1")
-        val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
+        (val layerDigest = digest, val layerSize = size) = ImageManifest.parse(image.manifestBytes()).layers.single()
         val aborted = CountDownLatch(1)
         // the layer's GET, not just any blob GET: cancelled while the config is fetched, the layer would never be
         // requested, and so never aborted (seen with a slow CPU)
         val layerRequested = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest == layer.digest) {
+            if (digest == layerDigest) {
                 layerRequested.countDown()
-                dribble(exchange, layer.size, aborted)
+                dribble(exchange, layerSize, aborted)
             }
-            digest == layer.digest
+            digest == layerDigest
         }
         val target = dir.resolve("app.tar.gz")
         coroutineScope {
@@ -384,10 +392,12 @@ class SuspendingRegistryClientTest {
             withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
-        withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the registry saw the download aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
         transport.awaitThreadsEnded()
         target.shouldNotExist()
-        Files.list(dir).use { files -> withClue("no partial archive") { files.toList().shouldBeEmpty() } }
+        withClue("no partial archive") { withContext(Dispatchers.IO) { Files.list(dir).use { it.toList() } }.shouldBeEmpty() }
     }
 
     @Test
@@ -423,7 +433,7 @@ class SuspendingRegistryClientTest {
             withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
             job.isCancelled.shouldBeTrue()
         }
-        withClue("the spooling was interrupted") { interrupted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        withClue("the spooling was interrupted") { withContext(Dispatchers.IO) { interrupted.await(10, TimeUnit.SECONDS) }.shouldBeTrue() }
         withClue("spool files left") { (spoolFiles() - spooled).shouldBeEmpty() }
     }
 

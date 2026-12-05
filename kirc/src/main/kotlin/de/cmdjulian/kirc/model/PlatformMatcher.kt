@@ -131,9 +131,16 @@ private val ARM64_VERSIONS: Map<String, List<Arm64Versions>> = buildMap {
 
 /** containerd's `platformVector`: [platform] followed by the platforms it can run, most preferred first. */
 private fun platformVector(platform: Platform): List<Platform> = when (platform.architecture) {
-    "amd64" -> listOf(platform) + platform.olderVariants(oldest = 1) + platform.withArchitecture("386", null)
+    "amd64" -> buildList {
+        add(platform)
+        addAll(platform.olderVariants(oldest = 1))
+        add(platform.withArchitecture("386", null))
+    }
+
     "arm" -> listOf(platform) + platform.olderVariants(oldest = 5)
+
     "arm64" -> arm64Vector(platform)
+
     else -> listOf(platform)
 }
 

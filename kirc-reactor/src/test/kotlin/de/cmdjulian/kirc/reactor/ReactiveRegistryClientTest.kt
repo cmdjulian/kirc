@@ -114,7 +114,7 @@ class ReactiveRegistryClientTest {
         val image = ImageBuilder.image(amd64)
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
-        val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
+        (val layerDigest = digest, val layerSize = size) = ImageManifest.parse(image.manifestBytes()).layers.single()
 
         val manifest = client.manifest(reference)
         withClue("nothing happens before subscribing") { transport.threads.shouldBeEmpty() }
@@ -126,16 +126,16 @@ class ReactiveRegistryClientTest {
         client.headManifest(reference).block()!!.digest shouldBe image.digest
         client.headManifest(registry.reference("app:missing")).blockOptional().shouldBeEmpty()
         client.tags(registry.repository("app")).block().shouldContainExactly("v1")
-        client.blob(registry.repository("app"), layer.digest, dir.resolve("layer")).block() shouldBe layer.size
+        client.blob(registry.repository("app"), layerDigest, dir.resolve("layer")).block() shouldBe layerSize
         val output = ByteArrayOutputStream()
-        client.blob(registry.repository("app"), layer.digest, output).block()
-        output.toByteArray() shouldBe image.blobs.getValue(layer.digest)
+        client.blob(registry.repository("app"), layerDigest, output).block()
+        output.toByteArray() shouldBe image.blobs.getValue(layerDigest)
         val readerThread = AtomicReference<Thread>()
-        val read = client.blob(registry.repository("app"), layer.digest) { input ->
+        val read = client.blob(registry.repository("app"), layerDigest) { input ->
             readerThread.set(Thread.currentThread())
             input.readAllBytes()
         }.block()
-        read shouldBe image.blobs.getValue(layer.digest)
+        read shouldBe image.blobs.getValue(layerDigest)
         readerThread.get().isVirtual.shouldBeTrue()
 
         images.resolve(reference).block()!!.digest shouldBe image.digest
@@ -397,17 +397,17 @@ class ReactiveRegistryClientTest {
         val bytes = ByteArray(8 shl 20).also { Random(1).nextBytes(it) }
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)))
         registry.put("app", image, "v1")
-        val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
+        (val layerDigest = digest, val layerSize = size) = ImageManifest.parse(image.manifestBytes()).layers.single()
         val aborted = CountDownLatch(1)
         // the layer's GET, not just any blob GET: cancelled while the config is fetched, the layer would never be
         // requested, and so never aborted (seen with a slow CPU)
         val layerRequested = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest == layer.digest) {
+            if (digest == layerDigest) {
                 layerRequested.countDown()
-                dribble(exchange, layer.size, aborted)
+                dribble(exchange, layerSize, aborted)
             }
-            digest == layer.digest
+            digest == layerDigest
         }
         val target = dir.resolve("app.tar.gz")
 

@@ -40,8 +40,9 @@ internal object ManifestRewriter {
 
     private fun rewrite(manifest: ImageManifest, replaced: Map<Digest, Descriptor>): ImageManifest? {
         if (manifest.config.digest !in replaced && manifest.layers.none { it.digest in replaced }) return null
-        fun replace(descriptor: Descriptor) =
-            replaced[descriptor.digest]?.let { descriptor.copy(mediaType = it.mediaType, digest = it.digest, size = it.size) } ?: descriptor
+        fun replace(descriptor: Descriptor) = replaced[descriptor.digest]
+            ?.let { (val mediaType, val digest, val size) -> descriptor.copy(mediaType = mediaType, digest = digest, size = size) }
+            ?: descriptor
         val updated = manifest.copy(config = replace(manifest.config), layers = manifest.layers.map(::replace))
         if (updated.mediaType != MediaTypes.DOCKER_MANIFEST ||
             updated.layers.none { it.mediaType == MediaTypes.OCI_LAYER_TAR_ZSTD }

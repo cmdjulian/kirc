@@ -58,15 +58,15 @@ class ArchiveIntegrationTest {
             // one platform in the pre-25 format: the generated manifest has the same config and layers
             val legacy = dir.resolve("arm64-legacy.tar.gz")
             images.export(listOf(reference), legacy, ArchiveFormat.LEGACY, Compression.GZIP, PlatformFilter.single(arm64))
-            val original =
+            (val originalConfig = config, val originalLayers = layers) =
                 ImageManifest.parse(
                     client.manifest(reference.repositoryRef.withDigest(images.resolve(reference, arm64).manifestDigest)).bytes(),
                 )
             val copy = target.repository("archive-legacy").withTag("v1")
             val pushed = images.push(copy, legacy)
-            val generated = ImageManifest.parse(client.manifest(copy).bytes())
-            generated.config.digest shouldBe original.config.digest
-            generated.layers.map(Descriptor::digest) shouldBe original.layers.map(Descriptor::digest)
+            (val generatedConfig = config, val generatedLayers = layers) = ImageManifest.parse(client.manifest(copy).bytes())
+            generatedConfig.digest shouldBe originalConfig.digest
+            generatedLayers.map(Descriptor::digest) shouldBe originalLayers.map(Descriptor::digest)
             images.resolve(copy, arm64).manifestDigest shouldBe pushed.digest
         }
     }

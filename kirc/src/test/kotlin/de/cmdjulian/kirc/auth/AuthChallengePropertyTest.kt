@@ -55,7 +55,9 @@ class AuthChallengePropertyTest {
         val expected: AuthChallenge
             get() = AuthChallenge(
                 scheme.lowercase(),
-                LinkedHashMap<String, String>().apply { parameters.forEach { putIfAbsent(it.name.lowercase(), it.value) } },
+                LinkedHashMap<String, String>().apply {
+                    parameters.forEach { (val name, val value) -> putIfAbsent(name.lowercase(), value) }
+                },
                 token68,
             )
     }
@@ -105,10 +107,10 @@ class AuthChallengePropertyTest {
         fun RandomSource.render(challenge: Challenge): String = buildString {
             append(challenge.scheme)
             challenge.token68?.let { append(' ').append(it) }
-            challenge.parameters.forEachIndexed { index, parameter ->
+            challenge.parameters.forEachIndexed { index, (val name, val value, val quoted) ->
                 append(if (index == 0) " " + ows() else ows() + "," + ows())
-                append(parameter.name).append(ows()).append('=').append(ows())
-                append(if (parameter.quoted) quote(parameter.value) else parameter.value)
+                append(name).append(ows()).append('=').append(ows())
+                append(if (quoted) quote(value) else value)
             }
         }
 

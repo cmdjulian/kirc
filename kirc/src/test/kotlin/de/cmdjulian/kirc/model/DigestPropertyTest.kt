@@ -41,7 +41,7 @@ class DigestPropertyTest {
         val wrongLength = arbitrary { random ->
             val algorithm = random.pick(Digest.Algorithm.entries)
             Encoded(algorithm, stringOf(HEX, 1..200).bind())
-        }.filter { it.hex.length != it.algorithm.hexLength }
+        }.filter { (val algorithm, val hex) -> hex.length != algorithm.hexLength }
         checkAll(propertyConfig(), wrongLength) { [algorithm, hex] ->
             shouldThrow<IllegalArgumentException> { Digest.parse("$algorithm:$hex") }.message shouldBe
                 "invalid digest: \"$algorithm:$hex\" must have ${algorithm.hexLength} lowercase hex characters"

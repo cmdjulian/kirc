@@ -105,11 +105,11 @@ class ArchiveTransferTest {
 
     /** Checks that every layer of the image manifest [digest] in [repository] unpacks to the diff ids of its config. */
     private fun assertLayersMatchDiffIds(repository: String, digest: Digest) {
-        val manifest = ImageManifest.parse(pushedManifest(repository, digest).bytes)
-        val config = ImageConfig.parse(registry.blob(repository, manifest.config.digest)!!)
-        manifest.layers.map { layer ->
-            val bytes = registry.blob(repository, layer.digest)!!
-            Compression.sniff(bytes) shouldBe Compression.ofLayer(layer.mediaType)
+        (val configDescriptor = config, val layers) = ImageManifest.parse(pushedManifest(repository, digest).bytes)
+        val config = ImageConfig.parse(registry.blob(repository, configDescriptor.digest)!!)
+        layers.map { (val layerDigest = digest, val mediaType) ->
+            val bytes = registry.blob(repository, layerDigest)!!
+            Compression.sniff(bytes) shouldBe Compression.ofLayer(mediaType)
             Digest.of(ArchiveBuilder.decompress(bytes))
         } shouldBe config.rootfs.diffIds
     }
@@ -198,9 +198,9 @@ class ArchiveTransferTest {
         images.push(registry.reference("app:v1"), archive, TransferOption.parallelism(6), compression, TransferOption.progress(listener))
 
         if (compression == Compression.ZSTD) {
-            maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
+            maxRunning.get() shouldBe ArchiveImageSource.MAX_ZSTD_ENCODERS
         } else {
-            maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
+            maxRunning.get() shouldBeGreaterThan ArchiveImageSource.MAX_ZSTD_ENCODERS
         }
     }
 
@@ -501,26 +501,26 @@ class ArchiveTransferTest {
                 images.export(registry.reference("app:v1"), it, PlatformFilter.single(amd64), TransferOption.progress(listener))
             }.toByteArray()
 
-        val manifest = ImageManifest.parse(image.manifestBytes())
-        val blobs = listOf(image.digest, manifest.config.digest) + manifest.layers.map { it.digest }
+        (val config, val layers) = ImageManifest.parse(image.manifestBytes())
+        val blobs = listOf(image.digest, config.digest) + layers.map { it.digest }
         names(bytes) shouldContainExactly
             listOf("oci-layout", "index.json", "manifest.json", "repositories", "blobs/", "blobs/sha256/") +
             blobs.map { ArchiveBuilder.blob(it) }
         val entries = untar(bytes)
-        val entry = ImageIndex.parse(entries.getValue("index.json")).manifests.single()
-        entry.digest shouldBe image.digest
-        entry.annotations.shouldContain(Annotations.CONTAINERD_IMAGE_NAME, registry.reference("app:v1").toString()).shouldContain(
+        (val digest, val annotations) = ImageIndex.parse(entries.getValue("index.json")).manifests.single()
+        digest shouldBe image.digest
+        annotations.shouldContain(Annotations.CONTAINERD_IMAGE_NAME, registry.reference("app:v1").toString()).shouldContain(
             Annotations.REF_NAME,
             "v1",
         )
         val manifestJson = ArchiveJson.manifest(entries.getValue("manifest.json"), "test").single()
-        manifestJson.config shouldBe ArchiveBuilder.blob(manifest.config.digest)
+        manifestJson.config shouldBe ArchiveBuilder.blob(config.digest)
         manifestJson.repoTags.shouldContainExactly("${registry.registry.value}/app:v1")
-        manifestJson.layers shouldContainExactly manifest.layers.map { ArchiveBuilder.blob(it.digest) }
+        manifestJson.layers shouldContainExactly layers.map { ArchiveBuilder.blob(it.digest) }
         manifestJson.layerSources!!.keys.toList() shouldContainExactly configOf(image).rootfs.diffIds
         ArchiveJson.repositories(entries.getValue("repositories"), "test").shouldContain(
             "${registry.registry.value}/app",
-            mapOf("v1" to manifest.layers.last().digest.hex),
+            mapOf("v1" to layers.last().digest.hex),
         )
         blobs.forEach { entries.getValue(ArchiveBuilder.blob(it)) shouldBe (image.manifests[it]?.bytes ?: image.blobs.getValue(it)) }
         events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest } shouldContainExactlyInAnyOrder blobs.drop(1)
@@ -530,19 +530,19 @@ class ArchiveTransferTest {
     fun `OCI and legacy export layouts`() {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("base"), ImageBuilder.layer("app")), docker = true)
         registry.put("app", image, "v1")
-        val manifest = ImageManifest.parse(image.manifestBytes())
+        (val config, val layers) = ImageManifest.parse(image.manifestBytes())
 
         val oci = export(listOf("app:v1"), options(ArchiveFormat.OCI))
         names(oci) shouldContainExactly
             listOf("oci-layout", "index.json", "blobs/", "blobs/sha256/") +
-            (listOf(image.digest, manifest.config.digest) + manifest.layers.map { it.digest }).map { ArchiveBuilder.blob(it) }
+            (listOf(image.digest, config.digest) + layers.map { it.digest }).map { ArchiveBuilder.blob(it) }
 
         val legacy = export(listOf("app:v1"), options(ArchiveFormat.LEGACY))
-        val layerFiles = manifest.layers.flatMap { listOf("${it.digest.hex}/", "${it.digest.hex}/layer.tar") }
-        names(legacy) shouldContainExactly listOf("manifest.json", "repositories", "${manifest.config.digest.hex}.json") + layerFiles
+        val layerFiles = layers.flatMap { listOf("${it.digest.hex}/", "${it.digest.hex}/layer.tar") }
+        names(legacy) shouldContainExactly listOf("manifest.json", "repositories", "${config.digest.hex}.json") + layerFiles
         val entry = ArchiveJson.manifest(untar(legacy).getValue("manifest.json"), "test").single()
-        entry.config shouldBe "${manifest.config.digest.hex}.json"
-        entry.layers shouldContainExactly manifest.layers.map { "${it.digest.hex}/layer.tar" }
+        entry.config shouldBe "${config.digest.hex}.json"
+        entry.layers shouldContainExactly layers.map { "${it.digest.hex}/layer.tar" }
     }
 
     @ParameterizedTest(name = "{0}")
@@ -568,10 +568,11 @@ class ArchiveTransferTest {
                 val pushed = images.push(registry.reference("copy-${compression.name.lowercase()}:v1"), archive.source())
                 if (format == ArchiveFormat.LEGACY) {
                     // no manifest in a legacy archive: the generated one has the same layers and config
-                    val original = ImageManifest.parse(image.manifestBytes())
-                    val generated = ImageManifest.parse(registry.manifest("copy-${compression.name.lowercase()}", "v1")!!.bytes)
-                    generated.layers.map { it.digest } shouldBe original.layers.map { it.digest }
-                    generated.config.digest shouldBe original.config.digest
+                    (val originalLayers = layers, val originalConfig = config) = ImageManifest.parse(image.manifestBytes())
+                    (val generatedLayers = layers, val generatedConfig = config) =
+                        ImageManifest.parse(registry.manifest("copy-${compression.name.lowercase()}", "v1")!!.bytes)
+                    generatedLayers.map { it.digest } shouldBe originalLayers.map { it.digest }
+                    generatedConfig.digest shouldBe originalConfig.digest
                 } else {
                     pushed.digest shouldBe image.digest
                 }
@@ -633,18 +634,18 @@ class ArchiveTransferTest {
     fun `interrupting an export stops it, a path export leaves no file`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer(mapOf("big.txt" to "y".repeat(200_000)))))
         registry.put("app", image, "v1")
-        val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
+        (val layerDigest = digest, val layerSize = size) = ImageManifest.parse(image.manifestBytes()).layers.single()
         val release = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest == layer.digest) {
+            if (digest == layerDigest) {
                 // half of the layer, then nothing until the test ends
-                exchange.sendResponseHeaders(200, layer.size)
-                exchange.responseBody.write(registry.blob("app", digest)!!, 0, (layer.size / 2).toInt())
+                exchange.sendResponseHeaders(200, layerSize)
+                exchange.responseBody.write(registry.blob("app", digest)!!, 0, (layerSize / 2).toInt())
                 exchange.responseBody.flush()
                 release.await(20, TimeUnit.SECONDS)
                 exchange.close()
             }
-            digest == layer.digest
+            digest == layerDigest
         }
         val target = Files.createDirectories(dir.resolve("out")).resolve("app.tar")
         try {
@@ -652,7 +653,7 @@ class ArchiveTransferTest {
                 val started = CountDownLatch(1)
                 val options =
                     TransferOption.progress {
-                        if (it.kind == ProgressEvent.Kind.STARTED && it.descriptor.digest == layer.digest) started.countDown()
+                        if (it.kind == ProgressEvent.Kind.STARTED && it.descriptor.digest == layerDigest) started.countDown()
                     }
                 val failure = AtomicReference<Throwable>()
                 val caller = Thread.ofVirtual().start {

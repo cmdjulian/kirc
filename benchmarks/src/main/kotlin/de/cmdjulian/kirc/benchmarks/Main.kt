@@ -103,8 +103,8 @@ private fun pushImage(registry: URI, layers: List<Layer>) {
         transport.putSmall(registry.resolve("/v2/$IMAGE_REPOSITORY/blobs/uploads/"), "", config, true, configDigest)
         val manifest = """{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",""" +
             """"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"$configDigest","size":${config.size}},""" +
-            """"layers":[${layers.joinToString(",") {
-                """{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"${it.digest}","size":${it.size}}"""
+            """"layers":[${layers.joinToString(",") { (val digest, val size) ->
+                """{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"$digest","size":$size}"""
             }}]}"""
         transport.putSmall(
             registry.resolve("/v2/$IMAGE_REPOSITORY/manifests/latest"),
@@ -194,7 +194,9 @@ private fun report(settings: Settings, samples: List<Sample>): String = buildStr
     appendLine("|---|---|---|---|---|---|---|---|---|---|")
     for (operation in settings.operations) {
         for (variant in settings.variants) {
-            val rows = samples.filter { it.operation == operation && it.variant == variant }
+            val rows = samples.filter { (val sampleOperation = operation, val sampleVariant = variant) ->
+                sampleOperation == operation && sampleVariant == variant
+            }
             if (rows.isEmpty()) continue
             val gib = rows.first().bytes / (MIB * 1024)
             appendLine(
@@ -214,7 +216,9 @@ private fun report(settings: Settings, samples: List<Sample>): String = buildStr
     appendLine("|---|---|${"---|".repeat(settings.rounds)}")
     for (operation in settings.operations) {
         for (variant in settings.variants) {
-            val rows = samples.filter { it.operation == operation && it.variant == variant }
+            val rows = samples.filter { (val sampleOperation = operation, val sampleVariant = variant) ->
+                sampleOperation == operation && sampleVariant == variant
+            }
             if (rows.isEmpty()) continue
             val perRound = (0 until settings.rounds).map { round ->
                 median(rows.filter { it.round == round }.map { it.mibPerSecond }.sorted())

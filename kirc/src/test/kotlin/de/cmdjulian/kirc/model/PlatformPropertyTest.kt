@@ -107,14 +107,22 @@ class PlatformPropertyTest {
         const val COMPONENT = "abcdefghijklmnopqrstuvwxyz0123456789_-"
         const val OPTION = "abcXYZ019_.-%+()/"
 
-        val ARM64_VARIANTS = setOf("v8") + (0..9).map { "v8.$it" } + "v9" + (0..7).map { "v9.$it" }
+        val ARM64_VARIANTS = buildSet {
+            add("v8")
+            (0..9).mapTo(this) { "v8.$it" }
+            add("v9")
+            (0..7).mapTo(this) { "v9.$it" }
+        }
 
         fun arm(from: Int): List<String> = (from downTo 5).map { "linux/arm/v$it" }
 
         fun arm64v8(newestMinor: Int): List<String> = (newestMinor downTo 1).map { "linux/arm64/v8.$it" } + "linux/arm64"
 
-        fun arm64v9(minor: Int): List<String> =
-            (minor downTo 1).map { "linux/arm64/v9.$it" } + "linux/arm64/v9" + arm64v8(minOf(minor + 5, 9))
+        fun arm64v9(minor: Int): List<String> = buildList {
+            (minor downTo 1).mapTo(this) { "linux/arm64/v9.$it" }
+            add("linux/arm64/v9")
+            addAll(arm64v8(minOf(minor + 5, 9)))
+        }
 
         /**
          * containerd's platform vectors written out: the platforms a platform runs, most preferred first. arm64 runs the
@@ -128,7 +136,14 @@ class PlatformPropertyTest {
             for (version in 5..8) put("linux/arm/v$version", arm(version))
             put("linux/amd64", listOf("linux/amd64", "linux/386"))
             for (version in 2..4) {
-                put("linux/amd64/v$version", (version downTo 2).map { "linux/amd64/v$it" } + "linux/amd64" + "linux/386")
+                put(
+                    "linux/amd64/v$version",
+                    buildList {
+                        (version downTo 2).mapTo(this) { "linux/amd64/v$it" }
+                        add("linux/amd64")
+                        add("linux/386")
+                    },
+                )
             }
         }
 
