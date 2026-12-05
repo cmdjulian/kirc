@@ -784,9 +784,22 @@ private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         "--parallelism",
         help = "Maximum concurrent tag metadata fetches",
     ).int().default(DEFAULT_PARALLELISM)
-    private val targetRaw: String by argument("TARGET", help = "Registry host (catalog) or repository (tags)")
+    private val targetRaw: String by argument(
+        "TARGET",
+        help = "Registry host (catalog, e.g. ghcr.io) or repository (tags, e.g. ghcr.io/org/app)",
+    )
 
     override fun help(context: Context): String = "List repositories of a registry or tags of a repository."
+
+    override fun helpEpilog(context: Context): String = """
+        |**Examples:**
+        |
+        || Target | Command | Description |
+        ||---|---|---|
+        || Registry | `kirc ls ghcr.io` | List repositories in registry (with tag counts) |
+        || Repository | `kirc ls ghcr.io/org/app` | List newest tags with platforms, size, and layers |
+        || Wide | `kirc ls ghcr.io/org/app --wide` | Include labels, annotations, and env vars |
+    """.trimMargin()
 
     override suspend fun run() {
         if (json && plain) throw UsageError("--json and --plain exclude each other")
