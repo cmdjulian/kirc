@@ -393,6 +393,52 @@ internal object CliTables {
                         whitespace = Whitespace.NOWRAP
                     }
                     column(2) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(3) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(4) {
+                        width = ColumnWidth.Fixed(19)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(5) {
+                        width = ColumnWidth.Fixed(10)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(6) {
+                        width = ColumnWidth.Fixed(6)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(7) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(8) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("Step"),
+                            bold("Stage"),
+                            bold("Created"),
+                            bold("Layer"),
+                            bold("Digest"),
+                            bold("Size"),
+                            bold("Share"),
+                            bold("Distribution"),
+                            bold("Command"),
+                        )
+                    }
+                } else {
+                    column(1) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(2) {
                         width = ColumnWidth.Fixed(5)
                         whitespace = Whitespace.NOWRAP
                     }
@@ -419,7 +465,7 @@ internal object CliTables {
                     header {
                         row(
                             bold("Step"),
-                            bold("Stage"),
+                            bold("Created"),
                             bold("Layer"),
                             bold("Digest"),
                             bold("Size"),
@@ -428,38 +474,11 @@ internal object CliTables {
                             bold("Command"),
                         )
                     }
-                } else {
-                    column(1) {
-                        width = ColumnWidth.Fixed(5)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(2) {
-                        width = ColumnWidth.Fixed(19)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(3) {
-                        width = ColumnWidth.Fixed(10)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(4) {
-                        width = ColumnWidth.Fixed(6)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(5) {
-                        width = ColumnWidth.Fixed(20)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(6) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("Step"), bold("Layer"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Command"))
-                    }
                 }
                 body {
                     data.history.forEachIndexed { stepIdx, h ->
                         val stageCell = if (stepIdx < (appStartIdx ?: 0)) gray("base") else cyan("app")
+                        val createdCell = gray(formatHistoryTimestamp(h.created))
                         if (!h.emptyLayer && layerIdx < data.layers.size) {
                             val layer = data.layers[layerIdx]
                             val pct = layer.sizeBytes * 100.0 / totalLayersBytes
@@ -475,6 +494,7 @@ internal object CliTables {
                             val cells = buildList<Any> {
                                 add(gray(h.index.toString()))
                                 if (appStartIdx != null) add(stageCell)
+                                add(createdCell)
                                 add(cyan("#${layer.index}"))
                                 add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
                                 add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
@@ -487,6 +507,7 @@ internal object CliTables {
                             val cells = buildList<Any> {
                                 add(gray(h.index.toString()))
                                 if (appStartIdx != null) add(stageCell)
+                                add(createdCell)
                                 add(gray("-"))
                                 add(gray("-"))
                                 add(gray("-"))
@@ -512,6 +533,7 @@ internal object CliTables {
                         val cells = buildList<Any> {
                             add(gray("-"))
                             if (appStartIdx != null) add(gray("-"))
+                            add(gray("-"))
                             add(cyan("#${layer.index}"))
                             add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
                             add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
@@ -522,11 +544,17 @@ internal object CliTables {
                         row(*cells.toTypedArray())
                     }
                 }
-                if (appStartIdx != null) {
-                    captionBottom(gray("Stage (base vs app) inferred heuristically from builder/timestamps"))
-                }
             },
         )
+        if (appStartIdx != null) {
+            terminal.println("  ${gray("note: Stage (base vs app) inferred heuristically from builder/timestamps")}")
+        }
+    }
+
+    private fun formatHistoryTimestamp(raw: String): String {
+        if (raw.isEmpty()) return "-"
+        val parsed = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw.take(20)
+        return parsed.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString().replace('T', ' ')
     }
 
     private fun renderWaterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, color: TextStyle, width: Int = 20): String {
