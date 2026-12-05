@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.docker
 
 import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.image.ArchiveFormat
@@ -279,6 +280,98 @@ class DockerDaemonTest {
         try {
             DockerDaemon.connect("tcp://127.0.0.1:$port").use { daemon ->
                 daemon.exists(ImageReference.parse("alpine:3.21")).shouldBeTrue()
+            }
+        } finally {
+            server.close()
+            thread.interrupt()
+        }
+    }
+
+    @Test
+    fun `DockerEngineClient handles chunked streams, error statuses, and edge cases`(@TempDir emptyDir: Path) {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val responses = ArrayDeque<String>(
+            listOf(
+                "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;ext=1\r\nhello\r\n1\r\n!\r\n0\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 9\r\n\r\nnot found",
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\nboom",
+            ),
+        )
+        val thread = Thread.startVirtualThread {
+            try {
+                while (!server.isClosed) {
+                    val raw = synchronized(responses) { responses.removeFirstOrNull() } ?: break
+                    server.accept().use { sock ->
+                        val input = sock.inputStream
+                        val headerBuf = ByteArrayOutputStream()
+                        var prev = -1
+                        while (true) {
+                            val b = input.read()
+                            if (b == -1) break
+                            headerBuf.write(b)
+                            if (prev == '\n'.code && b == '\n'.code) break
+                            if (headerBuf.toString().endsWith("\r\n\r\n")) break
+                            prev = b
+                        }
+                        sock.outputStream.apply {
+                            write(raw.encodeToByteArray())
+                            flush()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            val client = DockerEngineClient.parse("http://127.0.0.1:$port")
+            client.request("POST", "/images/load", "application/x-tar") { out ->
+                out.write('x'.code)
+                out.write(ByteArray(0))
+            }.use { resp ->
+                resp.body.read(ByteArray(4), 0, 0) shouldBe 0
+                val bytes = ByteArrayOutputStream()
+                while (true) {
+                    val b = resp.body.read()
+                    if (b == -1) break
+                    bytes.write(b)
+                }
+                bytes.toByteArray().decodeToString() shouldBe "hello!"
+                resp.body.read() shouldBe -1
+            }
+
+            client.request("GET", "/_ping").use { resp ->
+                resp.body.read(ByteArray(4), 0, 0) shouldBe 0
+                resp.body.read().toChar() shouldBe 'o'
+                resp.body.read().toChar() shouldBe 'k'
+                resp.body.read() shouldBe -1
+            }
+
+            val daemon = DockerDaemon.connect("http://127.0.0.1:$port")
+            val ref = ImageReference.parse("alpine:3.21")
+            shouldThrow<UnexpectedStatusException> { daemon.exists(ref) }
+            shouldThrow<NotFoundException> { daemon.remove(ref) }
+            shouldThrow<NotFoundException> { daemon.source(ref) }
+            shouldThrow<UnexpectedStatusException> { daemon.load(ByteArrayInputStream(byteArrayOf(1))) }
+
+            val closedPort = ServerSocket(0).use { it.localPort }
+            shouldThrow<NetworkException> { DockerDaemon.connect("tcp://127.0.0.1:$closedPort").exists(ref) }
+
+            DockerEngineClient.parse(
+                "https://127.0.0.1:$port",
+                mapOf("DOCKER_TLS_VERIFY" to "1", "DOCKER_CERT_PATH" to emptyDir.toString()),
+            )
+            Files.writeString(emptyDir.resolve("cert.pem"), "")
+            Files.writeString(emptyDir.resolve("key.pem"), "not-a-pem")
+            shouldThrow<IllegalArgumentException> {
+                DockerEngineClient.parse(
+                    "https://127.0.0.1:$port",
+                    mapOf("DOCKER_CERT_PATH" to emptyDir.toString()),
+                )
             }
         } finally {
             server.close()
