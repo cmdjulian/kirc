@@ -33,6 +33,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
+import java.time.Duration as JavaDuration
 
 /**
  * The configuration DSL drives [RegistryClient.Builder]: a client configured with the DSL behaves like one configured
@@ -98,8 +99,8 @@ class RegistryClientDslTest {
             .maxAttempts(2)
             .maxParallelTransfers(7)
             .chunkSize(1024)
-            .connectTimeout(java.time.Duration.ofSeconds(10))
-            .idleTimeout(java.time.Duration.ofMinutes(1))
+            .connectTimeout(JavaDuration.ofSeconds(10))
+            .idleTimeout(JavaDuration.ofMinutes(1))
             .responseTimeout(null)
             .build()
 

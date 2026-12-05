@@ -32,8 +32,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -95,19 +97,17 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `a stalled lambda does not hold up the transfer, events are conflated but complete and ordered`(@TempDir dir: Path) {
+    suspend fun `a stalled lambda does not hold up the transfer, events are conflated but complete and ordered`(@TempDir dir: Path) {
         val image = bigImage(4)
         registry.put("app", image, "v1")
         val finished = CompletableDeferred<Unit>()
         val events = ArrayList<ProgressEvent>()
 
-        val result = runBlocking {
-            images.pull(registry.reference("app:v1"), signalling(dir, finished)) { event ->
-                // the first event waits until the transfer has finished: if the transfer waited for the lambda, it
-                // never would
-                if (events.isEmpty()) withTimeout(20.seconds) { finished.await() }
-                events += event
-            }
+        val result = images.pull(registry.reference("app:v1"), signalling(dir, finished)) { event ->
+            // the first event waits until the transfer has finished: if the transfer waited for the lambda, it never
+            // would
+            if (events.isEmpty()) withTimeout(20.seconds) { finished.await() }
+            events += event
         }
 
         val byBlob = events.groupBy { it.descriptor.digest }
@@ -128,17 +128,17 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `the lambda runs on the caller's dispatcher, one event at a time`(@TempDir dir: Path) {
+    suspend fun `the lambda runs on the caller's dispatcher, one event at a time`(@TempDir dir: Path) {
         registry.put("app", bigImage(3), "v1")
         val threads = CopyOnWriteArrayList<String>()
         var running = 0
         var maxRunning = 0
         Executors.newSingleThreadExecutor { Thread(it, "caller-thread") }.asCoroutineDispatcher().use { caller ->
-            runBlocking(caller) {
+            withContext(caller) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 3) {
                     threads += Thread.currentThread().name
                     maxRunning = maxOf(maxRunning, ++running)
-                    kotlinx.coroutines.delay(5.milliseconds)
+                    delay(5.milliseconds)
                     running--
                 }
             }
@@ -149,7 +149,7 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `an exception of the lambda cancels the transfer and is thrown`(@TempDir dir: Path) {
+    suspend fun `an exception of the lambda cancels the transfer and is thrown`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = (1..3).map { ImageBuilder.layer("l$it") })
         registry.put("app", image, "v1")
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
@@ -162,7 +162,7 @@ class SuspendingProgressTest {
         }
 
         val failure = shouldThrow<IllegalStateException> {
-            runBlocking(Dispatchers.Default) {
+            withContext(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 3) { event ->
                     if (event.kind == STARTED && event.descriptor.digest in layers) throw IllegalStateException("boom")
                 }
@@ -175,7 +175,7 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `a timeout inside the lambda is a failure, not a silent end of the progress`(@TempDir dir: Path) {
+    suspend fun `a timeout inside the lambda is a failure, not a silent end of the progress`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = (1..2).map { ImageBuilder.layer("l$it") })
         registry.put("app", image, "v1")
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
@@ -186,7 +186,7 @@ class SuspendingProgressTest {
         }
 
         val failure = shouldThrow<IllegalStateException> {
-            runBlocking(Dispatchers.Default) {
+            withContext(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 2) { event ->
                     if (event.kind == STARTED && event.descriptor.digest in layers) withTimeout(10.milliseconds) { awaitCancellation() }
                 }
@@ -200,7 +200,7 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `cancelling the caller cancels the transfer and the lambda`(@TempDir dir: Path) {
+    suspend fun `cancelling the caller cancels the transfer and the lambda`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = (1..2).map { ImageBuilder.layer("l$it") })
         registry.put("app", image, "v1")
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
@@ -212,7 +212,7 @@ class SuspendingProgressTest {
         val inLambda = CountDownLatch(1)
         val lambdaCancelled = CompletableDeferred<Boolean>()
 
-        runBlocking {
+        coroutineScope {
             val job = launch(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 2) {
                     inLambda.countDown()
@@ -235,7 +235,7 @@ class SuspendingProgressTest {
     }
 
     @Test
-    fun `without lambda there is no bridge`(): Unit = runBlocking {
+    suspend fun `without lambda there is no bridge`() {
         withProgress(null) { it }.shouldBeNull()
     }
 }

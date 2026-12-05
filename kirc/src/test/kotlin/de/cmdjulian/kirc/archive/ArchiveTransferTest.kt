@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ArchiveFormat
@@ -16,12 +18,14 @@ import de.cmdjulian.kirc.image.TestLayer
 import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.Transfers
 import de.cmdjulian.kirc.model.Annotations
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RootFs
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -57,10 +61,15 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 /** Import (archive to registry) and export (registry to archive) against a [FakeRegistry]. */
@@ -300,7 +309,7 @@ class ArchiveTransferTest {
         platforms[0].blobs.forEach { [digest, bytes] -> registry.blob("app", digest) shouldBe bytes }
 
         // a platform filter that the archive cannot serve
-        shouldThrow<de.cmdjulian.kirc.PlatformNotFoundException> {
+        shouldThrow<PlatformNotFoundException> {
             images.push(registry.reference("arm:v1"), file(dir, entries, compression), PlatformFilter.single(arm64))
         }
     }
@@ -379,9 +388,9 @@ class ArchiveTransferTest {
         ImageArchive.open(archive).use { it.verify() }
         val limited = ArchiveOption.maxZstdWindow(1L shl 20)
         ImageArchive.open(archive, limited).use { opened ->
-            shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { opened.verify() }.message shouldContain "window"
+            shouldThrow<CorruptArchiveException> { opened.verify() }.message shouldContain "window"
             val pushed =
-                shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { images.push(registry.reference("app:v1"), opened.source()) }
+                shouldThrow<CorruptArchiveException> { images.push(registry.reference("app:v1"), opened.source()) }
             pushed.message shouldContain "window"
         }
         registry.manifest("app", "v1").shouldBeNull()
@@ -425,7 +434,7 @@ class ArchiveTransferTest {
                 try {
                     val buffer = ByteArray(16 * 1024)
                     while (exchange.requestBody.read(buffer) >= 0) Thread.sleep(5)
-                } catch (_: java.io.IOException) {
+                } catch (_: IOException) {
                     // the client aborted the upload
                 } finally {
                     exchange.close()
@@ -434,7 +443,7 @@ class ArchiveTransferTest {
             exchange.requestMethod == "PATCH"
         }
         val [listener, events] = events()
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val failure = AtomicReference<Throwable>()
         ImageArchive.open(archive).use { opened ->
             val caller = Thread.ofVirtual().start {
                 try {
@@ -449,7 +458,7 @@ class ArchiveTransferTest {
                 Thread.sleep(10)
             }
             caller.interrupt()
-            withClue("the push stopped") { caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
+            withClue("the push stopped") { caller.join(Duration.ofSeconds(10)).shouldBeTrue() }
         }
         failure.get().shouldBeInstanceOf<InterruptedException>()
         registry.manifest("app", "v1").shouldBeNull()
@@ -624,14 +633,14 @@ class ArchiveTransferTest {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer(mapOf("big.txt" to "y".repeat(200_000)))))
         registry.put("app", image, "v1")
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
-        val release = java.util.concurrent.CountDownLatch(1)
+        val release = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
             if (digest == layer.digest) {
                 // half of the layer, then nothing until the test ends
                 exchange.sendResponseHeaders(200, layer.size)
                 exchange.responseBody.write(registry.blob("app", digest)!!, 0, (layer.size / 2).toInt())
                 exchange.responseBody.flush()
-                release.await(20, java.util.concurrent.TimeUnit.SECONDS)
+                release.await(20, TimeUnit.SECONDS)
                 exchange.close()
             }
             digest == layer.digest
@@ -639,12 +648,12 @@ class ArchiveTransferTest {
         val target = Files.createDirectories(dir.resolve("out")).resolve("app.tar")
         try {
             for (toPath in listOf(true, false)) {
-                val started = java.util.concurrent.CountDownLatch(1)
+                val started = CountDownLatch(1)
                 val options =
                     TransferOption.progress {
                         if (it.kind == ProgressEvent.Kind.STARTED && it.descriptor.digest == layer.digest) started.countDown()
                     }
-                val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+                val failure = AtomicReference<Throwable>()
                 val caller = Thread.ofVirtual().start {
                     try {
                         if (toPath) {
@@ -660,9 +669,9 @@ class ArchiveTransferTest {
                         failure.set(e)
                     }
                 }
-                withClue("the layer download started") { started.await(10, java.util.concurrent.TimeUnit.SECONDS).shouldBeTrue() }
+                withClue("the layer download started") { started.await(10, TimeUnit.SECONDS).shouldBeTrue() }
                 caller.interrupt()
-                withClue("the export stopped") { caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
+                withClue("the export stopped") { caller.join(Duration.ofSeconds(10)).shouldBeTrue() }
                 withClue("to a path: $toPath") { failure.get().shouldBeInstanceOf<InterruptedException>() }
             }
             withClue("no partial file") { Files.list(target.parent).use { it.toList() }.shouldBeEmpty() }
@@ -700,12 +709,12 @@ class ArchiveTransferTest {
         val tar = ImageBuilder.layer("sha512", Compression.NONE).bytes
         val gz = ArchiveBuilder.compress(tar, Compression.GZIP)
         val layerDigest = Digest.compute(ByteArrayInputStream(gz), Digest.Algorithm.SHA512)
-        val rootfs = de.cmdjulian.kirc.model.RootFs(diffIds = listOf(Digest.of(tar)))
+        val rootfs = RootFs(diffIds = listOf(Digest.of(tar)))
         val config = ImageConfig(architecture = "amd64", os = "linux", rootfs = rootfs).encode()
         val manifest = ImageManifest(
             MediaTypes.OCI_MANIFEST,
-            de.cmdjulian.kirc.model.Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
-            listOf(de.cmdjulian.kirc.model.Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, layerDigest, gz.size.toLong())),
+            Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
+            listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, layerDigest, gz.size.toLong())),
         ).encode()
         registry.blobs("long")[Digest.of(config)] = config
         registry.blobs("long")[layerDigest] = gz

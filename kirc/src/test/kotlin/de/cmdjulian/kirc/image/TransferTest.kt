@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.image
 
+import com.sun.net.httpserver.HttpExchange
+import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.PlatformNotFoundException
@@ -11,6 +13,8 @@ import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.transport.respond
@@ -52,9 +56,13 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
+import java.util.Arrays
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
@@ -217,7 +225,7 @@ class TransferTest {
     fun `pull into a callback sink`() {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a"), ImageBuilder.layer("b")), docker = true)
         registry.put("app", image)
-        val received = java.util.concurrent.ConcurrentHashMap<Digest, ByteArray>()
+        val received = ConcurrentHashMap<Digest, ByteArray>()
         val finished = AtomicReference<Descriptor>()
         val sink = object : ImageSink {
             override fun contains(descriptor: Descriptor) = false
@@ -230,7 +238,7 @@ class TransferTest {
                 received[descriptor.digest] = bytes
             }
 
-            override fun finish(reference: de.cmdjulian.kirc.model.ImageReference, root: Descriptor) = finished.set(root)
+            override fun finish(reference: ImageReference, root: Descriptor) = finished.set(root)
         }
 
         images.pull(registry.reference("app"), sink)
@@ -259,7 +267,7 @@ class TransferTest {
         val random = Random.nextBytes(3 * 1024 * 1024)
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(random, Digest.of(random), MediaTypes.OCI_LAYER_TAR)))
         registry.put("app", image)
-        val broken = java.util.concurrent.atomic.AtomicBoolean()
+        val broken = AtomicBoolean()
         registry.blobGet = { _, digest, exchange ->
             if (digest == Digest.of(random) && broken.compareAndSet(false, true)) {
                 exchange.sendResponseHeaders(200, random.size.toLong())
@@ -447,7 +455,7 @@ class TransferTest {
 
             caller.interrupt()
 
-            caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue()
+            caller.join(Duration.ofSeconds(10)).shouldBeTrue()
         }
         failure.get().shouldBeInstanceOf<InterruptedException>()
         Transfers.alive.get().shouldBeZero()
@@ -519,7 +527,7 @@ class TransferTest {
         shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), layout) }.message shouldContain "latest, other"
         shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "missing")) }
         images.push(registry.reference("x:v1"), ImageSource.ociLayout(layout, "other")).root.digest shouldBe index.manifests.single().digest
-        shouldThrow<de.cmdjulian.kirc.CorruptArchiveException> { images.push(registry.reference("x:v1"), dir.resolve("nothing")) }
+        shouldThrow<CorruptArchiveException> { images.push(registry.reference("x:v1"), dir.resolve("nothing")) }
     }
 
     @Test
@@ -597,7 +605,7 @@ class TransferTest {
 
             caller.interrupt()
 
-            withClue("the operation stopped") { caller.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
+            withClue("the operation stopped") { caller.join(Duration.ofSeconds(10)).shouldBeTrue() }
         }
         failure.get().shouldBeInstanceOf<InterruptedException>()
         Transfers.alive.get().shouldBeZero()
@@ -800,7 +808,7 @@ class TransferTest {
             val random = Random.nextBytes(3 * 1024 * 1024)
             val layer = Digest.of(random)
             registry.put("src", ImageBuilder.image(amd64, layers = listOf(TestLayer(random, layer, MediaTypes.OCI_LAYER_TAR))), "v1")
-            val broken = java.util.concurrent.atomic.AtomicBoolean()
+            val broken = AtomicBoolean()
             registry.blobGet = { _, digest, exchange ->
                 if (digest == layer && broken.compareAndSet(false, true)) {
                     exchange.sendResponseHeaders(200, random.size.toLong())
@@ -862,16 +870,16 @@ class TransferTest {
         override fun read(): Int = 0
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
-            java.util.Arrays.fill(b, off, off + len, 0)
+            Arrays.fill(b, off, off + len, 0)
             return len
         }
     }
 
-    private fun manifestOf(image: TestImage) = de.cmdjulian.kirc.model.ImageManifest.parse(image.manifestBytes())
+    private fun manifestOf(image: TestImage) = ImageManifest.parse(image.manifestBytes())
 
     companion object {
         /** Sends a bit of a body and then waits until the client goes away (or the server stops), counting down [aborted]. */
-        fun hang(exchange: com.sun.net.httpserver.HttpExchange, aborted: CountDownLatch) {
+        fun hang(exchange: HttpExchange, aborted: CountDownLatch) {
             try {
                 if (exchange.requestMethod == "PATCH" || exchange.requestMethod == "PUT") {
                     // read until the client aborts the request (its body is far larger than socket buffers)
@@ -906,7 +914,7 @@ class TransferTest {
             val active = AtomicInteger()
             val completed = AtomicInteger()
 
-            fun read(exchange: com.sun.net.httpserver.HttpExchange) {
+            fun read(exchange: HttpExchange) {
                 active.incrementAndGet()
                 val length = exchange.requestHeaders.getFirst("Content-Length")?.toLongOrNull()
                 var total = 0L
@@ -929,7 +937,7 @@ class TransferTest {
         }
 
         /** Sends a blob response of [size] bytes very slowly until the client aborts, then counts down [aborted]. */
-        fun dribble(exchange: com.sun.net.httpserver.HttpExchange, size: Long, aborted: CountDownLatch) {
+        fun dribble(exchange: HttpExchange, size: Long, aborted: CountDownLatch) {
             try {
                 exchange.sendResponseHeaders(200, size)
                 val out = exchange.responseBody

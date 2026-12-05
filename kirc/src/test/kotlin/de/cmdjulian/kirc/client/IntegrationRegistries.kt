@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.client
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import org.junit.jupiter.api.Assumptions
 import java.io.File
@@ -65,7 +66,7 @@ object IntegrationRegistries {
         val registry: Registry get() = Registry(endpoint(key))
 
         /** A new repository in this registry. */
-        fun repository(prefix: String): RepositoryRef = RepositoryRef(registry, de.cmdjulian.kirc.model.Repository(uniqueName(prefix)))
+        fun repository(prefix: String): RepositoryRef = RepositoryRef(registry, Repository(uniqueName(prefix)))
 
         /** Credentials with full access (anonymous for anonymous registries). */
         fun admin(): CredentialProvider = credentials(USER, PASSWORD)

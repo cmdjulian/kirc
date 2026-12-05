@@ -10,6 +10,7 @@ import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
 import io.kotest.assertions.withClue
@@ -27,11 +28,16 @@ import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.lang.management.ManagementFactory
 import java.lang.management.MemoryType
 import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Bounded resource usage (docs/v2-plan.md, "Resources"): a synthetic image with one 2 GiB and three 256 MiB layers,
@@ -90,7 +96,7 @@ class ResourceTest {
         bounded(OLD_GEN_LIMIT + ZSTD_ALLOWANCE) { client, layout ->
             val reference = SOURCE.repository("resource-archive").withTag("v1")
             step("push") { client.images().push(reference, image) }
-            val targets = HashMap<Compression, de.cmdjulian.kirc.model.ImageReference>()
+            val targets = HashMap<Compression, ImageReference>()
             for (compression in Compression.entries) {
                 val zstd = compression == Compression.ZSTD
                 val file = layout.resolve("image.tar.${compression.name.lowercase()}")
@@ -203,7 +209,7 @@ class ResourceTest {
      * Runs [block] with a client and a temporary layout directory (deleted afterwards), then checks the heap peaks,
      * that no temporary files are left and that the platform threads are back to where they were.
      */
-    private fun bounded(oldGenLimit: Long = OLD_GEN_LIMIT, block: (RegistryClient, java.nio.file.Path) -> Unit) {
+    private fun bounded(oldGenLimit: Long = OLD_GEN_LIMIT, block: (RegistryClient, Path) -> Unit) {
         IntegrationRegistries.assumeAvailable()
         val maxHeap = Runtime.getRuntime().maxMemory()
         println("max heap: ${maxHeap shr 20} MiB")
@@ -265,7 +271,7 @@ class ResourceTest {
         return fds.listFiles().orEmpty().mapNotNullTo(HashSet()) { fd ->
             try {
                 Files.readSymbolicLink(fd.toPath()).toString().takeUnless { it.startsWith("/dev/") }?.let { "${fd.name} -> $it" }
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 null // closed while listing (e.g. the directory stream itself)
             }
         }
@@ -276,9 +282,9 @@ class ResourceTest {
      * were transferred; it must stop promptly with `InterruptedException`, and no transfer thread may outlive it.
      */
     private fun interruptMidway(name: String, layers: List<Digest>, operation: (ProgressListener) -> Unit) {
-        val transferred = java.util.concurrent.ConcurrentHashMap<Digest, Long>()
+        val transferred = ConcurrentHashMap<Digest, Long>()
         val listener = ProgressListener { transferred[it.descriptor.digest] = it.bytes }
-        val failure = java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val failure = AtomicReference<Throwable>()
         val caller = Thread.ofVirtual().start {
             try {
                 operation(listener)
@@ -294,7 +300,7 @@ class ResourceTest {
             (layers.all { (transferred[it] ?: 0) > 0 } && transferred.values.sum() >= 64L shl 20) || !caller.isAlive
         }
         caller.interrupt()
-        withClue("$name stopped") { caller.join(java.time.Duration.ofSeconds(30)).shouldBeTrue() }
+        withClue("$name stopped") { caller.join(Duration.ofSeconds(30)).shouldBeTrue() }
         withClue("$name failure") { failure.get().shouldBeInstanceOf<InterruptedException>() }
         // the operation returns only after all of its transfer threads ended
         withClue("$name: transfer threads alive") { Transfers.alive.get().shouldBeZero() }

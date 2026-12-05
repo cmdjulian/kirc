@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.transport
 
+import com.sun.net.httpserver.HttpExchange
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -18,8 +19,11 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.IOException
 import java.io.InputStream
+import java.net.URI
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
+import java.time.Duration
 import java.util.SplittableRandom
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -212,7 +216,7 @@ abstract class HttpTransportContract {
         val size = 3L * 1024 * 1024 + 5
         val file = Files.createTempFile("kirc-upload", ".bin")
         try {
-            Generated(size).inputStream().use { Files.copy(it, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+            Generated(size).inputStream().use { Files.copy(it, file, StandardCopyOption.REPLACE_EXISTING) }
             val received = receiveUploads()
 
             client.execute(HttpRequest("PUT", server.uri("/upload"), Headers.EMPTY, RequestBody.File(file))).close()
@@ -349,7 +353,7 @@ abstract class HttpTransportContract {
 
         thread.interrupt()
 
-        withClue("the exchange stopped") { thread.join(java.time.Duration.ofSeconds(10)).shouldBeTrue() }
+        withClue("the exchange stopped") { thread.join(Duration.ofSeconds(10)).shouldBeTrue() }
         failure.get().shouldBeInstanceOf<InterruptedException>()
         withClue("server saw the connection close") { aborted.await(20, TimeUnit.SECONDS).shouldBeTrue() }
     }
@@ -358,7 +362,7 @@ abstract class HttpTransportContract {
     fun `connection failures are IOExceptions`() {
         val port = TestServer.http().use { it.port } // closed again: nothing listens there
 
-        shouldThrow<IOException> { client.execute(HttpRequest("GET", java.net.URI("http://127.0.0.1:$port/v2/"))) }
+        shouldThrow<IOException> { client.execute(HttpRequest("GET", URI("http://127.0.0.1:$port/v2/"))) }
     }
 
     @Test
@@ -424,7 +428,7 @@ abstract class HttpTransportContract {
         return aborted
     }
 
-    private fun writeUntilClosed(exchange: com.sun.net.httpserver.HttpExchange, aborted: CountDownLatch) {
+    private fun writeUntilClosed(exchange: HttpExchange, aborted: CountDownLatch) {
         val chunk = ByteArray(64 * 1024)
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         try {

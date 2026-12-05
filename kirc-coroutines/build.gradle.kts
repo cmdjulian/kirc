@@ -29,6 +29,11 @@ graalvmNative {
         // Files.createTempFile reads java.io.tmpdir once, at image build time in a native image
         buildArgs.add("-Djava.io.tmpdir=${testTmpDir.absolutePath}")
         runtimeArgs.add("-Djava.io.tmpdir=${testTmpDir.absolutePath}")
+        // The tests are suspend functions, which JUnit discovers at image build time and calls through kotlin-reflect:
+        // the descriptors it builds then end up in the image heap, and with them classes of the whole kotlin package.
+        // Test image only: kirc itself does not use kotlin-reflect, and the other modules' native tests and the native
+        // CLI keep the Kotlin standard library initialized at run time
+        buildArgs.add("--initialize-at-build-time=kotlin")
     }
 }
 tasks.named("nativeTestCompile") {

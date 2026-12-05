@@ -40,6 +40,7 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import java.net.http.HttpRequest as JdkRequest
@@ -183,7 +184,7 @@ class DockerConfigIntegrationTest {
     private class OAuthTokenService(private val upstream: String, private val user: Credentials.Basic) : AutoCloseable {
         private val server = TestServer.http()
         private val http = HttpClient.newBuilder().executor { Thread.ofVirtual().start(it) }.build()
-        private val validTokens = java.util.concurrent.ConcurrentHashMap.newKeySet<String>().apply { add("kirc-refresh") }
+        private val validTokens = ConcurrentHashMap.newKeySet<String>().apply { add("kirc-refresh") }
         private val issued = AtomicInteger()
         val forms: MutableList<Map<String, String>> = CopyOnWriteArrayList()
         val realm: String = server.uri("/oauth/token").toString()

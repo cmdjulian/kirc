@@ -13,6 +13,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RootFs
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import java.io.ByteArrayOutputStream
@@ -144,7 +145,7 @@ object ImageBuilder {
             variant = platform.variant.takeIf { configPlatform },
             created = "1970-01-01T00:00:00Z",
             config = ContainerConfig(cmd = cmd, env = listOf("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")),
-            rootfs = de.cmdjulian.kirc.model.RootFs(diffIds = layers.map { it.diffId }),
+            rootfs = RootFs(diffIds = layers.map { it.diffId }),
             history = layers.map { History(created = "1970-01-01T00:00:00Z", createdBy = "kirc test") },
         ).encode()
         val configType = if (docker) MediaTypes.DOCKER_CONFIG else MediaTypes.OCI_CONFIG

@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RequestBody
@@ -32,6 +33,7 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.MethodSource
 import java.io.ByteArrayInputStream
@@ -90,7 +92,7 @@ class RegistryClientIntegrationTest {
                 listOf(
                     image.pushed.toDescriptor().copy(
                         mediaType = MediaTypes.OCI_MANIFEST,
-                        platform = de.cmdjulian.kirc.model.Platform("linux", "amd64"),
+                        platform = Platform("linux", "amd64"),
                     ),
                 ),
             ).encode()
@@ -151,7 +153,7 @@ class RegistryClientIntegrationTest {
 
     @ParameterizedTest(name = "{displayName} [{0}]")
     @MethodSource("targets")
-    fun `monolithic, streamed and chunked uploads`(target: Target, @org.junit.jupiter.api.io.TempDir dir: Path) {
+    fun `monolithic, streamed and chunked uploads`(target: Target, @TempDir dir: Path) {
         target.client().use { client ->
             val repository = target.repository("upload")
 
@@ -206,7 +208,7 @@ class RegistryClientIntegrationTest {
 
     @ParameterizedTest(name = "{displayName} [{0}]")
     @MethodSource("targets")
-    fun `blob download, range, sinks and delete`(target: Target, @org.junit.jupiter.api.io.TempDir dir: Path) {
+    fun `blob download, range, sinks and delete`(target: Target, @TempDir dir: Path) {
         target.client().use { client ->
             val repository = target.repository("blob")
             val content = Random.nextBytes(1024 * 1024 + 3)

@@ -21,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.Base64
 
 class DockerConfigTest {
@@ -394,7 +395,7 @@ class DockerConfigTest {
         Files.readString(path).shouldStartWith("{\n\t\"auths\": {") shouldEndWith "}\n"
         Files.list(path.parent).use { it.map { p -> p.fileName.toString() }.toList() }.shouldContainExactly("config.json")
         if (path.fileSystem.supportedFileAttributeViews().contains("posix")) {
-            java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(path)) shouldBe "rw-------"
+            PosixFilePermissions.toString(Files.getPosixFilePermissions(path)) shouldBe "rw-------"
         }
     }
 
@@ -403,7 +404,7 @@ class DockerConfigTest {
         if (!dir.fileSystem.supportedFileAttributeViews().contains("posix")) return
         val real = dir.resolve("dotfiles/config.json")
         DockerConfig.of("a.io", Credentials.Basic("a", "p")).write(real)
-        Files.setPosixFilePermissions(real, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r-----"))
+        Files.setPosixFilePermissions(real, PosixFilePermissions.fromString("rw-r-----"))
         val link = Files.createDirectories(dir.resolve(".docker")).resolve("config.json")
         Files.createSymbolicLink(link, Path.of("../dotfiles/config.json"))
 
@@ -411,7 +412,7 @@ class DockerConfigTest {
 
         Files.isSymbolicLink(link).shouldBeTrue()
         DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
-        java.nio.file.attribute.PosixFilePermissions.toString(Files.getPosixFilePermissions(real)) shouldBe "rw-r-----"
+        PosixFilePermissions.toString(Files.getPosixFilePermissions(real)) shouldBe "rw-r-----"
         Files.list(link.parent).use { it.count() } shouldBe 1
     }
 

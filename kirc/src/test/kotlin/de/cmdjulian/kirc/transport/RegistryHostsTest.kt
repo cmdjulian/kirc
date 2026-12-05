@@ -23,6 +23,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import java.net.URI
 import java.time.Duration
+import javax.net.ssl.SSLContext
 
 @Timeout(60)
 class RegistryHostsTest {
@@ -163,7 +164,7 @@ class RegistryHostsTest {
     @Test
     fun `insecureRegistries cannot be combined with a custom SSLContext`() {
         shouldThrow<IllegalStateException> {
-            JdkHttpTransport.builder().sslContext(javax.net.ssl.SSLContext.getDefault()).insecureRegistries(RegistryHosts.DEFAULT).build()
+            JdkHttpTransport.builder().sslContext(SSLContext.getDefault()).insecureRegistries(RegistryHosts.DEFAULT).build()
         }
     }
 }

@@ -183,7 +183,10 @@ dependencies {
  * themselves (JUnit, AssertJ, kotest, the test classes, e.g. the facade parity tests' `java.lang.reflect`) are left out
  * with a caller filter, so what remains is what kirc's main code (or a library on its behalf) would need metadata for.
  * `kotlin-reflect` (a dependency of kotest only) is not on the classpath of `agentTest`: kotest's data class check
- * would make it parse the annotations of every compared kirc class through JDK frames no caller filter can name.
+ * would make it parse the annotations of every compared kirc class. Except in kirc-coroutines, whose tests are `suspend`
+ * functions, which JUnit calls through kotlin-reflect: there, callers in `kotlin.reflect` and the JDK's annotation
+ * parser (`sun.reflect.annotation`/`.generics`, resolving e.g. the serializer class of `@Serializable(with = …)`) are
+ * filtered too.
  * Needs a GraalVM JDK 21 the toolchain can find (GRAALVM_HOME/JAVA_HOME of a GraalVM, or SDKMAN); CI runs it in the
  * native job.
  */
@@ -207,8 +210,9 @@ fun Project.reflectionGuard() {
         testClassesDirs = test.get().testClassesDirs
         // without kotlin-reflect, which only kotest brings in: kotest uses it to detect data classes (and falls back
         // without it), which parses the annotations of the compared classes and records them all. kirc does not use
-        // it, and applications without it are what the guard is about
-        classpath = test.get().classpath.filter { !it.name.startsWith("kotlin-reflect-") }
+        // it, and applications without it are what the guard is about. kirc-coroutines keeps it: JUnit runs `suspend`
+        // test functions through kotlin-reflect (the caller filter below leaves those accesses out)
+        classpath = test.get().classpath.filter { project.name == "kirc-coroutines" || !it.name.startsWith("kotlin-reflect-") }
         systemProperties(test.get().systemProperties)
         useJUnitPlatform { excludeTags("docker-parity") }
         // kotlinx.coroutines recovers stack traces of exceptions (copying them reflectively) when assertions are on,
@@ -231,9 +235,10 @@ fun Project.reflectionGuard() {
         doFirst {
             agentOutput.get().asFile.deleteRecursively()
             (systemProperties["java.io.tmpdir"] as String?)?.let { File(it).mkdirs() }
-            // last matching rule wins: everything, except calls from the tests and their frameworks
+            // last matching rule wins: everything, except calls from the tests and their frameworks (kotlin-reflect and
+            // the JDK annotation parsing it drives: kirc does not use them, see agentTest's classpath)
             val excluded = listOf("org.junit.**", "org.opentest4j.**", "org.assertj.**", "io.kotest.**", "org.gradle.**", "worker.org.gradle.**") +
-                testClassNames()
+                listOf("kotlin.reflect.**", "sun.reflect.annotation.**", "sun.reflect.generics.**") + testClassNames()
             val rules = listOf("""{"includeClasses":"**"}""") + excluded.map { """{"excludeClasses":"$it"}""" }
             callerFilter.get().asFile.apply { parentFile.mkdirs() }.writeText("{\"rules\":[\n" + rules.joinToString(",\n") + "\n]}\n")
         }

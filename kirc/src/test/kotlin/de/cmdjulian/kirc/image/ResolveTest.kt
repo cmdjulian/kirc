@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
@@ -211,7 +212,7 @@ class ResolveTest {
 
     /** The test image of [digest] within [image], with its index descriptor. */
     private fun sub(image: TestImage, digest: Digest): TestImage {
-        val descriptor: Descriptor = de.cmdjulian.kirc.model.ImageIndex.parse(image.manifestBytes()).manifests.first { it.digest == digest }
+        val descriptor: Descriptor = ImageIndex.parse(image.manifestBytes()).manifests.first { it.digest == digest }
         return TestImage(descriptor, image.manifests.filterKeys { it == digest }, image.blobs)
     }
 }

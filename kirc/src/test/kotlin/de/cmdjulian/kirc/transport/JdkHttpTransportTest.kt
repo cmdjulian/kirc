@@ -11,11 +11,16 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldStartWith
+import org.junit.jupiter.api.Assumptions
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.ProxySelector
+import java.net.SocketAddress
 import java.net.URI
 import java.security.KeyStore
+import java.security.cert.X509Certificate
 import java.time.Duration
 import java.util.Base64
 import java.util.concurrent.CountDownLatch
@@ -156,7 +161,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
             .proxyCredentials("proxyuser", "proxypass".toCharArray())
             .build().closeLater()
         val disabled = System.getProperty("jdk.http.auth.tunneling.disabledSchemes", "Basic")
-        org.junit.jupiter.api.Assumptions.assumeTrue(disabled.split(',').any { it.trim().equals("Basic", ignoreCase = true) })
+        Assumptions.assumeTrue(disabled.split(',').any { it.trim().equals("Basic", ignoreCase = true) })
 
         transport.execute(HttpRequest("GET", URI("https://registry.invalid/v2/"))).use { response ->
             response.status shouldBe 407
@@ -169,9 +174,9 @@ class JdkHttpTransportTest : HttpTransportContract() {
         val server = TestServer.http().closeLater()
         server.handler = { it.respond(200) }
         val direct = object : ProxySelector() {
-            override fun select(uri: URI) = listOf(java.net.Proxy.NO_PROXY)
+            override fun select(uri: URI) = listOf(Proxy.NO_PROXY)
 
-            override fun connectFailed(uri: URI?, sa: java.net.SocketAddress?, ioe: java.io.IOException?) = Unit
+            override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) = Unit
         }
         val withoutProxy = JdkHttpTransport.builder().proxyCredentials("u", "p".toCharArray()).build().closeLater()
         val directSelector = JdkHttpTransport.builder().proxy(direct).proxyCredentials("u", "p".toCharArray()).build().closeLater()
@@ -186,7 +191,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
     fun `trusted certificates extend the default trust store`() {
         val tls = TestServer.https(TestServer.keyStore("server.p12")).closeLater()
         tls.handler = { it.respond(200, "secure") }
-        val certificate = TestServer.keyStore("server.p12").getCertificate("server") as java.security.cert.X509Certificate
+        val certificate = TestServer.keyStore("server.p12").getCertificate("server") as X509Certificate
         val transport = JdkHttpTransport.builder().trustedCertificates(listOf(certificate)).build().closeLater()
 
         transport.execute(HttpRequest("GET", tls.uri("/v2/"))).use { it.status shouldBe 200 }

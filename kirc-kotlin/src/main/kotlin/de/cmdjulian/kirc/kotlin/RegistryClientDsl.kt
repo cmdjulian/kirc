@@ -10,6 +10,7 @@ import java.net.URI
 import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.toJavaDuration
+import java.time.Duration as JavaDuration
 
 /** Marks the kirc configuration DSL: a nested block does not see the functions of the blocks around it. */
 @DslMarker
@@ -295,7 +296,7 @@ public class TimeoutsDsl internal constructor() {
         response?.let { builder.responseTimeout(it.toJava()) }
     }
 
-    private fun Duration.toJava(): java.time.Duration? = if (this == Duration.INFINITE) null else toJavaDuration()
+    private fun Duration.toJava(): JavaDuration? = if (this == Duration.INFINITE) null else toJavaDuration()
 }
 
 /** The blob transfers of the high-level operations. `null` keeps the default. */

@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.ApiMethods.signature
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ImageOperations
+import de.cmdjulian.kirc.model.RepositoryRef
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainAll
@@ -93,7 +94,7 @@ class FacadeParityTest {
             }
         }
         val tagPages =
-            ReactiveRegistryClient::class.java.getMethod("tagPages", de.cmdjulian.kirc.model.RepositoryRef::class.java, Int::class.java)
+            ReactiveRegistryClient::class.java.getMethod("tagPages", RepositoryRef::class.java, Int::class.java)
         tagPages.returnType shouldBe Flux::class.java
     }
 

@@ -125,7 +125,7 @@ object DockerParityEnvironment {
             .build()
     }
 
-    private val environment: kotlin.Result<Environment> by lazy { runCatching { start() } }
+    private val environment by lazy { runCatching { start() } }
 
     /** Skips the calling test without the environment (fails if the integration tests are required, as in CI). */
     fun assumeAvailable() {

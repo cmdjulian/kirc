@@ -5,6 +5,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayOutputStream
 
 class LayerTest {
     @Test
@@ -12,7 +13,7 @@ class LayerTest {
         val size = 3L * BUFFER_SIZE + 123
         val whole = RandomDataStream(7, size).readAllBytes()
         val small = RandomDataStream(7, size).use { input ->
-            val out = java.io.ByteArrayOutputStream()
+            val out = ByteArrayOutputStream()
             val buffer = ByteArray(1000)
             while (true) {
                 val n = input.read(buffer)
