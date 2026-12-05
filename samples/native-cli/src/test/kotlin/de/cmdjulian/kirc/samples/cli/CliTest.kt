@@ -81,4 +81,12 @@ class CliTest {
         ProgressRenderer.formatBytes(2048) shouldBe "2.0 KiB"
         ProgressRenderer.formatBytes(5 * 1024 * 1024) shouldBe "5.0 MiB"
     }
+
+    @Test
+    fun `sortTagsNewestFirst orders latest and semver tags descending`() {
+        val sorted = sortTagsNewestFirst(
+            listOf("3.5.0", "5.3.0-alpha.2", "4.11.0", "latest", "5.3.0", "4.1.2", "dev"),
+        )
+        sorted shouldBe listOf("latest", "5.3.0", "5.3.0-alpha.2", "4.11.0", "4.1.2", "3.5.0", "dev")
+    }
 }

@@ -2,10 +2,13 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.BorderType
 import com.github.ajalt.mordant.rendering.OverflowWrap
+import com.github.ajalt.mordant.rendering.TextColors.blue
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
+import com.github.ajalt.mordant.rendering.TextColors.magenta
 import com.github.ajalt.mordant.rendering.TextColors.yellow
+import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.table.Borders
@@ -15,6 +18,7 @@ import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
 import com.github.ajalt.mordant.widgets.Panel
 import com.github.ajalt.mordant.widgets.Text
+import java.util.Locale
 
 internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
 
@@ -26,7 +30,11 @@ internal data class InspectViewData(
     val repository: String,
     val reference: String,
     val digest: String,
+    val selectedManifestDigest: String,
+    val isIndex: Boolean,
     val mediaType: String,
+    val configDigest: String,
+    val configSizeBytes: Long,
     val architecture: String,
     val os: String,
     val platformSelection: String,
@@ -77,8 +85,14 @@ internal object CliTables {
                 overflowWrap = OverflowWrap.BREAK_WORD
             }
             body {
+                val kindText = if (data.isIndex) {
+                    "Multi-platform Index (${data.platforms.size} entries)"
+                } else {
+                    "Single Image Manifest"
+                }
                 row(gray("Repository"), bold(data.repository))
                 row(gray("Reference"), cyan(data.reference))
+                row(gray("Kind"), yellow(kindText))
                 row(gray("Digest"), data.digest)
                 row(gray("Media Type"), data.mediaType)
                 row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
@@ -105,10 +119,22 @@ internal object CliTables {
             ),
         )
 
+        renderManifestTree(data)
+
         if (data.platforms.isNotEmpty()) {
             printSectionTitle("Platforms (${data.platforms.size})")
             terminal.println(
                 sectionTable {
+                    column(0) { whitespace = Whitespace.NOWRAP }
+                    column(1) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    column(2) { whitespace = Whitespace.NOWRAP }
+                    column(3) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
                     header {
                         row(bold("Platform"), bold("Digest"), bold("Size"), bold("Media Type"))
                     }
@@ -153,19 +179,45 @@ internal object CliTables {
         }
 
         if (data.layers.isNotEmpty()) {
-            printSectionTitle("Layers (${data.layers.size})")
+            val totalLayersBytes = data.layers.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+            printSectionTitle("Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })})")
+            val barColors = listOf(cyan, green, yellow, magenta, blue)
+            var cumulativeBytes = 0L
             terminal.println(
                 sectionTable {
+                    column(0) { whitespace = Whitespace.NOWRAP }
+                    column(1) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    column(2) { whitespace = Whitespace.NOWRAP }
+                    column(3) { whitespace = Whitespace.NOWRAP }
+                    column(4) { whitespace = Whitespace.NOWRAP }
+                    column(5) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
                     header {
-                        row(bold("#"), bold("Digest"), bold("Media Type"), bold("Size"))
+                        row(bold("#"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Media Type"))
                     }
                     body {
-                        for (layer in data.layers) {
+                        data.layers.forEachIndexed { idx, layer ->
+                            val pct = layer.sizeBytes * 100.0 / totalLayersBytes
+                            val pctText = String.format(Locale.US, "%5.1f%%", pct)
+                            val bar = renderWaterfallBar(
+                                startBytes = cumulativeBytes,
+                                sizeBytes = layer.sizeBytes,
+                                totalBytes = totalLayersBytes,
+                                color = barColors[idx % barColors.size],
+                            )
+                            cumulativeBytes += layer.sizeBytes
                             row(
                                 gray(layer.index.toString()),
                                 layer.digest,
-                                gray(layer.mediaType),
                                 green(ProgressRenderer.formatBytes(layer.sizeBytes)),
+                                pctText,
+                                bar,
+                                gray(layer.mediaType),
                             )
                         }
                     }
@@ -217,6 +269,7 @@ internal object CliTables {
     fun renderInspectPlain(data: InspectViewData) {
         println("Repository: ${data.repository}")
         println("Reference: ${data.reference}")
+        println("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
         println("Digest: ${data.digest}")
         println("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
         println("Created: ${data.created}")
@@ -308,6 +361,51 @@ internal object CliTables {
         }
     }
 
+    private fun renderManifestTree(data: InspectViewData) {
+        printSectionTitle("Manifest Tree")
+        val rootDigest = data.digest.removePrefix("sha256:").take(12)
+        val cfgDigest = data.configDigest.removePrefix("sha256:").take(12)
+        val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
+        val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
+        if (data.isIndex && data.platforms.isNotEmpty()) {
+            terminal.println("${cyan(data.reference)} ${gray("(index sha256:$rootDigest · ${data.platforms.size} entries)")}")
+            val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
+            data.platforms.forEachIndexed { idx, p ->
+                val isLast = idx == data.platforms.lastIndex
+                val branch = if (isLast) "└──" else "├──"
+                val childPrefix = if (isLast) "    " else "│   "
+                val shortDigest = p.digest.removePrefix("sha256:").take(12)
+                val isSelected = idx == selectedIdx
+                val marker = if (isSelected) green("▸ ") else "  "
+                val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
+                terminal.println(
+                    "${gray(branch)} $marker${bold(p.platform)} " +
+                        "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)})")}$badge",
+                )
+                if (isSelected) {
+                    terminal.println("${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+                    terminal.println("${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+                }
+            }
+        } else {
+            terminal.println(
+                "${cyan(data.reference)} ${gray("(manifest sha256:$rootDigest · ${data.os}/${data.architecture})")}  ${green("[inspecting]")}",
+            )
+            terminal.println("${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+            terminal.println("${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+        }
+    }
+
+    private fun renderWaterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, color: TextStyle, width: Int = 20): String {
+        val startCol = ((startBytes.toDouble() / totalBytes) * width).toInt().coerceIn(0, width - 1)
+        val endCol = (((startBytes + sizeBytes).toDouble() / totalBytes) * width).toInt()
+            .coerceIn(if (sizeBytes > 0) startCol + 1 else startCol, width)
+        val prefix = gray("░".repeat(startCol))
+        val fill = if (sizeBytes > 0) color("█".repeat((endCol - startCol).coerceAtLeast(1))) else ""
+        val suffix = gray("░".repeat((width - endCol).coerceAtLeast(0)))
+        return "$prefix$fill$suffix"
+    }
+
     private fun printSectionTitle(title: String) {
         terminal.println()
         terminal.println(bold(title))
@@ -349,3 +447,38 @@ internal object CliTables {
         )
     }
 }
+
+private val SEMVER_REGEX = Regex("""^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
+
+internal fun sortTagsNewestFirst(tags: List<String>): List<String> = tags.sortedWith(
+    Comparator { a, b ->
+        if (a == b) return@Comparator 0
+        if (a == "latest") return@Comparator -1
+        if (b == "latest") return@Comparator 1
+        val sa = SEMVER_REGEX.matchEntire(a)
+        val sb = SEMVER_REGEX.matchEntire(b)
+        when {
+            sa != null && sb != null -> {
+                val maj = (sb.groupValues[1].toLongOrNull() ?: 0L).compareTo(sa.groupValues[1].toLongOrNull() ?: 0L)
+                if (maj != 0) return@Comparator maj
+                val min = (sb.groupValues[2].toLongOrNull() ?: 0L).compareTo(sa.groupValues[2].toLongOrNull() ?: 0L)
+                if (min != 0) return@Comparator min
+                val pat = (sb.groupValues[3].toLongOrNull() ?: 0L).compareTo(sa.groupValues[3].toLongOrNull() ?: 0L)
+                if (pat != 0) return@Comparator pat
+                val preA = sa.groupValues[4]
+                val preB = sb.groupValues[4]
+                when {
+                    preA.isEmpty() && preB.isNotEmpty() -> -1
+                    preA.isNotEmpty() && preB.isEmpty() -> 1
+                    else -> preB.compareTo(preA)
+                }
+            }
+
+            sa != null -> -1
+
+            sb != null -> 1
+
+            else -> b.compareTo(a)
+        }
+    },
+)

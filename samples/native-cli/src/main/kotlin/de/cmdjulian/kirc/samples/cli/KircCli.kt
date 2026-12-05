@@ -594,7 +594,7 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 val tags = if (noTags) {
                     emptyList()
                 } else {
-                    runCatching { client.tags(target.reference.repositoryRef) }.getOrDefault(
+                    runCatching { sortTagsNewestFirst(client.tags(target.reference.repositoryRef)) }.getOrDefault(
                         emptyList(),
                     )
                 }
@@ -631,7 +631,9 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     repository = target.reference.repositoryRef.toString(),
                     reference = target.reference.familiarString,
                     digest = (topLevel?.digest ?: resolved.digest).toString(),
-                    mediaType = manifest.mediaType.orEmpty(),
+                    selectedManifestDigest = resolved.manifest.digest.toString(),
+                    isIndex = index != null,
+                    mediaType = (topLevel?.mediaType ?: manifest.mediaType).orEmpty(),
                     platformSelection = platformSelection,
                     manifest = manifest,
                     config = config,
@@ -691,6 +693,8 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                                 repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
                                 reference = image.reference?.familiarString ?: path.toString(),
                                 digest = meta.manifest.digest.toString(),
+                                selectedManifestDigest = meta.manifest.digest.toString(),
+                                isIndex = false,
                                 mediaType = manifest.mediaType.orEmpty(),
                                 platformSelection = platformSelection,
                                 manifest = manifest,
@@ -717,6 +721,8 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         repository: String,
         reference: String,
         digest: String,
+        selectedManifestDigest: String,
+        isIndex: Boolean,
         mediaType: String,
         platformSelection: String,
         manifest: ImageManifest,
@@ -737,7 +743,11 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             repository = repository,
             reference = reference,
             digest = digest,
+            selectedManifestDigest = selectedManifestDigest,
+            isIndex = isIndex,
             mediaType = mediaType,
+            configDigest = manifest.config.digest.toString(),
+            configSizeBytes = manifest.config.size,
             architecture = config.architecture,
             os = config.os,
             platformSelection = platformSelection,
@@ -796,7 +806,7 @@ private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                                 async {
                                     semaphore.withPermit {
                                         val tags = runCatching {
-                                            client.tags(RepositoryRef(registry, Repository(repoName)))
+                                            sortTagsNewestFirst(client.tags(RepositoryRef(registry, Repository(repoName))))
                                         }.getOrNull()
                                         CatalogRow(
                                             index = idx + 1,
@@ -813,7 +823,7 @@ private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                 }
             } else {
                 val repo = parseRepo(clean)
-                val tags = client.tags(repo)
+                val tags = sortTagsNewestFirst(client.tags(repo))
                 when {
                     json -> println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
 
