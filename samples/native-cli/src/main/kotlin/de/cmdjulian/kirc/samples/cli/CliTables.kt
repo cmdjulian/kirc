@@ -479,7 +479,8 @@ internal object CliTables {
 
     private fun printIndented(widget: Widget) {
         val contentWidth = (terminal.size.width - 8).coerceIn(60, 120)
-        for (line in terminal.render(widget, width = contentWidth).lines()) {
+        val scoped = Terminal(ansiLevel = terminal.info.ansiLevel, width = contentWidth)
+        for (line in scoped.render(widget).lines()) {
             val trimmed = line.trimEnd()
             terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
         }
