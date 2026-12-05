@@ -61,34 +61,32 @@ internal class TlsOptions(prefix: String = "") :
     OptionGroup(
         name = if (prefix.isEmpty()) "TLS" else "${prefix.removeSuffix("-").replaceFirstChar(Char::uppercase)} TLS",
     ) {
-    val tlsVerify: Boolean by option(
+    private val tlsVerify: Boolean by option(
         "--${prefix}tls-verify",
         help = "Require HTTPS and verify certificates",
     ).boolean().default(true)
+    private val insecureFlag: Boolean by option(
+        "--${prefix}insecure",
+        help = "Allow HTTP or skip TLS certificate verification",
+    ).flag()
+
+    val verifyTls: Boolean get() = tlsVerify && !insecureFlag
 }
 
-internal class PlatformOverrideOptions : OptionGroup(name = "Platform") {
-    val overrideOs: String? by option("--override-os", help = "Prefer OS instead of the running OS")
-    val overrideArch: String? by option("--override-arch", help = "Prefer architecture instead of the running architecture")
-    val overrideVariant: String? by option("--override-variant", help = "Prefer variant instead of the running variant")
+internal class PlatformOptions : OptionGroup(name = "Platform") {
+    val platform: String? by option("--platform", help = "Target platform (os/arch[/variant])")
 
     fun toFilter(all: Boolean = false): PlatformFilter? {
         if (all) {
-            if (overrideOs != null || overrideArch != null || overrideVariant != null) {
-                throw UsageError("--all cannot be combined with --override-os/--override-arch/--override-variant")
-            }
+            if (platform != null) throw UsageError("--all and --platform exclude each other")
             return PlatformFilter.all()
         }
-        if (overrideOs == null && overrideArch == null && overrideVariant == null) return null
-        val host = Platform.current()
-        return PlatformFilter.single(
-            Platform(
-                os = overrideOs ?: host.os,
-                architecture = overrideArch ?: host.architecture,
-                variant = overrideVariant ?: host.variant,
-            ),
-        )
+        return platform?.let { PlatformFilter.single(parsePlatform(it)) }
     }
+
+    fun selectedPlatform(): Platform? = platform?.let(::parsePlatform)
+
+    private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
 
 internal fun createClient(auth: AuthOptions, tlsVerify: Boolean, fallbackAuthfile: Path? = null): SuspendingRegistryClient {
