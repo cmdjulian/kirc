@@ -1,3 +1,5 @@
+import com.adarshr.gradle.testlogger.TestLoggerExtension
+import com.adarshr.gradle.testlogger.theme.ThemeType
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
@@ -11,6 +13,8 @@ plugins {
     alias(libs.plugins.graalvm.native) apply false
     alias(libs.plugins.kover)
     alias(libs.plugins.sonarqube)
+    alias(libs.plugins.owasp.dependencycheck)
+    alias(libs.plugins.test.logger.gradle) apply false
 }
 
 val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
@@ -70,6 +74,14 @@ subprojects {
     group = if (jitpack) "com.github.cmdjulian.kirc" else "de.cmdjulian.kirc"
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        apply(plugin = "com.adarshr.test-logger")
+        configure<TestLoggerExtension> {
+            theme = ThemeType.MOCHA
+            showSummary = true
+            showStandardStreams = false
+            showFailedStandardStreams = true
+        }
+
         configure<KotlinJvmProjectExtension> {
             jvmToolchain(21)
             compilerOptions {

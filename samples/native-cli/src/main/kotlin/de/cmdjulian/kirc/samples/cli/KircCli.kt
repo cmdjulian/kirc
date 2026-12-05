@@ -1,7 +1,7 @@
 package de.cmdjulian.kirc.samples.cli
 
-import com.github.ajalt.clikt.completion.CompletionCommand
-import com.github.ajalt.clikt.core.CliktCommand
+import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
+import com.github.ajalt.clikt.completion.SuspendingCompletionCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.context
@@ -29,19 +29,21 @@ import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
-import kotlinx.coroutines.runBlocking
+import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Files
 import java.nio.file.Path
 
 private const val DEFAULT_PARALLELISM = 5
+private val STDIN_STDOUT_PATH: Path = Path.of("-")
 
-internal class KircCli : CliktCommand(name = "kirc") {
+internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()
 
     init {
@@ -52,25 +54,32 @@ internal class KircCli : CliktCommand(name = "kirc") {
             CopyCommand(),
             DeleteCommand(),
             InspectCommand(),
-            ListTagsCommand(),
+            LsCommand(),
+            TagCommand(),
+            MutateCommand(),
+            IndexCommand(),
             LoginCommand(),
             LogoutCommand(),
             SyncCommand(),
             VersionCommand(),
-            CompletionCommand(),
+            SuspendingCompletionCommand(name = "completion"),
         )
     }
 
+    override fun aliases(): Map<String, List<String>> = mapOf(
+        "list-tags" to listOf("ls", "--json"),
+    )
+
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun run() {
+    override suspend fun run() {
         if (debug) {
             System.setProperty("org.slf4j.simpleLogger.log.de.cmdjulian.kirc.http", "debug")
         }
     }
 }
 
-private class CopyCommand : CliktCommand(name = "copy") {
+private class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
@@ -116,7 +125,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
     """.trimMargin()
 
-    override fun run() = runBlocking {
+    override suspend fun run() {
         val src = parseImageLocation(sourceRaw)
         val dest = parseImageLocation(destinationRaw)
         val filter = platform.toFilter(all)
@@ -233,7 +242,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
                     is ImageLocation.DockerArchive -> src.tag
                 }
                 createClient(destAuth, destTls.verifyTls, authfile).use { client ->
-                    SuspendingImageArchive.open(archivePath).use { archive ->
+                    withArchive(archivePath) { archive ->
                         val image = if (tagName != null) archive.image(tagName) else archive.image()
                         val result = client.images().push(
                             dest.reference,
@@ -272,11 +281,17 @@ private class CopyCommand : CliktCommand(name = "copy") {
                     is ImageLocation.DockerArchive -> src.path
                 }
                 SuspendingDockerDaemon.connect().use { daemon ->
-                    Files.newInputStream(archivePath).use { input ->
-                        daemon.load(input)
+                    if (archivePath == STDIN_STDOUT_PATH) {
+                        daemon.load(System.`in`)
+                    } else {
+                        Files.newInputStream(archivePath).use { input ->
+                            daemon.load(input)
+                        }
                     }
                 }
-                echo("Loaded $archivePath into Docker daemon")
+                if (!quiet) {
+                    System.err.println("Loaded $archivePath into Docker daemon")
+                }
             }
 
             src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc -> {
@@ -315,14 +330,13 @@ private class CopyCommand : CliktCommand(name = "copy") {
                 }
 
                 is ImageLocation.OciArchive -> {
-                    val result = SuspendingImageOperations.export(
+                    val result = exportLocalArchive(
                         source,
                         ref,
                         dest.path,
-                        format = ArchiveFormat.OCI,
-                        compression = resolveCompression(dest.path),
-                        platforms = filter,
-                        progress = renderer::onEvent,
+                        ArchiveFormat.OCI,
+                        filter,
+                        renderer,
                     )
                     renderer.finish("exported", result)
                 }
@@ -333,14 +347,13 @@ private class CopyCommand : CliktCommand(name = "copy") {
                         "v2s1" -> ArchiveFormat.LEGACY
                         else -> ArchiveFormat.DOCKER_25
                     }
-                    val result = SuspendingImageOperations.export(
+                    val result = exportLocalArchive(
                         source,
                         ref,
                         dest.path,
-                        format = archiveFormat,
-                        compression = resolveCompression(dest.path),
-                        platforms = filter,
-                        progress = renderer::onEvent,
+                        archiveFormat,
+                        filter,
+                        renderer,
                     )
                     renderer.finish("exported", result)
                 }
@@ -377,7 +390,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
             is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
                 val path = if (src is ImageLocation.OciArchive) src.path else (src as ImageLocation.DockerArchive).path
                 val tag = if (src is ImageLocation.OciArchive) src.tag else (src as ImageLocation.DockerArchive).tag
-                SuspendingImageArchive.open(path).use { archive ->
+                withArchive(path) { archive ->
                     val image = if (tag != null) archive.image(tag) else archive.image()
                     block(image.source(), image.reference ?: fallbackRef)
                 }
@@ -395,6 +408,44 @@ private class CopyCommand : CliktCommand(name = "copy") {
         }
     }
 
+    private suspend fun <T> withArchive(path: Path, block: suspend (SuspendingImageArchive) -> T): T {
+        val archive = if (path == STDIN_STDOUT_PATH) {
+            SuspendingImageArchive.open(System.`in`)
+        } else {
+            SuspendingImageArchive.open(path)
+        }
+        return archive.use { block(it) }
+    }
+
+    private suspend fun exportLocalArchive(
+        source: ImageSource,
+        ref: ImageReference,
+        target: Path,
+        archiveFormat: ArchiveFormat,
+        filter: PlatformFilter?,
+        renderer: ProgressRenderer,
+    ) = if (target == STDIN_STDOUT_PATH) {
+        SuspendingImageOperations.export(
+            source,
+            ref,
+            System.out,
+            format = archiveFormat,
+            compression = resolveCompression(target),
+            platforms = filter,
+            progress = renderer::onEvent,
+        ).also { System.out.flush() }
+    } else {
+        SuspendingImageOperations.export(
+            source,
+            ref,
+            target,
+            format = archiveFormat,
+            compression = resolveCompression(target),
+            platforms = filter,
+            progress = renderer::onEvent,
+        )
+    }
+
     private suspend fun exportArchive(
         reference: ImageReference,
         target: Path,
@@ -404,14 +455,25 @@ private class CopyCommand : CliktCommand(name = "copy") {
         renderer: ProgressRenderer,
     ) {
         createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-            val result = client.images().export(
-                reference,
-                target,
-                format = archiveFormat,
-                compression = compression,
-                platforms = filter,
-                progress = renderer::onEvent,
-            )
+            val result = if (target == STDIN_STDOUT_PATH) {
+                client.images().export(
+                    reference,
+                    System.out,
+                    format = archiveFormat,
+                    compression = compression,
+                    platforms = filter,
+                    progress = renderer::onEvent,
+                ).also { System.out.flush() }
+            } else {
+                client.images().export(
+                    reference,
+                    target,
+                    format = archiveFormat,
+                    compression = compression,
+                    platforms = filter,
+                    progress = renderer::onEvent,
+                )
+            }
             renderer.finish("exported", result)
         }
     }
@@ -431,7 +493,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
     }
 }
 
-private class DeleteCommand : CliktCommand(name = "delete") {
+private class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val targetRaw: String by argument("IMAGE", help = "Image to delete")
@@ -447,7 +509,7 @@ private class DeleteCommand : CliktCommand(name = "delete") {
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
     """.trimMargin()
 
-    override fun run() = runBlocking {
+    override suspend fun run() {
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
                 client.images().deleteManifest(target.reference)
@@ -462,12 +524,14 @@ private class DeleteCommand : CliktCommand(name = "delete") {
     }
 }
 
-private class InspectCommand : CliktCommand(name = "inspect") {
+private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
     private val raw: Boolean by option("--raw", help = "Output raw manifest JSON").flag()
     private val configOnly: Boolean by option("--config", help = "Output raw image configuration JSON").flag()
+    private val digestOnly: Boolean by option("--digest", help = "Print only the manifest sha256 digest").flag()
+    private val referrersOnly: Boolean by option("--referrers", help = "List OCI 1.1 referrers and BuildKit attestations").flag()
     private val noTags: Boolean by option("-n", "--no-tags", help = "Do not list repository tags").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
@@ -483,8 +547,10 @@ private class InspectCommand : CliktCommand(name = "inspect") {
         || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
     """.trimMargin()
 
-    override fun run() = runBlocking {
-        if (raw && configOnly) throw UsageError("--raw and --config exclude each other")
+    override suspend fun run() {
+        if (listOf(raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
+            throw UsageError("--raw, --config, --digest, and --referrers exclude each other")
+        }
         val selected = platform.selectedPlatform()
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
@@ -493,13 +559,24 @@ private class InspectCommand : CliktCommand(name = "inspect") {
                 } else {
                     client.images().resolve(target.reference)
                 }
+                if (digestOnly) {
+                    println(resolved.digest)
+                    return
+                }
+                if (referrersOnly) {
+                    val entries = client.referrers(target.reference.repositoryRef, resolved.digest).map { ref ->
+                        ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
+                    }
+                    println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(resolved.digest.toString(), entries)))
+                    return
+                }
                 if (raw) {
                     println(resolved.manifest.text())
-                    return@runBlocking
+                    return
                 }
                 if (configOnly) {
                     println(resolved.config.text())
-                    return@runBlocking
+                    return
                 }
                 val tags = if (noTags) {
                     emptyList()
@@ -527,12 +604,17 @@ private class InspectCommand : CliktCommand(name = "inspect") {
                     is ImageLocation.OciArchive -> target.tag
                     is ImageLocation.DockerArchive -> target.tag
                 }
-                SuspendingImageArchive.open(path).use { archive ->
-                    val image = if (tag != null) archive.image(tag) else archive.image()
+                val archive = if (path == STDIN_STDOUT_PATH) {
+                    SuspendingImageArchive.open(System.`in`)
+                } else {
+                    SuspendingImageArchive.open(path)
+                }
+                archive.use { opened ->
+                    val image = if (tag != null) opened.image(tag) else opened.image()
                     val meta = if (selected != null) {
-                        archive.metadata(image, selected)
+                        opened.metadata(image, selected)
                     } else {
-                        archive.metadata(image)
+                        opened.metadata(image)
                     }
                     when {
                         raw -> println(meta.manifest.text())
@@ -559,27 +641,39 @@ private class InspectCommand : CliktCommand(name = "inspect") {
     }
 }
 
-private class ListTagsCommand : CliktCommand(name = "list-tags") {
+private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
-    private val repositoryRaw: String by argument("REPOSITORY", help = "Repository to list tags for")
+    private val json: Boolean by option("--json", help = "Output JSON (Skopeo list-tags format)").flag()
+    private val targetRaw: String by argument("TARGET", help = "Registry host (catalog) or repository (tags)")
 
-    override fun help(context: Context): String = "List tags in the transport/repository specified by REPOSITORY."
+    override fun help(context: Context): String = "List repositories of a registry or tags of a repository."
 
-    override fun run() = runBlocking {
-        when (val repo = parseRepositoryLocation(repositoryRaw)) {
-            is RepositoryLocation.RegistryRepo -> createClient(auth, tls.verifyTls).use { client ->
-                val tags = client.tags(repo.repository)
-                val output = ListTagsOutput(repo.repository.toString(), tags)
-                println(CliJson.encodeToString(ListTagsOutput.serializer(), output))
+    override suspend fun run() {
+        val clean = targetRaw.removePrefix("docker://").trimEnd('/')
+        createClient(auth, tls.verifyTls).use { client ->
+            if ('/' !in clean) {
+                val registry = Registry(clean)
+                val repos = client.catalog(registry)
+                if (json) {
+                    println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
+                } else {
+                    repos.forEach(::println)
+                }
+            } else {
+                val repo = parseRepo(clean)
+                val tags = client.tags(repo)
+                if (json) {
+                    println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
+                } else {
+                    tags.forEach(::println)
+                }
             }
-
-            is RepositoryLocation.OciDirRepo -> throw UsageError("list-tags requires a registry repository")
         }
     }
 }
 
-private class LoginCommand : CliktCommand(name = "login") {
+private class LoginCommand : CoreSuspendingCliktCommand(name = "login") {
     private val tls by TlsOptions()
     private val username: String? by option("-u", "--username", help = "Username")
     private val password: String? by option("-p", "--password", help = "Password")
@@ -590,7 +684,7 @@ private class LoginCommand : CliktCommand(name = "login") {
 
     override fun help(context: Context): String = "Login to a container registry."
 
-    override fun run() = runBlocking {
+    override suspend fun run() {
         val registry = Registry(registryRaw.removePrefix("docker://").trimEnd('/'))
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
@@ -607,7 +701,7 @@ private class LoginCommand : CliktCommand(name = "login") {
                 is Credentials.IdentityToken -> println(creds.username ?: "")
                 else -> throw UsageError("not logged in to ${registry.value}")
             }
-            return@runBlocking
+            return
         }
 
         val resolvedPassword = when {
@@ -618,11 +712,12 @@ private class LoginCommand : CliktCommand(name = "login") {
         val user = username ?: throw UsageError("missing --username")
         val creds = Credentials.basic(user, resolvedPassword)
 
-        val builder = RegistryClient.builder().credentials { creds }
-        if (!tls.verifyTls) {
-            builder.transport(de.cmdjulian.kirc.transport.JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-        }
-        builder.build().suspending().use { client ->
+        RegistryClient {
+            credentials { provider { creds } }
+            if (!tls.verifyTls) {
+                transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+            }
+        }.suspending().use { client ->
             client.verifyCredentials(registry)
         }
 
@@ -636,14 +731,14 @@ private class LoginCommand : CliktCommand(name = "login") {
     }
 }
 
-private class LogoutCommand : CliktCommand(name = "logout") {
+private class LogoutCommand : CoreSuspendingCliktCommand(name = "logout") {
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val all: Boolean by option("-a", "--all", help = "Remove credentials for all registries").flag()
     private val registryRaw: String? by argument("REGISTRY", help = "Registry host").optional()
 
     override fun help(context: Context): String = "Logout of a container registry."
 
-    override fun run() {
+    override suspend fun run() {
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
         if (all) {
@@ -666,7 +761,7 @@ private class LogoutCommand : CliktCommand(name = "logout") {
     }
 }
 
-private class SyncCommand : CliktCommand(name = "sync") {
+private class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
@@ -705,7 +800,7 @@ private class SyncCommand : CliktCommand(name = "sync") {
         || oci | dest | Local directory (one OCI layout per tag) | /tmp/alpine-mirror |
     """.trimMargin()
 
-    override fun run() = runBlocking {
+    override suspend fun run() {
         if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
         val filter = platform.toFilter(all)
         val renderer = ProgressRenderer(quiet)
@@ -725,7 +820,7 @@ private class SyncCommand : CliktCommand(name = "sync") {
                 for (tag in tags) {
                     println("DRY-RUN: would sync ${srcRepo.withTag(Tag(tag))} -> $destinationRaw:$tag")
                 }
-                return@runBlocking
+                return
             }
             when (destTransport) {
                 "docker" -> {
@@ -768,14 +863,14 @@ private class SyncCommand : CliktCommand(name = "sync") {
     }
 }
 
-private class VersionCommand : CliktCommand(name = "version") {
+private class VersionCommand : CoreSuspendingCliktCommand(name = "version") {
     private val outputFormat: String by option("--output-format", help = "Output format (text, json)").choice("text", "json").default(
         "text",
     )
 
     override fun help(context: Context): String = "Print the kirc CLI version."
 
-    override fun run() {
+    override suspend fun run() {
         if (outputFormat == "json") {
             println(CliJson.encodeToString(VersionOutput.serializer(), VersionOutput(KircVersion.VERSION, KircVersion.VERSION)))
         } else {

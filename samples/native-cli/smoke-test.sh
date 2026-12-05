@@ -36,10 +36,15 @@ step "help and version"
 expect "Commands:" "$work/help.txt"
 expect "copy" "$work/help.txt"
 expect "inspect" "$work/help.txt"
-expect "list-tags" "$work/help.txt"
+expect "ls" "$work/help.txt"
+expect "tag" "$work/help.txt"
+expect "mutate" "$work/help.txt"
+expect "index" "$work/help.txt"
 expect "login" "$work/help.txt"
 expect "logout" "$work/help.txt"
 expect "sync" "$work/help.txt"
+expect "completion" "$work/help.txt"
+"$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
 expect_code 2 "$kirc" frobnicate
@@ -69,10 +74,27 @@ step "copy oci -> registry (default-to-registry convention)"
 "$kirc" copy "oci:$layout" "$R2/smoke/app:1" 2> "$work/copy-push.txt"
 expect "1 manifests, 2 blobs" "$work/copy-push.txt"
 
-step "list-tags"
+step "ls, tag, and inspect (--digest, --raw, --config)"
+"$kirc" ls "$R2/smoke/app" > "$work/ls-tags.txt"
+expect "^1$" "$work/ls-tags.txt"
 "$kirc" list-tags "$R2/smoke/app" > "$work/tags.json"
 expect '"Repository":' "$work/tags.json"
 expect '"1"' "$work/tags.json"
+"$kirc" tag "$R2/smoke/app:1" v2 > /dev/null
+"$kirc" ls "$R2/smoke/app" > "$work/ls-tags2.txt"
+expect "^v2$" "$work/ls-tags2.txt"
+"$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
+
+step "mutate (label, env, and attach referrer on registry:3) and index create"
+"$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:mutated" > "$work/mutated-cfg.json"
+expect '"org.example":"yes"' "$work/mutated-cfg.json"
+expect '"FOO=bar"' "$work/mutated-cfg.json"
+echo "sbom-data" > "$work/sbom.json"
+"$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
+expect "application/spdx+json" "$work/referrers.json"
+"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" > /dev/null
 
 step "inspect (JSON, --raw, --config)"
 "$kirc" inspect "$R2/smoke/app:1" > "$work/inspect.json"
@@ -135,6 +157,16 @@ expect '"1"' "$work/basic-tags.json"
 "$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$TOKEN" | grep -q 'Login Succeeded!' || fail "token login"
 "$kirc" copy --dest-authfile "$authfile" "$R2/smoke/app:1" "$TOKEN/smoke/auth:1" > /dev/null
 "$kirc" logout --all --authfile "$authfile" > /dev/null
+
+step "pipe archives via stdout/stdin (-)"
+"$kirc" copy "$R3/smoke/app:copied" "docker-archive:-" 2> "$work/pipe-out.txt" | "$kirc" copy "docker-archive:-" "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
+expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
+expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
+"$kirc" copy "$R3/smoke/app:copied" "oci-archive:-" 2> /dev/null | "$kirc" inspect "oci-archive:-" > "$work/pipe-inspect.json"
+expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
+
+step "completion"
+"$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
 
 echo
 echo "smoke test passed: $kirc"

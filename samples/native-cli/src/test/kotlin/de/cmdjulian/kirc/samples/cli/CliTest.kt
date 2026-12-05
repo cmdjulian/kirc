@@ -40,6 +40,14 @@ class CliTest {
         dockerArchive.path shouldBe Path.of("/tmp/img.tar")
         dockerArchive.tag shouldBe "app:1"
 
+        val ociStdout = parseImageLocation("oci-archive:-").shouldBeInstanceOf<ImageLocation.OciArchive>()
+        ociStdout.path shouldBe Path.of("-")
+        ociStdout.tag shouldBe null
+
+        val dockerStdout = parseImageLocation("docker-archive:-").shouldBeInstanceOf<ImageLocation.DockerArchive>()
+        dockerStdout.path shouldBe Path.of("-")
+        dockerStdout.tag shouldBe null
+
         val daemon = parseImageLocation("docker-daemon:busybox:1.37").shouldBeInstanceOf<ImageLocation.DockerDaemonLoc>()
         daemon.reference.familiarString shouldBe "busybox:1.37"
     }

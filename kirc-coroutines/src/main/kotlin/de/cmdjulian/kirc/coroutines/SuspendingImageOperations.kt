@@ -398,5 +398,26 @@ public class SuspendingImageOperations internal constructor(
                 threads.onVirtualThread { ImageOperations.export(source, reference, target, *options) }
             }
         }
+
+        /** Exports an image from [source] into an archive written to [output] (not closed) without a registry. */
+        public suspend fun export(
+            source: ImageSource,
+            reference: ImageReference,
+            output: OutputStream,
+            format: ArchiveFormat? = null,
+            compression: Compression? = null,
+            platforms: PlatformFilter? = null,
+            progress: (suspend (ProgressEvent) -> Unit)? = null,
+        ): TransferResult = withProgress(progress) { listener ->
+            val options = buildList<ExportOption> {
+                format?.let(::add)
+                compression?.let(::add)
+                platforms?.let(::add)
+                listener?.let { add(TransferOption.progress(it)) }
+            }.toTypedArray()
+            VirtualThreads("kirc-local").use { threads ->
+                threads.onVirtualThread { ImageOperations.export(source, reference, output, *options) }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ plugins {
 
 dependencies {
     implementation(project(":kirc"))
+    implementation(project(":kirc-kotlin"))
     implementation(project(":kirc-coroutines"))
     implementation(libs.clikt)
     implementation(libs.clikt.markdown)

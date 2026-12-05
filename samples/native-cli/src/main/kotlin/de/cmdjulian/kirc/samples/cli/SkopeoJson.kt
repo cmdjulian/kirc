@@ -39,6 +39,21 @@ internal data class LayerData(
 internal data class ListTagsOutput(@SerialName("Repository") val repository: String, @SerialName("Tags") val tags: List<String>)
 
 @Serializable
+internal data class CatalogOutput(@SerialName("Registry") val registry: String, @SerialName("Repositories") val repositories: List<String>)
+
+@Serializable
+internal data class ReferrerEntry(
+    val digest: String,
+    val mediaType: String,
+    val size: Long,
+    val artifactType: String? = null,
+    val annotations: Map<String, String> = emptyMap(),
+)
+
+@Serializable
+internal data class ReferrersOutput(val subject: String, val referrers: List<ReferrerEntry>)
+
+@Serializable
 internal data class VersionOutput(val version: String, val kircVersion: String)
 
 internal fun buildInspectOutput(

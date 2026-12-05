@@ -11,9 +11,8 @@ import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.coroutines.suspending
-import de.cmdjulian.kirc.docker.DockerConfig
-import de.cmdjulian.kirc.docker.DockerConfigCredentialProvider
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Path
@@ -95,11 +94,12 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
     private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
 
-internal fun createClient(auth: AuthOptions, tlsVerify: Boolean, fallbackAuthfile: Path? = null): SuspendingRegistryClient {
-    val builder = RegistryClient.builder()
-        .credentials(auth.resolveProvider(fallbackAuthfile))
-    if (!tlsVerify) {
-        builder.transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-    }
-    return builder.build().suspending()
-}
+internal fun createClient(auth: AuthOptions, tlsVerify: Boolean, fallbackAuthfile: Path? = null): SuspendingRegistryClient =
+    RegistryClient {
+        credentials {
+            provider(auth.resolveProvider(fallbackAuthfile))
+        }
+        if (!tlsVerify) {
+            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+        }
+    }.suspending()

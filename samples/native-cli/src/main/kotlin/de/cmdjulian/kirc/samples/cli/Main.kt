@@ -1,20 +1,21 @@
 package de.cmdjulian.kirc.samples.cli
 
+import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.UsageError
-import com.github.ajalt.clikt.core.parse
 import de.cmdjulian.kirc.KircException
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.system.exitProcess
 
 /**
- * `kirc`, a Skopeo-style registry CLI built on `kirc`, `kirc-coroutines`, and Clikt, compiled to a native image.
+ * `kirc`, a Skopeo/crane-style registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt.
  */
 fun main(args: Array<String>) {
     configureLogging()
     val cli = KircCli()
     val code = try {
-        cli.parse(args)
+        runBlocking { cli.parse(args) }
         0
     } catch (e: CliktError) {
         cli.echoFormattedHelp(e)
