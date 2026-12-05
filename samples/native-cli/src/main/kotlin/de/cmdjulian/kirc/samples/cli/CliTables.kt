@@ -166,6 +166,7 @@ internal object CliTables {
             }
             renderKeyValueTable("Environment (${data.env.size})", envPairs)
         }
+        terminal.println()
     }
 
     fun renderInspectPlain(data: InspectViewData) {
@@ -258,6 +259,7 @@ internal object CliTables {
                 }
             },
         )
+        terminal.println()
     }
 
     fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
@@ -312,6 +314,7 @@ internal object CliTables {
                 )
             }
         }
+        terminal.println()
     }
 
     private fun renderManifestTree(data: InspectViewData) {
@@ -475,7 +478,7 @@ internal object CliTables {
     }
 
     private fun printIndented(widget: Widget) {
-        val contentWidth = (terminal.size.width - 2).coerceAtLeast(40)
+        val contentWidth = (terminal.size.width - 4).coerceAtLeast(40)
         for (line in terminal.render(widget, width = contentWidth).lines()) {
             val trimmed = line.trimEnd()
             terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
