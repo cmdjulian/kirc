@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.samples.cli
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.groups.OptionGroup
 import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.auth.CredentialProvider
@@ -68,17 +69,28 @@ internal class TlsOptions(prefix: String = "") :
 }
 
 internal class PlatformOptions : OptionGroup(name = "Platform") {
-    val platform: String? by option("--platform", help = "Target platform (os/arch[/variant])")
+    val platforms: List<String> by option(
+        "--platform",
+        help = "Target platform (os/arch[/variant]); repeat to select multiple",
+    ).multiple()
 
     fun toFilter(all: Boolean = false): PlatformFilter? {
         if (all) {
-            if (platform != null) throw UsageError("--all and --platform exclude each other")
+            if (platforms.isNotEmpty()) throw UsageError("--all and --platform exclude each other")
             return PlatformFilter.all()
         }
-        return platform?.let { PlatformFilter.single(parsePlatform(it)) }
+        val parsed = platforms.map(::parsePlatform)
+        return when (parsed.size) {
+            0 -> null
+            1 -> PlatformFilter.single(parsed.single())
+            else -> PlatformFilter.matching(parsed)
+        }
     }
 
-    fun selectedPlatform(): Platform? = platform?.let(::parsePlatform)
+    fun selectedPlatform(): Platform? {
+        if (platforms.size > 1) throw UsageError("inspect accepts at most one --platform")
+        return platforms.singleOrNull()?.let(::parsePlatform)
+    }
 
     private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
