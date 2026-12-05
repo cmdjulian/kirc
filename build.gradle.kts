@@ -208,6 +208,26 @@ project(":kirc") {
 
 listOf(":benchmarks", ":samples", ":samples:native-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
 
+// Everything CI checks, in one run: ktlint, build (unit, integration and Docker parity tests, kdocCheck), the resource
+// tests, the sample CLI's smoke tests, and on a GraalVM JDK 21 the native tests and the reflection guard. Needs Docker
+// (the registries are started and stopped by the test tasks) and a GraalVM the toolchain can find (see reflectionGuard).
+// `./gradlew verifyAll --continue` reports every failure; -Pkirc.resource.divisor=4 shrinks the resource tests like CI.
+val verifyAllTasks = setOf(
+    "ktlintCheck",
+    "build",
+    "resourceTest",
+    "smokeTest",
+    "nativeTest",
+    "reflectionGuard",
+    "nativeSmokeTest",
+    "nativeResourceTest",
+)
+tasks.register("verifyAll") {
+    group = "verification"
+    description = "Runs every check CI runs: ktlint, build with all tests, resource, smoke, native tests and the reflection guard."
+    dependsOn(allprojects.map { p -> p.tasks.matching { it.name in verifyAllTasks } })
+}
+
 /**
  * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
  * native-image tracing agent, `reflectionGuard` fails if the recorded reachability metadata (reflection, JNI, proxies,
