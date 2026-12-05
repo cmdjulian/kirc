@@ -1,0 +1,212 @@
+package de.cmdjulian.kirc.docker
+
+import de.cmdjulian.kirc.NotFoundException
+import de.cmdjulian.kirc.UnexpectedStatusException
+import de.cmdjulian.kirc.archive.ArchiveImageSource
+import de.cmdjulian.kirc.archive.ImageArchive
+import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.image.ArchiveFormat
+import de.cmdjulian.kirc.image.ExportOption
+import de.cmdjulian.kirc.image.ImageSource
+import de.cmdjulian.kirc.image.TransferResult
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.ImageReference
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.IOException
+import java.io.InputStream
+import java.io.PipedInputStream
+import java.io.PipedOutputStream
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * High-level client for the local Docker Engine daemon over a Unix domain socket (`unix:///var/run/docker.sock`) or
+ * `tcp://` (`DOCKER_HOST`). Streams `docker save` (`GET /images/{name}/get`) and `docker load` (`POST /images/load`)
+ * without holding images in memory; pure JDK 21 NIO, native-image safe.
+ */
+public class DockerDaemon private constructor(private val engine: DockerEngineClient) : AutoCloseable {
+    private val closed = AtomicBoolean()
+
+    /**
+     * Streams [image] from the Docker daemon (`GET /images/{name}/get`) into a temporary [ImageArchive] and returns a
+     * [DaemonImageSource] ready to pass to `client.images().push(...)`. Close the returned source when done to delete
+     * the temporary spool file.
+     *
+     * @throws NotFoundException if [image] does not exist in the daemon
+     * @throws de.cmdjulian.kirc.NetworkException if the daemon cannot be reached
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun source(image: ImageReference): DaemonImageSource {
+        checkOpen()
+        val path = "/images/${encode(image.familiarString)}/get"
+        val response = engine.request("GET", path)
+        return response.use { res ->
+            if (res.status !in 200..299) throw engine.errorOf("GET", path, res)
+            val archive = ImageArchive.open(res.body)
+            try {
+                DaemonImageSource(archive, archive.image().source() as ArchiveImageSource)
+            } catch (t: Throwable) {
+                try {
+                    archive.close()
+                } catch (_: Throwable) {
+                }
+                throw t
+            }
+        }
+    }
+
+    /**
+     * Loads a `docker save` tar stream into the Docker daemon (`POST /images/load`).
+     *
+     * @throws UnexpectedStatusException if the daemon rejects the archive or reports a load error
+     * @throws de.cmdjulian.kirc.NetworkException if the daemon cannot be reached
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun load(stream: InputStream) {
+        checkOpen()
+        val path = "/images/load"
+        val response = engine.request("POST", path, contentType = "application/x-tar") { out ->
+            stream.copyTo(out, COPY_BUFFER_SIZE)
+        }
+        response.use { res ->
+            if (res.status !in 200..299) throw engine.errorOf("POST", path, res)
+            val body = res.body.readAllBytes().decodeToString()
+            checkLoadErrors(res.status, body)
+        }
+    }
+
+    /**
+     * Exports [reference] from [client] in Docker 25 format and streams it directly into the Docker daemon
+     * (`POST /images/load`) via a pipe, without writing a temporary archive file.
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    public fun load(client: RegistryClient, reference: ImageReference, vararg options: ExportOption): TransferResult {
+        checkOpen()
+        val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
+        val pipeOut = PipedOutputStream(pipeIn)
+        val result = AtomicReference<TransferResult>()
+        val exportError = AtomicReference<Throwable>()
+        val exporter = Thread.startVirtualThread {
+            try {
+                pipeOut.use { out ->
+                    result.set(client.images().export(reference, out, ArchiveFormat.DOCKER_25, *options))
+                }
+            } catch (t: Throwable) {
+                exportError.set(t)
+                try {
+                    pipeOut.close()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        try {
+            pipeIn.use { input -> load(input) }
+        } catch (t: Throwable) {
+            try {
+                pipeIn.close()
+            } catch (_: Throwable) {
+            }
+            exporter.interrupt()
+            exporter.join()
+            exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
+            throw t
+        }
+        exporter.join()
+        exportError.get()?.let { throw it }
+        return result.get()
+    }
+
+    /** Returns `true` if [image] exists in the Docker daemon (`GET /images/{name}/json`). */
+    @Throws(InterruptedException::class)
+    public fun exists(image: ImageReference): Boolean {
+        checkOpen()
+        val path = "/images/${encode(image.familiarString)}/json"
+        return engine.request("GET", path).use { res ->
+            when (res.status) {
+                in 200..299 -> true
+                404 -> false
+                else -> throw engine.errorOf("GET", path, res)
+            }
+        }
+    }
+
+    /**
+     * Removes [image] from the Docker daemon (`DELETE /images/{name}`).
+     *
+     * @throws NotFoundException if [image] does not exist
+     */
+    @Throws(InterruptedException::class)
+    public fun remove(image: ImageReference, force: Boolean = false) {
+        checkOpen()
+        val path = "/images/${encode(image.familiarString)}?force=$force"
+        engine.request("DELETE", path).use { res ->
+            if (res.status !in 200..299) throw engine.errorOf("DELETE", path, res)
+        }
+    }
+
+    override fun close() {
+        closed.set(true)
+    }
+
+    private fun checkOpen() {
+        check(!closed.get()) { "DockerDaemon is closed" }
+    }
+
+    public companion object {
+        /** The default Docker Engine socket URI on Unix. */
+        public const val DEFAULT_HOST: String = "unix:///var/run/docker.sock"
+
+        private const val COPY_BUFFER_SIZE = 64 * 1024
+        private const val PIPE_BUFFER_SIZE = 64 * 1024
+
+        /** Connects using `DOCKER_HOST` if set, otherwise [DEFAULT_HOST]. */
+        public fun connect(): DockerDaemon {
+            val env = System.getenv("DOCKER_HOST")?.takeIf { it.isNotBlank() } ?: DEFAULT_HOST
+            return connect(env)
+        }
+
+        /** Connects to [host] (`unix:///path/to/socket`, `tcp://host:port`, or `http://host:port`). */
+        public fun connect(host: String): DockerDaemon = DockerDaemon(DockerEngineClient.parse(host))
+
+        /** Connects to the Unix domain socket at [socket]. */
+        public fun connect(socket: Path): DockerDaemon = DockerDaemon(DockerEngineClient.socket(socket))
+
+        private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+
+        private fun checkLoadErrors(status: Int, body: String) {
+            for (line in body.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.isEmpty()) continue
+                val obj = runCatching { Json.parseToJsonElement(trimmed) as? JsonObject }.getOrNull() ?: continue
+                val error = obj["error"]?.jsonPrimitive?.contentOrNull
+                if (!error.isNullOrEmpty()) {
+                    throw UnexpectedStatusException("docker daemon POST /images/load: $error", status)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * An [ImageSource] backed by an image streamed from a [DockerDaemon]; [close] deletes the temporary archive spool file.
+ */
+public class DaemonImageSource internal constructor(private val archive: ImageArchive, internal val archiveSource: ArchiveImageSource) :
+    ImageSource,
+    AutoCloseable {
+    override fun root(): Descriptor = archiveSource.root()
+
+    override fun manifest(descriptor: Descriptor): ByteArray = archiveSource.manifest(descriptor)
+
+    override fun blob(descriptor: Descriptor): BlobSource = archiveSource.blob(descriptor)
+
+    override fun close() {
+        archive.close()
+    }
+}

@@ -61,6 +61,9 @@ public class SuspendingRegistryClient internal constructor(
     /** See [RegistryClient.ping]. */
     public suspend fun ping(registry: Registry): PingResult = threads.onVirtualThread { blocking.ping(registry) }
 
+    /** See [RegistryClient.verifyCredentials]. */
+    public suspend fun verifyCredentials(registry: Registry): Unit = threads.onVirtualThread { blocking.verifyCredentials(registry) }
+
     /** See [RegistryClient.catalogPage]. */
     public suspend fun catalogPage(registry: Registry, pageSize: Int, last: String?): Page =
         threads.onVirtualThread { blocking.catalogPage(registry, pageSize, last) }

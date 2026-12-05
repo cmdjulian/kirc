@@ -9,6 +9,7 @@ import de.cmdjulian.kirc.archive.ExportImage
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.docker.DaemonImageSource
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
@@ -267,10 +268,15 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val resolver = Resolver(SourceReader(source))
         val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
         val parallelism = settings.parallelism ?: client.maxParallelTransfers
-        if (source is ArchiveImageSource) {
+        val archiveSource = when (source) {
+            is ArchiveImageSource -> source
+            is DaemonImageSource -> source.archiveSource
+            else -> null
+        }
+        if (archiveSource != null) {
             // layers compressed on the fly, diff ids checked; a compressed archive is read one blob at a time, at most
             // two layers are compressed with zstd at once (its encoder buffers 8 MiB)
-            val plan = source.plan(graph, resolver, settings.layerCompression)
+            val plan = archiveSource.plan(graph, resolver, settings.layerCompression)
             val pusher =
                 Pusher(client, reference, minOf(parallelism, plan.maxParallel), settings.progress, settings.mountFrom)
             return pusher.push(plan.graph, plan.blobs)
