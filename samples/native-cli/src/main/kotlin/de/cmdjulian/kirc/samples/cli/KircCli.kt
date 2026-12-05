@@ -30,6 +30,7 @@ import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.kotlin.invoke
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
@@ -37,6 +38,11 @@ import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.JdkHttpTransport
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -533,6 +539,8 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
+    private val jsonOutput: Boolean by option("--json", help = "Output Skopeo-compatible JSON").flag()
+    private val plain: Boolean by option("--plain", help = "Output plain key-value lines").flag()
     private val raw: Boolean by option("--raw", help = "Output raw manifest JSON").flag()
     private val configOnly: Boolean by option("--config", help = "Output raw image configuration JSON").flag()
     private val digestOnly: Boolean by option("--digest", help = "Print only the manifest sha256 digest").flag()
@@ -553,8 +561,8 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     """.trimMargin()
 
     override suspend fun run() {
-        if (listOf(raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
-            throw UsageError("--raw, --config, --digest, and --referrers exclude each other")
+        if (listOf(jsonOutput, plain, raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
+            throw UsageError("--json, --plain, --raw, --config, --digest, and --referrers exclude each other")
         }
         val selected = platform.selectedPlatform()
         when (val target = parseImageLocation(targetRaw)) {
@@ -590,14 +598,42 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                         emptyList(),
                     )
                 }
-                val output = buildInspectOutput(
-                    name = target.reference.repositoryRef.toString(),
-                    digest = resolved.digest,
-                    manifest = resolved.manifest.parsed as ImageManifest,
-                    config = resolved.config.parsed,
+                val manifest = resolved.manifest.parsed as ImageManifest
+                val config = resolved.config.parsed
+                if (jsonOutput) {
+                    val output = buildInspectOutput(
+                        name = target.reference.repositoryRef.toString(),
+                        digest = resolved.digest,
+                        manifest = manifest,
+                        config = config,
+                        repoTags = tags,
+                    )
+                    println(CliJson.encodeToString(InspectOutput.serializer(), output))
+                    return
+                }
+                val topLevel = runCatching { client.manifest(target.reference) }.getOrNull()
+                val index = topLevel?.parsed as? ImageIndex
+                val platformRows = index?.manifests.orEmpty().map { desc ->
+                    val plat = desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
+                    PlatformRow(plat, desc.digest.toString(), desc.size, desc.mediaType.orEmpty())
+                }
+                val annotations = (index?.annotations.orEmpty()) + manifest.annotations
+                val viewData = buildViewData(
+                    repository = target.reference.repositoryRef.toString(),
+                    reference = target.reference.familiarString,
+                    digest = (topLevel?.digest ?: resolved.digest).toString(),
+                    mediaType = manifest.mediaType.orEmpty(),
+                    manifest = manifest,
+                    config = config,
                     repoTags = tags,
+                    platforms = platformRows,
+                    annotations = annotations,
                 )
-                println(CliJson.encodeToString(InspectOutput.serializer(), output))
+                if (plain) {
+                    CliTables.renderInspectPlain(viewData)
+                } else {
+                    CliTables.renderInspect(viewData)
+                }
             }
 
             is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
@@ -626,7 +662,7 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
                         configOnly -> println(meta.config.text())
 
-                        else -> {
+                        jsonOutput -> {
                             val manifest = meta.imageManifest
                             val output = buildInspectOutput(
                                 name = image.reference?.repositoryRef?.toString() ?: path.toString(),
@@ -637,6 +673,26 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                             )
                             println(CliJson.encodeToString(InspectOutput.serializer(), output))
                         }
+
+                        else -> {
+                            val manifest = meta.imageManifest
+                            val viewData = buildViewData(
+                                repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
+                                reference = image.reference?.familiarString ?: path.toString(),
+                                digest = meta.manifest.digest.toString(),
+                                mediaType = manifest.mediaType.orEmpty(),
+                                manifest = manifest,
+                                config = meta.config.parsed,
+                                repoTags = meta.repoTags,
+                                platforms = emptyList(),
+                                annotations = manifest.annotations,
+                            )
+                            if (plain) {
+                                CliTables.renderInspectPlain(viewData)
+                            } else {
+                                CliTables.renderInspect(viewData)
+                            }
+                        }
                     }
                 }
             }
@@ -644,37 +700,139 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             else -> throw UsageError("inspect currently supports registry, oci-archive:, and docker-archive: targets")
         }
     }
+
+    private fun buildViewData(
+        repository: String,
+        reference: String,
+        digest: String,
+        mediaType: String,
+        manifest: ImageManifest,
+        config: de.cmdjulian.kirc.model.ImageConfig,
+        repoTags: List<String>,
+        platforms: List<PlatformRow>,
+        annotations: Map<String, String>,
+    ): InspectViewData {
+        val layers = manifest.layers.mapIndexed { idx, layer ->
+            LayerRow(idx + 1, layer.digest.toString(), layer.mediaType.orEmpty(), layer.size)
+        }
+        val totalSize = manifest.config.size + manifest.layers.sumOf { it.size }
+        val container = config.config
+        return InspectViewData(
+            repository = repository,
+            reference = reference,
+            digest = digest,
+            mediaType = mediaType,
+            architecture = config.architecture,
+            os = config.os,
+            created = config.created.orEmpty(),
+            totalSizeBytes = totalSize,
+            layers = layers,
+            repoTags = repoTags,
+            platforms = platforms,
+            labels = container?.labels.orEmpty(),
+            annotations = annotations,
+            env = container?.env.orEmpty(),
+            entrypoint = container?.entrypoint.orEmpty(),
+            cmd = container?.cmd.orEmpty(),
+            workingDir = container?.workingDir,
+            user = container?.user,
+            exposedPorts = container?.exposedPorts?.sorted().orEmpty(),
+        )
+    }
 }
 
 private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val json: Boolean by option("--json", help = "Output JSON (Skopeo list-tags format)").flag()
+    private val plain: Boolean by option("-1", "--plain", help = "Output one entry per line (no metadata fetches)").flag()
+    private val wide: Boolean by option("-w", "--wide", help = "Include labels, annotations, and env vars in table output").flag()
+    private val limit: Int by option("--limit", help = "Maximum tags to fetch metadata for in table mode").int().default(DEFAULT_LS_LIMIT)
+    private val all: Boolean by option("--all", help = "Fetch metadata for all tags (overrides --limit)").flag()
+    private val parallelism: Int by option(
+        "-j",
+        "--parallelism",
+        help = "Maximum concurrent tag metadata fetches",
+    ).int().default(DEFAULT_PARALLELISM)
     private val targetRaw: String by argument("TARGET", help = "Registry host (catalog) or repository (tags)")
 
     override fun help(context: Context): String = "List repositories of a registry or tags of a repository."
 
     override suspend fun run() {
+        if (json && plain) throw UsageError("--json and --plain exclude each other")
         val clean = targetRaw.removePrefix("docker://").trimEnd('/')
         createClient(auth, tls.verifyTls).use { client ->
             if ('/' !in clean) {
                 val registry = Registry(clean)
                 val repos = client.catalog(registry)
-                if (json) {
-                    println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
-                } else {
-                    repos.forEach(::println)
+                when {
+                    json -> println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
+                    plain -> repos.forEach(::println)
+                    else -> CliTables.renderCatalogTable(registry.value, repos)
                 }
             } else {
                 val repo = parseRepo(clean)
                 val tags = client.tags(repo)
-                if (json) {
-                    println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
-                } else {
-                    tags.forEach(::println)
+                when {
+                    json -> println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
+
+                    plain -> tags.forEach(::println)
+
+                    else -> {
+                        val selectedTags = if (all) tags else tags.take(limit)
+                        val semaphore = Semaphore(parallelism.coerceAtLeast(1))
+                        val rows = coroutineScope {
+                            selectedTags.map { tagName ->
+                                async {
+                                    semaphore.withPermit {
+                                        fetchTagRow(client, repo, tagName)
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        CliTables.renderTagsTable(repo.toString(), rows, wide, tags.size)
+                    }
                 }
             }
         }
+    }
+
+    private suspend fun fetchTagRow(
+        client: de.cmdjulian.kirc.coroutines.SuspendingRegistryClient,
+        repo: RepositoryRef,
+        tagName: String,
+    ): TagRow = runCatching {
+        val ref = repo.withTag(Tag(tagName))
+        val topLevel = client.manifest(ref)
+        val index = topLevel.parsed as? ImageIndex
+        val resolved = client.images().resolve(ref)
+        val manifest = resolved.manifest.parsed as ImageManifest
+        val config = resolved.config.parsed
+        val platforms = if (index != null) {
+            index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
+                .joinToString(", ") { "${it.os}/${it.architecture}" }
+                .ifEmpty { "${config.os}/${config.architecture}" }
+        } else {
+            "${config.os}/${config.architecture}"
+        }
+        val sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size }
+        TagRow(
+            tag = tagName,
+            digest = topLevel.digest.toString(),
+            platforms = platforms,
+            sizeBytes = sizeBytes,
+            layerCount = manifest.layers.size,
+            created = config.created.orEmpty(),
+            labels = config.config?.labels.orEmpty(),
+            annotations = (index?.annotations.orEmpty()) + manifest.annotations,
+            env = config.config?.env.orEmpty(),
+        )
+    }.getOrElse {
+        TagRow(tagName, "(error)", "-", null, null, "", emptyMap(), emptyMap(), emptyList())
+    }
+
+    private companion object {
+        const val DEFAULT_LS_LIMIT = 20
     }
 }
 
