@@ -178,81 +178,7 @@ internal object CliTables {
             )
         }
 
-        if (data.layers.isNotEmpty()) {
-            val totalLayersBytes = data.layers.sumOf { it.sizeBytes }.coerceAtLeast(1L)
-            printSectionTitle("Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })})")
-            val barColors = listOf(cyan, green, yellow, magenta, blue)
-            var cumulativeBytes = 0L
-            terminal.println(
-                sectionTable {
-                    column(0) { whitespace = Whitespace.NOWRAP }
-                    column(1) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    column(2) { whitespace = Whitespace.NOWRAP }
-                    column(3) { whitespace = Whitespace.NOWRAP }
-                    column(4) { whitespace = Whitespace.NOWRAP }
-                    column(5) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("#"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Media Type"))
-                    }
-                    body {
-                        data.layers.forEachIndexed { idx, layer ->
-                            val pct = layer.sizeBytes * 100.0 / totalLayersBytes
-                            val pctText = String.format(Locale.US, "%5.1f%%", pct)
-                            val bar = renderWaterfallBar(
-                                startBytes = cumulativeBytes,
-                                sizeBytes = layer.sizeBytes,
-                                totalBytes = totalLayersBytes,
-                                color = barColors[idx % barColors.size],
-                            )
-                            cumulativeBytes += layer.sizeBytes
-                            row(
-                                gray(layer.index.toString()),
-                                layer.digest,
-                                green(ProgressRenderer.formatBytes(layer.sizeBytes)),
-                                pctText,
-                                bar,
-                                gray(layer.mediaType),
-                            )
-                        }
-                    }
-                },
-            )
-        }
-
-        if (data.history.isNotEmpty()) {
-            printSectionTitle("History (${data.history.size})")
-            terminal.println(
-                sectionTable {
-                    column(0) { whitespace = Whitespace.NOWRAP }
-                    column(1) { whitespace = Whitespace.NOWRAP }
-                    column(2) { whitespace = Whitespace.NOWRAP }
-                    column(3) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("#"), bold("Created"), bold("Layer"), bold("Command"))
-                    }
-                    body {
-                        for (h in data.history) {
-                            val layerLabel = if (h.emptyLayer) gray("empty") else green("yes")
-                            row(
-                                gray(h.index.toString()),
-                                gray(h.created.ifEmpty { "-" }),
-                                layerLabel,
-                                h.command.ifEmpty { "-" },
-                            )
-                        }
-                    }
-                },
-            )
-        }
+        renderLayersAndHistory(data)
 
         renderKeyValueTable("Labels (${data.labels.size})", data.labels)
         renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
@@ -394,6 +320,100 @@ internal object CliTables {
             terminal.println("${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
             terminal.println("${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
+    }
+
+    private fun renderLayersAndHistory(data: InspectViewData) {
+        if (data.layers.isEmpty() && data.history.isEmpty()) return
+        val sumLayersBytes = data.layers.sumOf { it.sizeBytes }
+        val totalLayersBytes = sumLayersBytes.coerceAtLeast(1L)
+        val title = if (data.history.isNotEmpty()) {
+            "Layers & Build History (${data.layers.size} layers · ${data.history.size} steps · ${ProgressRenderer.formatBytes(
+                sumLayersBytes,
+            )})"
+        } else {
+            "Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(sumLayersBytes)})"
+        }
+        printSectionTitle(title)
+        val barColors = listOf(cyan, green, yellow, magenta, blue)
+        var layerIdx = 0
+        var cumulativeBytes = 0L
+        val emptyBar = gray("░".repeat(20))
+
+        terminal.println(
+            sectionTable {
+                column(0) { whitespace = Whitespace.NOWRAP }
+                column(1) { whitespace = Whitespace.NOWRAP }
+                column(2) { whitespace = Whitespace.NOWRAP }
+                column(3) { whitespace = Whitespace.NOWRAP }
+                column(4) { whitespace = Whitespace.NOWRAP }
+                column(5) { whitespace = Whitespace.NOWRAP }
+                column(6) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
+                header {
+                    row(bold("Step"), bold("Layer"), bold("Digest"), bold("Size"), bold("Share"), bold("Distribution"), bold("Command"))
+                }
+                body {
+                    for (h in data.history) {
+                        if (!h.emptyLayer && layerIdx < data.layers.size) {
+                            val layer = data.layers[layerIdx]
+                            val pct = layer.sizeBytes * 100.0 / totalLayersBytes
+                            val pctText = String.format(Locale.US, "%5.1f%%", pct)
+                            val bar = renderWaterfallBar(
+                                startBytes = cumulativeBytes,
+                                sizeBytes = layer.sizeBytes,
+                                totalBytes = totalLayersBytes,
+                                color = barColors[layerIdx % barColors.size],
+                            )
+                            cumulativeBytes += layer.sizeBytes
+                            layerIdx++
+                            row(
+                                gray(h.index.toString()),
+                                cyan("#${layer.index}"),
+                                gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"),
+                                green(ProgressRenderer.formatBytes(layer.sizeBytes)),
+                                pctText,
+                                bar,
+                                h.command.ifEmpty { "-" },
+                            )
+                        } else {
+                            row(
+                                gray(h.index.toString()),
+                                gray("-"),
+                                gray("-"),
+                                gray("-"),
+                                gray("-"),
+                                emptyBar,
+                                gray(h.command.ifEmpty { "-" }),
+                            )
+                        }
+                    }
+                    while (layerIdx < data.layers.size) {
+                        val layer = data.layers[layerIdx]
+                        val pct = layer.sizeBytes * 100.0 / totalLayersBytes
+                        val pctText = String.format(Locale.US, "%5.1f%%", pct)
+                        val bar = renderWaterfallBar(
+                            startBytes = cumulativeBytes,
+                            sizeBytes = layer.sizeBytes,
+                            totalBytes = totalLayersBytes,
+                            color = barColors[layerIdx % barColors.size],
+                        )
+                        cumulativeBytes += layer.sizeBytes
+                        layerIdx++
+                        row(
+                            gray("-"),
+                            cyan("#${layer.index}"),
+                            gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"),
+                            green(ProgressRenderer.formatBytes(layer.sizeBytes)),
+                            pctText,
+                            bar,
+                            gray("-"),
+                        )
+                    }
+                }
+            },
+        )
     }
 
     private fun renderWaterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, color: TextStyle, width: Int = 20): String {
