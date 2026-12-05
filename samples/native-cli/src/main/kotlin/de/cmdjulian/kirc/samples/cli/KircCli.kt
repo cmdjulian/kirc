@@ -95,7 +95,7 @@ private class CopyCommand : CliktCommand(name = "copy") {
     private val sourceRaw: String by argument("SOURCE", help = "Source image location")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination image location")
 
-    override fun help(context: Context): String = "Copy an image from SOURCE to DESTINATION."
+    override fun help(context: Context): String = "Copy a single image (tag or digest) from SOURCE to DESTINATION."
 
     override fun helpEpilog(context: Context): String = """
         |**Transports** (unprefixed defaults to registry):
@@ -681,7 +681,8 @@ private class SyncCommand : CliktCommand(name = "sync") {
     private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
-    override fun help(context: Context): String = "Synchronize all tags of a repository to another repository or directory."
+    override fun help(context: Context): String =
+        "Mirror all tags of a repository from SOURCE to DESTINATION (unlike 'copy', which transfers one image)."
 
     override fun helpEpilog(context: Context): String = """
         |**Transports** (selected via --src / --dest):
