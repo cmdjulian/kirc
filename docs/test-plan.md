@@ -332,12 +332,15 @@ flowchart TB
     trigger(["push to main / pull request"]) --> jvm & native
     subgraph jvm["Job jvm – JDK 21 Temurin, 75 min"]
         direction TB
-        j1["checkout, setup-java 21, setup-gradle"] --> j2["ktlintCheck --continue"]
-        j2 --> j3["build koverXmlReport<br/>unit, protocol, integration, Docker parity,<br/>kirc-testing, kdocCheck"]
+        j1["checkout (full history), setup-java 21, setup-gradle"] --> j2["ktlintCheck --continue"]
+        j2 --> j3["build koverXmlReport :koverHtmlReport<br/>unit, protocol, integration, Docker parity,<br/>kirc-testing, kdocCheck"]
         j3 --> j4["resourceTest -Pkirc.resource.divisor=4"]
         j4 --> j5[":samples:native-cli:smokeTest"]
         j5 --> j6["JitPack build: publishToMavenLocal<br/>JITPACK=true -Pkirc.integration=false"]
-        j6 -.->|on failure| j7["upload test reports"]
+        j6 -.->|always| j7["test results: check 'JVM test results',<br/>annotations, job summary"]
+        j7 -.->|always| j8["coverage: job summary, sticky PR comment,<br/>HTML report artifact"]
+        j8 -.->|build passed, SONAR_TOKEN set| j9["sonar: SonarQube Cloud analysis,<br/>waits for the quality gate"]
+        j9 -.->|on failure| j10["upload test reports"]
     end
     subgraph native["Job native – GraalVM CE 21, 120 min"]
         direction TB
@@ -345,12 +348,30 @@ flowchart TB
         n2 --> n3["reflectionGuard"]
         n3 --> n4[":samples:native-cli:nativeSmokeTest"]
         n4 --> n5["nativeResourceTest -Pkirc.resource.divisor=4"]
-        n5 -.->|on failure| n6["upload test reports + agent output"]
+        n5 -.->|always| n6["test results: check 'Native test results',<br/>annotations, job summary"]
+        n6 -.->|on failure| n7["upload test reports + agent output"]
     end
 ```
 
 `nativeTest` runs the JVM tests first (to list the tests for the native image); the parity tests are left out there
 because the JVM job already runs them. Concurrent runs of the same ref are cancelled except on `main`.
+
+Reporting, also when tests fail (unless the run is cancelled):
+
+- **Test results:** each job publishes its JUnit XML with `mikepenz/action-junit-report` as a check run (`JVM test
+  results`: `test` and `resourceTest` of all modules; `Native test results`: the `*-native` test binaries) with an
+  annotation per failed test, and as a job summary grouped by module.
+- **Coverage:** the aggregated Kover report of the root project (kirc, kirc-kotlin, kirc-coroutines, kirc-reactor,
+  kirc-testing; JaCoCo XML) goes to the job summary and to a sticky pull request comment with total and changed-files
+  coverage (`madrapps/jacoco-report`); the HTML report is the `coverage-report` artifact.
+- **SonarQube Cloud:** `./gradlew sonar` (`org.sonarqube` plugin, configured in the root `build.gradle.kts`) analyses
+  the published modules with the Kover coverage and the JUnit results (`resourceTest` counts as test code; benchmarks
+  and samples are not analysed) and waits for the quality gate (`sonar.qualitygate.wait`): a failed gate fails the JVM
+  job, which makes it the pull request gate. It needs the `SONAR_TOKEN` secret; without it (pull requests from forks,
+  which get no secrets) the step is skipped with a warning in the job summary.
+
+Pull requests from forks get a read-only token: test results are then only annotations and the job summary, coverage
+only the job summary.
 
 ## Running locally
 

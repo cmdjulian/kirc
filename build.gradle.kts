@@ -9,6 +9,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.graalvm.native) apply false
     alias(libs.plugins.kover)
+    alias(libs.plugins.sonarqube)
 }
 
 val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
@@ -82,9 +83,9 @@ subprojects {
             "testImplementation"(rootProject.libs.junit.jupiter)
             "testImplementation"(rootProject.libs.kotest.assertions.core)
             "testRuntimeOnly"(rootProject.libs.junit.platform.launcher)
-        }
             // a provider for kirc's SLF4J logging, so the tests do not print the "no SLF4J providers" notice
             "testRuntimeOnly"(rootProject.libs.slf4j.simple)
+        }
 
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()
@@ -177,6 +178,35 @@ dependencies {
     kover(project(":kirc-reactor"))
     kover(project(":kirc-testing"))
 }
+
+// SonarQube Cloud (CI: `./gradlew sonar` in the JVM job, after build, koverXmlReport and resourceTest; SONAR_TOKEN from
+// the environment). Coverage is the aggregated Kover report of the published modules (JaCoCo XML format); the quality
+// gate wait makes the task, and so the JVM job, fail when the gate fails. The benchmarks and the sample CLI are not
+// analysed (nor the empty :samples parent).
+sonar {
+    properties {
+        property("sonar.host.url", "https://sonarcloud.io")
+        property("sonar.organization", "cmdjulian")
+        property("sonar.projectKey", "cmdjulian_kirc")
+        property("sonar.sourceEncoding", "UTF-8")
+        property("sonar.qualitygate.wait", true)
+        property("sonar.coverage.jacoco.xmlReportPaths", layout.buildDirectory.file("reports/kover/report.xml").get().asFile.absolutePath)
+        // generated sources (kirc's version constant)
+        property("sonar.exclusions", "build/**")
+    }
+}
+
+project(":kirc") {
+    // the resource test is test code too, with its own JUnit results
+    sonar {
+        properties {
+            property("sonar.tests", listOf("src/test/kotlin", "src/test/java", "src/resourceTest/kotlin").filter { file(it).isDirectory })
+            property("sonar.junit.reportPaths", listOf("build/test-results/test", "build/test-results/resourceTest"))
+        }
+    }
+}
+
+listOf(":benchmarks", ":samples", ":samples:native-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
 
 /**
  * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
