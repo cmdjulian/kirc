@@ -1,12 +1,15 @@
 package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.BorderType
+import com.github.ajalt.mordant.rendering.OverflowWrap
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
+import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.table.Borders
+import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
@@ -65,6 +68,14 @@ internal object CliTables {
             borderType = BorderType.ROUNDED
             tableBorders = Borders.NONE
             cellBorders = Borders.NONE
+            column(0) {
+                width = ColumnWidth.Fixed(12)
+                whitespace = Whitespace.NOWRAP
+            }
+            column(1) {
+                whitespace = Whitespace.NORMAL
+                overflowWrap = OverflowWrap.BREAK_WORD
+            }
             body {
                 row(gray("Repository"), bold(data.repository))
                 row(gray("Reference"), cyan(data.reference))
@@ -79,7 +90,9 @@ internal object CliTables {
                     "${green(ProgressRenderer.formatBytes(data.totalSizeBytes))} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)",
                 )
                 if (data.repoTags.isNotEmpty()) {
-                    row(gray("Tags"), data.repoTags.joinToString(", "))
+                    val shown = data.repoTags.take(15).joinToString(", ")
+                    val suffix = if (data.repoTags.size > 15) " ${gray("(+${data.repoTags.size - 15} more)")}" else ""
+                    row(gray("Tags"), "$shown$suffix")
                 }
             }
         }
@@ -117,6 +130,14 @@ internal object CliTables {
             printSectionTitle("Runtime Config")
             terminal.println(
                 sectionTable {
+                    column(0) {
+                        width = ColumnWidth.Fixed(14)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(1) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
                     header {
                         row(bold("Field"), bold("Value"))
                     }
@@ -156,6 +177,13 @@ internal object CliTables {
             printSectionTitle("History (${data.history.size})")
             terminal.println(
                 sectionTable {
+                    column(0) { whitespace = Whitespace.NOWRAP }
+                    column(1) { whitespace = Whitespace.NOWRAP }
+                    column(2) { whitespace = Whitespace.NOWRAP }
+                    column(3) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
                     header {
                         row(bold("#"), bold("Created"), bold("Layer"), bold("Command"))
                     }
@@ -301,6 +329,14 @@ internal object CliTables {
         printSectionTitle(title)
         terminal.println(
             sectionTable {
+                column(0) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
+                column(1) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
                 header {
                     row(bold("Key"), bold("Value"))
                 }
