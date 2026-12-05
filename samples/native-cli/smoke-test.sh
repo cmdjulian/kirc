@@ -104,6 +104,10 @@ expect "application/spdx+json" "$work/referrers.json"
 "$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" > /dev/null
 
 step "inspect (table, --json, --raw, --config)"
+if command -v script > /dev/null; then
+  script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
+  expect "Image Details" "$work/inspect-tty.txt"
+fi
 "$kirc" inspect "$R2/smoke/app:1" > "$work/inspect-table.txt"
 expect "Image Details" "$work/inspect-table.txt"
 expect "Single Image Manifest" "$work/inspect-table.txt"

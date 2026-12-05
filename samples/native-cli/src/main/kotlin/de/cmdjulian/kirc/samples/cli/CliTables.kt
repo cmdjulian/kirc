@@ -20,6 +20,7 @@ import com.github.ajalt.mordant.terminal.Terminal
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 
 internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
 
@@ -79,9 +80,17 @@ internal data class TagRow(
 )
 
 internal object CliTables {
-    private val terminal = Terminal()
+    private val terminal: Terminal by lazy { onPlatformThread { Terminal() } }
 
-    fun renderInspect(data: InspectViewData) {
+    // GraalVM native-image Mordant TerminalDetection/size probes use StackValue, which is forbidden on virtual threads.
+    private fun <T> onPlatformThread(block: () -> T): T {
+        if (!Thread.currentThread().isVirtual) return block()
+        val result = AtomicReference<Result<T>>()
+        Thread.ofPlatform().name("kirc-terminal").start { result.set(runCatching(block)) }.join()
+        return result.get().getOrThrow()
+    }
+
+    fun renderInspect(data: InspectViewData) = onPlatformThread {
         val summary = table {
             borderType = BorderType.ROUNDED
             tableBorders = Borders.NONE
@@ -197,7 +206,7 @@ internal object CliTables {
         for (e in data.env) println("Env: $e")
     }
 
-    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
+    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) = onPlatformThread {
         printSectionTitle("Repositories in $registry ($totalRepos)")
         printIndented(
             sectionTable {
@@ -270,7 +279,7 @@ internal object CliTables {
         terminal.println()
     }
 
-    fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
+    fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) = onPlatformThread {
         printSectionTitle("Tags in $repo ($totalTags)")
         printIndented(
             sectionTable {
