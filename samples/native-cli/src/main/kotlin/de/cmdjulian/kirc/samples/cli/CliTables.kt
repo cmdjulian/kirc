@@ -64,6 +64,7 @@ internal data class InspectViewData(
     val exposedPorts: List<String>,
     val author: String? = null,
     val attestations: List<AttestationBlob> = emptyList(),
+    val isAttestationOnly: Boolean = false,
 )
 
 internal data class CatalogRow(
@@ -156,49 +157,51 @@ internal object CliTables {
         printSectionTitle("Image Details")
         printIndented(summary)
 
-        renderManifestTree(data)
+        if (!data.isAttestationOnly) {
+            renderManifestTree(data)
 
-        val hasConfig = data.entrypoint.isNotEmpty() ||
-            data.cmd.isNotEmpty() ||
-            !data.workingDir.isNullOrEmpty() ||
-            !data.user.isNullOrEmpty() ||
-            data.exposedPorts.isNotEmpty()
-        if (hasConfig) {
-            printSectionTitle("Runtime Config")
-            printIndented(
-                sectionTable {
-                    column(0) {
-                        width = ColumnWidth.Fixed(14)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(1) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("Field"), bold("Value"))
-                    }
-                    body {
-                        if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
-                        if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
-                        if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
-                        if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
-                        if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
-                    }
-                },
-            )
+            val hasConfig = data.entrypoint.isNotEmpty() ||
+                data.cmd.isNotEmpty() ||
+                !data.workingDir.isNullOrEmpty() ||
+                !data.user.isNullOrEmpty() ||
+                data.exposedPorts.isNotEmpty()
+            if (hasConfig) {
+                printSectionTitle("Runtime Config")
+                printIndented(
+                    sectionTable {
+                        column(0) {
+                            width = ColumnWidth.Fixed(14)
+                            whitespace = Whitespace.NOWRAP
+                        }
+                        column(1) {
+                            whitespace = Whitespace.NORMAL
+                            overflowWrap = OverflowWrap.BREAK_WORD
+                        }
+                        header {
+                            row(bold("Field"), bold("Value"))
+                        }
+                        body {
+                            if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
+                            if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
+                            if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
+                            if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
+                            if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
+                        }
+                    },
+                )
+            }
+
+            renderLayersAndHistory(data)
+
+            renderKeyValueTable("Labels (${data.labels.size})", data.labels)
+            renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
+
+            val envPairs = data.env.associate { entry ->
+                val eq = entry.indexOf('=')
+                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
+            }
+            renderKeyValueTable("Environment (${data.env.size})", envPairs)
         }
-
-        renderLayersAndHistory(data)
-
-        renderKeyValueTable("Labels (${data.labels.size})", data.labels)
-        renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
-
-        val envPairs = data.env.associate { entry ->
-            val eq = entry.indexOf('=')
-            if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
-        }
-        renderKeyValueTable("Environment (${data.env.size})", envPairs)
         renderAttestations(data.attestations)
         terminal.println()
     }
@@ -226,15 +229,17 @@ internal object CliTables {
         println("Created: ${data.created}")
         println("Size: ${data.totalSizeBytes}")
         println("Layers: ${data.layers.size}")
-        for (layer in data.layers) {
-            println("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
+        if (!data.isAttestationOnly) {
+            for (layer in data.layers) {
+                println("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
+            }
+            for (h in data.history) {
+                println("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
+            }
+            for ((k, v) in data.labels) println("Label: $k=$v")
+            for ((k, v) in data.annotations) println("Annotation: $k=$v")
+            for (e in data.env) println("Env: $e")
         }
-        for (h in data.history) {
-            println("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
-        }
-        for ((k, v) in data.labels) println("Label: $k=$v")
-        for ((k, v) in data.annotations) println("Annotation: $k=$v")
-        for (e in data.env) println("Env: $e")
         for (att in data.attestations) {
             println("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
             if (att.jsonContent != null) {

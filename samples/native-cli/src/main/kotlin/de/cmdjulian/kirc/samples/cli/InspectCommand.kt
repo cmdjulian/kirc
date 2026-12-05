@@ -78,6 +78,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                         platforms = emptyList(),
                         annotations = directImageManifest.annotations,
                         attestations = attBlobs,
+                        isAttestationOnly = true,
                     )
                     if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
                     return
@@ -128,7 +129,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 }
                 val topLevel = directManifest ?: runCatching { client.manifest(target.reference) }.getOrNull()
                 val index = topLevel?.parsed as? ImageIndex
-                val collectedAttestations = mutableListOf<AttestationBlob>()
                 val platformRows = index?.manifests.orEmpty().map { desc ->
                     val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
                         (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
@@ -150,15 +150,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                                     attManifest.artifactType,
                                 )
                             }.distinct()
-                            val refMatchesSelected = desc.annotations["vnd.docker.reference.digest"] == null ||
-                                desc.annotations["vnd.docker.reference.digest"] == resolved.manifest.digest.toString()
-                            if (refMatchesSelected) {
-                                collectedAttestations += fetchManifestAttestationBlobs(
-                                    client,
-                                    target.reference.repositoryRef,
-                                    attManifest,
-                                )
-                            }
                             if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
                         } else {
                             "BuildKit attestation"
@@ -167,19 +158,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                         desc.mediaType.orEmpty()
                     }
                     PlatformRow(plat, desc.digest.toString(), desc.size, media)
-                }
-                val referrers = runCatching { client.referrers(target.reference.repositoryRef, resolved.digest) }.getOrDefault(emptyList())
-                for (ref in referrers) {
-                    val refManifest = runCatching {
-                        client.manifest(target.reference.repositoryRef.withDigest(ref.digest)).parsed as? ImageManifest
-                    }.getOrNull()
-                    if (refManifest != null) {
-                        collectedAttestations += fetchManifestAttestationBlobs(
-                            client,
-                            target.reference.repositoryRef,
-                            refManifest,
-                        )
-                    }
                 }
                 val annotations = (index?.annotations.orEmpty()) + manifest.annotations
                 val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
@@ -196,7 +174,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     repoTags = tags,
                     platforms = platformRows,
                     annotations = annotations,
-                    attestations = collectedAttestations.distinctBy { it.digest },
                 )
                 if (plain) {
                     CliTables.renderInspectPlain(viewData)
@@ -288,6 +265,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         platforms: List<PlatformRow>,
         annotations: Map<String, String>,
         attestations: List<AttestationBlob> = emptyList(),
+        isAttestationOnly: Boolean = false,
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
             LayerRow(idx + 1, layer.digest.toString(), layer.mediaType.orEmpty(), layer.size)
@@ -325,6 +303,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             exposedPorts = container?.exposedPorts?.sorted().orEmpty(),
             author = config.author,
             attestations = attestations,
+            isAttestationOnly = isAttestationOnly,
         )
     }
 
