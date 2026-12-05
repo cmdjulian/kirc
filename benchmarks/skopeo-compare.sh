@@ -64,38 +64,38 @@ measure() {
 echo
 echo "==> Benchmark results (${size_mb} MiB uncompressed layer)"
 measure "skopeo inspect"                skopeo inspect --tls-verify=false "docker://$R2/bench/raw:1"
-measure "kirc-native inspect"           "$kirc_native" inspect --tls-verify=false "$R2/bench/raw:1"
-measure "kirc-jvm inspect"              "$kirc_jvm" inspect --tls-verify=false "$R2/bench/raw:1"
+measure "kirc-native inspect"           "$kirc_native" inspect --insecure "$R2/bench/raw:1"
+measure "kirc-jvm inspect"              "$kirc_jvm" inspect --insecure "$R2/bench/raw:1"
 
 measure "skopeo list-tags"              skopeo list-tags --tls-verify=false "docker://$R2/bench/raw"
-measure "kirc-native list-tags"         "$kirc_native" list-tags --tls-verify=false "$R2/bench/raw"
-measure "kirc-jvm list-tags"            "$kirc_jvm" list-tags --tls-verify=false "$R2/bench/raw"
+measure "kirc-native list-tags"         "$kirc_native" list-tags --insecure "$R2/bench/raw"
+measure "kirc-jvm list-tags"            "$kirc_jvm" list-tags --insecure "$R2/bench/raw"
 
 measure "skopeo copy reg->reg"          skopeo copy --src-tls-verify=false --dest-tls-verify=false -q "docker://$R2/bench/raw:1" "docker://$R3/bench/skopeo:1"
-measure "kirc-native copy reg->reg"     "$kirc_native" copy --src-tls-verify=false --dest-tls-verify=false -q "$R2/bench/raw:1" "$R3/bench/native:1"
-measure "kirc-jvm copy reg->reg"        "$kirc_jvm" copy --src-tls-verify=false --dest-tls-verify=false -q "$R2/bench/raw:1" "$R3/bench/jvm:1"
+measure "kirc-native copy reg->reg"     "$kirc_native" copy --src-insecure --dest-insecure -q "$R2/bench/raw:1" "$R3/bench/native:1"
+measure "kirc-jvm copy reg->reg"        "$kirc_jvm" copy --src-insecure --dest-insecure -q "$R2/bench/raw:1" "$R3/bench/jvm:1"
 
 measure "skopeo copy reg->tar"          skopeo copy --src-tls-verify=false -q "docker://$R2/bench/raw:1" "docker-archive:$work/skopeo.tar"
-measure "kirc-native copy reg->tar"     "$kirc_native" copy --src-tls-verify=false -q "$R2/bench/raw:1" "docker-archive:$work/kirc-native.tar"
-measure "kirc-jvm copy reg->tar"        "$kirc_jvm" copy --src-tls-verify=false -q "$R2/bench/raw:1" "docker-archive:$work/kirc-jvm.tar"
+measure "kirc-native copy reg->tar"     "$kirc_native" copy --src-insecure -q "$R2/bench/raw:1" "docker-archive:$work/kirc-native.tar"
+measure "kirc-jvm copy reg->tar"        "$kirc_jvm" copy --src-insecure -q "$R2/bench/raw:1" "docker-archive:$work/kirc-jvm.tar"
 
 measure "skopeo copy reg->gzip"         skopeo copy --src-tls-verify=false --dest-compress --dest-compress-format gzip -q "docker://$R2/bench/raw:1" "oci-archive:$work/skopeo-gz.tar"
-measure "kirc-native copy reg->tar.gz"  "$kirc_native" copy --src-tls-verify=false -q "$R2/bench/raw:1" "oci-archive:$work/kirc-native.tar.gz"
-measure "kirc-jvm copy reg->tar.gz"     "$kirc_jvm" copy --src-tls-verify=false -q "$R2/bench/raw:1" "oci-archive:$work/kirc-jvm.tar.gz"
+measure "kirc-native copy reg->tar.gz"  "$kirc_native" copy --src-insecure -q "$R2/bench/raw:1" "oci-archive:$work/kirc-native.tar.gz"
+measure "kirc-jvm copy reg->tar.gz"     "$kirc_jvm" copy --src-insecure -q "$R2/bench/raw:1" "oci-archive:$work/kirc-jvm.tar.gz"
 
 measure "skopeo copy reg->zstd"         skopeo copy --src-tls-verify=false --dest-compress --dest-compress-format zstd -q "docker://$R2/bench/raw:1" "oci-archive:$work/skopeo-zst.tar"
-measure "kirc-native copy reg->tar.zst" "$kirc_native" copy --src-tls-verify=false -q "$R2/bench/raw:1" "oci-archive:$work/kirc-native.tar.zst"
-measure "kirc-jvm copy reg->tar.zst"    "$kirc_jvm" copy --src-tls-verify=false -q "$R2/bench/raw:1" "oci-archive:$work/kirc-jvm.tar.zst"
+measure "kirc-native copy reg->tar.zst" "$kirc_native" copy --src-insecure -q "$R2/bench/raw:1" "oci-archive:$work/kirc-native.tar.zst"
+measure "kirc-jvm copy reg->tar.zst"    "$kirc_jvm" copy --src-insecure -q "$R2/bench/raw:1" "oci-archive:$work/kirc-jvm.tar.zst"
 
 measure "skopeo copy tar.gz->reg"       skopeo copy --dest-tls-verify=false -q "oci-archive:$work/skopeo-gz.tar" "docker://$R3/bench/from-gz-skopeo:1"
-measure "kirc-native copy tar.gz->reg"  "$kirc_native" copy --dest-tls-verify=false -q "oci-archive:$work/kirc-native.tar.gz" "$R3/bench/from-gz-native:1"
-measure "kirc-native copy tar.zst->reg" "$kirc_native" copy --dest-tls-verify=false -q "oci-archive:$work/kirc-native.tar.zst" "$R3/bench/from-zst-native:1"
+measure "kirc-native copy tar.gz->reg"  "$kirc_native" copy --dest-insecure -q "oci-archive:$work/kirc-native.tar.gz" "$R3/bench/from-gz-native:1"
+measure "kirc-native copy tar.zst->reg" "$kirc_native" copy --dest-insecure -q "oci-archive:$work/kirc-native.tar.zst" "$R3/bench/from-zst-native:1"
 
 echo
 echo "==> JFR profiling of kirc-jvm (copy reg->reg)"
 jfr_file="$work/kirc-copy.jfr"
 JAVA_OPTS="-XX:StartFlightRecording=filename=$jfr_file,settings=profile,dumponexit=true" \
-  "$kirc_jvm" copy --src-tls-verify=false --dest-tls-verify=false -q "$R2/bench/raw:1" "$R3/bench/jfr:1"
+  "$kirc_jvm" copy --src-insecure --dest-insecure -q "$R2/bench/raw:1" "$R3/bench/jfr:1"
 jfr summary "$jfr_file" | head -n 25
 echo "--- VirtualThreadPinned events ---"
 jfr print --events jdk.VirtualThreadPinned "$jfr_file" || true

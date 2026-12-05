@@ -2,10 +2,8 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.groups.OptionGroup
-import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.boolean
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
@@ -61,16 +59,12 @@ internal class TlsOptions(prefix: String = "") :
     OptionGroup(
         name = if (prefix.isEmpty()) "TLS" else "${prefix.removeSuffix("-").replaceFirstChar(Char::uppercase)} TLS",
     ) {
-    private val tlsVerify: Boolean by option(
-        "--${prefix}tls-verify",
-        help = "Require HTTPS and verify certificates",
-    ).boolean().default(true)
-    private val insecureFlag: Boolean by option(
+    private val insecure: Boolean by option(
         "--${prefix}insecure",
         help = "Allow HTTP or skip TLS certificate verification",
     ).flag()
 
-    val verifyTls: Boolean get() = tlsVerify && !insecureFlag
+    val verifyTls: Boolean get() = !insecure
 }
 
 internal class PlatformOptions : OptionGroup(name = "Platform") {

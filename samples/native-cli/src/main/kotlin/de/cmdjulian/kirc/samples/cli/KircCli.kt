@@ -432,7 +432,12 @@ private class DeleteCommand : CliktCommand(name = "delete") {
     override fun help(context: Context): String = "Delete an image from a registry or the Docker daemon."
 
     override fun helpEpilog(context: Context): String = """
-        |**Transports:** (none) / docker:// (registry), docker-daemon: (local daemon)
+        |**Transports** (unprefixed defaults to registry):
+        |
+        || Prefix | Target | Example |
+        ||---|---|---|
+        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
+        || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
     """.trimMargin()
 
     override fun run() = runBlocking {
