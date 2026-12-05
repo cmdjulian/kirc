@@ -3,6 +3,7 @@
 // the same script against the JVM build.
 plugins {
     alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.graalvm.native)
     application
 }
@@ -10,6 +11,9 @@ plugins {
 dependencies {
     implementation(project(":kirc"))
     implementation(project(":kirc-coroutines"))
+    implementation(libs.clikt)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
     runtimeOnly(libs.slf4j.simple)
 }

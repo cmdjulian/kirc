@@ -1,0 +1,73 @@
+package de.cmdjulian.kirc.samples.cli
+
+import com.github.ajalt.clikt.core.UsageError
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageConfig
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.MediaTypes
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import org.junit.jupiter.api.Test
+import java.nio.file.Path
+
+class CliTest {
+    @Test
+    fun `parseImageLocation defaults unprefixed values to registry`() {
+        val loc = parseImageLocation("alpine:3.21")
+        loc.shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+        loc.reference.familiarString shouldBe "alpine:3.21"
+    }
+
+    @Test
+    fun `parseImageLocation parses explicit transports`() {
+        parseImageLocation("docker://ghcr.io/org/app:v1").shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+
+        val oci = parseImageLocation("oci:/tmp/layout:v1").shouldBeInstanceOf<ImageLocation.OciDir>()
+        oci.path shouldBe Path.of("/tmp/layout")
+        oci.tag?.value shouldBe "v1"
+
+        val ociArchive = parseImageLocation("oci-archive:/tmp/img.tar.gz").shouldBeInstanceOf<ImageLocation.OciArchive>()
+        ociArchive.path shouldBe Path.of("/tmp/img.tar.gz")
+        ociArchive.tag shouldBe null
+
+        val dockerArchive = parseImageLocation("docker-archive:/tmp/img.tar:app:1").shouldBeInstanceOf<ImageLocation.DockerArchive>()
+        dockerArchive.path shouldBe Path.of("/tmp/img.tar")
+        dockerArchive.tag shouldBe "app:1"
+
+        val daemon = parseImageLocation("docker-daemon:busybox:1.37").shouldBeInstanceOf<ImageLocation.DockerDaemonLoc>()
+        daemon.reference.familiarString shouldBe "busybox:1.37"
+    }
+
+    @Test
+    fun `parseImageLocation rejects empty path after prefix`() {
+        shouldThrow<UsageError> { parseImageLocation("oci:") }
+        shouldThrow<UsageError> { parseImageLocation("oci::tag") }
+    }
+
+    @Test
+    fun `buildInspectOutput produces Skopeo JSON fields`() {
+        val digest = Digest.parse("sha256:" + "a".repeat(64))
+        val layerDigest = Digest.parse("sha256:" + "b".repeat(64))
+        val manifest = ImageManifest(
+            config = Descriptor(MediaTypes.OCI_CONFIG, digest, 128L),
+            layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, layerDigest, 4096L)),
+        )
+        val config = ImageConfig(architecture = "amd64", os = "linux", created = "2026-01-01T00:00:00Z")
+        val output = buildInspectOutput("docker.io/library/alpine", digest, manifest, config, listOf("3.21"))
+        val json = CliJson.encodeToString(InspectOutput.serializer(), output)
+        json shouldContain "\"Name\": \"docker.io/library/alpine\""
+        json shouldContain "\"Digest\": \"${digest}\""
+        json shouldContain "\"Architecture\": \"amd64\""
+        json shouldContain "\"LayersData\""
+    }
+
+    @Test
+    fun `ProgressRenderer formats byte sizes cleanly`() {
+        ProgressRenderer.formatBytes(512) shouldBe "512 B"
+        ProgressRenderer.formatBytes(2048) shouldBe "2.0 KiB"
+        ProgressRenderer.formatBytes(5 * 1024 * 1024) shouldBe "5.0 MiB"
+    }
+}

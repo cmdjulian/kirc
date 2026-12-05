@@ -18,6 +18,7 @@ sonarqube = "7.6.0.18749"
 # ktlint 2.0 (alpha, new group io.github.ktlint.core) is the first release whose parser reads Kotlin 2.5 syntax (name-based
 # and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
 ktlint = "2.0.0-ALPHA-5"
+clikt = "5.2.1"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -42,6 +43,7 @@ kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest"
 # Java tests only (src/test/java); the Kotlin tests use kotest assertions
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
