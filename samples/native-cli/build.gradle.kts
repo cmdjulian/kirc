@@ -32,6 +32,23 @@ graalvmNative {
     }
 }
 
+tasks.register<Jar>("fatJar") {
+    group = "build"
+    description = "Builds a standalone runnable fat JAR."
+    archiveClassifier = "all"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes("Main-Class" to application.mainClass.get())
+    }
+    from(sourceSets.main.get().output)
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }.map { zipTree(it) }
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+}
+
 val smokeScript = layout.projectDirectory.file("smoke-test.sh").asFile
 val registriesScript = rootProject.layout.projectDirectory.file("integration/registries.sh").asFile
 
