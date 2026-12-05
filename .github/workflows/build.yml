@@ -25,7 +25,7 @@ concurrency:
 # (-Pkirc.resource.divisor=4, ~6 GiB instead of ~25 GiB), which fits the 16 GiB of a standard runner.
 jobs:
   jvm:
-    name: JVM (JDK 21)
+    name: JVM (JDK 25)
     runs-on: ubuntu-latest
     timeout-minutes: 75
     permissions:
@@ -42,7 +42,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
@@ -79,16 +79,6 @@ jobs:
           include_time_in_summary: true
           # forks: no check run (read-only token), only annotations and the job summary
           annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
-      - name: Coverage
-        if: ${{ !cancelled() && hashFiles('build/reports/kover/report.xml') != '' }}
-        uses: madrapps/jacoco-report@e51ce1f46f7f8b5331593f935e59cbaf44b84920 # v1.8.0
-        with:
-          paths: build/reports/kover/report.xml
-          token: ${{ secrets.GITHUB_TOKEN }}
-          title: Coverage (Kover)
-          update-comment: true
-          # the sticky comment only on pull requests from this repository; forks can't comment
-          comment-type: ${{ github.event_name == 'pull_request' && !github.event.pull_request.head.repo.fork && 'both' || 'summary' }}
       - name: Upload coverage report
         if: ${{ !cancelled() && hashFiles('build/reports/kover/html/index.html') != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -133,7 +123,7 @@ jobs:
           retention-days: 7
 
   native:
-    name: Native (GraalVM 21)
+    name: Native (GraalVM 25)
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -145,13 +135,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
-          # sets JAVA_HOME and GRAALVM_HOME; Gradle's toolchain finds it for the reflection guard too
-          # Liberica NIK (GraalVM for JDK 21 with current JDK 21 updates), as used locally. graalvm-community stops at
-          # 21.0.2, whose Thread.getAllStackTraces() crashes the native image while virtual threads are around
-          # ("Only running java.lang.Thread objects have a IsolateThread"). Pinned to the version developers use
-          # (sdk install java 23.1.5.r21-nik); setup-graalvm cannot resolve the newest Liberica NIK 21 asset.
-          java-version: 21.0.5
-          distribution: liberica
+          java-version: "25"
+          distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:

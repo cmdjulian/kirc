@@ -1,0 +1,80 @@
+name: Release CLI
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-amd64
+            os: ubuntu-latest
+            binary: samples/native-cli/build/native/nativeCompile/kirc
+            asset: kirc-linux-amd64
+            march: x86-64-v3
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            binary: samples/native-cli/build/native/nativeCompile/kirc
+            asset: kirc-linux-arm64
+            march: armv8-a
+          - target: darwin-arm64
+            os: macos-latest
+            binary: samples/native-cli/build/native/nativeCompile/kirc
+            asset: kirc-darwin-arm64
+            march: native
+          - target: windows-amd64
+            os: windows-latest
+            binary: samples/native-cli/build/native/nativeCompile/kirc.exe
+            asset: kirc-windows-amd64.exe
+            march: x86-64-v3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          java-version: "25"
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build native CLI
+        run: ./gradlew :samples:native-cli:nativeCompile --build-args="-march=${{ matrix.march }}"
+      - name: Package asset and checksum
+        shell: bash
+        run: |
+          cp "${{ matrix.binary }}" "${{ matrix.asset }}"
+          sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
+      - name: Upload to release
+        if: ${{ github.event_name == 'release' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" --clobber
+
+  fatjar:
+    name: Build CLI (Fat JAR)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-java@be666c2fcd27ec809703dec50e509c2ef7f668d5 # v5
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Build fat JAR
+        run: ./gradlew :samples:native-cli:fatJar
+      - name: Package asset and checksum
+        shell: bash
+        run: |
+          cp samples/native-cli/build/libs/native-cli-*-all.jar kirc-all.jar
+          sha256sum kirc-all.jar > kirc-all.jar.sha256
+      - name: Upload to release
+        if: ${{ github.event_name == 'release' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ github.event.release.tag_name }}" kirc-all.jar kirc-all.jar.sha256 --clobber

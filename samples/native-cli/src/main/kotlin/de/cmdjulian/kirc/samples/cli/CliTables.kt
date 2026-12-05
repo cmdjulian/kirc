@@ -1,0 +1,685 @@
+package de.cmdjulian.kirc.samples.cli
+
+import com.github.ajalt.mordant.rendering.BorderType
+import com.github.ajalt.mordant.rendering.OverflowWrap
+import com.github.ajalt.mordant.rendering.TextColors.blue
+import com.github.ajalt.mordant.rendering.TextColors.cyan
+import com.github.ajalt.mordant.rendering.TextColors.gray
+import com.github.ajalt.mordant.rendering.TextColors.green
+import com.github.ajalt.mordant.rendering.TextColors.magenta
+import com.github.ajalt.mordant.rendering.TextColors.yellow
+import com.github.ajalt.mordant.rendering.TextStyle
+import com.github.ajalt.mordant.rendering.TextStyles.bold
+import com.github.ajalt.mordant.rendering.Whitespace
+import com.github.ajalt.mordant.rendering.Widget
+import com.github.ajalt.mordant.table.Borders
+import com.github.ajalt.mordant.table.ColumnWidth
+import com.github.ajalt.mordant.table.TableBuilder
+import com.github.ajalt.mordant.table.table
+import com.github.ajalt.mordant.terminal.Terminal
+import java.time.Duration
+import java.time.Instant
+import java.util.Locale
+
+internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
+
+internal data class LayerRow(val index: Int, val digest: String, val mediaType: String, val sizeBytes: Long)
+
+internal data class HistoryRow(val index: Int, val created: String, val emptyLayer: Boolean, val command: String)
+
+internal data class InspectViewData(
+    val repository: String,
+    val reference: String,
+    val digest: String,
+    val selectedManifestDigest: String,
+    val isIndex: Boolean,
+    val mediaType: String,
+    val configDigest: String,
+    val configSizeBytes: Long,
+    val architecture: String,
+    val os: String,
+    val platformSelection: String,
+    val created: String,
+    val totalSizeBytes: Long,
+    val layers: List<LayerRow>,
+    val history: List<HistoryRow>,
+    val repoTags: List<String>,
+    val platforms: List<PlatformRow>,
+    val labels: Map<String, String>,
+    val annotations: Map<String, String>,
+    val env: List<String>,
+    val entrypoint: List<String>,
+    val cmd: List<String>,
+    val workingDir: String?,
+    val user: String?,
+    val exposedPorts: List<String>,
+)
+
+internal data class CatalogRow(
+    val index: Int,
+    val repository: String,
+    val tagCount: Int?,
+    val sampleTags: List<String>,
+    val latestDigest: String = "",
+    val latestPlatforms: String = "",
+    val latestSizeBytes: Long? = null,
+    val latestCreated: String = "",
+)
+
+internal data class TagRow(
+    val tag: String,
+    val digest: String,
+    val platforms: String,
+    val sizeBytes: Long?,
+    val layerCount: Int?,
+    val created: String,
+    val labels: Map<String, String>,
+    val annotations: Map<String, String>,
+    val env: List<String>,
+)
+
+internal object CliTables {
+    private val terminal = Terminal()
+
+    fun renderInspect(data: InspectViewData) {
+        val summary = table {
+            borderType = BorderType.ROUNDED
+            tableBorders = Borders.NONE
+            cellBorders = Borders.NONE
+            column(0) {
+                width = ColumnWidth.Fixed(12)
+                whitespace = Whitespace.NOWRAP
+            }
+            column(1) {
+                whitespace = Whitespace.NORMAL
+                overflowWrap = OverflowWrap.BREAK_WORD
+            }
+            body {
+                val kindText = if (data.isIndex) {
+                    "Multi-platform Index (${data.platforms.size} entries)"
+                } else {
+                    "Single Image Manifest"
+                }
+                row(gray("Repository"), bold(data.repository))
+                row(gray("Reference"), cyan(data.reference))
+                row(gray("Kind"), yellow(kindText))
+                row(gray("Digest"), data.digest)
+                row(gray("Media Type"), data.mediaType)
+                row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
+                val baseName = data.annotations["org.opencontainers.image.base.name"]
+                    ?: data.labels["org.opencontainers.image.base.name"]
+                val baseDigest = data.annotations["org.opencontainers.image.base.digest"]
+                    ?: data.labels["org.opencontainers.image.base.digest"]
+                if (baseName != null || baseDigest != null) {
+                    val baseText = listOfNotNull(baseName, baseDigest?.let { "@$it" }).joinToString("")
+                    row(gray("Base Image"), cyan(baseText))
+                }
+                if (data.created.isNotEmpty()) {
+                    row(gray("Created"), data.created)
+                }
+                row(
+                    gray("Size"),
+                    "${green(ProgressRenderer.formatBytes(data.totalSizeBytes))} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)",
+                )
+                if (data.repoTags.isNotEmpty()) {
+                    val shown = data.repoTags.take(15).joinToString(", ")
+                    val suffix = if (data.repoTags.size > 15) " ${gray("(+${data.repoTags.size - 15} more)")}" else ""
+                    row(gray("Tags"), "$shown$suffix")
+                }
+            }
+        }
+        printSectionTitle("Image Details")
+        printIndented(summary)
+
+        renderManifestTree(data)
+
+        val hasConfig = data.entrypoint.isNotEmpty() ||
+            data.cmd.isNotEmpty() ||
+            !data.workingDir.isNullOrEmpty() ||
+            !data.user.isNullOrEmpty() ||
+            data.exposedPorts.isNotEmpty()
+        if (hasConfig) {
+            printSectionTitle("Runtime Config")
+            printIndented(
+                sectionTable {
+                    column(0) {
+                        width = ColumnWidth.Fixed(14)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(1) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(bold("Field"), bold("Value"))
+                    }
+                    body {
+                        if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
+                        if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
+                        if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
+                        if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
+                        if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
+                    }
+                },
+            )
+        }
+
+        renderLayersAndHistory(data)
+
+        renderKeyValueTable("Labels (${data.labels.size})", data.labels)
+        renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
+
+        val envPairs = data.env.associate { entry ->
+            val eq = entry.indexOf('=')
+            if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
+        }
+        renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        terminal.println()
+    }
+
+    fun renderInspectPlain(data: InspectViewData) {
+        println("Repository: ${data.repository}")
+        println("Reference: ${data.reference}")
+        println("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
+        println("Digest: ${data.digest}")
+        println("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
+        println("Created: ${data.created}")
+        println("Size: ${data.totalSizeBytes}")
+        println("Layers: ${data.layers.size}")
+        for (layer in data.layers) {
+            println("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
+        }
+        for (h in data.history) {
+            println("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
+        }
+        for ((k, v) in data.labels) println("Label: $k=$v")
+        for ((k, v) in data.annotations) println("Annotation: $k=$v")
+        for (e in data.env) println("Env: $e")
+    }
+
+    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
+        printSectionTitle("Repositories in $registry ($totalRepos)")
+        printIndented(
+            sectionTable {
+                column(0) { whitespace = Whitespace.NOWRAP }
+                column(1) { whitespace = Whitespace.NOWRAP }
+                column(2) { whitespace = Whitespace.NOWRAP }
+                if (wide) {
+                    column(3) { whitespace = Whitespace.NOWRAP }
+                    column(4) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    column(5) { whitespace = Whitespace.NOWRAP }
+                    column(6) { whitespace = Whitespace.NOWRAP }
+                    column(7) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("#"),
+                            bold("Repository"),
+                            bold("Tags"),
+                            bold("Latest Digest"),
+                            bold("Platforms"),
+                            bold("Size"),
+                            bold("Created"),
+                            bold("Latest Tags"),
+                        )
+                    }
+                    body {
+                        for (r in rows) {
+                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
+                            val shortDigest = if (r.latestDigest.isNotEmpty()) r.latestDigest.removePrefix("sha256:").take(12) else "-"
+                            val sizeText = r.latestSizeBytes?.let { green(ProgressRenderer.formatBytes(it)) } ?: gray("-")
+                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
+                            row(
+                                gray(r.index.toString()),
+                                cyan(r.repository),
+                                countText,
+                                gray(shortDigest),
+                                r.latestPlatforms.ifEmpty { "-" },
+                                sizeText,
+                                gray(r.latestCreated.ifEmpty { "-" }),
+                                sampleText,
+                            )
+                        }
+                    }
+                } else {
+                    column(3) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(bold("#"), bold("Repository"), bold("Tags"), bold("Latest Tags"))
+                    }
+                    body {
+                        for (r in rows) {
+                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
+                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
+                            row(gray(r.index.toString()), cyan(r.repository), countText, sampleText)
+                        }
+                    }
+                }
+                if (rows.size < totalRepos) {
+                    captionBottom(yellow("Showing ${rows.size} of $totalRepos repositories (use --all or --limit to show more)"))
+                }
+            },
+        )
+        terminal.println()
+    }
+
+    fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
+        printSectionTitle("Tags in $repo ($totalTags)")
+        printIndented(
+            sectionTable {
+                header {
+                    row(bold("Tag"), bold("Digest"), bold("Platforms"), bold("Size"), bold("Layers"), bold("Created"))
+                }
+                body {
+                    for (r in rows) {
+                        val sizeText = r.sizeBytes?.let { green(ProgressRenderer.formatBytes(it)) } ?: gray("-")
+                        val layersText = r.layerCount?.toString() ?: "-"
+                        val shortDigest = r.digest.removePrefix("sha256:").take(12)
+                        row(
+                            cyan(r.tag),
+                            gray(shortDigest),
+                            r.platforms,
+                            sizeText,
+                            layersText,
+                            gray(r.created.ifEmpty { "-" }),
+                        )
+                    }
+                }
+                if (rows.size < totalTags) {
+                    captionBottom(yellow("Showing ${rows.size} of $totalTags tags (use --all or --limit to show more)"))
+                }
+            },
+        )
+        if (wide) {
+            for (r in rows) {
+                if (r.labels.isEmpty() && r.annotations.isEmpty() && r.env.isEmpty()) continue
+                printSectionTitle("Details for ${r.tag}")
+                printIndented(
+                    sectionTable {
+                        header {
+                            row(bold("Section"), bold("Key"), bold("Value"))
+                        }
+                        body {
+                            for ((k, v) in r.labels.toSortedMap()) row(gray("Label"), cyan(k), v)
+                            for ((k, v) in r.annotations.toSortedMap()) row(gray("Annotation"), cyan(k), v)
+                            for (entry in r.env) {
+                                val eq = entry.indexOf('=')
+                                if (eq > 0) {
+                                    row(gray("Env"), cyan(entry.substring(0, eq)), entry.substring(eq + 1))
+                                } else {
+                                    row(gray("Env"), cyan(entry), "")
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+        terminal.println()
+    }
+
+    private fun renderManifestTree(data: InspectViewData) {
+        printSectionTitle("Manifest Tree")
+        val rootDigest = data.digest.removePrefix("sha256:").take(12)
+        val cfgDigest = data.configDigest.removePrefix("sha256:").take(12)
+        val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
+        val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
+        if (data.isIndex && data.platforms.isNotEmpty()) {
+            terminal.println("  ${cyan(data.reference)} ${gray("(index sha256:$rootDigest · ${data.platforms.size} entries)")}")
+            val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
+            data.platforms.forEachIndexed { idx, p ->
+                val isLast = idx == data.platforms.lastIndex
+                val branch = if (isLast) "└──" else "├──"
+                val childPrefix = if (isLast) "    " else "│   "
+                val shortDigest = p.digest.removePrefix("sha256:").take(12)
+                val isSelected = idx == selectedIdx
+                val marker = if (isSelected) green("▸ ") else "  "
+                val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
+                val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
+                terminal.println(
+                    "  ${gray(branch)} $marker${bold(p.platform)} " +
+                        "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
+                )
+                if (isSelected) {
+                    terminal.println("  ${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+                    terminal.println("  ${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+                }
+            }
+        } else {
+            terminal.println(
+                "  ${cyan(data.reference)} ${gray("(manifest sha256:$rootDigest · ${data.os}/${data.architecture})")}  ${green(
+                    "[inspecting]",
+                )}",
+            )
+            terminal.println("  ${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+            terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+        }
+    }
+
+    private fun renderLayersAndHistory(data: InspectViewData) {
+        if (data.layers.isEmpty() && data.history.isEmpty()) return
+        val sumLayersBytes = data.layers.sumOf { it.sizeBytes }
+        val totalLayersBytes = sumLayersBytes.coerceAtLeast(1L)
+        val title = if (data.history.isNotEmpty()) {
+            "Layers & Build History (${data.layers.size} layers · ${data.history.size} steps · ${ProgressRenderer.formatBytes(
+                sumLayersBytes,
+            )})"
+        } else {
+            "Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(sumLayersBytes)})"
+        }
+        printSectionTitle(title)
+        val barColors = listOf(cyan, green, yellow, magenta, blue)
+        var layerIdx = 0
+        var cumulativeBytes = 0L
+        val emptyBar = gray("░".repeat(20))
+        val appStartIdx = detectAppBuildStartIndex(data.history)
+
+        printIndented(
+            sectionTable {
+                column(0) {
+                    width = ColumnWidth.Fixed(4)
+                    whitespace = Whitespace.NOWRAP
+                }
+                if (appStartIdx != null) {
+                    column(1) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(2) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(3) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(4) {
+                        width = ColumnWidth.Fixed(19)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(5) {
+                        width = ColumnWidth.Fixed(10)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(6) {
+                        width = ColumnWidth.Fixed(6)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(7) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(8) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("Step"),
+                            bold("Stage"),
+                            bold("Created"),
+                            bold("Layer"),
+                            bold("Digest"),
+                            bold("Size"),
+                            bold("Share"),
+                            bold("Distribution"),
+                            bold("Command"),
+                        )
+                    }
+                } else {
+                    column(1) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(2) {
+                        width = ColumnWidth.Fixed(5)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(3) {
+                        width = ColumnWidth.Fixed(19)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(4) {
+                        width = ColumnWidth.Fixed(10)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(5) {
+                        width = ColumnWidth.Fixed(6)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(6) {
+                        width = ColumnWidth.Fixed(20)
+                        whitespace = Whitespace.NOWRAP
+                    }
+                    column(7) {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                    header {
+                        row(
+                            bold("Step"),
+                            bold("Created"),
+                            bold("Layer"),
+                            bold("Digest"),
+                            bold("Size"),
+                            bold("Share"),
+                            bold("Distribution"),
+                            bold("Command"),
+                        )
+                    }
+                }
+                body {
+                    data.history.forEachIndexed { stepIdx, h ->
+                        val stageCell = if (stepIdx < (appStartIdx ?: 0)) gray("base") else cyan("app")
+                        val createdCell = gray(formatHistoryTimestamp(h.created))
+                        if (!h.emptyLayer && layerIdx < data.layers.size) {
+                            val layer = data.layers[layerIdx]
+                            val pct = layer.sizeBytes * 100.0 / totalLayersBytes
+                            val pctText = String.format(Locale.US, "%5.1f%%", pct)
+                            val bar = renderWaterfallBar(
+                                startBytes = cumulativeBytes,
+                                sizeBytes = layer.sizeBytes,
+                                totalBytes = totalLayersBytes,
+                                color = barColors[layerIdx % barColors.size],
+                            )
+                            cumulativeBytes += layer.sizeBytes
+                            layerIdx++
+                            val cells = buildList<Any> {
+                                add(gray(h.index.toString()))
+                                if (appStartIdx != null) add(stageCell)
+                                add(createdCell)
+                                add(cyan("#${layer.index}"))
+                                add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
+                                add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
+                                add(pctText)
+                                add(bar)
+                                add(h.command.ifEmpty { "-" })
+                            }
+                            row(*cells.toTypedArray())
+                        } else {
+                            val cells = buildList<Any> {
+                                add(gray(h.index.toString()))
+                                if (appStartIdx != null) add(stageCell)
+                                add(createdCell)
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(gray("-"))
+                                add(emptyBar)
+                                add(gray(h.command.ifEmpty { "-" }))
+                            }
+                            row(*cells.toTypedArray())
+                        }
+                    }
+                    while (layerIdx < data.layers.size) {
+                        val layer = data.layers[layerIdx]
+                        val pct = layer.sizeBytes * 100.0 / totalLayersBytes
+                        val pctText = String.format(Locale.US, "%5.1f%%", pct)
+                        val bar = renderWaterfallBar(
+                            startBytes = cumulativeBytes,
+                            sizeBytes = layer.sizeBytes,
+                            totalBytes = totalLayersBytes,
+                            color = barColors[layerIdx % barColors.size],
+                        )
+                        cumulativeBytes += layer.sizeBytes
+                        layerIdx++
+                        val cells = buildList<Any> {
+                            add(gray("-"))
+                            if (appStartIdx != null) add(gray("-"))
+                            add(gray("-"))
+                            add(cyan("#${layer.index}"))
+                            add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
+                            add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
+                            add(pctText)
+                            add(bar)
+                            add(gray("-"))
+                        }
+                        row(*cells.toTypedArray())
+                    }
+                }
+            },
+        )
+        if (appStartIdx != null) {
+            terminal.println("  ${gray("note: Stage (base vs app) inferred heuristically from builder/timestamps")}")
+        }
+    }
+
+    private fun formatHistoryTimestamp(raw: String): String {
+        if (raw.isEmpty()) return "-"
+        val parsed = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw.take(20)
+        return parsed.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString().replace('T', ' ')
+    }
+
+    private fun renderWaterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, color: TextStyle, width: Int = 20): String {
+        val startCol = ((startBytes.toDouble() / totalBytes) * width).toInt().coerceIn(0, width - 1)
+        val endCol = (((startBytes + sizeBytes).toDouble() / totalBytes) * width).toInt()
+            .coerceIn(if (sizeBytes > 0) startCol + 1 else startCol, width)
+        val prefix = gray("░".repeat(startCol))
+        val fill = if (sizeBytes > 0) color("█".repeat((endCol - startCol).coerceAtLeast(1))) else ""
+        val suffix = gray("░".repeat((width - endCol).coerceAtLeast(0)))
+        return "$prefix$fill$suffix"
+    }
+
+    private fun printIndented(widget: Widget) {
+        val contentWidth = (terminal.size.width - 8).coerceAtLeast(40)
+        val scoped = Terminal(ansiLevel = terminal.terminalInfo.ansiLevel, width = contentWidth)
+        for (line in scoped.render(widget).lines()) {
+            val trimmed = line.trimEnd()
+            terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
+        }
+    }
+
+    private fun printSectionTitle(title: String) {
+        terminal.println()
+        terminal.println()
+        val lineWidth = (terminal.size.width - 6).coerceAtLeast(40)
+        val prefix = "══ "
+        val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
+        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
+    }
+
+    private fun sectionTable(init: TableBuilder.() -> Unit) = table {
+        borderType = BorderType.SQUARE
+        tableBorders = Borders.NONE
+        cellBorders = Borders.NONE
+        borderStyle = gray
+        init()
+        header {
+            cellBorders = Borders.BOTTOM
+        }
+    }
+
+    private fun renderKeyValueTable(title: String, entries: Map<String, String>) {
+        printSectionTitle(title)
+        if (entries.isEmpty()) {
+            terminal.println("  ${gray("(none)")}")
+            return
+        }
+        printIndented(
+            sectionTable {
+                column(0) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
+                column(1) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
+                header {
+                    row(bold("Key"), bold("Value"))
+                }
+                body {
+                    for ((k, v) in entries.toSortedMap()) {
+                        row(cyan(k), v)
+                    }
+                }
+            },
+        )
+    }
+}
+
+private val SEMVER_REGEX = Regex("""^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
+
+internal fun sortTagsNewestFirst(tags: List<String>): List<String> = tags.sortedWith(
+    Comparator { a, b ->
+        if (a == b) return@Comparator 0
+        if (a == "latest") return@Comparator -1
+        if (b == "latest") return@Comparator 1
+        val sa = SEMVER_REGEX.matchEntire(a)
+        val sb = SEMVER_REGEX.matchEntire(b)
+        when {
+            sa != null && sb != null -> {
+                val maj = (sb.groupValues[1].toLongOrNull() ?: 0L).compareTo(sa.groupValues[1].toLongOrNull() ?: 0L)
+                if (maj != 0) return@Comparator maj
+                val min = (sb.groupValues[2].toLongOrNull() ?: 0L).compareTo(sa.groupValues[2].toLongOrNull() ?: 0L)
+                if (min != 0) return@Comparator min
+                val pat = (sb.groupValues[3].toLongOrNull() ?: 0L).compareTo(sa.groupValues[3].toLongOrNull() ?: 0L)
+                if (pat != 0) return@Comparator pat
+                val preA = sa.groupValues[4]
+                val preB = sb.groupValues[4]
+                when {
+                    preA.isEmpty() && preB.isNotEmpty() -> -1
+                    preA.isNotEmpty() && preB.isEmpty() -> 1
+                    else -> preB.compareTo(preA)
+                }
+            }
+
+            sa != null -> -1
+
+            sb != null -> 1
+
+            else -> b.compareTo(a)
+        }
+    },
+)
+
+internal fun detectAppBuildStartIndex(history: List<HistoryRow>): Int? {
+    if (history.size < 2) return null
+    val firstBuildkit = history.indexOfFirst { "# buildkit" in it.command }
+    if (firstBuildkit > 0) {
+        val start = (firstBuildkit downTo 1).firstOrNull { idx ->
+            val cmd = history[idx - 1].command
+            val tsPrev = history[idx - 1].created
+            val tsCur = history[idx].created
+            tsPrev.isNotEmpty() && tsCur.isNotEmpty() && tsPrev != tsCur && "# buildkit" !in cmd
+        }
+        if (start != null) return start
+        return firstBuildkit
+    }
+    val times = history.map { row -> runCatching { Instant.parse(row.created) }.getOrNull() }
+    for (i in 1 until times.size) {
+        val prev = times[i - 1]
+        val cur = times[i]
+        if (prev != null && cur != null && Duration.between(prev, cur).abs().toHours() >= 1) {
+            return i
+        }
+    }
+    return null
+}
