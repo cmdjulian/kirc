@@ -38,7 +38,7 @@ graalvmNative {
         if (!isQuickBuild.get()) {
             buildArgs.add("-O3")
         }
-        buildArgs.addAll("-march=native", "--sun-misc-unsafe-memory-access=allow")
+        buildArgs.add("-march=native")
         if (System.getProperty("os.name").lowercase().contains("linux")) {
             buildArgs.add("--static-nolibc")
         }

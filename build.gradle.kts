@@ -117,7 +117,6 @@ subprojects {
         // Native test binaries use quick-build mode (-Ob, no -O2) for faster local and CI feedback.
         the<GraalVMExtension>().binaries.matching { it.name != "main" }.configureEach {
             quickBuild = true
-            buildArgs.add("--sun-misc-unsafe-memory-access=allow")
         }
         // graalvm-buildtools does not mark BuildNativeImageTask or NativeRunTask as @CacheableTask; opt them in so
         // unchanged modules (and unchanged commits on CI) restore native binaries and test results from the build cache.
