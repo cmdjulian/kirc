@@ -17,7 +17,8 @@ authentication (Basic, Bearer tokens, refresh tokens, `config.json` and credenti
 - **Bounded resources:** layers are streamed, never held in memory; memory depends on the number of parallel transfers,
   not on image size. Proven by tests with a 48 MiB heap and multi-GiB images.
 - **GraalVM native image** without any reachability metadata, proven by running the test suite natively.
-- **Small:** the JDK `HttpClient`, kotlinx-serialization, commons-compress (tar) and aircompressor (pure Java zstd).
+- **Small:** the JDK `HttpClient`, kotlinx-serialization, commons-compress (tar), aircompressor (pure Java zstd) and
+  kotlin-logging over the SLF4J API.
 
 kirc 2 is a rewrite. Coming from 1.x? See the [migration guide](docs/migration-v1-to-v2.md). The design is described
 in [docs/v2-plan.md](docs/v2-plan.md).
@@ -26,7 +27,7 @@ in [docs/v2-plan.md](docs/v2-plan.md).
 
 | Module | Contents | Depends on |
 |---|---|---|
-| `kirc` | the client: `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (distribution API), `image` (high-level operations), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress, aircompressor |
+| `kirc` | the client: `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (distribution API), `image` (high-level operations), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress, aircompressor, kotlin-logging, slf4j-api |
 | `kirc-kotlin` | opt-in Kotlin API for the blocking client: `RegistryClient { … }` configuration DSL, named arguments instead of vararg options (`images.pull(ref, dir, platforms = …) { progress -> }`) | kirc |
 | `kirc-coroutines` | `RegistryClient.suspending()` / `SuspendingRegistryClient { … }`: `suspend` twins of every method with named options and a suspending progress lambda, pages as `Flow` | kirc-kotlin, kotlinx-coroutines-core |
 | `kirc-reactor` | `RegistryClient.reactive()` / `KircReactor.reactive(client)`: `Mono` twins, pages as `Flux` | kirc, reactor-core |
@@ -342,6 +343,22 @@ Idempotent requests are retried on network errors, 5xx and 429 (honoring `Retry-
 ## Testing with kirc-testing
 
 ```kotlin
+## Logging
+
+kirc logs with [kotlin-logging](https://github.com/oshai/kotlin-logging) over the SLF4J 2 API, so its output goes
+wherever the application's SLF4J provider sends it: Logback, Log4j2 (`log4j-slf4j2-impl`), `slf4j-jdk14` (JUL),
+`slf4j-simple`, … Without a provider, SLF4J prints a one-time notice and logs nothing. Loggers:
+
+| Logger | Level | What |
+|---|---|---|
+| `de.cmdjulian.kirc.http` | `DEBUG` | every HTTP exchange: request, status or failure, duration, retry attempt |
+| `de.cmdjulian.kirc.docker` | `WARN` | a credential helper that is missing, fails or times out and is ignored (see [Docker config](#docker-config)) |
+
+Messages are built only when their level is enabled. kirc turns off kotlin-logging's startup line on `System.out`
+unless the application sets `kotlin-logging.logStartupMessage` itself. Applications without SLF4J can send kotlin-logging straight to
+`java.util.logging` with `-Dkotlin-logging-to-jul=true`. In a native image SLF4J finds its provider through the
+`ServiceLoader`, which GraalVM handles without configuration.
+
 @Testcontainers
 class MyTest {
     @Container

@@ -31,6 +31,7 @@ Non-goals: Kotlin Multiplatform (kept possible, not built), registry server feat
 | Compression | gzip via JDK `java.util.zip`; **zstd** via `io.airlift:aircompressor` **2.x** (pure Java, Java 8+, no runtime deps, ~250 KB) — everywhere: archives, layers, import, export. Both behind one internal `Compression` enum | zstd images (buildx `compression=zstd`) are common; aircompressor's own gzip only wraps the JDK, and `aircompressor-v3` needs JDK 25 + bundles native libs (FFM), so not v3 |
 | Reactive | thin `kirc-reactor` facade | almost free given the core |
 | Tar | commons-compress (tar only); accept its transitive commons-io, commons-lang3, commons-codec | battle-tested tar handling (PAX, GNU long names) outweighs three small jars |
+| Logging | kotlin-logging (`io.github.oshai:kotlin-logging-jvm`) over the SLF4J 2 API, both runtime dependencies of `kirc` (kotlin-logging declares `slf4j-api` compileOnly); explicit logger names `de.cmdjulian.kirc.http` (DEBUG, every exchange) and `de.cmdjulian.kirc.docker` (WARN, ignored credential helpers), lazy messages. Replaced the JDK's `System.Logger` before RC1 | applications configure SLF4J (Logback, Log4j2), not `System.Logger`'s JUL bridge; `-Dkotlin-logging-to-jul=true` remains for those without SLF4J. Native: SLF4J finds its provider through the `ServiceLoader` (handled by native-image), kotlin-logging ships its own GraalVM substitution; no metadata, checked by `nativeTest` and `reflectionGuard` |
 | Publishing | JitPack | owner's choice |
 | Errors | one sealed `KircException` hierarchy | v1 had three error systems + Result monad |
 
@@ -40,7 +41,7 @@ Validated in phase 0 by a benchmark (`benchmarks/README.md`): coroutine facade h
 
 | Artifact | Contents | Dependencies |
 |---|---|---|
-| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress (tar; brings commons-io/-lang3/-codec), aircompressor 2.x (pure-Java zstd) |
+| `kirc` | `model`, `transport`, `auth`, `docker` (config + credential helpers), `client` (low level), `image` (high-level ops), `archive` | kotlin-stdlib, kotlinx-serialization-json, commons-compress (tar; brings commons-io/-lang3/-codec), aircompressor 2.x (pure-Java zstd), kotlin-logging + slf4j-api |
 | `kirc-kotlin` | opt-in Kotlin API: `RegistryClient { … }` configuration DSL, named-argument extensions of the operations and `ImageArchive.open` | kirc |
 | `kirc-coroutines` | `SuspendingRegistryClient`, `SuspendingImageOperations` | kirc-kotlin, kotlinx-coroutines-core |
 | `kirc-reactor` | `ReactiveRegistryClient`, `ReactiveImageOperations` | kirc, reactor-core |
@@ -133,7 +134,7 @@ Decided in phase 7:
   for methods without result, empty for `null`; what an interrupted (disposed) call throws is swallowed, so Reactor
   does not log it as a dropped error. Pages: `tagPages` / `catalogPages` as `Flow<Page>` / `Flux<Page>`, fetched on
   demand.
-- No MDC copying (kirc has no logging framework): every call runs on a new virtual thread, so callbacks do not see
+- No MDC copying (kirc's own logging does not use the MDC): every call runs on a new virtual thread, so callbacks do not see
   the caller's `ThreadLocal`s or the coroutine / Reactor context; documented on the facades.
 
 Kotlin API (`kirc-kotlin`, after phase 8):

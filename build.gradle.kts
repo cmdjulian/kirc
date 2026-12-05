@@ -83,6 +83,8 @@ subprojects {
             "testImplementation"(rootProject.libs.kotest.assertions.core)
             "testRuntimeOnly"(rootProject.libs.junit.platform.launcher)
         }
+            // a provider for kirc's SLF4J logging, so the tests do not print the "no SLF4J providers" notice
+            "testRuntimeOnly"(rootProject.libs.slf4j.simple)
 
         tasks.withType<Test>().configureEach {
             useJUnitPlatform()

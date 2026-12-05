@@ -11,6 +11,10 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     implementation(libs.aircompressor)
     implementation(libs.commons.compress)
+    // logging: kotlin-logging over the SLF4J API (kotlin-logging declares slf4j-api compileOnly only); the application
+    // chooses the SLF4J provider (Logback, Log4j2, slf4j-jdk14, ...), without one nothing is logged
+    implementation(libs.kotlin.logging)
+    implementation(libs.slf4j.api)
     // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
     testImplementation(libs.assertj)
     // the Docker parity tests run Docker (docker:dind), crane and zstd in containers (DockerParityEnvironment)

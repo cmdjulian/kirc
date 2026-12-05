@@ -18,7 +18,9 @@ kirc login registry.example.com team/app
 ```
 
 Credentials come from the Docker config (`~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, credential
-helpers); results go to stdout, progress to stderr. Exit codes: 0 success, 1 error, 2 usage.
+helpers); results go to stdout, progress to stderr. Exit codes: 0 success, 1 error, 2 usage. kirc's log warnings (an
+ignored credential helper) go to stderr through `slf4j-simple`; `JAVA_OPTS=-Dorg.slf4j.simpleLogger.defaultLogLevel=debug`
+shows every HTTP exchange of the JVM build.
 
 `./gradlew :samples:native-cli:nativeSmokeTest` (or `smokeTest` for the JVM build) runs [`smoke-test.sh`](smoke-test.sh):
 it starts the integration registries (`integration/registries.sh`, needs Docker), builds a tiny OCI layout with shell

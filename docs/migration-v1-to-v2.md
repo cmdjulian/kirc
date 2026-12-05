@@ -17,8 +17,10 @@ maps the 1.x API to 2.0, lists the behavioural changes, and names the call sites
 
 Java 21 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, manifests, platforms),
 `.client` (`RegistryClient`), `.image` (high-level operations), `.archive`, `.auth`, `.docker`, `.transport`, and the
-exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, kotlin-logging, Fuel,
-goodforgod graalvm hints.
+exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, Fuel, goodforgod graalvm
+hints. kirc still logs with kotlin-logging (`io.github.oshai:kotlin-logging-jvm` 8, like 1.x) over SLF4J and brings
+`slf4j-api` itself; the loggers are `de.cmdjulian.kirc.http` (DEBUG, HTTP exchanges) and `de.cmdjulian.kirc.docker`
+(WARN), see [Logging](../README.md#logging).
 
 ## Types and methods
 
@@ -318,4 +320,4 @@ The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`D
 | `RegistryAuthLocatorImpl` (own `config.json` + credential helper lookup) | delete; `CredentialProvider.dockerConfig()` (`DOCKER_AUTH_CONFIG`, `credHelpers`, `credsStore`, identity tokens) |
 | `core/config/model/*`, renderers, `ImageRegistry`, `ContainerImageNameExtensions.slug` (`ContainerImageName`) | `ImageReference`; `slug` = `reference.name` (`registry/repository`) |
 | Jackson 2 config files (`additionalImages: List<ContainerImageName>`) | `KircJacksonModule` (Jackson 2 variant) on its `ObjectMapper` |
-| `src/main/resources/META-INF/native-image/reachability-metadata.json` (kirc, Jackson-for-kirc and Ktor entries from agent traces) | remove the `de.cmdjulian.kirc.*` entries and those kirc 1.x needed (Ktor, kotlin-logging); kirc 2 needs none |
+| `src/main/resources/META-INF/native-image/reachability-metadata.json` (kirc, Jackson-for-kirc and Ktor entries from agent traces) | remove the `de.cmdjulian.kirc.*` entries and those kirc 1.x needed (Ktor; kotlin-logging and SLF4J need none either); kirc 2 needs none |

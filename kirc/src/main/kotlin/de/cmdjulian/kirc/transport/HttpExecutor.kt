@@ -12,8 +12,10 @@ import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.Scope
+import de.cmdjulian.kirc.kircLogger
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
+import io.github.oshai.kotlinlogging.KLogger
 import java.io.IOException
 import java.net.ConnectException
 import java.net.URI
@@ -297,11 +299,11 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout),
     )
 
-    private inline fun log(request: HttpRequest, attempt: Int, started: Long, outcome: () -> String) {
-        if (LOGGER.isLoggable(System.Logger.Level.DEBUG)) {
+    private inline fun log(request: HttpRequest, attempt: Int, started: Long, crossinline outcome: () -> String) {
+        LOGGER.debug {
             val millis = (System.nanoTime() - started) / 1_000_000
             val retry = if (attempt > 1) " (attempt $attempt)" else ""
-            LOGGER.log(System.Logger.Level.DEBUG, "$request -> ${outcome()} in $millis ms$retry")
+            "$request -> ${outcome()} in $millis ms$retry"
         }
     }
 
@@ -329,7 +331,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     internal companion object {
-        private val LOGGER: System.Logger = System.getLogger("de.cmdjulian.kirc.http")
+        private val LOGGER: KLogger = kircLogger("de.cmdjulian.kirc.http")
         private val IDEMPOTENT = setOf("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE")
         private val RETRY_STATUS = setOf(429, 502, 503, 504)
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
