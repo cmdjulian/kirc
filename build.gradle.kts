@@ -1,6 +1,7 @@
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
+import org.graalvm.buildtools.gradle.tasks.BuildNativeImageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
@@ -96,6 +97,15 @@ subprojects {
         // kirc must work natively without any reachability metadata, so the shared repository stays off.
         (the<GraalVMExtension>() as ExtensionAware).extensions.configure<GraalVMReachabilityMetadataRepositoryExtension> {
             enabled = false
+        }
+        // graalvm-buildtools does not mark BuildNativeImageTask or NativeRunTask as @CacheableTask; opt them in so
+        // unchanged modules (and unchanged commits on CI) restore native binaries and test results from the build cache.
+        tasks.withType<BuildNativeImageTask>().configureEach {
+            outputs.cacheIf { true }
+        }
+        tasks.matching { it.name == "nativeTest" }.configureEach {
+            outputs.dir(layout.buildDirectory.dir("test-results/test-native"))
+            outputs.cacheIf { true }
         }
     }
 
@@ -281,7 +291,7 @@ fun Project.reflectionGuard() {
             nativeImageCapable = true
         }
         outputs.dir(agentOutput)
-        outputs.upToDateWhen { false }
+        outputs.cacheIf { true }
         jvmArgumentProviders.add(
             CommandLineArgumentProvider {
                 listOf(
@@ -313,6 +323,7 @@ fun Project.reflectionGuard() {
         group = "verification"
         description = "Fails if the tests under the tracing agent record reachability metadata for kirc's main code."
         dependsOn(agentTest)
+        inputs.dir(agentOutput)
         doLast {
             val files = agentOutput.get().asFile.walk().filter { it.isFile && it.name.endsWith(".json") }.toList()
             check(files.isNotEmpty()) { "the tracing agent wrote no metadata to ${agentOutput.get()}" }

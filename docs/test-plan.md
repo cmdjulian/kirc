@@ -354,7 +354,18 @@ flowchart TB
 ```
 
 `nativeTest` runs the JVM tests first (to list the tests for the native image); the parity tests are left out there
-because the JVM job already runs them. Concurrent runs of the same ref are cancelled except on `main`.
+because the JVM job already runs them (`-Pkirc.dockerParity=false`, so `kirc:test` in the native job has a separate
+cache key from the JVM job). Concurrent runs of the same ref are cancelled except on `main`.
+
+Build caching in CI (`gradle/actions/setup-gradle` with `cache-read-only: false`):
+- `BuildNativeImageTask` (`nativeCompile`, `nativeTestCompile`, `nativeResourceTestCompile`), `nativeTest`,
+  `nativeResourceTest`, and `agentTest` opt into the Gradle build cache (`outputs.cacheIf { true }`, with the
+  `*-native` JUnit XML directory declared as an output on `nativeTest`/`nativeResourceTest`).
+- `kirc.it.endpoints` is passed as a relative path (`build/integration/endpoints.properties`), and `usesRegistries()`
+  declares `integration/compose.yaml` and `integration/registries.sh` as inputs so registry changes still invalidate
+  cached test runs.
+- `smokeTest` and `nativeSmokeTest` stay uncached (`outputs.upToDateWhen { false }`) so the CLI is always exercised
+  against fresh registries.
 
 Reporting, also when tests fail (unless the run is cancelled):
 
