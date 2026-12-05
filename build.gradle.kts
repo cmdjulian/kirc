@@ -1,126 +1,419 @@
-import com.github.benmanes.gradle.versions.updates.DependencyUpdatesTask
-import org.gradle.api.publish.tasks.GenerateModuleMetadata
+import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
+import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
+import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
+import org.graalvm.buildtools.gradle.tasks.BuildNativeImageTask
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
-import org.jetbrains.kotlinx.publisher.developer
-import org.jetbrains.kotlinx.publisher.githubRepo
-import java.util.*
 
 plugins {
-    kotlin("jvm") version "2.4.20" apply false
-    kotlin("kapt") version "2.4.20" apply false
-    kotlin("libs.publisher") version "0.0.61-dev-34"
-    id("org.jlleitschuh.gradle.ktlint") version "14.2.0" apply false
-    id("org.owasp.dependencycheck") version "13.0.0" apply false // "dependencyCheckAnalyze"
-    id("com.github.ben-manes.versions") version "0.64.0" apply false // "dependencyUpdates --refresh-dependencies"
-    id("me.qoomon.git-versioning") version "6.4.4"
+    alias(libs.plugins.kotlin.jvm) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
+    alias(libs.plugins.graalvm.native) apply false
+    alias(libs.plugins.kover)
+    alias(libs.plugins.sonarqube)
 }
 
-kotlinPublications {
-    defaultGroup = "com.github.cmdjulian.kirc"
-    fairDokkaJars = false
+val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
 
-    pom {
-        inceptionYear = "2022"
-        licenses {
-            license {
-                name = "MIT License"
-                url = "https://opensource.org/licenses/MIT"
-                distribution = "repo"
-            }
-        }
-        githubRepo("cmdjulian", "kirc")
-        developers {
-            developer("cmdjulian", "Julian Goede", "julian.goede@pm.me")
-        }
-    }
+// Modules whose main code must run in a native image without reachability metadata (docs/v2-plan.md, "GraalVM").
+val nativeModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor")
 
-    localRepositories {
-        defaultLocalMavenRepository()
-    }
-}
+// JitPack serves the modules as com.github.cmdjulian.kirc:<module>; publishing them with that group on JitPack keeps the
+// dependencies between the modules' POMs resolvable there.
+val jitpack = System.getenv("JITPACK") == "true"
 
-version = "0.0.0-SNAPSHOT"
-gitVersioning.apply {
-    refs {
-        branch(".+") { version = "\${ref}-SNAPSHOT-\${commit.short}" }
-        tag("v(?<version>.*)") { version = "\${ref.version}" }
-    }
-}
-
+// ktlint (code style and rules: .editorconfig) runs as its CLI: ktlintCheck reports violations, ktlintFormat fixes what
+// it can. The Gradle plugins (org.jlleitschuh.gradle.ktlint 14.2, Spotless 8.12) only support ktlint 1.x, whose parser
+// (Kotlin 2.2 PSI) fails on the Kotlin 2.5 destructuring syntax used here; ktlint 2.0 (alpha) parses it.
 allprojects {
-    group = "de.cmdjulian"
-    repositories {
-        mavenCentral()
-        maven(url = "https://jitpack.io")
+    val ktlint = configurations.create("ktlint") {
+        isCanBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+            attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+            attribute(TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE, objects.named(TargetJvmEnvironment.STANDARD_JVM))
+        }
     }
+    dependencies { ktlint(rootProject.libs.ktlint.cli) }
+    // every project's Gradle Kotlin scripts and the Kotlin sources of all its source sets (main, test, resourceTest,
+    // ...); build/ (generated sources) is outside src/ and so left out. The root project has no sources of its own.
+    val patterns = listOf("*.gradle.kts") + if (this == rootProject) emptyList() else listOf("src/**/*.kt", "src/**/*.kts")
+    val sources = fileTree(projectDir) { include(patterns) }
+    fun registerKtlint(name: String, format: Boolean) = tasks.register<JavaExec>(name) {
+        group = if (format) "formatting" else "verification"
+        description = if (format) "Fixes the ktlint violations it can in the Kotlin sources." else "Checks the Kotlin sources with ktlint."
+        classpath = ktlint
+        mainClass = "io.github.ktlint.core.Main"
+        workingDir = projectDir
+        onlyIf("it has Kotlin sources") { !sources.isEmpty }
+        inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+        inputs.files(rootProject.file(".editorconfig")).withPathSensitivity(PathSensitivity.RELATIVE)
+        val report = layout.buildDirectory.file("reports/ktlint/$name.txt")
+        if (!format) outputs.file(report)
+        argumentProviders.add(
+            CommandLineArgumentProvider {
+                listOfNotNull(
+                    "--relative",
+                    "--reporter=plain",
+                    "--reporter=plain,output=${report.get().asFile.absolutePath}".takeUnless { format },
+                    "-F".takeIf { format },
+                ) + patterns
+            },
+        )
+    }
+    registerKtlint("ktlintCheck", format = false)
+    registerKtlint("ktlintFormat", format = true)
 }
 
 subprojects {
-    apply {
-        plugin("org.jetbrains.kotlin.jvm")
-        plugin("org.jlleitschuh.gradle.ktlint")
-        plugin("org.owasp.dependencycheck")
-        plugin("com.github.ben-manes.versions")
-    }
+    group = if (jitpack) "com.github.cmdjulian.kirc" else "de.cmdjulian.kirc"
 
-    // only configured if subProject applies the publishing plugin
-    plugins.withId("org.jetbrains.kotlin.libs.publisher") {
-        // JitPack rewrites Gradle module metadata component identity to com.github.cmdjulian:kirc for all
-        // submodules, breaking transitive dependency resolution. Disable module metadata on JitPack so consumers
-        // fall back to POM files which JitPack handles correctly.
-        if (System.getenv("JITPACK") == "true") {
-            logger.lifecycle("JitPack build detected: disabling Gradle module metadata generation for ${project.name}")
-            tasks.withType<GenerateModuleMetadata>().configureEach {
-                enabled = false
+    pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+        configure<KotlinJvmProjectExtension> {
+            jvmToolchain(21)
+            compilerOptions {
+                jvmTarget = JvmTarget.JVM_21
+                javaParameters = true
+                freeCompilerArgs.addAll("-Xjsr305=strict")
             }
         }
 
-        publishing {
-            repositories {
-                maven {
-                    name = "GitHubPackages"
-                    url = uri("https://maven.pkg.github.com/cmdjulian/kirc")
-                    credentials {
-                        username = project.findProperty("gpr.user") as? String? ?: System.getenv("USERNAME")
-                        password = project.findProperty("gpr.key") as? String? ?: System.getenv("TOKEN")
+        dependencies {
+            "testImplementation"(platform(rootProject.libs.junit.bom))
+            "testImplementation"(rootProject.libs.junit.jupiter)
+            "testImplementation"(rootProject.libs.kotest.assertions.core)
+            "testRuntimeOnly"(rootProject.libs.junit.platform.launcher)
+            // a provider for kirc's SLF4J logging, so the tests do not print the "no SLF4J providers" notice
+            "testRuntimeOnly"(rootProject.libs.slf4j.simple)
+        }
+
+        tasks.withType<Test>().configureEach {
+            useJUnitPlatform()
+        }
+    }
+
+    pluginManager.withPlugin("org.graalvm.buildtools.native") {
+        // kirc must work natively without any reachability metadata, so the shared repository stays off.
+        (the<GraalVMExtension>() as ExtensionAware).extensions.configure<GraalVMReachabilityMetadataRepositoryExtension> {
+            enabled = false
+        }
+        // graalvm-buildtools does not mark BuildNativeImageTask or NativeRunTask as @CacheableTask; opt them in so
+        // unchanged modules (and unchanged commits on CI) restore native binaries and test results from the build cache.
+        tasks.withType<BuildNativeImageTask>().configureEach {
+            outputs.cacheIf { true }
+        }
+        tasks.matching { it.name == "nativeTest" }.configureEach {
+            outputs.dir(layout.buildDirectory.dir("test-results/test-native"))
+            outputs.cacheIf { true }
+        }
+    }
+
+    if (name in nativeModules) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            reflectionGuard()
+        }
+    }
+
+    if (name in publishedModules) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            configure<KotlinJvmProjectExtension> {
+                explicitApi()
+            }
+
+            val kdocCheck = tasks.register("kdocCheck") {
+                group = "verification"
+                description = "Fails if a public declaration of the main sources has no KDoc."
+                val sources = layout.projectDirectory.dir("src/main/kotlin")
+                inputs.dir(sources)
+                doLast {
+                    val missing = sources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted()
+                        .flatMap { file -> undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(rootDir)}:$it" } }.toList()
+                    if (missing.isNotEmpty()) throw GradleException("public declarations without KDoc:\n" + missing.joinToString("\n") { "  $it" })
+                }
+            }
+            tasks.named("check") { dependsOn(kdocCheck) }
+
+            apply(plugin = "maven-publish")
+
+            configure<JavaPluginExtension> {
+                withSourcesJar()
+            }
+
+            configure<PublishingExtension> {
+                repositories {
+                    maven {
+                        name = "GitHubPackages"
+                        url = uri("https://maven.pkg.github.com/cmdjulian/kirc")
+                        credentials {
+                            username = System.getenv("GITHUB_ACTOR")
+                            password = System.getenv("GITHUB_TOKEN")
+                        }
+                    }
+                }
+                publications {
+                    create<MavenPublication>("maven") {
+                        from(components["java"])
+                        pom {
+                            name = project.name
+                            description = "Kotlin OCI / Docker container image registry client"
+                            url = "https://github.com/cmdjulian/kirc"
+                            licenses {
+                                license {
+                                    name = "MIT License"
+                                    url = "https://opensource.org/licenses/MIT"
+                                }
+                            }
+                            scm {
+                                url = "https://github.com/cmdjulian/kirc"
+                            }
+                        }
                     }
                 }
             }
+
+            // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
+            // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
+            if (jitpack) {
+                tasks.withType<GenerateModuleMetadata>().configureEach { enabled = false }
+            }
+        }
+    }
+}
+
+dependencies {
+    kover(project(":kirc"))
+    kover(project(":kirc-kotlin"))
+    kover(project(":kirc-coroutines"))
+    kover(project(":kirc-reactor"))
+    kover(project(":kirc-testing"))
+}
+
+// SonarQube Cloud (CI: `./gradlew sonar` in the JVM job, after build, koverXmlReport and resourceTest; SONAR_TOKEN from
+// the environment). Coverage is the aggregated Kover report of the published modules (JaCoCo XML format); the quality
+// gate wait makes the task, and so the JVM job, fail when the gate fails. The benchmarks and the sample CLI are not
+// analysed (nor the empty :samples parent).
+sonar {
+    properties {
+        property("sonar.host.url", "https://sonarcloud.io")
+        property("sonar.organization", "cmdjulian")
+        property("sonar.projectKey", "cmdjulian_kirc")
+        property("sonar.sourceEncoding", "UTF-8")
+        property("sonar.qualitygate.wait", true)
+        // generated sources (kirc's version constant)
+        property("sonar.exclusions", "build/**")
+    }
+}
+
+// the aggregated report only on the modules with sources: on the root module (build scripts, workflows) no file of it
+// can match, and the scanner warns that no coverage was imported
+val koverReport = layout.buildDirectory.file("reports/kover/report.xml").get().asFile.absolutePath
+subprojects {
+    sonar { properties { property("sonar.coverage.jacoco.xmlReportPaths", koverReport) } }
+}
+
+project(":kirc") {
+    // the resource test is test code too, with its own JUnit results
+    sonar {
+        properties {
+            property("sonar.tests", listOf("src/test/kotlin", "src/test/java", "src/resourceTest/kotlin").filter { file(it).isDirectory })
+            property("sonar.junit.reportPaths", listOf("build/test-results/test", "build/test-results/resourceTest"))
+        }
+    }
+}
+
+listOf(":benchmarks", ":samples", ":samples:native-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
+
+// Everything CI checks, in one run: ktlint, build (unit, integration and Docker parity tests, kdocCheck), the resource
+// tests, the sample CLI's smoke tests, and on a GraalVM JDK 21 the native tests and the reflection guard. Needs Docker
+// (the registries are started and stopped by the test tasks) and a GraalVM the toolchain can find (see reflectionGuard).
+// `./gradlew verifyAll --continue` reports every failure; -Pkirc.resource.divisor=4 shrinks the resource tests like CI.
+val verifyAllTasks = setOf(
+    "ktlintCheck",
+    "build",
+    "resourceTest",
+    "smokeTest",
+    "nativeTest",
+    "reflectionGuard",
+    "nativeSmokeTest",
+    "nativeResourceTest",
+)
+tasks.register("verifyAll") {
+    group = "verification"
+    description = "Runs every check CI runs: ktlint, build with all tests, resource, smoke, native tests and the reflection guard."
+    dependsOn(allprojects.map { p -> p.tasks.matching { it.name in verifyAllTasks } })
+}
+
+/**
+ * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
+ * native-image tracing agent, `reflectionGuard` fails if the recorded reachability metadata (reflection, JNI, proxies,
+ * serialization, ...) names any class of `de.cmdjulian.kirc` other than the test classes. Accesses made by the tests
+ * themselves (JUnit, AssertJ, kotest, the test classes, e.g. the facade parity tests' `java.lang.reflect`) are left out
+ * with a caller filter, so what remains is what kirc's main code (or a library on its behalf) would need metadata for.
+ * `kotlin-reflect` (a dependency of kotest only) is not on the classpath of `agentTest`: kotest's data class check
+ * would make it parse the annotations of every compared kirc class. Except in kirc-coroutines, whose tests are `suspend`
+ * functions, which JUnit calls through kotlin-reflect: there, callers in `kotlin.reflect` and the JDK's annotation
+ * parser (`sun.reflect.annotation`/`.generics`, resolving e.g. the serializer class of `@Serializable(with = …)`) are
+ * filtered too.
+ * Needs a GraalVM JDK 21 the toolchain can find (GRAALVM_HOME/JAVA_HOME of a GraalVM, or SDKMAN); CI runs it in the
+ * native job.
+ */
+fun Project.reflectionGuard() {
+    val agentOutput = layout.buildDirectory.dir("reflection-guard/agent")
+    val callerFilter = layout.buildDirectory.file("reflection-guard/caller-filter.json")
+    // the test classes of this module and of kirc (the facades' tests use kirc's test helpers)
+    val testClassDirs = listOf(project, project(":kirc")).distinct().flatMap { p ->
+        listOf("kotlin", "java").map { p.layout.buildDirectory.dir("classes/$it/test").get().asFile }
+    }
+    fun testClassNames(): Set<String> = testClassDirs.filter { it.isDirectory }.flatMap { dir ->
+        dir.walk().filter { it.isFile && it.name.endsWith(".class") }
+            .map { it.relativeTo(dir).path.removeSuffix(".class").replace(File.separatorChar, '.') }.toList()
+    }.toSet()
+
+    val toolchains = extensions.getByType<JavaToolchainService>()
+    val test = tasks.named<Test>("test")
+    val agentTest = tasks.register<Test>("agentTest") {
+        group = "verification"
+        description = "Runs the tests under the GraalVM native-image tracing agent (see reflectionGuard)."
+        testClassesDirs = test.get().testClassesDirs
+        // without kotlin-reflect, which only kotest brings in: kotest uses it to detect data classes (and falls back
+        // without it), which parses the annotations of the compared classes and records them all. kirc does not use
+        // it, and applications without it are what the guard is about. kirc-coroutines keeps it: JUnit runs `suspend`
+        // test functions through kotlin-reflect (the caller filter below leaves those accesses out)
+        classpath = test.get().classpath.filter { project.name == "kirc-coroutines" || !it.name.startsWith("kotlin-reflect-") }
+        systemProperties(test.get().systemProperties)
+        useJUnitPlatform { excludeTags("docker-parity") }
+        // kotlinx.coroutines recovers stack traces of exceptions (copying them reflectively) when assertions are on,
+        // as in tests; applications and native images run without -ea, so the guard records what they would do
+        systemProperty("kotlinx.coroutines.stacktrace.recovery", "false")
+        javaLauncher = toolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(21)
+            nativeImageCapable = true
+        }
+        outputs.dir(agentOutput)
+        outputs.cacheIf { true }
+        jvmArgumentProviders.add(
+            CommandLineArgumentProvider {
+                listOf(
+                    "-agentlib:native-image-agent=config-output-dir=${agentOutput.get().asFile.absolutePath}," +
+                        "caller-filter-file=${callerFilter.get().asFile.absolutePath}",
+                )
+            },
+        )
+        doFirst {
+            agentOutput.get().asFile.deleteRecursively()
+            (systemProperties["java.io.tmpdir"] as String?)?.let { File(it).mkdirs() }
+            // last matching rule wins: everything, except calls from the tests and their frameworks (kotlin-reflect and
+            // the JDK annotation parsing it drives: kirc does not use them, see agentTest's classpath)
+            val excluded = listOf("org.junit.**", "org.opentest4j.**", "org.assertj.**", "io.kotest.**", "org.gradle.**", "worker.org.gradle.**") +
+                listOf("kotlin.reflect.**", "sun.reflect.annotation.**", "sun.reflect.generics.**") + testClassNames()
+            val rules = listOf("""{"includeClasses":"**"}""") + excluded.map { """{"excludeClasses":"$it"}""" }
+            callerFilter.get().asFile.apply { parentFile.mkdirs() }.writeText("{\"rules\":[\n" + rules.joinToString(",\n") + "\n]}\n")
         }
     }
 
-    configure<KotlinJvmProjectExtension> {
-        jvmToolchain(17)
-    }
-
-    tasks.withType<DependencyUpdatesTask>().configureEach {
-        fun isNonStable(version: String): Boolean {
-            val stableKeyword = listOf("RELEASE", "FINAL", "GA").any { s -> s in version.uppercase(Locale.getDefault()) }
-            val isStable = stableKeyword || Regex("^[0-9,.v-]+(-r)?$").matches(version)
-
-            return !isStable
-        }
-
-        checkForGradleUpdate = true
-        outputFormatter = "json"
-        outputDir = "build/dependencyUpdates"
-        reportfileName = "report"
-        gradleReleaseChannel = "current"
-
-        rejectVersionIf {
-            isNonStable(candidate.version)
+    // coverage comes from test; without this, kover would make koverXmlReport run agentTest (and need a GraalVM) too
+    pluginManager.withPlugin("org.jetbrains.kotlinx.kover") {
+        configure<KoverProjectExtension> {
+            currentProject { instrumentation { disabledForTestTasks.add("agentTest") } }
         }
     }
 
-    tasks.withType<Test>().configureEach {
-        useJUnitPlatform()
+    tasks.register("reflectionGuard") {
+        group = "verification"
+        description = "Fails if the tests under the tracing agent record reachability metadata for kirc's main code."
+        dependsOn(agentTest)
+        inputs.dir(agentOutput)
+        doLast {
+            val files = agentOutput.get().asFile.walk().filter { it.isFile && it.name.endsWith(".json") }.toList()
+            check(files.isNotEmpty()) { "the tracing agent wrote no metadata to ${agentOutput.get()}" }
+            val testClasses = testClassNames()
+            val found = files.flatMap { file ->
+                recordedClasses(groovy.json.JsonSlurper().parse(file))
+                    .filter { (name, _) -> name.startsWith("de.cmdjulian.kirc") && name.substringBefore("$$") !in testClasses }
+                    // JUnit's @EnumSource reads constants with Class.getEnumConstants, which native images support for
+                    // every enum: the agent records it as a call of values() on the enum
+                    .filterNot { (_, entry) -> entry.keys == setOf("name", "methods") && entry["methods"] == listOf(mapOf("name" to "values", "parameterTypes" to emptyList<Any>())) }
+                    .map { (name, _) -> "${file.name}: $name" }
+            }.distinct()
+            if (found.isNotEmpty()) {
+                throw GradleException(
+                    "kirc's main code needs reachability metadata (it must work natively without any):\n" +
+                        found.joinToString("\n") { "  $it" } + "\nsee ${agentOutput.get()}",
+                )
+            }
+            logger.lifecycle("reflection guard: no reachability metadata for kirc in ${files.size} files of ${agentOutput.get()}")
+        }
+    }
+}
+
+/**
+ * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, proxy `interfaces`) with their
+ * entries; parameter types, conditions and resources are not classes the metadata is for.
+ */
+fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
+    is List<*> -> json.flatMap { recordedClasses(it) }
+
+    is Map<*, *> -> json.flatMap { (key, value) ->
+        when {
+            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs") -> emptyList()
+            (key == "name" || key == "type") && value is String -> listOf(value to json)
+            key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
+            else -> recordedClasses(value)
+        }
     }
 
-    tasks.withType<KotlinCompile>().configureEach {
-        compilerOptions {
-            javaParameters = true
-            freeCompilerArgs = listOf("-Xjsr305=strict", "-Xemit-jvm-type-annotations", "-jvm-default=enable")
+    else -> emptyList()
+}
+
+/**
+ * The public declarations of a Kotlin file without KDoc, as `line: declaration`. A declaration is documented by a KDoc
+ * right above it (annotations in between are fine); a property also by `@property` in the KDoc of its class, and
+ * constructor properties are left to that. Companion objects and overrides need none.
+ */
+fun undocumentedDeclarations(lines: List<String>): List<String> {
+    val declaration = Regex("""^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+)*public\s""")
+    val property = Regex("""public\s+(?:const\s+)?(?:val|var)\s+(\w+)""")
+    fun kdocAbove(index: Int): String? {
+        var j = index - 1
+        while (j >= 0 && lines[j].trim().startsWith("@")) j--
+        if (j < 0 || !lines[j].trim().endsWith("*/")) return null
+        var k = j
+        while (k >= 0 && "/**" !in lines[k]) k--
+        return if (k < 0) null else lines.subList(k, j + 1).joinToString("\n")
+    }
+    fun insideParameterList(index: Int): Boolean {
+        var depth = 0
+        for (j in index - 1 downTo 0) {
+            val line = lines[j]
+            depth += line.count { it == ')' } - line.count { it == '(' }
+            if (depth < 0) return true
+            if (line.trim().endsWith("{") || line.trim() == "}") return false
+        }
+        return false
+    }
+    return lines.indices.filter { i -> declaration.containsMatchIn(lines[i]) }.mapNotNull { i ->
+        val text = lines[i].trim()
+        val name = property.find(text)?.groupValues?.get(1)
+        when {
+            "public companion object" in text -> null
+
+            kdocAbove(i) != null -> null
+
+            name != null && insideParameterList(i) -> null
+
+            name != null -> {
+                // the KDoc of the enclosing class may document it with @property
+                val indent = lines[i].indexOfFirst { !it.isWhitespace() }
+                val owner = (i - 1 downTo 0).firstOrNull { j ->
+                    lines[j].isNotBlank() && lines[j].indexOfFirst { !it.isWhitespace() } < indent &&
+                        Regex("""\b(class|object|interface)\b""").containsMatchIn(lines[j])
+                }
+                val documented = owner?.let(::kdocAbove)?.let { Regex("""@property\s+$name\b""").containsMatchIn(it) } == true
+                if (documented) null else "${i + 1}: $text"
+            }
+
+            else -> "${i + 1}: $text"
         }
     }
 }

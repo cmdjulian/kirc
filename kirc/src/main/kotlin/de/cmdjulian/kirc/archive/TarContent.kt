@@ -1,0 +1,420 @@
+package de.cmdjulian.kirc.archive
+
+import de.cmdjulian.kirc.CorruptArchiveException
+import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.model.ManifestResponse
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarFile
+import java.io.BufferedInputStream
+import java.io.Closeable
+import java.io.IOException
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.channels.ClosedByInterruptException
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
+
+/**
+ * A file entry of a tar archive.
+ *
+ * @property name the normalized path (no leading `./` or `/`)
+ * @property ordinal the position of its header among all headers of the archive, counting from 0
+ * @property offset where its data starts in the (uncompressed) file, `-1` if the archive is compressed
+ * @property link the entry it links to (hard or symbolic link, resolved to an archive path), `null` for a file
+ * @property head the first bytes of its data, at least [Compression.MAGIC_SIZE] if it is that large
+ */
+internal class TarEntry(val name: String, val size: Long, val ordinal: Int, val offset: Long, val link: String?, val head: ByteArray)
+
+/**
+ * The entries of a tar file, plain or compressed as a whole, read without extracting anything.
+ *
+ * An uncompressed tar is indexed once (headers only, data is skipped by seeking) and its entries are read at their
+ * offsets, by several threads at once. A compressed tar cannot seek: [open] reads it once from the start (the first
+ * pass) and keeps the small JSON entries (manifests, configs, `manifest.json`, …: at most 4 MiB each and
+ * [maxMetadata] in total) in memory; every later [open] decompresses again from the start, or continues the
+ * previous read if the wanted data comes after it (a later entry, or a later offset of the same entry, as chunked
+ * uploads and retries read it), so reading entries in archive order takes one more pass.
+ *
+ * At most [maxEntries] file and link entries are indexed, so an archive of countless tiny entries cannot fill the heap.
+ */
+internal class TarContent private constructor(
+    val file: Path,
+    val compression: Compression,
+    private val maxZstdWindow: Long,
+    private val maxMetadata: Long,
+    private val maxEntries: Int,
+    private val deleteOnClose: Boolean,
+) : Closeable {
+    private val entries = LinkedHashMap<String, TarEntry>()
+    private val metadata = HashMap<String, ByteArray>()
+    private val lock = ReentrantLock()
+    private var cursor: Pass? = null
+    private val passes = HashSet<Pass>()
+    private var closed = false
+
+    /** The number of passes started over a compressed archive, the first one (indexing) included; for tests. */
+    @Volatile
+    var passCount: Int = 0
+        private set
+
+    /** Whether entries are read at their offset (an uncompressed tar), so in any order and in parallel. */
+    val randomAccess: Boolean get() = compression == Compression.NONE
+
+    /** The file and link entries by name, in archive order. */
+    val names: Set<String> get() = entries.keys
+
+    /** The file entry [name] refers to (links followed), `null` if there is none. */
+    fun entry(name: String): TarEntry? {
+        var entry = entries[normalize(name)] ?: return null
+        repeat(MAX_LINKS) {
+            val target = entry.link ?: return entry
+            entry = entries[target] ?: return null
+        }
+        ArchiveErrors.corrupt("$file: too many links at $name")
+    }
+
+    /**
+     * The content of [entry], which must be at most [limit] bytes ([what] names it in errors). For compressed archives
+     * only entries kept by the first pass can be read this way.
+     */
+    fun read(entry: TarEntry, limit: Int, what: String): ByteArray {
+        if (entry.size >
+            limit
+        ) {
+            ArchiveErrors.corrupt("$what ${entry.name} in $file is too large: ${entry.size} bytes, at most $limit are allowed")
+        }
+        if (!randomAccess) {
+            return metadata[entry.name]
+                ?: ArchiveErrors.corrupt("$what ${entry.name} in $file is not JSON or exceeds the metadata kept in memory")
+        }
+        return open(entry).use { it.readNBytes(entry.size.toInt()) }
+    }
+
+    /** Opens the content of [entry] from [offset]; the stream must be closed. */
+    fun open(entry: TarEntry, offset: Long = 0): InputStream {
+        require(offset in 0..entry.size) { "offset $offset outside of ${entry.name} (${entry.size} bytes)" }
+        if (randomAccess) return ChannelStream(FileChannel.open(file, StandardOpenOption.READ), entry.offset + offset, entry.size - offset)
+        val previous = lock.withLock {
+            check(!closed) { "archive $file is closed" }
+            cursor.also { cursor = null }
+        }
+        val pass = if (previous != null &&
+            (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
+        ) {
+            previous
+        } else {
+            // the wanted data is behind the cursor: start over
+            previous?.close()
+            newPass()
+        }
+        try {
+            pass.seek(entry, offset)
+        } catch (e: Throwable) {
+            pass.close()
+            throw readError(e)
+        }
+        return PassStream(pass, entry.size - offset)
+    }
+
+    private fun newPass(): Pass = lock.withLock {
+        check(!closed) { "archive $file is closed" }
+        Pass().also { passes += it }
+    }
+
+    /** Keeps [pass] as the cursor for the next [open] (closing the previous cursor), or closes it if it failed. */
+    private fun release(pass: Pass) {
+        val replaced = lock.withLock {
+            if (!closed && !pass.failed) {
+                cursor.also { cursor = pass }
+            } else {
+                pass
+            }
+        }
+        replaced?.close()
+    }
+
+    override fun close() {
+        val open = lock.withLock {
+            closed = true
+            cursor = null
+            passes.toList()
+        }
+        open.forEach { it.close() }
+        if (deleteOnClose) Files.deleteIfExists(file)
+    }
+
+    override fun toString(): String = "TarContent($file, $compression)"
+
+    // ------------------------------------------------------------------------------------------------------ indexing
+
+    private fun index() {
+        try {
+            if (randomAccess) indexRandomAccess() else indexSequential()
+        } catch (e: Throwable) {
+            throw readError(e)
+        }
+    }
+
+    private fun indexRandomAccess() {
+        val fileSize = Files.size(file)
+        TarFile(file).use { tar ->
+            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+                tar.entries.forEachIndexed { ordinal, entry ->
+                    val name = normalize(entry.name)
+                    if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
+                    when {
+                        entry.isSymbolicLink || entry.isLink -> entries[name] =
+                            TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
+
+                        entry.isFile -> {
+                            if (entry.dataOffset + entry.size >
+                                fileSize
+                            ) {
+                                ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
+                            }
+                            val head = ByteBuffer.allocate(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
+                            while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) {
+                                // skip
+                            }
+                            entries[name] = TarEntry(name, entry.size, ordinal, entry.dataOffset, null, head.array())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun indexSequential() {
+        var kept = 0L
+        Pass().use { pass ->
+            while (true) {
+                val entry = pass.next() ?: break
+                val name = normalize(entry.name)
+                if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
+                when {
+                    entry.isSymbolicLink || entry.isLink -> entries[name] =
+                        TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
+
+                    entry.isFile -> {
+                        val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
+                        if (head.size.toLong() !=
+                            minOf(entry.size, HEAD_SIZE.toLong())
+                        ) {
+                            ArchiveErrors.corrupt("$file is truncated in entry $name")
+                        }
+                        entries[name] = TarEntry(name, entry.size, pass.ordinal, -1, null, head)
+                        if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
+                            val rest = pass.tar.readNBytes((entry.size - head.size).toInt())
+                            if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
+                            kept += entry.size
+                            if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                            metadata[name] = head + rest
+                        }
+                    }
+                }
+            }
+            // the end of the tar must also be the end of the compressed stream, else the archive was cut
+            drain(pass.tar)
+        }
+    }
+
+    private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
+
+    private fun linkTarget(entry: TarArchiveEntry, name: String): String {
+        val target = entry.linkName
+        // hard links name an archive path, symbolic links a path relative to their directory
+        if (entry.isLink || target.startsWith("/")) return normalize(target)
+        val directory = name.substringBeforeLast('/', "")
+        val parts = ArrayDeque<String>()
+        (if (directory.isEmpty()) target else "$directory/$target").split('/').forEach {
+            when (it) {
+                "", "." -> Unit
+                ".." -> parts.removeLastOrNull()
+                else -> parts.addLast(it)
+            }
+        }
+        return parts.joinToString("/")
+    }
+
+    private fun readError(e: Throwable): Throwable = when (e) {
+        is CorruptArchiveException, is NoSuchFileException, is InterruptedException, is Error -> e
+
+        // reading a file channel on an interrupted thread closes it: that is an interrupt, not a broken archive
+        is ClosedByInterruptException -> ArchiveErrors.interrupted(e)
+
+        is IOException, is IllegalArgumentException, is IllegalStateException -> CorruptArchiveException(
+            "cannot read archive $file: ${e.message}",
+            e,
+        )
+
+        else -> e
+    }
+
+    // -------------------------------------------------------------------------------------------------------- passes
+
+    /** One sequential read of a compressed archive from its start. */
+    private inner class Pass : Closeable {
+        val tar =
+            TarArchiveInputStream(
+                compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow),
+            )
+
+        /** The ordinal of the current entry, `-1` before the first one. */
+        var ordinal = -1
+
+        /** How much of the current entry's data was read. */
+        var position = 0L
+        var failed = false
+
+        init {
+            passCount++
+        }
+
+        fun next(): TarArchiveEntry? = tar.nextEntry?.also {
+            ordinal++
+            position = 0
+        }
+
+        /** Moves to byte [offset] of [entry], which must not be behind the current position. */
+        fun seek(entry: TarEntry, offset: Long) {
+            while (ordinal < entry.ordinal) next() ?: ArchiveErrors.corrupt("$file changed: entry ${entry.name} not found again")
+            check(ordinal == entry.ordinal && position <= offset) { "cannot seek back to $offset in ${entry.name}" }
+            tar.skipNBytes(offset - position)
+            position = offset
+        }
+
+        override fun close() {
+            lock.withLock { passes -= this }
+            tar.close()
+        }
+    }
+
+    /** The data of the current entry of [pass]; closing it hands the pass back for the next [open]. */
+    private inner class PassStream(private val pass: Pass, private var remaining: Long) : InputStream() {
+        private var done = false
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (remaining <= 0) return -1
+            val n = guarded { pass.tar.read(b, off, minOf(len.toLong(), remaining).toInt()) }
+            if (n < 0) {
+                pass.failed = true
+                ArchiveErrors.corrupt("$file is truncated")
+            }
+            remaining -= n
+            pass.position += n
+            return n
+        }
+
+        override fun available(): Int = minOf(remaining, guarded { pass.tar.available() }.toLong()).toInt()
+
+        private inline fun <T> guarded(block: () -> T): T = try {
+            block()
+        } catch (e: Throwable) {
+            pass.failed = true
+            throw readError(e)
+        }
+
+        override fun close() {
+            if (done) return
+            done = true
+            release(pass)
+        }
+    }
+
+    /** [remaining] bytes of [channel] from [position], read with positional reads. */
+    private class ChannelStream(private val channel: FileChannel, private var position: Long, private var remaining: Long) : InputStream() {
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (remaining <= 0) return -1
+            val n = try {
+                channel.read(ByteBuffer.wrap(b, off, minOf(len.toLong(), remaining).toInt()), position)
+            } catch (e: ClosedByInterruptException) {
+                throw ArchiveErrors.interrupted(e)
+            }
+            if (n < 0) throw CorruptArchiveException("archive ends early")
+            position += n
+            remaining -= n
+            return n
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = minOf(maxOf(n, 0), remaining)
+            position += skipped
+            remaining -= skipped
+            return skipped
+        }
+
+        override fun available(): Int = minOf(remaining, Int.MAX_VALUE.toLong()).toInt()
+
+        override fun close() = channel.close()
+    }
+
+    companion object {
+        private const val MAX_LINKS = 8
+        private const val HEAD_SIZE = 16
+        private val EMPTY = ByteArray(0)
+        private val WELL_KNOWN = setOf("manifest.json", "index.json", "oci-layout", "repositories")
+
+        /** The default limit of JSON metadata a compressed archive keeps in memory. */
+        const val DEFAULT_MAX_METADATA: Long = 64L shl 20
+
+        /** The default limit of entries of an archive. */
+        const val DEFAULT_MAX_ENTRIES: Int = 100_000
+
+        /** Indexes [file], whose [compression] was sniffed already. */
+        fun open(file: Path, compression: Compression, options: ArchiveSettings, deleteOnClose: Boolean): TarContent {
+            val content = TarContent(file, compression, options.maxZstdWindow, options.maxMetadata, options.maxEntries, deleteOnClose)
+            try {
+                content.index()
+            } catch (e: Throwable) {
+                content.close()
+                throw e
+            }
+            return content
+        }
+
+        fun normalize(name: String): String {
+            var result = name
+            while (result.startsWith("./") || result.startsWith("/")) result = result.removePrefix("./").removePrefix("/")
+            return result.removeSuffix("/")
+        }
+
+        /** Whether [head] starts (after whitespace) like a JSON object or array. */
+        private fun looksLikeJson(head: ByteArray): Boolean {
+            val first =
+                head.firstOrNull {
+                    it != ' '.code.toByte() && it != '\n'.code.toByte() && it != '\r'.code.toByte() && it != '\t'.code.toByte()
+                }
+            return first == '{'.code.toByte() || first == '['.code.toByte()
+        }
+    }
+}
+
+/** Reads [input] to its end, discarding what it reads; returns the number of bytes. */
+@Throws(IOException::class)
+internal fun drain(input: InputStream): Long {
+    val buffer = ByteArray(Compression.BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) return total
+        total += n
+    }
+}

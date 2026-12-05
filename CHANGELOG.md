@@ -4,7 +4,70 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
-## [Unreleased]
+## [2.0.0-RC1]
+
+kirc 2 is a rewrite and not compatible with 1.x: see the [migration guide](docs/migration-v1-to-v2.md). The 1.x line
+continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.md).
+
+### Highlights
+
+- One blocking client for Java (virtual threads) and Kotlin, with facades of the same methods for coroutines
+  (`kirc-coroutines`, `RegistryClient.suspending()`) and Project Reactor (`kirc-reactor`, `RegistryClient.reactive()`)
+  that run the core on virtual threads they own; cancellation and interrupts abort the HTTP exchanges
+- Behaves like the Docker daemon: reference normalization, Basic / Bearer / anonymous / refresh-token auth,
+  `config.json` with credential helpers, insecure registries, push and pull digests equal to `docker push`/`pull`
+- High-level operations: resolve (nested indexes, attestations, containerd platform matching), pull into OCI layouts,
+  push, registry-to-registry copy with cross-repository mount and referrers, export and import of `docker save`
+  archives (Docker 25+, OCI, legacy; tar, tar.gz, tar.zst; zstd layers), parallel transfers, progress events
+- Java-friendly API: the client is built with `RegistryClient.builder()`, operation options are typed trailing
+  varargs (`pull(ref, dir, PlatformFilter.all(), TransferOption.parallelism(4))`): sealed `PullOption`, `PushOption`,
+  `CopyOption`, `ExportOption`, `TransferOption` and `ArchiveOption` with static factories and constants
+  (`CopyOption.INCLUDE_REFERRERS`, `CopyOption.destinationClient(client)`, `ArchiveOption.maxEntries(n)`, …); two options
+  of one kind are an `IllegalArgumentException`
+- `kirc-kotlin` (opt-in, blocking Kotlin): `RegistryClient { … }` configuration DSL and named arguments for the
+  operations' options; `kirc-coroutines` builds on it (`SuspendingRegistryClient { … }`, named options and a suspending
+  progress lambda run in the caller's coroutine context)
+- Digests are always verified; layers are never held in memory, proven with multi-GiB images and a 48 MiB heap
+- GraalVM native image without any reachability metadata, proven by running the test suite natively and by a reflection
+  guard (`reflectionGuard`) over the JVM tests under the tracing agent
+- `kirc-testing`: Testcontainers `RegistryContainer` (anonymous, Basic with generated htpasswd, token auth with
+  `docker_auth` and a generated key, for `registry:2` and `registry:3`) and `ImageFixture` (small random images,
+  multi-platform indexes)
+- Sample native CLI (`samples/native-cli`, not published) with resolve, pull, push, export, import, copy, tags and
+  login, built with `nativeCompile` and smoke-tested in CI
+
+### Changed
+
+- New modules `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
+  `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
+- JDK 21 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
+  serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress, aircompressor,
+  kotlin-logging and slf4j-api
+- Logging through kotlin-logging over SLF4J 2 (any SLF4J provider: Logback, Log4j2, …): HTTP exchanges at DEBUG on
+  `de.cmdjulian.kirc.http`, ignored credential helpers at WARN on `de.cmdjulian.kirc.docker`
+- New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
+  verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
+  `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
+- References, tags, digests and platforms are passed typed, with one way to create each from a `String`:
+  `ImageReference.parse`, `RepositoryRef.parse`, `Tag(…)`, `Digest.parse`, `Platform.parse`. No operation, facade,
+  `kirc-kotlin` extension or `kirc-testing` helper has a `String` overload for them (`withTag(String)`,
+  `images().pull(String, …)`, `PushOption.mountFrom(String)`, `ImageFixture.multiPlatform(String…)` are gone)
+- High-level image operations in `de.cmdjulian.kirc.image` (`RegistryClient.images()`): `resolve`, `resolveAll`,
+  `exists`, `manifestDigest`, `config`, `deleteManifest`, `pull`, `push`, `copy`, `export`; archives in
+  `de.cmdjulian.kirc.archive` (`ImageArchive`)
+- Uncompressed `docker save` layers are compressed with gzip while they are pushed (like `docker push`), zstd on request
+- An archive push compresses at most two layers with zstd at once (each encoder buffers 8 MiB)
+- Tests: Kotlin tests use kotest assertions on JUnit 5; the Java API is covered by a few Java tests (`KircJavaApiTest`,
+  `KircJavaLowLevelApiTest`, virtual threads, pinning, Reactor and Testcontainers from Java) instead of one per area;
+  Docker parity runs in Testcontainers (`docker:dind`, both image stores); ktlint checks the Kotlin sources
+  (`ktlintCheck`, in CI). See [docs/test-plan.md](docs/test-plan.md)
+
+### Removed
+
+- `ContainerImageClient` / `toImageClient`, `ImageExtractor`, `RegistryCredentials`, `UploadMode`, the
+  `RegistryException.ClientException` hierarchy and the bundled GraalVM reflection hints (none are needed)
+
+## [Unreleased] – 1.x
 
 ### Added
 
