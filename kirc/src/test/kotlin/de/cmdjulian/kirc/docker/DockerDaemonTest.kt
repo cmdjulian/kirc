@@ -317,6 +317,15 @@ class DockerDaemonTest {
                             if (headerBuf.toString().endsWith("\r\n\r\n")) break
                             prev = b
                         }
+                        val headersText = headerBuf.toString()
+                        if (headersText.contains("Transfer-Encoding: chunked", ignoreCase = true)) {
+                            val bodyBuf = ByteArrayOutputStream()
+                            while (!bodyBuf.toString().endsWith("0\r\n\r\n")) {
+                                val b = input.read()
+                                if (b == -1) break
+                                bodyBuf.write(b)
+                            }
+                        }
                         sock.outputStream.apply {
                             write(raw.encodeToByteArray())
                             flush()
