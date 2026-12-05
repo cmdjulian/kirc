@@ -198,9 +198,9 @@ class ArchiveTransferTest {
         images.push(registry.reference("app:v1"), archive, TransferOption.parallelism(6), compression, TransferOption.progress(listener))
 
         if (compression == Compression.ZSTD) {
-            maxRunning.get() shouldBe ArchiveImageSource.MAX_ZSTD_ENCODERS
+            maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
         } else {
-            maxRunning.get() shouldBeGreaterThan ArchiveImageSource.MAX_ZSTD_ENCODERS
+            maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
         }
     }
 
