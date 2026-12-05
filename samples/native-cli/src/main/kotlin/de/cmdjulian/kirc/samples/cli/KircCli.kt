@@ -108,13 +108,6 @@ private class CopyCommand : CliktCommand(name = "copy") {
         || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst) | oci-archive:alpine.tar.zst |
         || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
-        |
-        |**Examples:**
-        |
-        |- kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
-        |- kirc copy alpine:3.21 oci:/tmp/alpine-layout
-        |- kirc copy alpine:3.21 docker-archive:alpine.tar.zst
-        |- kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
     """.trimMargin()
 
     override fun run() = runBlocking {
