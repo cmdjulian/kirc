@@ -398,13 +398,14 @@ internal class TarContent private constructor(
     }
 }
 
-internal fun corrupt(message: String, cause: Throwable? = null): Nothing = throw CorruptArchiveException(message, cause)
-
-/**
- * The `InterruptedException` of a read that was aborted by an interrupt (a file channel's
- * [ClosedByInterruptException], a stream's `InterruptedIOException`); the thread stays interrupted.
- */
-internal fun interrupted(cause: IOException): InterruptedException {
-    Thread.currentThread().interrupt()
-    return InterruptedException("interrupted while reading an archive").apply { initCause(cause) }
+/** Reads [input] to its end, discarding what it reads; returns the number of bytes. */
+@Throws(IOException::class)
+internal fun drain(input: InputStream): Long {
+    val buffer = ByteArray(Compression.BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+        val n = input.read(buffer)
+        if (n < 0) return total
+        total += n
+    }
 }

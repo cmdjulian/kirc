@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.model.Annotations
@@ -173,3 +174,6 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
 
     override fun toString(): String = "OciLayoutSource($directory${name?.let { ", $it" } ?: ""})"
 }
+
+/** Throws a [CorruptArchiveException] with [message] and [cause]. */
+internal fun corrupt(message: String, cause: Throwable? = null): Nothing = throw CorruptArchiveException(message, cause)

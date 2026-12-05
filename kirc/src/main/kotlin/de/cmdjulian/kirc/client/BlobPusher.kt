@@ -1,0 +1,123 @@
+package de.cmdjulian.kirc.client
+
+import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.UnexpectedStatusException
+import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.DigestingInputStream
+import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.transport.RequestBody
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The strategy of [RegistryClient.pushBlob], like `docker push`, on top of the upload endpoints of [client]: skip a
+ * blob the repository has, mount it, upload a small one in one request, upload in chunks of [chunkSize] if set, else
+ * stream it.
+ */
+internal class BlobPusher(private val client: RegistryClient, private val chunkSize: Long?) {
+    /** See [RegistryClient.pushBlob]; an upload session that could not be cancelled is handed to [abandoned]. */
+    fun push(repository: RepositoryRef, source: BlobSource, mountFrom: RepositoryRef?, abandoned: ((UploadSession) -> Unit)?): PushedBlob {
+        val known = source.digest
+        var session: UploadSession? = null
+        if (known != null) {
+            client.headBlob(repository, known)?.let { return PushedBlob(known, source.size ?: it.size, PushedBlob.Outcome.EXISTED) }
+            if (mountFrom != null && mountFrom != repository && mountFrom.registry == repository.registry) {
+                val mount = client.mountBlob(repository, known, mountFrom)
+                if (mount.isMounted) return PushedBlob(known, source.size ?: -1, PushedBlob.Outcome.MOUNTED)
+                session = mount.session
+            }
+        }
+        try {
+            session = session ?: client.startUpload(repository)
+            val pushed = upload(session, source)
+            session = null
+            return pushed
+        } finally {
+            session?.let { release(it, abandoned) }
+        }
+    }
+
+    /** Uploads [source] to [session] in the way that fits what is known about it. */
+    private fun upload(session: UploadSession, source: BlobSource): PushedBlob {
+        val known = source.digest
+        val size = source.size
+        return when {
+            known != null && size != null && size <= MONOLITHIC_MAX ->
+                PushedBlob(client.completeUpload(session, known, source.body(0, size)), size, PushedBlob.Outcome.UPLOADED)
+
+            chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
+
+            else -> uploadStreamed(session, source)
+        }
+    }
+
+    /**
+     * Cancels the failed upload [session]. An interrupted thread cannot send the `DELETE`: the registry expires the
+     * session unless [abandoned] cancels it.
+     */
+    private fun release(session: UploadSession, abandoned: ((UploadSession) -> Unit)?) {
+        if (Thread.currentThread().isInterrupted) {
+            abandoned?.invoke(session)
+            return
+        }
+        try {
+            client.cancelUpload(session)
+        } catch (_: KircException) {
+            // best effort, the original failure matters
+        }
+    }
+
+    private fun uploadChunked(start: UploadSession, source: BlobSource, size: Long, chunkSize: Long): PushedBlob {
+        val digest = source.digest ?: source.open(0).use { Digest.compute(it) }
+        var session = start
+        var stalled = 0
+        while (session.offset < size) {
+            val offset = session.offset
+            val next = client.uploadChunk(session, source.body(offset, minOf(chunkSize, size - offset)))
+            if (next.offset > size) {
+                throw UnexpectedStatusException(
+                    "upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes",
+                    416,
+                )
+            }
+            if (next.offset <= offset && ++stalled > MAX_STALLED_CHUNKS) {
+                throw UnexpectedStatusException("upload of $digest to ${session.repository} makes no progress at offset $offset", 416)
+            }
+            if (next.offset > offset) stalled = 0
+            session = next
+        }
+        return PushedBlob(client.completeUpload(session, digest), size, PushedBlob.Outcome.UPLOADED)
+    }
+
+    private fun uploadStreamed(session: UploadSession, source: BlobSource): PushedBlob {
+        val known = source.digest
+        val latest = AtomicReference<DigestingInputStream>()
+        val body = RequestBody.Stream(source.size, {
+            DigestingInputStream(source.open(0), known?.algorithm ?: Digest.Algorithm.SHA256).also(latest::set)
+        }, BlobSource.OCTET_STREAM)
+        val uploaded = try {
+            client.uploadStream(session, body)
+        } catch (e: KircException) {
+            // the transport refuses a body that is shorter or longer than its declared length
+            val sent = latest.get()
+            val size = source.size
+            if (sent == null || size == null || (sent.bytesRead <= size && !(sent.isComplete && sent.bytesRead < size))) throw e
+            throw sizeMismatch(sent, size, known).apply { addSuppressed(e) }
+        }
+        val digesting = latest.get() ?: throw IllegalStateException("the transport did not read the blob")
+        if (source.size != null && digesting.bytesRead != source.size) throw sizeMismatch(digesting, source.size, known)
+        val actual = digesting.currentDigest()
+        if (known != null && actual != known) throw DigestMismatchException(known, actual)
+        return PushedBlob(client.completeUpload(uploaded, actual), digesting.bytesRead, PushedBlob.Outcome.UPLOADED)
+    }
+
+    private fun sizeMismatch(sent: DigestingInputStream, size: Long, known: Digest?): DigestMismatchException {
+        val read = if (sent.bytesRead > size) "more" else sent.bytesRead.toString()
+        return DigestMismatchException(known ?: sent.currentDigest(), null, "size mismatch: expected $size bytes, got $read")
+    }
+
+    private companion object {
+        const val MONOLITHIC_MAX = 1024L * 1024
+        const val MAX_STALLED_CHUNKS = 3
+    }
+}

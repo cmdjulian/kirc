@@ -5,8 +5,6 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.redacted
-import java.io.IOException
-import java.io.InputStream
 import java.net.URI
 
 /**
@@ -117,14 +115,4 @@ public class PushedBlob internal constructor(public val digest: Digest, public v
     }
 
     override fun toString(): String = "PushedBlob($digest, $size bytes, $outcome)"
-}
-
-/**
- * Reads a blob from a verifying stream, see [RegistryClient.blob]. The stream is closed (and verified) by the client
- * after [read] returns.
- */
-public fun interface BlobReader<T> {
-    /** Reads [input]; the input must not be used after returning. */
-    @Throws(IOException::class)
-    public fun read(input: InputStream): T
 }
