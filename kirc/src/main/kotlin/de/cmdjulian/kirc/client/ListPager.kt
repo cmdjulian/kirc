@@ -13,7 +13,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.net.URI
 
-/** The paginated lists of the distribution API (catalog and tags): JSON objects with a string array [field], `Link` pages. */
+/** The paginated lists of the distribution API (catalog and tags): JSON objects with a string array field, `Link` pages. */
 internal class ListPager(private val http: RegistryHttp) {
     private class RawPage(val items: List<String>, val next: URI?)
 

@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc
 
+import io.kotest.common.ExperimentalKotest
 import io.kotest.property.Arb
 import io.kotest.property.PropTestConfig
 import io.kotest.property.RandomSource
@@ -17,6 +18,7 @@ fun propertyTest(block: suspend () -> Unit): Unit = runBlocking { block() }
  * The configuration of the parser property tests: [iterations] samples from a fixed seed, so a failure is reproducible
  * in CI and locally. `-Dkirc.property.seed=<n>` (JVM) runs them with another seed to explore further.
  */
+@OptIn(ExperimentalKotest::class)
 fun propertyConfig(iterations: Int = 1000): PropTestConfig =
     PropTestConfig(seed = System.getProperty("kirc.property.seed")?.toLongOrNull() ?: 0x6b697263, iterations = iterations)
 

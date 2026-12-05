@@ -89,7 +89,7 @@ class TransferTest {
 
     private fun events(): RecordedProgress {
         val events = CopyOnWriteArrayList<ProgressEvent>()
-        return RecordedProgress(ProgressListener { events += it }, events)
+        return RecordedProgress({ events += it }, events)
     }
 
     private fun blobFile(layout: Path, digest: Digest): Path = layout.resolve("blobs/sha256/${digest.hex}")

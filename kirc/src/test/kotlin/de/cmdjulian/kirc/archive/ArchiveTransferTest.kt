@@ -756,6 +756,6 @@ class ArchiveTransferTest {
 
     private fun events(): RecordedProgress {
         val events = CopyOnWriteArrayList<ProgressEvent>()
-        return RecordedProgress(ProgressListener { events += it }, events)
+        return RecordedProgress({ events += it }, events)
     }
 }
