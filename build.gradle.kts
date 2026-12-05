@@ -190,10 +190,16 @@ sonar {
         property("sonar.projectKey", "cmdjulian_kirc")
         property("sonar.sourceEncoding", "UTF-8")
         property("sonar.qualitygate.wait", true)
-        property("sonar.coverage.jacoco.xmlReportPaths", layout.buildDirectory.file("reports/kover/report.xml").get().asFile.absolutePath)
         // generated sources (kirc's version constant)
         property("sonar.exclusions", "build/**")
     }
+}
+
+// the aggregated report only on the modules with sources: on the root module (build scripts, workflows) no file of it
+// can match, and the scanner warns that no coverage was imported
+val koverReport = layout.buildDirectory.file("reports/kover/report.xml").get().asFile.absolutePath
+subprojects {
+    sonar { properties { property("sonar.coverage.jacoco.xmlReportPaths", koverReport) } }
 }
 
 project(":kirc") {

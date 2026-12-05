@@ -39,11 +39,11 @@ jobs:
         with:
           # full history: SonarQube Cloud needs blame information to find new code
           fetch-depth: 0
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
           cache-read-only: false
@@ -124,7 +124,7 @@ jobs:
         run: ./gradlew sonar -Dsonar.gradle.skipCompile=true
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: jvm-test-reports
           path: |
@@ -143,7 +143,7 @@ jobs:
       KIRC_IT_REQUIRED: "true"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: graalvm/setup-graalvm@v1
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
           # sets JAVA_HOME and GRAALVM_HOME; Gradle's toolchain finds it for the reflection guard too
           # Liberica NIK (GraalVM for JDK 21 with current JDK 21 updates), as used locally. graalvm-community stops at
@@ -153,7 +153,7 @@ jobs:
           java-version: 21.0.5
           distribution: liberica
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: false
       - name: Native tests
@@ -182,7 +182,7 @@ jobs:
           annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
       - name: Upload test reports
         if: failure()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-test-reports
           path: |
