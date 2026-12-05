@@ -120,9 +120,14 @@ private class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || oci: | Local OCI image layout directory | oci:/tmp/alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst) | oci-archive:alpine.tar.zst |
-        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
+        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst, or - for stdio) | oci-archive:alpine.tar.zst |
+        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst, or - for stdio) | docker-archive:alpine.tar.gz |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
+        |
+        |**Piping (`-`)**:
+        |Use `oci-archive:-` or `docker-archive:-` to stream archives over stdout/stdin (progress stays on stderr).
+        |When writing to `-`, there is no file extension, so stdout defaults to uncompressed tar unless
+        |`--dest-compress` (gzip) or `--dest-compress-format gzip|zstd` is set. On stdin, compression is auto-detected.
     """.trimMargin()
 
     override suspend fun run() {
@@ -541,10 +546,10 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         |**Transports:**
         |
         || Prefix | Target | Example |
-        ||---|---|---|---|
+        ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst) | oci-archive:alpine.tar.zst |
-        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
+        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst, or - for stdin) | oci-archive:alpine.tar.zst |
+        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst, or - for stdin) | docker-archive:alpine.tar.gz |
     """.trimMargin()
 
     override suspend fun run() {
