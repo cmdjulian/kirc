@@ -47,6 +47,16 @@ class AuthChallengeTest {
         shouldNotThrowAny { AuthChallenge.parse(header) }
     }
 
+    // Found by AuthChallengePropertyTest: a token68 may start with `/`, which is no token character, so the parser
+    // skipped it and read the rest as an auth parameter (`+7wiff=`).
+    @Test
+    fun `token68 starting with a slash`() {
+        AuthChallenge.parse("Negotiate /+7WIfF=, Bearer realm=\"r\"").shouldContainExactly(
+            AuthChallenge("negotiate", emptyMap(), "/+7WIfF="),
+            bearer("realm" to "r"),
+        )
+    }
+
     @Test
     fun `parameters before any scheme are dropped`() {
         AuthChallenge.parse("realm=\"x\", Basic realm=\"y\"").shouldContainExactly(bearerOrBasic("basic", "realm" to "y"))

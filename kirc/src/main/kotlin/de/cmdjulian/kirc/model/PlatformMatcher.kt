@@ -66,7 +66,8 @@ private class ExactMatcher(platform: Platform) {
             normalized.architecture == n.architecture &&
             normalized.variant == n.variant &&
             (windowsVersion == null || windowsVersion.matches(candidate.osVersion.orEmpty())) &&
-            isSubset(n.osFeatures, normalized.osFeatures)
+            // containerd merges the two sorted lists; normalized features are sorted and distinct, so this is the same
+            normalized.osFeatures.containsAll(n.osFeatures)
     }
 }
 
@@ -75,20 +76,20 @@ private class Ordered(platforms: List<Platform>) : LessMatcher() {
 
     override fun matches(platform: Platform): Boolean = matchers.any { it.matches(platform) }
 
+    /**
+     * The first matcher that matches either platform decides: the platform it matches is preferred, if it matches both
+     * the one with more os features. Platforms no matcher matches are compared again without their os features.
+     */
     override fun less(p1: Platform, p2: Platform): Boolean {
-        for (m in matchers) {
-            val p1m = m.matches(p1)
-            val p2m = m.matches(p2)
-            if (p1m && !p2m) return true
-            if (p1m || p2m) {
-                if (p1m && p1.osFeatures.size != p2.osFeatures.size) return p1.osFeatures.size > p2.osFeatures.size
-                return false
-            }
-        }
-        if (p1.osFeatures.isNotEmpty() || p2.osFeatures.isNotEmpty()) {
-            return less(p1.withoutFeatures(), p2.withoutFeatures())
-        }
-        return false
+        val matcher = matchers.firstOrNull { it.matches(p1) || it.matches(p2) }
+        if (matcher != null) return preferredBy(matcher, p1, p2)
+        val hasFeatures = p1.osFeatures.isNotEmpty() || p2.osFeatures.isNotEmpty()
+        return hasFeatures && less(p1.withoutFeatures(), p2.withoutFeatures())
+    }
+
+    private fun preferredBy(matcher: ExactMatcher, p1: Platform, p2: Platform): Boolean {
+        if (!matcher.matches(p1)) return false
+        return !matcher.matches(p2) || p1.osFeatures.size > p2.osFeatures.size
     }
 }
 
@@ -104,27 +105,6 @@ private class WindowsHost(private val matcher: ExactMatcher) : LessMatcher() {
     }
 }
 
-/** Whether every feature of [want] is in [have]; both sorted. */
-private fun isSubset(want: List<String>, have: List<String>): Boolean {
-    if (want.isEmpty()) return true
-    if (have.size < want.size) return false
-    var j = 0
-    for (feature in want) {
-        var found = false
-        while (j < have.size) {
-            if (feature == have[j]) {
-                found = true
-                j++
-                break
-            }
-            if (feature < have[j]) return false
-            j++
-        }
-        if (!found) return false
-    }
-    return true
-}
-
 private fun Platform.withoutFeatures(): Platform = Platform(os, architecture, variant, osVersion)
 
 private fun Platform.withoutFirstFeature(feature: String): Platform {
@@ -133,48 +113,44 @@ private fun Platform.withoutFirstFeature(feature: String): Platform {
     return Platform(os, architecture, variant, osVersion, osFeatures.filterIndexed { i, _ -> i != index })
 }
 
-private val ARM64_VERSIONS: Map<String, Pair<List<Int>, List<Int>>> = buildMap {
-    put("v8", listOf(8) to listOf(0))
-    for (minor in 0..9) put("v8.$minor", listOf(8) to listOf(minor))
-    put("v9", listOf(9, 8) to listOf(0, 5))
-    for (minor in 0..7) put("v9.$minor", listOf(9, 8) to listOf(minor, minOf(minor + 5, 9)))
+private fun Platform.withVariant(variant: String?): Platform = Platform(os, architecture, variant, osVersion, osFeatures)
+
+private fun Platform.withArchitecture(architecture: String, variant: String?): Platform =
+    Platform(os, architecture, variant, osVersion, osFeatures)
+
+/** The arm64 versions `v<major>.<minor>` down to `v<major>` an arm64 variant runs, in order. */
+private data class Arm64Versions(val major: Int, val newestMinor: Int)
+
+/** The arm64 versions each arm64 variant runs, newest first (containerd's `arm64vector`). */
+private val ARM64_VERSIONS: Map<String, List<Arm64Versions>> = buildMap {
+    put("v8", listOf(Arm64Versions(8, 0)))
+    for (minor in 0..9) put("v8.$minor", listOf(Arm64Versions(8, minor)))
+    put("v9", listOf(Arm64Versions(9, 0), Arm64Versions(8, 5)))
+    for (minor in 0..7) put("v9.$minor", listOf(Arm64Versions(9, minor), Arm64Versions(8, minOf(minor + 5, 9))))
 }
 
 /** containerd's `platformVector`: [platform] followed by the platforms it can run, most preferred first. */
-private fun platformVector(platform: Platform): List<Platform> {
-    fun variantOf(v: String) = Platform(platform.os, platform.architecture, v, platform.osVersion, platform.osFeatures)
-    val vector = mutableListOf(platform)
-    when (platform.architecture) {
-        "amd64" -> {
-            val version = platform.variant.orEmpty().removePrefix("v").toIntOrNull()
-            if (version != null && version > 1) {
-                for (v in version - 1 downTo 1) vector += variantOf("v$v")
-            }
-            vector += Platform(platform.os, "386", null, platform.osVersion, platform.osFeatures)
-        }
+private fun platformVector(platform: Platform): List<Platform> = when (platform.architecture) {
+    "amd64" -> listOf(platform) + platform.olderVariants(oldest = 1) + platform.withArchitecture("386", null)
+    "arm" -> listOf(platform) + platform.olderVariants(oldest = 5)
+    "arm64" -> arm64Vector(platform)
+    else -> listOf(platform)
+}
 
-        "arm" -> {
-            val version = platform.variant.orEmpty().removePrefix("v").toIntOrNull()
-            if (version != null && version > 5) {
-                for (v in version - 1 downTo 5) vector += variantOf("v$v")
-            }
-        }
+/** The variants `v<n-1>` down to `v<oldest>` of a platform with variant `v<n>`, none for other variants. */
+private fun Platform.olderVariants(oldest: Int): List<Platform> {
+    val version = variant.orEmpty().removePrefix("v").toIntOrNull() ?: return emptyList()
+    return (version - 1 downTo oldest).map { withVariant("v$it") }
+}
 
-        "arm64" -> {
-            var variant = platform.variant ?: "v8"
-            vector.clear()
-            // unknown arm64 variants (e.g. v7, v10) match nothing, like upstream
-            val [majors, minors] = ARM64_VERSIONS[variant] ?: return vector
-            majors.forEachIndexed { i, major ->
-                for (minor in minors[i] downTo 0) {
-                    vector += variantOf(if (minor == 0) "v$major" else "v$major.$minor")
-                }
-            }
-            if (variant.startsWith("v8") || variant.startsWith("v9")) variant = "v8"
-            vector += platformVector(Platform(platform.os, "arm", variant, platform.osVersion, platform.osFeatures))
-        }
+/** arm64 runs older arm64 versions and then 32-bit arm from `v8` down. Unknown variants (e.g. `v7`, `v10`) run nothing, like upstream. */
+private fun arm64Vector(platform: Platform): List<Platform> {
+    val versions = ARM64_VERSIONS[platform.variant ?: "v8"] ?: return emptyList()
+    val arm64 = versions.flatMap { [major, newestMinor] ->
+        (newestMinor downTo 0).map { minor -> platform.withVariant(if (minor == 0) "v$major" else "v$major.$minor") }
     }
-    return vector
+    // every known arm64 variant is a v8.x or v9.x, which run arm/v8
+    return arm64 + platformVector(platform.withArchitecture("arm", "v8"))
 }
 
 /** A Windows `major.minor.build` version and the host/container compatibility rules of containerd. */
@@ -202,14 +178,9 @@ private class WindowsVersion(val major: Int, val minor: Int, val build: Int) {
         fun isCompatible(host: WindowsVersion, container: WindowsVersion): Boolean {
             if (host.major != container.major || host.minor != container.minor) return false
             if (host.build < LTSC2022) return host.build == container.build
-            var supported = LTSC2022
-            for (i in COMPAT_LTSC_RELEASES.indices.reversed()) {
-                if (host.build >= COMPAT_LTSC_RELEASES[i]) {
-                    supported = if (i == 0) COMPAT_LTSC_RELEASES[i] else COMPAT_LTSC_RELEASES[i - 1]
-                    break
-                }
-            }
-            return container.build in supported..host.build
+            // a host runs containers of its own LTSC release and the one before
+            val newest = COMPAT_LTSC_RELEASES.indexOfLast { host.build >= it }
+            return container.build in COMPAT_LTSC_RELEASES[maxOf(newest - 1, 0)]..host.build
         }
 
         private fun String.toUnsignedOrNull(max: Int): Int? =

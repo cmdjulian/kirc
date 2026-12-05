@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 
@@ -41,7 +42,7 @@ public class Platform @JvmOverloads constructor(
      * added (`arm` → `arm/v7`), os features sorted and deduplicated. An empty os becomes the host os.
      */
     public fun normalize(): Platform {
-        val [arch, normalizedVariant] = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
+        (val arch = architecture, val normalizedVariant = variant) = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
         val features = if (osFeatures.isEmpty()) osFeatures else osFeatures.sorted().distinct()
         return Platform(PlatformNormalization.normalizeOs(os), arch, normalizedVariant, osVersion, features)
     }
@@ -58,17 +59,10 @@ public class Platform @JvmOverloads constructor(
      */
     public fun formatAll(): String {
         if (os.isEmpty()) return "unknown"
-        if (osVersion == null && osFeatures.isEmpty()) return format()
         val version = encodeOsOption(osVersion.orEmpty())
         val features = osFeatures.filter { it.isNotEmpty() }.sorted().distinct().joinToString("+") { encodeOsOption(it) }
-        val osPart = buildString {
-            append(os)
-            if (version.isNotEmpty() || features.isNotEmpty()) {
-                append('(').append(version)
-                if (features.isNotEmpty()) append('+').append(features)
-                append(')')
-            }
-        }
+        val options = if (features.isEmpty()) version else "$version+$features"
+        val osPart = if (options.isEmpty()) os else "$os($options)"
         return joinPath(osPart, architecture, variant.orEmpty())
     }
 
@@ -85,8 +79,10 @@ public class Platform @JvmOverloads constructor(
     override fun toString(): String = formatAll()
 
     public companion object {
+        // specifierRe and osRe of containerd's platforms.go, osRe with named groups
         private val SPECIFIER = Regex("^[A-Za-z0-9_.-]+$")
-        private val OS_AND_OPTIONS = Regex("^([A-Za-z0-9_-]+)(?:\\(([A-Za-z0-9_.%-]*)((?:\\+[A-Za-z0-9_.%-]+)*)\\))?$")
+        private val OS_AND_OPTIONS =
+            Regex("^(?<os>[A-Za-z0-9_-]+)(?:\\((?<version>[A-Za-z0-9_.%-]*)(?<features>(?:\\+[A-Za-z0-9_.%-]+)*)\\))?$")
 
         /** `linux/amd64`. */
         @JvmField
@@ -107,45 +103,14 @@ public class Platform @JvmOverloads constructor(
         public fun parse(specifier: String): Platform {
             require('*' !in specifier) { "\"$specifier\": wildcards not yet supported" }
             val parts = specifier.split('/', limit = 4)
-            val osOptions = requireNotNull(OS_AND_OPTIONS.matchEntire(parts[0])) {
-                "\"${parts[0]}\" is an invalid OS component of \"$specifier\""
-            }
+            val os = parseOsComponent(parts[0], specifier)
             for (part in parts.drop(1)) {
                 require(SPECIFIER.matches(part)) { "\"$part\" is an invalid component of \"$specifier\"" }
             }
-            val os = PlatformNormalization.normalizeOs(osOptions.groupValues[1])
-            val osVersion = decodeOsOption(osOptions.groupValues[2], specifier)
-            val featureGroup = osOptions.groupValues[3]
-            val osFeatures = if (featureGroup.isEmpty()) emptyList() else parseOsFeatures(featureGroup.substring(1), specifier)
-
             return when (parts.size) {
-                1 -> {
-                    if (PlatformNormalization.isKnownOs(os)) {
-                        val hostVariant = HostPlatform.cpuVariant
-                        val variant = if (HostPlatform.arch == "arm" && hostVariant != "v7") hostVariant else ""
-                        Platform(os, HostPlatform.arch, variant, osVersion, osFeatures)
-                    } else {
-                        var [arch, variant] = PlatformNormalization.normalizeArch(parts[0], "")
-                        if (arch == "arm" && variant == "v7") variant = ""
-                        require(PlatformNormalization.isKnownArch(arch)) {
-                            "\"$specifier\": unknown operating system or architecture"
-                        }
-                        Platform(HostPlatform.os, arch, variant)
-                    }
-                }
-
-                2 -> {
-                    var [arch, variant] = PlatformNormalization.normalizeArch(parts[1], "")
-                    if (arch == "arm" && variant == "v7") variant = ""
-                    Platform(os, arch, variant, osVersion, osFeatures)
-                }
-
-                3 -> {
-                    var [arch, variant] = PlatformNormalization.normalizeArch(parts[1], parts[2])
-                    if (arch == "arm64" && variant.isEmpty()) variant = "v8"
-                    Platform(os, arch, variant, osVersion, osFeatures)
-                }
-
+                1 -> if (PlatformNormalization.isKnownOs(os.name)) os.onHostArchitecture() else hostOsWithArchitecture(parts[0], specifier)
+                2 -> os.platform(PlatformNormalization.normalizeArch(parts[1], "").withoutDefaultArmVariant())
+                3 -> os.platform(PlatformNormalization.normalizeArch(parts[1], parts[2]).withExplicitArm64Variant())
                 else -> throw IllegalArgumentException("\"$specifier\": cannot parse platform specifier")
             }
         }
@@ -164,6 +129,41 @@ public class Platform @JvmOverloads constructor(
          */
         @JvmStatic
         public fun current(): Platform = Platform(HostPlatform.os, HostPlatform.arch, HostPlatform.cpuVariant).normalize()
+
+        /** The `os(osVersion+feature+…)` component of a platform specifier, os normalized and options decoded. */
+        private data class OsComponent(val name: String, val osVersion: String, val osFeatures: List<String>) {
+            fun platform(arch: Arch): Platform = Platform(name, arch.architecture, arch.variant, osVersion, osFeatures)
+
+            /** The host's architecture; its variant only on `arm` if it is not the default `v7`. */
+            fun onHostArchitecture(): Platform {
+                val hostVariant = HostPlatform.cpuVariant
+                return platform(Arch(HostPlatform.arch, if (HostPlatform.arch == "arm" && hostVariant != "v7") hostVariant else ""))
+            }
+        }
+
+        private fun parseOsComponent(component: String, specifier: String): OsComponent {
+            val match = requireNotNull(OS_AND_OPTIONS.matchEntire(component)) {
+                "\"$component\" is an invalid OS component of \"$specifier\""
+            }
+            val features = match.groups["features"]?.value.orEmpty()
+            return OsComponent(
+                PlatformNormalization.normalizeOs(match.groups["os"]!!.value),
+                decodeOsOption(match.groups["version"]?.value.orEmpty(), specifier),
+                if (features.isEmpty()) emptyList() else parseOsFeatures(features.substring(1), specifier),
+            )
+        }
+
+        /** A specifier of one component that is no known os: an architecture on the host os. */
+        private fun hostOsWithArchitecture(component: String, specifier: String): Platform {
+            (val architecture, val variant) = PlatformNormalization.normalizeArch(component, "").withoutDefaultArmVariant()
+            require(PlatformNormalization.isKnownArch(architecture)) { "\"$specifier\": unknown operating system or architecture" }
+            return Platform(HostPlatform.os, architecture, variant)
+        }
+
+        // Parsing keeps `arm` without variant (its default `v7`) but an explicit `arm64/v8`.
+        private fun Arch.withoutDefaultArmVariant(): Arch = if (architecture == "arm" && variant == "v7") Arch("arm", "") else this
+
+        private fun Arch.withExplicitArm64Variant(): Arch = if (architecture == "arm64" && variant.isEmpty()) Arch("arm64", "v8") else this
 
         private fun parseOsFeatures(value: String, specifier: String): List<String> = value.split('+').mapNotNull {
             val raw = it.trim()
@@ -189,23 +189,27 @@ public class Platform @JvmOverloads constructor(
         // url.PathUnescape
         private fun decodeOsOption(value: String, specifier: String): String {
             if ('%' !in value) return value
-            val out = ArrayList<Byte>(value.length)
+            val out = ByteArrayOutputStream(value.length)
             var i = 0
             while (i < value.length) {
-                val c = value[i]
-                if (c == '%') {
-                    val hex = value.substring(i + 1, minOf(i + 3, value.length))
-                    require(hex.length == 2 && hex.all { it.isHexDigit() }) {
-                        "\"$specifier\" has an invalid OS option \"$value\": invalid URL escape"
-                    }
-                    out.add(hex.toInt(16).toByte())
+                if (value[i] == '%') {
+                    out.write(decodeEscape(value, i, specifier))
                     i += 3
                 } else {
-                    out.addAll(c.toString().encodeToByteArray().asList())
+                    out.writeBytes(value[i].toString().encodeToByteArray())
                     i++
                 }
             }
             return out.toByteArray().decodeToString()
+        }
+
+        /** The byte of the escape `%XX` at [index] of [value]. */
+        private fun decodeEscape(value: String, index: Int, specifier: String): Int {
+            val hex = value.substring(index + 1, minOf(index + 3, value.length))
+            require(hex.length == 2 && hex.all { it.isHexDigit() }) {
+                "\"$specifier\" has an invalid OS option \"$value\": invalid URL escape"
+            }
+            return hex.toInt(16)
         }
 
         private fun Char.isHexDigit(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
@@ -234,46 +238,35 @@ internal object PlatformNormalization {
         return if (lower == "macos") "darwin" else lower
     }
 
-    fun normalizeArch(architecture: String, variant: String): Pair<String, String> {
-        var arch = architecture.lowercase()
-        var v = variant.lowercase()
-        when (arch) {
-            "i386" -> {
-                arch = "386"
-                v = ""
-            }
-
-            "x86_64", "x86-64", "amd64" -> {
-                arch = "amd64"
-                if (v == "v1") v = ""
-            }
-
-            "aarch64", "arm64" -> {
-                arch = "arm64"
-                when (v) {
-                    "8", "v8", "v8.0" -> v = ""
-                    "9", "9.0", "v9.0" -> v = "v9"
-                }
-            }
-
-            "armhf" -> {
-                arch = "arm"
-                v = "v7"
-            }
-
-            "armel" -> {
-                arch = "arm"
-                v = "v6"
-            }
-
-            "arm" -> when (v) {
-                "", "7" -> v = "v7"
-                "5", "6", "8" -> v = "v$v"
-            }
+    /** `normalizeArch` of containerd: the canonical architecture and variant for aliases and default variants. */
+    fun normalizeArch(architecture: String, variant: String): Arch {
+        val v = variant.lowercase()
+        return when (val arch = architecture.lowercase()) {
+            "i386" -> Arch("386", "")
+            "x86_64", "x86-64", "amd64" -> Arch("amd64", if (v == "v1") "" else v)
+            "aarch64", "arm64" -> Arch("arm64", normalizeArm64Variant(v))
+            "armhf" -> Arch("arm", "v7")
+            "armel" -> Arch("arm", "v6")
+            "arm" -> Arch("arm", normalizeArmVariant(v))
+            else -> Arch(arch, v)
         }
-        return arch to v
+    }
+
+    private fun normalizeArm64Variant(variant: String): String = when (variant) {
+        "8", "v8", "v8.0" -> ""
+        "9", "9.0", "v9.0" -> "v9"
+        else -> variant
+    }
+
+    private fun normalizeArmVariant(variant: String): String = when (variant) {
+        "", "7" -> "v7"
+        "5", "6", "8" -> "v$variant"
+        else -> variant
     }
 }
+
+/** An architecture and its variant, empty if none. */
+internal data class Arch(val architecture: String, val variant: String)
 
 /** The host platform in Go terms (`runtime.GOOS`, `runtime.GOARCH`, containerd's `cpuVariant()`). */
 internal object HostPlatform {
@@ -306,7 +299,7 @@ internal object HostPlatform {
         "arm32" -> "arm"
         "loongarch64" -> "loong64"
         "ppc64el" -> "ppc64le"
-        else -> PlatformNormalization.normalizeArch(lower, "").first
+        else -> PlatformNormalization.normalizeArch(lower, "").architecture
     }
 
     private fun readCpuInfo(): List<String>? = try {

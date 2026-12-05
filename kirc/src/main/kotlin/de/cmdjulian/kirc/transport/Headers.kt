@@ -50,7 +50,12 @@ public class Headers private constructor(private val entries: Map<String, Entry>
 
     /** Builds [Headers]. Not thread-safe. */
     public class Builder internal constructor() {
-        private val entries = LinkedHashMap<String, Pair<String, MutableList<String>>>()
+        /** The values of a header and its name as first added. */
+        private class MutableEntry(val name: String) {
+            val values = ArrayList<String>(1)
+        }
+
+        private val entries = LinkedHashMap<String, MutableEntry>()
 
         /** Adds [value] to the values of [name]. */
         public fun add(name: String, value: String): Builder = apply {
@@ -58,7 +63,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
                 "invalid header name: \"$name\""
             }
             require(value.none { it == '\r' || it == '\n' }) { "invalid value for header $name" }
-            entries.getOrPut(name.lowercase()) { name to ArrayList(1) }.second.add(value)
+            entries.getOrPut(name.lowercase()) { MutableEntry(name) }.values.add(value)
         }
 
         /** Sets [name] to the single [value], replacing existing values. */
@@ -74,7 +79,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
 
         /** Builds the headers. */
         public fun build(): Headers =
-            Headers(entries.mapValuesTo(LinkedHashMap()) { [_, entry] -> Entry(entry.first, entry.second.toList()) })
+            Headers(entries.mapValuesTo(LinkedHashMap()) { [_, entry] -> Entry(entry.name, entry.values.toList()) })
     }
 
     public companion object {

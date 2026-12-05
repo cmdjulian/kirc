@@ -39,7 +39,7 @@ public class ImageReference private constructor(parts: Parts) {
      *
      * @throws InvalidReferenceException if [reference] is not a valid reference
      */
-    public constructor(reference: String) : this(Parser.parse(reference))
+    public constructor(reference: String) : this(Parser(reference).parse())
 
     /**
      * Creates a reference from its parts. Without [tag] and [digest] the tag is `latest`. On Docker Hub, a single
@@ -144,78 +144,101 @@ public class ImageReference private constructor(parts: Parts) {
         }
     }
 
-    private object Parser {
-        fun parse(input: String): Parts {
-            fun fail(reason: String, cause: Throwable? = null): Nothing = throw InvalidReferenceException(input, reason, cause)
+    /**
+     * `ParseNormalizedNamed` of `github.com/distribution/reference` (normalize.go) and the `Parse` it calls
+     * (reference.go), as a pipeline of small steps. Every step throws [InvalidReferenceException] with Docker's reason.
+     */
+    private class Parser(private val input: String) {
+        /** The parts of a reference matched by [ReferenceGrammar.reference]; absent groups are `null`. */
+        private data class ReferenceMatch(val name: String, val tag: String?, val digest: String?)
 
+        /** A domain and the rest of a reference after it, as split by [splitDockerDomain]. */
+        private data class DomainSplit(val domain: String, val remainder: String)
+
+        /** The domain and the path of a name matched by [ReferenceGrammar.anchoredName]. */
+        private data class NameMatch(val domain: String, val path: String)
+
+        fun parse(): Parts {
+            requireNotEmpty()
+            requireNotTooLong()
+            requireNotIdentifier()
+            (val name, val tag, val digest) = matchReference(qualifiedName())
+            (val domain, val path) = matchName(name)
+            return Parts.of(Registry(domain), Repository(path), tag?.let(::Tag), digest?.let(::parseDigest))
+        }
+
+        private fun fail(reason: String, cause: Throwable? = null): Nothing = throw InvalidReferenceException(input, reason, cause)
+
+        private fun requireNotEmpty() {
             if (input.isEmpty()) fail("repository name must have at least one component")
-            if (input.length > ReferenceGrammar.REFERENCE_TOTAL_LENGTH_MAX) {
-                throw InvalidReferenceException(
-                    input.take(64) + "…",
-                    "reference too long: ${input.length} > ${ReferenceGrammar.REFERENCE_TOTAL_LENGTH_MAX} characters",
-                )
-            }
-            if (ReferenceGrammar.anchoredIdentifier.matches(input)) {
-                fail("invalid repository name ($input), cannot specify 64-byte hexadecimal strings")
-            }
-            val [domain, remainder] = splitDockerDomain(input)
-            val remote = remainder.substringBefore(':')
-            if (remote.lowercase() != remote) fail("repository name ($remote) must be lowercase")
+        }
 
-            val full = "$domain/$remainder"
-            val match = ReferenceGrammar.reference.matchEntire(full)
-            if (match == null) {
-                val lower = full.lowercase()
-                if (lower != full && ReferenceGrammar.reference.matches(lower)) fail("repository name must be lowercase")
-                fail("invalid reference format")
-            }
-            val [name, tag, digest] = match.destructured
-            val nameMatch = checkNotNull(ReferenceGrammar.anchoredName.matchEntire(name))
-            val path = nameMatch.groupValues[2]
-            if (path.length > ReferenceGrammar.NAME_TOTAL_LENGTH_MAX) {
-                fail("repository name must not be more than ${ReferenceGrammar.NAME_TOTAL_LENGTH_MAX} characters")
-            }
-            val parsedDigest = if (digest.isEmpty()) {
-                null
-            } else {
-                try {
-                    Digest.parse(digest)
-                } catch (e: IllegalArgumentException) {
-                    fail(e.message ?: "invalid digest", e)
-                }
-            }
-            return Parts(
-                Registry(nameMatch.groupValues[1]),
-                Repository(path),
-                if (tag.isNotEmpty()) {
-                    Tag(tag)
-                } else if (parsedDigest == null) {
-                    Tag.LATEST
-                } else {
-                    null
-                },
-                parsedDigest,
-                tag.isEmpty() && parsedDigest == null,
+        private fun requireNotTooLong() {
+            if (input.length <= ReferenceGrammar.REFERENCE_TOTAL_LENGTH_MAX) return
+            throw InvalidReferenceException(
+                input.take(64) + "…",
+                "reference too long: ${input.length} > ${ReferenceGrammar.REFERENCE_TOTAL_LENGTH_MAX} characters",
             )
         }
 
-        // splitDockerDomain of normalize.go
-        private fun splitDockerDomain(name: String): Pair<String, String> {
-            val slash = name.indexOf('/')
-            if (slash < 0) return Registry.DOCKER_HUB_NAME to OFFICIAL_REPO_PREFIX + name
-
-            val maybeDomain = name.substring(0, slash)
-            val maybeRemote = name.substring(slash + 1)
-            var [domain, remote] = when {
-                maybeDomain == LOCALHOST -> maybeDomain to maybeRemote
-                maybeDomain == Registry.LEGACY_DOCKER_HUB -> Registry.DOCKER_HUB_NAME to maybeRemote
-                maybeDomain.any { it == '.' || it == ':' } -> maybeDomain to maybeRemote
-                maybeDomain.lowercase() != maybeDomain -> maybeDomain to maybeRemote
-                else -> Registry.DOCKER_HUB_NAME to name
+        private fun requireNotIdentifier() {
+            if (ReferenceGrammar.anchoredIdentifier.matches(input)) {
+                fail("invalid repository name ($input), cannot specify 64-byte hexadecimal strings")
             }
-            if (domain == Registry.DOCKER_HUB_NAME && '/' !in remote) remote = OFFICIAL_REPO_PREFIX + remote
-            return domain to remote
         }
+
+        /** The input with the default domain and `library/` prefix added; its repository name must be lowercase. */
+        private fun qualifiedName(): String {
+            (val domain, val remainder) = splitDockerDomain(input)
+            val remote = remainder.substringBefore(':')
+            if (remote.lowercase() != remote) fail("repository name ($remote) must be lowercase")
+            return "$domain/$remainder"
+        }
+
+        private fun matchReference(reference: String): ReferenceMatch {
+            val match = ReferenceGrammar.reference.matchEntire(reference) ?: failFormat(reference)
+            return ReferenceMatch(match.group("name")!!, match.group("tag"), match.group("digest"))
+        }
+
+        /** `Parse` tells a reference that would match if it were lowercase apart from other malformed ones. */
+        private fun failFormat(reference: String): Nothing {
+            val lower = reference.lowercase()
+            if (lower != reference && ReferenceGrammar.reference.matches(lower)) fail("repository name must be lowercase")
+            fail("invalid reference format")
+        }
+
+        private fun matchName(name: String): NameMatch {
+            val match = checkNotNull(ReferenceGrammar.anchoredName.matchEntire(name))
+            val path = match.group("path")!!
+            if (path.length > ReferenceGrammar.NAME_TOTAL_LENGTH_MAX) {
+                fail("repository name must not be more than ${ReferenceGrammar.NAME_TOTAL_LENGTH_MAX} characters")
+            }
+            // A first component like `a_b.c` is a domain to splitDockerDomain but not to the grammar, which then
+            // matches the whole name as path. Docker gets a reference without domain that it cannot pull from.
+            val domain = match.group("domain") ?: fail("invalid reference format")
+            return NameMatch(domain, path)
+        }
+
+        private fun parseDigest(digest: String): Digest = try {
+            Digest.parse(digest)
+        } catch (e: IllegalArgumentException) {
+            fail(e.message ?: "invalid digest", e)
+        }
+
+        private fun MatchResult.group(name: String): String? = groups[name]?.value
+
+        /** `splitDockerDomain` of normalize.go. */
+        private fun splitDockerDomain(name: String): DomainSplit {
+            val first = name.substringBefore('/', missingDelimiterValue = "")
+            val split = if (isDomain(first)) DomainSplit(first, name.substringAfter('/')) else DomainSplit(Registry.DOCKER_HUB_NAME, name)
+            val domain = if (split.domain == Registry.LEGACY_DOCKER_HUB) Registry.DOCKER_HUB_NAME else split.domain
+            val isOfficial = domain == Registry.DOCKER_HUB_NAME && '/' !in split.remainder
+            return DomainSplit(domain, if (isOfficial) OFFICIAL_REPO_PREFIX + split.remainder else split.remainder)
+        }
+
+        /** Whether the first path component [component] is a registry: it has a `.` or `:`, is `localhost` or has uppercase letters. */
+        private fun isDomain(component: String): Boolean =
+            component == LOCALHOST || component.any { it == '.' || it == ':' } || component.lowercase() != component
     }
 
     public companion object {
@@ -228,7 +251,7 @@ public class ImageReference private constructor(parts: Parts) {
          * @throws InvalidReferenceException if [reference] is not a valid reference
          */
         @JvmStatic
-        public fun parse(reference: String): ImageReference = ImageReference(Parser.parse(reference))
+        public fun parse(reference: String): ImageReference = ImageReference(Parser(reference).parse())
 
         /** Parses [reference] like [parse], or returns `null` if it is not a valid reference. */
         @JvmStatic

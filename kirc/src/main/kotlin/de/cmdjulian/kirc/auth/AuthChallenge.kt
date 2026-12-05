@@ -33,55 +33,71 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
         fun parse(value: String): List<AuthChallenge> = Parser(value).challenges()
     }
 
+    /**
+     * A small tokenizer for RFC 7235 challenges: `scheme [token68 | name=value, ...]`, challenges separated by commas.
+     * A token followed by `=` is a parameter of the current challenge, any other token starts the next challenge.
+     */
     private class Parser(private val s: String) {
         private var i = 0
 
+        /** A challenge being parsed; its scheme ended at [schemeEnd]. */
+        private inner class Challenge(val scheme: String, val schemeEnd: Int) {
+            val parameters = LinkedHashMap<String, String>()
+            var token68: String? = null
+
+            /** Whether a token68 may start at [start]: only for schemes with token68 and as the first credentials. */
+            fun acceptsToken68(start: Int): Boolean =
+                scheme !in PARAMETER_SCHEMES && parameters.isEmpty() && token68 == null && isToken68(schemeEnd, start)
+
+            fun build(): AuthChallenge = AuthChallenge(scheme, parameters, token68)
+        }
+
         fun challenges(): List<AuthChallenge> {
             val result = ArrayList<AuthChallenge>()
-            var scheme: String? = null
-            var params = LinkedHashMap<String, String>()
-            var token68: String? = null
-            var schemeEnd = -1
-
-            fun finish() {
-                scheme?.let { result += AuthChallenge(it, params, token68) }
-                scheme = null
-                params = LinkedHashMap()
-                token68 = null
-            }
-
-            while (true) {
-                skip { it == ' ' || it == '\t' || it == ',' }
-                if (i >= s.length) break
-                val tokenStart = i
+            var current: Challenge? = null
+            while (skipSeparators()) {
+                // before reading a token: a token68 may start with `/`, which is no token character
+                if (current?.acceptsToken68(i) == true) {
+                    current.token68 = unquoted(from = i)
+                    continue
+                }
                 val token = token()
                 if (token.isEmpty()) {
                     i++ // not a token character: skip it
                     continue
                 }
-                val afterToken = i
-                if (scheme != null && scheme !in PARAMETER_SCHEMES && params.isEmpty() && token68 == null &&
-                    isToken68(schemeEnd, tokenStart)
-                ) {
-                    i = tokenStart
-                    token68 = token68Value()
-                    continue
-                }
-                skip { it == ' ' || it == '\t' }
-                if (peek() == '=') {
-                    i++
-                    skip { it == ' ' || it == '\t' }
-                    val value = if (peek() == '"') quoted() else unquoted()
-                    if (scheme != null) params.putIfAbsent(token.lowercase(), value)
+                val value = parameterValue()
+                if (value != null) {
+                    current?.parameters?.putIfAbsent(token.lowercase(), value)
                 } else {
-                    finish()
-                    scheme = token.lowercase()
-                    schemeEnd = afterToken
-                    i = afterToken
+                    current?.let { result += it.build() }
+                    current = Challenge(token.lowercase(), i)
                 }
             }
-            finish()
+            current?.let { result += it.build() }
             return result
+        }
+
+        /** Skips whitespace and commas; returns whether input is left. */
+        private fun skipSeparators(): Boolean {
+            skip { it == ' ' || it == '\t' || it == ',' }
+            return i < s.length
+        }
+
+        /**
+         * The value of an auth parameter if `=` follows the token just read (whitespace around it allowed), quoted or
+         * not. Otherwise `null`, and the position stays right after the token.
+         */
+        private fun parameterValue(): String? {
+            val afterToken = i
+            skipWhitespace()
+            if (peek() != '=') {
+                i = afterToken
+                return null
+            }
+            i++
+            skipWhitespace()
+            return if (peek() == '"') quoted() else unquoted(from = i)
         }
 
         /**
@@ -89,21 +105,8 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
          * [schemeEnd]: only whitespace may separate them (a token after a comma is the next scheme), and it must be
          * followed by the end or a comma, otherwise it is the name of an auth parameter.
          */
-        private fun isToken68(schemeEnd: Int, start: Int): Boolean {
-            if (schemeEnd !in 0..<start || (schemeEnd until start).any { s[it] != ' ' && s[it] != '\t' }) return false
-            var j = start
-            while (j < s.length && (s[j] in 'A'..'Z' || s[j] in 'a'..'z' || s[j] in '0'..'9' || s[j] in "-._~+/")) j++
-            if (j == start) return false
-            while (j < s.length && s[j] == '=') j++
-            while (j < s.length && (s[j] == ' ' || s[j] == '\t')) j++
-            return j == s.length || s[j] == ','
-        }
-
-        private fun token68Value(): String {
-            val start = i
-            while (i < s.length && s[i] != ',' && s[i] != ' ' && s[i] != '\t') i++
-            return s.substring(start, i)
-        }
+        private fun isToken68(schemeEnd: Int, start: Int): Boolean =
+            schemeEnd < start && s.substring(schemeEnd, start).all(::isWhitespace) && TOKEN68.matchesAt(s, start)
 
         private fun token(): String {
             val start = i
@@ -111,12 +114,14 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
             return s.substring(start, i)
         }
 
-        private fun unquoted(): String {
-            val start = i
-            while (i < s.length && s[i] != ',' && s[i] != ' ' && s[i] != '\t') i++
-            return s.substring(start, i)
+        /** An unquoted value (or token68) starting at [from]: everything up to a comma or whitespace. */
+        private fun unquoted(from: Int): String {
+            i = from
+            while (i < s.length && s[i] != ',' && !isWhitespace(s[i])) i++
+            return s.substring(from, i)
         }
 
+        /** A quoted string starting at the opening quote, unescaped; unterminated strings take the rest. */
         private fun quoted(): String {
             val out = StringBuilder()
             i++ // opening quote
@@ -128,14 +133,18 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
                     else -> out.append(c)
                 }
             }
-            return out.toString() // unterminated: take the rest
+            return out.toString()
         }
 
         private fun peek(): Char? = s.getOrNull(i)
 
+        private fun skipWhitespace() = skip(::isWhitespace)
+
         private inline fun skip(predicate: (Char) -> Boolean) {
             while (i < s.length && predicate(s[i])) i++
         }
+
+        private fun isWhitespace(c: Char): Boolean = c == ' ' || c == '\t'
 
         private fun isTokenChar(c: Char): Boolean = c.code in 33..126 && c !in "\"(),/:;<=>?@[\\]{}"
 
@@ -145,6 +154,9 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
              * (like Docker's parser, which knows no token68 at all).
              */
             val PARAMETER_SCHEMES = setOf("basic", "bearer")
+
+            /** A token68 followed by optional whitespace and the end or a comma. */
+            val TOKEN68 = Regex("[A-Za-z0-9._~+/-]++=*+[ \t]*+(?:,|\\z)")
         }
     }
 }

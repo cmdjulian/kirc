@@ -17,6 +17,8 @@ dependencies {
     implementation(libs.slf4j.api)
     // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
     testImplementation(libs.assertj)
+    // property-based tests of the parsers (references, digests, platforms, auth challenges, Docker config)
+    testImplementation(libs.kotest.property)
     // the Docker parity tests run Docker (docker:dind), crane and zstd in containers (DockerParityEnvironment)
     testImplementation(libs.testcontainers)
 }

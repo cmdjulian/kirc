@@ -111,16 +111,21 @@ public class AuthEntry(username: String?, password: String?, identityToken: Stri
          *
          * @throws IllegalArgumentException if [auth] is not base64 or has no user name; the message contains no secret
          */
-        internal fun decodeAuth(auth: String): Pair<String, String> {
+        internal fun decodeAuth(auth: String): DecodedAuth {
             val decoded = try {
                 Base64.getDecoder().decode(auth.replace("\r", "").replace("\n", "")).decodeToString()
             } catch (_: IllegalArgumentException) {
                 throw IllegalArgumentException("auth is not valid base64")
             }
-            val colon = decoded.indexOf(':')
-            require(colon > 0) { "auth must be base64 of \"username:password\" with a non-empty user name" }
-            return decoded.substring(0, colon) to decoded.substring(colon + 1).trim('\u0000')
+            val username = decoded.substringBefore(':', missingDelimiterValue = "")
+            require(username.isNotEmpty()) { "auth must be base64 of \"username:password\" with a non-empty user name" }
+            return DecodedAuth(username, decoded.substringAfter(':').trim('\u0000'))
         }
+    }
+
+    /** User name and password of a decoded `auth` field. */
+    internal data class DecodedAuth(val username: String, val password: String) {
+        override fun toString(): String = "DecodedAuth($username, ****)"
     }
 }
 
@@ -333,6 +338,7 @@ public class DockerConfig private constructor(
         private const val CREDS_STORE = "credsStore"
         private const val CRED_HELPERS = "credHelpers"
         private val KNOWN_FIELDS = setOf(AUTHS, CREDS_STORE, CRED_HELPERS)
+        private val HOSTNAME = Regex("^(?:https?://)?(?<host>[^/]*)")
         private val HUB_HOSTS = setOf("docker.io", "index.docker.io", Registry.DOCKER_HUB_API_HOST)
         private val COMPACT = Json
         private val EMPTY = DockerConfig(emptyMap(), null, emptyMap(), emptyMap())
@@ -374,23 +380,22 @@ public class DockerConfig private constructor(
          */
         @JvmStatic
         public fun normalizeKey(key: String): String {
-            val host = hostname(key.trim())
+            val host = trimmedHostname(key)
             require(host.isNotEmpty()) { "not a registry: \"$key\"" }
             return if (host.lowercase() in HUB_HOSTS) DOCKER_HUB_KEY else host
         }
 
         /** [normalizeKey], or [key] itself if it has no host name. */
-        private fun canonicalKey(key: String): String = if (hostname(key.trim()).isEmpty()) key else normalizeKey(key)
+        private fun canonicalKey(key: String): String = if (trimmedHostname(key).isEmpty()) key else normalizeKey(key)
+
+        /**
+         * The [hostname] of [key] without surrounding whitespace, around the key and around the host name
+         * (`"ghcr.io /v2/"`), so that normalizing a normalized key changes nothing.
+         */
+        private fun trimmedHostname(key: String): String = hostname(key.trim()).trim()
 
         /** Docker's `ConvertToHostname`: strips `http://` or `https://` and everything from the first `/`. */
-        internal fun hostname(key: String): String {
-            val stripped = when {
-                key.startsWith("http://") -> key.removePrefix("http://")
-                key.startsWith("https://") -> key.removePrefix("https://")
-                else -> key
-            }
-            return stripped.substringBefore('/')
-        }
+        internal fun hostname(key: String): String = HOSTNAME.find(key)!!.groups["host"]!!.value
 
         private fun hostMatches(key: String, registry: Registry): Boolean {
             val host = hostname(key)
@@ -522,20 +527,19 @@ public class DockerConfig private constructor(
             if (element === JsonNull) return AuthEntry(null, null, null, null, null)
             val entry = element as? JsonObject ?: invalid("not an object")
             fun field(name: String) = entry.fieldKey(name)?.let { entry[it] }?.let { string(it) { invalid("$name is not a string") } }
-            var username = field("username")
-            var password = field("password")
-            val auth = field("auth")
-            if (!auth.isNullOrEmpty()) {
-                val [user, pass] = try {
+            val separateUsername = field("username")
+            val separatePassword = field("password")
+            val decoded = field("auth")?.ifEmpty { null }?.let { auth ->
+                try {
                     AuthEntry.decodeAuth(auth)
                 } catch (e: IllegalArgumentException) {
                     invalid(e.message!!)
                 }
-                username = user
-                password = pass
             }
+            // The auth field wins over the separate fields.
+            val username = decoded?.username ?: separateUsername
             // A password without user name (separate fields only) is unusable, credentials() is anonymous; drop it.
-            if (username.isNullOrEmpty()) password = null
+            val password = if (username.isNullOrEmpty()) null else decoded?.password ?: separatePassword
             return AuthEntry(username, password, field("identitytoken"), field("registrytoken"), field("email"))
         }
 
