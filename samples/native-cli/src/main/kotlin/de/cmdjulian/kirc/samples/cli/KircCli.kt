@@ -61,21 +61,6 @@ internal class KircCli : CliktCommand(name = "kirc") {
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun helpEpilog(context: Context): String = """
-        |### Transports
-        |
-        |Unprefixed references default to a remote registry.
-        |
-        || Prefix | Target | Example |
-        ||---|---|---|
-        || *(none)* / `docker://` | Remote OCI/Docker registry | `alpine:3.21` |
-        || `oci:` | Local OCI image layout directory | `oci:/tmp/alpine-layout` |
-        || `dir:` | Plain directory (`manifest.json` + `<hex>` blobs) | `dir:/tmp/alpine-dir` |
-        || `oci-archive:` | OCI image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `oci-archive:alpine.tar.zst` |
-        || `docker-archive:` | Docker image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `docker-archive:alpine.tar.gz` |
-        || `docker-daemon:` | Local Docker daemon via socket | `docker-daemon:alpine:3.21` |
-    """.trimMargin()
-
     override fun run() {
         if (debug) {
             System.setProperty("org.slf4j.simpleLogger.log.de.cmdjulian.kirc.http", "debug")
@@ -113,14 +98,23 @@ private class CopyCommand : CliktCommand(name = "copy") {
     override fun help(context: Context): String = "Copy an image from SOURCE to DESTINATION."
 
     override fun helpEpilog(context: Context): String = """
-        |### Examples
+        |**Transports** (unprefixed defaults to registry):
         |
-        |```sh
-        |kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
-        |kirc copy alpine:3.21 oci:/tmp/alpine-layout
-        |kirc copy alpine:3.21 docker-archive:alpine.tar.zst
-        |kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
-        |```
+        || Prefix | Target | Example |
+        ||---|---|---|
+        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
+        || oci: | Local OCI image layout directory | oci:/tmp/alpine-layout |
+        || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
+        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst) | oci-archive:alpine.tar.zst |
+        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
+        || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
+        |
+        |**Examples:**
+        |
+        |- kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
+        |- kirc copy alpine:3.21 oci:/tmp/alpine-layout
+        |- kirc copy alpine:3.21 docker-archive:alpine.tar.zst
+        |- kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
     """.trimMargin()
 
     override fun run() = runBlocking {
@@ -444,6 +438,10 @@ private class DeleteCommand : CliktCommand(name = "delete") {
 
     override fun help(context: Context): String = "Delete an image from a registry or the Docker daemon."
 
+    override fun helpEpilog(context: Context): String = """
+        |**Transports:** (none) / docker:// (registry), docker-daemon: (local daemon)
+    """.trimMargin()
+
     override fun run() = runBlocking {
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
@@ -469,6 +467,16 @@ private class InspectCommand : CliktCommand(name = "inspect") {
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
     override fun help(context: Context): String = "Inspect low-level information about an image."
+
+    override fun helpEpilog(context: Context): String = """
+        |**Transports:**
+        |
+        || Prefix | Target | Example |
+        ||---|---|---|---|
+        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
+        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst) | oci-archive:alpine.tar.zst |
+        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst) | docker-archive:alpine.tar.gz |
+    """.trimMargin()
 
     override fun run() = runBlocking {
         if (raw && configOnly) throw UsageError("--raw and --config exclude each other")
