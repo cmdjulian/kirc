@@ -18,7 +18,6 @@ import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.ErrorCode
-import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
@@ -34,11 +33,6 @@ import de.cmdjulian.kirc.transport.JdkHttpTransport
 import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.RegistryHttp
 import de.cmdjulian.kirc.transport.RequestBody
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -74,13 +68,15 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     private val ownedTransport: HttpTransport?
     private val executor: HttpExecutor
     private val http: RegistryHttp
-    private val chunkSize: Long? = builder.chunkSize
     private val closed = AtomicBoolean()
 
     /** The maximum number of parallel blob transfers of high-level operations. */
     public val maxParallelTransfers: Int = builder.maxParallelTransfers
 
     private val images = ImageOperations(this)
+    private val pager: ListPager
+    private val blobPusher = BlobPusher(this, builder.chunkSize)
+    private val referrersLister: ReferrersLister
 
     init {
         val transport = builder.transport
@@ -95,6 +91,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         }
         executor = HttpExecutor(transport ?: ownedTransport!!, builder.settings)
         http = RegistryHttp(executor, Authorizer(executor, builder.credentials), builder.hosts)
+        pager = ListPager(http)
+        referrersLister = ReferrersLister(this, http)
     }
 
     /**
@@ -135,7 +133,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun catalogPage(registry: Registry, pageSize: Int, last: String?): Page {
         require(pageSize > 0) { "pageSize must be positive: $pageSize" }
-        return listPage(registry, CATALOG, "/v2/_catalog" + Protocol.query(mapOf("n" to pageSize, "last" to last)), "repositories")
+        return pager.page(registry, CATALOG, "/v2/_catalog" + Protocol.query(mapOf("n" to pageSize, "last" to last)), "repositories")
     }
 
     /** The first page of the repositories of [registry], see [catalogPage]. */
@@ -148,7 +146,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * @throws UnexpectedStatusException if a response is not a JSON object or larger than 16 MiB
      */
     @Throws(InterruptedException::class)
-    public fun catalog(registry: Registry): List<String> = listAll(registry, CATALOG, "/v2/_catalog", "repositories")
+    public fun catalog(registry: Registry): List<String> = pager.all(registry, CATALOG, "/v2/_catalog", "repositories")
 
     /**
      * One page of the tags of [repository] (`GET /v2/<name>/tags/list?n=&last=`).
@@ -162,7 +160,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun tagPage(repository: RepositoryRef, pageSize: Int, last: String?): Page {
         require(pageSize > 0) { "pageSize must be positive: $pageSize" }
         val path = "/v2/${repository.path}/tags/list" + Protocol.query(mapOf("n" to pageSize, "last" to last))
-        return listPage(repository.registry, pull(repository), path, "tags")
+        return pager.page(repository.registry, pull(repository), path, "tags")
     }
 
     /** The first page of the tags of [repository], see [tagPage]. */
@@ -177,44 +175,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      */
     @Throws(InterruptedException::class)
     public fun tags(repository: RepositoryRef): List<String> =
-        listAll(repository.registry, pull(repository), "/v2/${repository.path}/tags/list", "tags")
-
-    private class RawPage(val items: List<String>, val next: URI?)
-
-    private fun listPage(registry: Registry, scopes: Set<Scope>, pathAndQuery: String, field: String): Page {
-        val page = fetchPage(registry, scopes, http.uri(registry, pathAndQuery), field)
-        val last = page.next?.let { Protocol.queryParameter(it, "last") ?: page.items.lastOrNull() }
-        return Page(page.items, last)
-    }
-
-    private fun listAll(registry: Registry, scopes: Set<Scope>, path: String, field: String): List<String> {
-        val result = ArrayList<String>()
-        val seen = HashSet<URI>()
-        var uri: URI? = http.uri(registry, path)
-        while (uri != null && seen.add(uri)) {
-            val page = fetchPage(registry, scopes, uri, field)
-            result += page.items
-            uri = page.next.takeIf { page.items.isNotEmpty() }
-        }
-        return result
-    }
-
-    private fun fetchPage(registry: Registry, scopes: Set<Scope>, uri: URI, field: String): RawPage {
-        val request = HttpRequest("GET", uri, Headers.of("Accept", "application/json"))
-        http.send(registry, scopes, request).use { response ->
-            val bytes = readLimited(response, MAX_LIST_SIZE) { size ->
-                UnexpectedStatusException("$request: invalid response, list too large: $size bytes", response.status)
-            }
-            val json = try {
-                Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
-            } catch (_: SerializationException) {
-                null
-            } ?: throw UnexpectedStatusException("$request: invalid response, not a JSON object", response.status)
-            val items = (json[field] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
-            val next = Protocol.nextLink(response.headers.values("Link"))?.let { Protocol.resolve(uri, it) }
-            return RawPage(items, next)
-        }
-    }
+        pager.all(repository.registry, pull(repository), "/v2/${repository.path}/tags/list", "tags")
 
     // --------------------------------------------------------------------------------------------------- manifests
 
@@ -265,7 +226,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val repository = reference.repositoryRef
         val request = request("GET", repository, "manifests/${reference.manifestReference}", Headers.of("Accept", MANIFEST_ACCEPT))
         http.send(repository.registry, pull(repository), request).use { response ->
-            val bytes = readLimited(response, ManifestResponse.MAX_SIZE) { size ->
+            val bytes = Protocol.readLimited(response, ManifestResponse.MAX_SIZE) { size ->
                 InvalidManifestException("$request: manifest too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
             }
             val contentType = response.headers["Content-Type"]
@@ -666,93 +627,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         source: BlobSource,
         mountFrom: RepositoryRef?,
         abandoned: ((UploadSession) -> Unit)?,
-    ): PushedBlob {
-        val known = source.digest
-        var session: UploadSession? = null
-        if (known != null) {
-            headBlob(repository, known)?.let { return PushedBlob(known, source.size ?: it.size, PushedBlob.Outcome.EXISTED) }
-            if (mountFrom != null && mountFrom != repository && mountFrom.registry == repository.registry) {
-                val mount = mountBlob(repository, known, mountFrom)
-                if (mount.isMounted) return PushedBlob(known, source.size ?: -1, PushedBlob.Outcome.MOUNTED)
-                session = mount.session
-            }
-        }
-        try {
-            session = session ?: startUpload(repository)
-            val size = source.size
-            val pushed = when {
-                known != null && size != null && size <= MONOLITHIC_MAX ->
-                    PushedBlob(completeUpload(session, known, source.body(0, size)), size, PushedBlob.Outcome.UPLOADED)
-
-                chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
-
-                else -> uploadStreamed(session, source)
-            }
-            session = null
-            return pushed
-        } finally {
-            // An interrupted thread cannot send the DELETE; the registry expires the session unless [abandoned] cancels it.
-            val open = session
-            if (open != null && Thread.currentThread().isInterrupted) {
-                abandoned?.invoke(open)
-            } else if (open != null) {
-                try {
-                    cancelUpload(open)
-                } catch (_: KircException) {
-                    // best effort, the original failure matters
-                }
-            }
-        }
-    }
-
-    private fun uploadChunked(start: UploadSession, source: BlobSource, size: Long, chunkSize: Long): PushedBlob {
-        val digest = source.digest ?: source.open(0).use { Digest.compute(it) }
-        var session = start
-        var stalled = 0
-        while (session.offset < size) {
-            val offset = session.offset
-            val next = uploadChunk(session, source.body(offset, minOf(chunkSize, size - offset)))
-            if (next.offset > size) {
-                throw UnexpectedStatusException(
-                    "upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes",
-                    416,
-                )
-            }
-            if (next.offset <= offset && ++stalled > MAX_STALLED_CHUNKS) {
-                throw UnexpectedStatusException("upload of $digest to ${session.repository} makes no progress at offset $offset", 416)
-            }
-            if (next.offset > offset) stalled = 0
-            session = next
-        }
-        return PushedBlob(completeUpload(session, digest), size, PushedBlob.Outcome.UPLOADED)
-    }
-
-    private fun uploadStreamed(session: UploadSession, source: BlobSource): PushedBlob {
-        val known = source.digest
-        val latest = AtomicReference<DigestingInputStream>()
-        val body = RequestBody.Stream(source.size, {
-            DigestingInputStream(source.open(0), known?.algorithm ?: Digest.Algorithm.SHA256).also(latest::set)
-        }, BlobSource.OCTET_STREAM)
-        val uploaded = try {
-            uploadStream(session, body)
-        } catch (e: KircException) {
-            // the transport refuses a body that is shorter or longer than its declared length
-            val sent = latest.get()
-            val size = source.size
-            if (sent == null || size == null || (sent.bytesRead <= size && !(sent.isComplete && sent.bytesRead < size))) throw e
-            throw sizeMismatch(sent, size, known).apply { addSuppressed(e) }
-        }
-        val digesting = latest.get() ?: throw IllegalStateException("the transport did not read the blob")
-        if (source.size != null && digesting.bytesRead != source.size) throw sizeMismatch(digesting, source.size, known)
-        val actual = digesting.currentDigest()
-        if (known != null && actual != known) throw DigestMismatchException(known, actual)
-        return PushedBlob(completeUpload(uploaded, actual), digesting.bytesRead, PushedBlob.Outcome.UPLOADED)
-    }
-
-    private fun sizeMismatch(sent: DigestingInputStream, size: Long, known: Digest?): DigestMismatchException {
-        val read = if (sent.bytesRead > size) "more" else sent.bytesRead.toString()
-        return DigestMismatchException(known ?: sent.currentDigest(), null, "size mismatch: expected $size bytes, got $read")
-    }
+    ): PushedBlob = blobPusher.push(repository, source, mountFrom, abandoned)
 
     // --------------------------------------------------------------------------------------------------- referrers
 
@@ -767,55 +642,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * `<algorithm>-<hex>` of the distribution spec's fallback instead; no tag means no referrers.
      */
     @Throws(InterruptedException::class)
-    public fun referrers(repository: RepositoryRef, subject: Digest, artifactType: String?): List<Descriptor> {
-        val result = ArrayList<Descriptor>()
-        val seen = HashSet<URI>()
-        var uri: URI? = uri(repository, "referrers/$subject" + Protocol.query(mapOf("artifactType" to artifactType)))
-        while (uri != null && seen.add(uri)) {
-            val request = HttpRequest("GET", uri, Headers.of("Accept", MediaTypes.OCI_INDEX))
-            val response = http.execute(repository.registry, pull(repository), request)
-            if (response.status == 404 && seen.size == 1) {
-                HttpExecutor.discard(response)
-                return referrersFromTag(repository, subject, artifactType)
-            }
-            if (response.status !in 200..299) throw executor.errorOf(request, response)
-            response.use {
-                val bytes = readLimited(it, ManifestResponse.MAX_SIZE) { size ->
-                    InvalidManifestException(
-                        "$request: referrers index too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
-                    )
-                }
-                val index = parseIndex(bytes)
-                val filtered =
-                    it.headers.values("OCI-Filters-Applied").flatMap { v -> v.split(',') }.any { f -> f.trim() == "artifactType" }
-                result +=
-                    if (artifactType != null &&
-                        !filtered
-                    ) {
-                        index.manifests.filter { d -> d.artifactType == artifactType }
-                    } else {
-                        index.manifests
-                    }
-                uri = Protocol.nextLink(it.headers.values("Link"))?.let { link -> Protocol.resolve(request.uri, link) }
-            }
-        }
-        return result
-    }
-
-    private fun referrersFromTag(repository: RepositoryRef, subject: Digest, artifactType: String?): List<Descriptor> {
-        val tag = Protocol.referrersTag(subject)
-        val manifest = try {
-            manifest(repository.withTag(tag))
-        } catch (_: NotFoundException) {
-            return emptyList()
-        }
-        val index = parseIndex(manifest.rawBytes)
-        return if (artifactType == null) index.manifests else index.manifests.filter { it.artifactType == artifactType }
-    }
+    public fun referrers(repository: RepositoryRef, subject: Digest, artifactType: String?): List<Descriptor> =
+        referrersLister.list(repository, subject, artifactType)
 
     // ------------------------------------------------------------------------------------------------------ shared
-
-    private fun parseIndex(bytes: ByteArray): ImageIndex = ImageIndex.parse(bytes)
 
     private fun uri(repository: RepositoryRef, suffix: String): URI = http.uri(repository.registry, "/v2/${repository.path}/$suffix")
 
@@ -870,15 +700,6 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         if (reported.algorithm == digest.algorithm && reported != digest) {
             throw DigestMismatchException(digest, reported, "registry reports digest $reported, expected $digest")
         }
-    }
-
-    /** Reads the body of [response], at most [limit] bytes; a larger body throws what [tooLarge] returns. */
-    private fun readLimited(response: HttpResponse, limit: Int, tooLarge: (size: String) -> KircException): ByteArray {
-        val length = response.headers["Content-Length"]?.toLongOrNull()
-        if (length != null && length > limit) throw tooLarge(length.toString())
-        val bytes = response.body.readNBytes(limit + 1)
-        if (bytes.size > limit) throw tooLarge("more than $limit")
-        return bytes
     }
 
     private fun copy(input: InputStream, output: OutputStream): Long {
@@ -998,9 +819,6 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         ).joinToString(", ")
 
         private const val DEFAULT_PARALLEL_TRANSFERS = 5
-        private const val MAX_LIST_SIZE = 16 * 1024 * 1024
-        private const val MONOLITHIC_MAX = 1024L * 1024
-        private const val MAX_STALLED_CHUNKS = 3
         private val CATALOG = setOf(Scope.CATALOG)
 
         private fun pull(repository: RepositoryRef) = setOf(Scope.pull(repository.path))
@@ -1017,4 +835,5 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     }
 }
 
-private val RepositoryRef.path: String get() = repository.path
+/** The repository path of [RepositoryRef], as the distribution API puts it into URLs, e.g. `library/busybox`. */
+internal val RepositoryRef.path: String get() = repository.path

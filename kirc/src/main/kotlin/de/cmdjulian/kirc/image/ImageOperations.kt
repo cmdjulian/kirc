@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.image
 
 import de.cmdjulian.kirc.DigestMismatchException
-import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ArchiveImageSource
@@ -20,14 +19,10 @@ import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.ByteArrayInputStream
-import java.io.FilterInputStream
 import java.io.IOException
-import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -524,68 +519,5 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     private companion object {
         /** Parallel downloads of `docker pull`. */
         const val DOWNLOADS = 3
-    }
-}
-
-/**
- * The blobs of a copy: configs from the [resolver]'s cache, everything else as verifying blob streams of the source
- * registry. Remembers the failure a source stream threw, so the copy reports it instead of the broken upload it
- * caused, and closes what is left open after each blob.
- */
-private class SourceStreams(private val client: RegistryClient, private val repository: RepositoryRef, private val resolver: Resolver) :
-    BlobProvider {
-    private val open = ConcurrentHashMap<Digest, ConcurrentLinkedQueue<InputStream>>()
-    private val failures = ConcurrentHashMap<Digest, KircException>()
-
-    /**
-     * The whole blob is a verifying stream; a part (a chunk of a chunked upload, or a retry from an offset) is
-     * requested with `Range` and not verified by the client, the destination verifies the digest of the whole blob
-     * when the upload completes.
-     */
-    override fun open(descriptor: Descriptor): BlobSource = resolver.cachedBlob(descriptor) ?: BlobSource.ranged(
-        { offset, length ->
-            val input = if (offset == 0L && (length == null || length == descriptor.size)) {
-                client.blob(repository, descriptor.digest)
-            } else {
-                client.blobRange(repository, descriptor.digest, offset, length)
-            }
-            val stream = Recording(descriptor.digest, input)
-            open.computeIfAbsent(descriptor.digest) { ConcurrentLinkedQueue() } += stream
-            stream
-        },
-        descriptor.size,
-        descriptor.digest,
-    )
-
-    override fun release(descriptor: Descriptor) {
-        open.remove(descriptor.digest)?.forEach {
-            try {
-                it.close()
-            } catch (_: IOException) {
-                // nothing left to release
-            } catch (_: KircException) {
-                // the failure was already reported by the read
-            }
-        }
-    }
-
-    override fun failure(descriptor: Descriptor, error: Throwable): Throwable =
-        (error as? InterruptedException) ?: failures.remove(descriptor.digest) ?: error
-
-    private inner class Recording(private val digest: Digest, input: InputStream) : FilterInputStream(input) {
-        override fun read(): Int = record { super.read() }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int = record { super.read(b, off, len) }
-
-        override fun skip(n: Long): Long = record { super.skip(n) }
-
-        override fun markSupported(): Boolean = false
-
-        private inline fun <T> record(block: () -> T): T = try {
-            block()
-        } catch (e: KircException) {
-            failures.putIfAbsent(digest, e)
-            throw e
-        }
     }
 }
