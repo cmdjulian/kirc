@@ -19,6 +19,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
@@ -185,7 +186,7 @@ private class SourceFailures(input: InputStream, private val failure: AtomicRefe
     private inline fun <T> recorded(block: () -> T): T = try {
         block()
     } catch (e: Exception) {
-        if (e !is InterruptedException && e !is java.io.InterruptedIOException) failure.compareAndSet(null, e)
+        if (e !is InterruptedException && e !is InterruptedIOException) failure.compareAndSet(null, e)
         throw e
     }
 }

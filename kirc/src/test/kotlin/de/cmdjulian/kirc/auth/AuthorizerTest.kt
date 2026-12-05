@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.AuthContext
+import de.cmdjulian.kirc.transport.Headers
 import de.cmdjulian.kirc.transport.HttpExecutor
 import de.cmdjulian.kirc.transport.HttpExecutorTest
 import de.cmdjulian.kirc.transport.HttpRequest
@@ -119,7 +120,7 @@ class AuthorizerTest {
             tokenRequests += server.requests.last { it.path == "/token" }
             val form = if (exchange.requestMethod == "POST") parseForm(exchange.requestBody.readAllBytes().decodeToString()) else emptyMap()
             tokenForms += form
-            val query = Recorded(exchange.requestMethod, exchange.requestURI, de.cmdjulian.kirc.transport.Headers.EMPTY, "").query
+            val query = Recorded(exchange.requestMethod, exchange.requestURI, Headers.EMPTY, "").query
             val scopes = (query["scope"].orEmpty() + form["scope"].orEmpty()).flatMap { Scope.parseAll(it) }
             val n = count.incrementAndGet()
             issued["tok-$n"] = scopes

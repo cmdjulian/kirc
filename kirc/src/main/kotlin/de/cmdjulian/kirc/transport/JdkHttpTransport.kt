@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.transport
 
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.Socket
@@ -207,7 +208,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         private inline fun <T> guarded(block: () -> T): T = lock.withLock {
             if (closed) throw IOException("request body closed: the exchange ended")
-            if (caller.isInterrupted) throw java.io.InterruptedIOException("request cancelled: the calling thread was interrupted")
+            if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
             block()
         }
     }

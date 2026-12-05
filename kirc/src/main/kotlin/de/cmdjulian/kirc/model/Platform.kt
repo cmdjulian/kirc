@@ -6,6 +6,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import java.io.File
+import java.io.IOException
 
 /**
  * The platform an image runs on, as found in image indexes and image configs.
@@ -308,8 +310,8 @@ internal object HostPlatform {
     }
 
     private fun readCpuInfo(): List<String>? = try {
-        java.io.File("/proc/cpuinfo").readLines()
-    } catch (_: java.io.IOException) {
+        File("/proc/cpuinfo").readLines()
+    } catch (_: IOException) {
         null
     }
 

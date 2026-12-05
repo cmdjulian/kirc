@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import java.net.URI
+import java.net.URISyntaxException
 import java.net.URLEncoder
 import java.time.Clock
 import java.time.Duration
@@ -171,7 +172,7 @@ internal class Authorizer(
     private fun realmUri(realm: String): URI {
         val uri = try {
             URI(realm)
-        } catch (e: java.net.URISyntaxException) {
+        } catch (e: URISyntaxException) {
             throw UnauthorizedException("invalid token realm in auth challenge", cause = e)
         }
         if (!uri.isAbsolute || uri.scheme.lowercase() !in setOf("http", "https") || uri.host == null) {

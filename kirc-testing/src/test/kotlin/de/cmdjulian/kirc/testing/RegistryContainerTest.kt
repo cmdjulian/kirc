@@ -25,6 +25,7 @@ import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.testcontainers.DockerClientFactory
 import org.testcontainers.utility.DockerImageName
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Path
@@ -153,7 +154,7 @@ class RegistryContainerTest {
         private fun reachable(host: String, port: Int): Boolean = try {
             Socket().use { it.connect(InetSocketAddress(host, port), 2000) }
             true
-        } catch (_: java.io.IOException) {
+        } catch (_: IOException) {
             false
         }
 

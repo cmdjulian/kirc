@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.model
 import de.cmdjulian.kirc.DigestMismatchException
 import java.io.FilterInputStream
 import java.io.FilterOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
@@ -137,7 +138,7 @@ public class DigestingInputStream private constructor(
         // not supported
     }
 
-    override fun reset(): Unit = throw java.io.IOException("mark/reset not supported")
+    override fun reset(): Unit = throw IOException("mark/reset not supported")
 
     private fun advance(count: Int) {
         bytesRead += count

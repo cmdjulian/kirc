@@ -21,6 +21,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import java.net.URI
+import java.security.MessageDigest
 
 /** Variant C: a coroutine-native client on Ktor CIO, streaming through channels. */
 class KtorTransport(private val registry: URI) : AutoCloseable {
@@ -69,8 +70,7 @@ class KtorTransport(private val registry: URI) : AutoCloseable {
     }
 
     /** Streams generated layer bytes with a known length, hashing them on the way out. */
-    private class LayerContent(private val layer: Layer, private val sha: java.security.MessageDigest) :
-        OutgoingContent.WriteChannelContent() {
+    private class LayerContent(private val layer: Layer, private val sha: MessageDigest) : OutgoingContent.WriteChannelContent() {
         override val contentLength = layer.size
         override val contentType = ContentType.Application.OctetStream
 

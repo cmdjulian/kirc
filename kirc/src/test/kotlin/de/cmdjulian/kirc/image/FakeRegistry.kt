@@ -2,8 +2,10 @@ package de.cmdjulian.kirc.image
 
 import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -244,8 +246,8 @@ class FakeRegistry : AutoCloseable {
             stored.mapNotNull { [mediaType, bytes] ->
                 val manifest = Manifest.parse(bytes, mediaType)
                 if (manifest.subject?.digest != subject) return@mapNotNull null
-                val artifactType = manifest.artifactType ?: (manifest as? de.cmdjulian.kirc.model.ImageManifest)?.config?.mediaType
-                de.cmdjulian.kirc.model.Descriptor(
+                val artifactType = manifest.artifactType ?: (manifest as? ImageManifest)?.config?.mediaType
+                Descriptor(
                     mediaType,
                     Digest.of(bytes),
                     bytes.size.toLong(),

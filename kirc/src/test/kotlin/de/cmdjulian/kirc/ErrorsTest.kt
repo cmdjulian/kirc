@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Test
+import java.io.IOException
 import java.time.Duration
 
 class ErrorsTest {
@@ -77,7 +78,7 @@ class ErrorsTest {
             DeniedException("denied"),
             RateLimitedException("slow down", retryAfter = Duration.ofSeconds(10)),
             UnexpectedStatusException("bad gateway", 502),
-            NetworkException("reset", java.io.IOException("reset")),
+            NetworkException("reset", IOException("reset")),
             RequestTimeoutException("idle"),
             DigestMismatchException(digest, null),
             CorruptArchiveException("truncated"),

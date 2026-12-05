@@ -1,7 +1,10 @@
 package de.cmdjulian.kirc.samples.cli
 
+import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.KircVersion
+import de.cmdjulian.kirc.NotFoundException
+import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ArchiveFormat
@@ -15,6 +18,7 @@ import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
 import kotlinx.coroutines.runBlocking
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.system.exitProcess
@@ -33,7 +37,7 @@ fun main(args: Array<String>) {
     } catch (e: KircException) {
         System.err.println("kirc: ${e.message}")
         1
-    } catch (e: java.io.IOException) {
+    } catch (e: IOException) {
         System.err.println("kirc: I/O error: ${e.message}")
         1
     } catch (e: IllegalArgumentException) {
@@ -291,12 +295,12 @@ private suspend fun login(client: SuspendingRegistryClient, arguments: Arguments
     }
     try {
         client.tags(repository)
-    } catch (_: de.cmdjulian.kirc.NotFoundException) {
+    } catch (_: NotFoundException) {
         // authenticated, the repository does not exist (yet)
-    } catch (e: de.cmdjulian.kirc.UnauthorizedException) {
+    } catch (e: UnauthorizedException) {
         System.err.println("kirc: login to ${registry.value} failed: ${e.message}")
         return 1
-    } catch (e: de.cmdjulian.kirc.DeniedException) {
+    } catch (e: DeniedException) {
         System.err.println("kirc: login to ${registry.value} failed, access to $repository denied: ${e.message}")
         return 1
     }

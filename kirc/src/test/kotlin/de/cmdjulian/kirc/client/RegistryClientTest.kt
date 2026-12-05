@@ -51,8 +51,11 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
@@ -237,9 +240,9 @@ class RegistryClientTest {
         Protocol.uploadOffset(null, 5).shouldBeNull()
 
         val digest = Digest.of(byteArrayOf(1))
-        Protocol.withQueryParameter(java.net.URI("http://h:1/u/1?_state=a%2Bb&x=1"), "digest", digest.toString()).toString() shouldBe
+        Protocol.withQueryParameter(URI("http://h:1/u/1?_state=a%2Bb&x=1"), "digest", digest.toString()).toString() shouldBe
             "http://h:1/u/1?_state=a%2Bb&x=1&digest=sha256%3A${digest.hex}"
-        Protocol.withQueryParameter(java.net.URI("http://h/u/1"), "digest", "d").toString() shouldBe "http://h/u/1?digest=d"
+        Protocol.withQueryParameter(URI("http://h/u/1"), "digest", "d").toString() shouldBe "http://h/u/1?digest=d"
     }
 
     // ------------------------------------------------------------------------------------------------- manifests
@@ -859,7 +862,7 @@ class RegistryClientTest {
         val scopes = CopyOnWriteArrayList<List<String>>()
         route("GET", "/token") {
             scopes += it.requestURI.rawQuery.split('&').filter { p -> p.startsWith("scope=") }
-                .map { p -> java.net.URLDecoder.decode(p.removePrefix("scope="), Charsets.UTF_8) }
+                .map { p -> URLDecoder.decode(p.removePrefix("scope="), Charsets.UTF_8) }
             it.json(200, """{"token":"t${scopes.size}"}""")
         }
         val challenge = "Bearer realm=\"${server.uri("/token")}\",service=\"test\""
@@ -920,7 +923,7 @@ class RegistryClientTest {
 
     @Test
     fun `builder credentials for one registry or for all`() {
-        val basic = "Basic " + java.util.Base64.getEncoder().encodeToString("user:secret".encodeToByteArray())
+        val basic = "Basic " + Base64.getEncoder().encodeToString("user:secret".encodeToByteArray())
         val other = TestServer.http().also { toClose += it }
         val otherRepository = RepositoryRef(Registry(other.authority), Repository("foo/bar"))
         for (target in listOf(server, other)) {

@@ -8,7 +8,10 @@ import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.TestImage
+import de.cmdjulian.kirc.image.TestLayer
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
@@ -28,7 +31,9 @@ import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FilterInputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.random.Random
@@ -226,7 +231,7 @@ class ImageArchiveTest {
             archive(Files.createTempDirectory(dir, "a"), two, compression).use { archive ->
                 val root = archive.image().root
                 root.digest shouldNotBe index.digest
-                val reduced = de.cmdjulian.kirc.model.ImageIndex.parse(archive.blob(root.digest) { it.readAllBytes() })
+                val reduced = ImageIndex.parse(archive.blob(root.digest) { it.readAllBytes() })
                 reduced.manifests.map { it.digest }.shouldContainExactly(images[0].digest, images[1].digest, attestations[0].digest)
                 archive.metadata(arm64).manifest.digest shouldBe images[1].digest
                 archive.metadata(arm64).index!!.digest shouldBe root.digest
@@ -316,7 +321,7 @@ class ImageArchiveTest {
         val good = ImageBuilder.layer("good", layerCompression)
         val other = ImageBuilder.layer("other", layerCompression)
         // the config claims the diff id of another layer
-        val lying = de.cmdjulian.kirc.image.TestLayer(good.bytes, other.diffId, good.mediaType, good.tar)
+        val lying = TestLayer(good.bytes, other.diffId, good.mediaType, good.tar)
         val image = ImageBuilder.image(amd64, layers = listOf(lying))
         archive(dir, ArchiveBuilder.oci(Saved(image, "app:v1"))).use { archive ->
             shouldThrow<DigestMismatchException> { archive.verify() }.message shouldContain "diff id"
@@ -465,7 +470,7 @@ class ImageArchiveTest {
         }.message shouldContain
             "window"
         // also when the header arrives one byte at a time
-        val slow = object : java.io.FilterInputStream(ByteArrayInputStream(tooLarge)) {
+        val slow = object : FilterInputStream(ByteArrayInputStream(tooLarge)) {
             override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, minOf(len, 1))
         }
         shouldThrow<CorruptArchiveException> { Compression.ZSTD.decompress(slow, 1L shl 20).readAllBytes() }
@@ -524,9 +529,9 @@ class ImageArchiveTest {
         // a layer written that way is a zstd layer, not an uncompressed one
         val tar = ImageBuilder.layer("pzstd", Compression.NONE).bytes
         val layer =
-            de.cmdjulian.kirc.image.TestLayer(
+            TestLayer(
                 ArchiveBuilder.pzstd(tar),
-                de.cmdjulian.kirc.model.Digest.of(tar),
+                Digest.of(tar),
                 MediaTypes.OCI_LAYER_TAR_ZSTD,
             )
         val withLayer = ImageBuilder.image(amd64, layers = listOf(layer))
@@ -562,7 +567,7 @@ class ImageArchiveTest {
     }
 
     private fun compress(data: ByteArray, compression: Compression): ByteArray =
-        java.io.ByteArrayOutputStream().also { out -> compression.compress(out).use { it.write(data) } }.toByteArray()
+        ByteArrayOutputStream().also { out -> compression.compress(out).use { it.write(data) } }.toByteArray()
 
     @Test
     fun `multi-member gzip archives are read to the end`(@TempDir dir: Path) {

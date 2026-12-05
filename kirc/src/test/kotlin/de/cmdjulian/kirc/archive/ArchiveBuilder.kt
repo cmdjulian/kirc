@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.TestImage
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
@@ -75,7 +76,7 @@ object ArchiveBuilder {
             val manifest = ImageManifest.parse(saved.image.manifestBytes())
             val config = saved.image.blobs.getValue(manifest.config.digest)
             entries["${manifest.config.digest.hex}.json"] = config
-            val diffIds = de.cmdjulian.kirc.model.ImageConfig.parse(config).rootfs.diffIds
+            val diffIds = ImageConfig.parse(config).rootfs.diffIds
             val layers = manifest.layers.mapIndexed { i, layer ->
                 val id = Digest.of("v1 ${diffIds[i]} ${manifest.config.digest}".encodeToByteArray()).hex
                 val bytes = saved.image.blobs.getValue(layer.digest)

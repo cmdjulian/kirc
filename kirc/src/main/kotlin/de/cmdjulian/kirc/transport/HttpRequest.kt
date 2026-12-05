@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.transport
 import java.io.IOException
 import java.io.InputStream
 import java.net.URI
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -74,7 +75,7 @@ public sealed interface RequestBody {
         public val path: Path,
         override val contentType: String? = null,
     ) : RequestBody {
-        override val length: Long = java.nio.file.Files.size(path)
+        override val length: Long = Files.size(path)
 
         override fun toString(): String = "File($path, $contentType)"
     }

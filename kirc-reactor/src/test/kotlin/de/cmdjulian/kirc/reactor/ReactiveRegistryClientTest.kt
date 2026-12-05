@@ -58,6 +58,7 @@ import reactor.core.scheduler.Schedulers
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -65,6 +66,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
+import java.util.Arrays
+import java.util.Random
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -391,7 +394,7 @@ class ReactiveRegistryClientTest {
     @Test
     fun `disposing an export aborts it and leaves no file`(@TempDir dir: Path) {
         // a layer that takes minutes at the registry's pace, with its true size (the archive entry is written with it)
-        val bytes = ByteArray(8 shl 20).also { java.util.Random(1).nextBytes(it) }
+        val bytes = ByteArray(8 shl 20).also { Random(1).nextBytes(it) }
         val image = ImageBuilder.image(amd64, layers = listOf(TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)))
         registry.put("app", image, "v1")
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
@@ -430,7 +433,7 @@ class ReactiveRegistryClientTest {
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 if (sent < 1 shl 20) {
                     val n = minOf(len, (1 shl 20) - sent)
-                    java.util.Arrays.fill(b, off, off + n, 0)
+                    Arrays.fill(b, off, off + n, 0)
                     sent += n
                     return n
                 }
@@ -439,7 +442,7 @@ class ReactiveRegistryClientTest {
                     Thread.sleep(60_000)
                 } catch (_: InterruptedException) {
                     interrupted.countDown()
-                    throw java.io.InterruptedIOException("interrupted")
+                    throw InterruptedIOException("interrupted")
                 }
                 return -1
             }

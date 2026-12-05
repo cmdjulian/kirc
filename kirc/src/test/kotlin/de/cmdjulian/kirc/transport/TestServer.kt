@@ -8,6 +8,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URI
+import java.net.URLDecoder
 import java.security.KeyStore
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
@@ -20,8 +21,8 @@ class Recorded(val method: String, val uri: URI, val headers: Headers, val proto
     val path: String get() = uri.rawPath
     val query: Map<String, List<String>>
         get() = uri.rawQuery.orEmpty().split('&').filter { it.isNotEmpty() }.groupBy(
-            { java.net.URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) },
-            { java.net.URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8) },
+            { URLDecoder.decode(it.substringBefore('='), Charsets.UTF_8) },
+            { URLDecoder.decode(it.substringAfter('=', ""), Charsets.UTF_8) },
         )
 
     override fun toString(): String = "$method $uri"
