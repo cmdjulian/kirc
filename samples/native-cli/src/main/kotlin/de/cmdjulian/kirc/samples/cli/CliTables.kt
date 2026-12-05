@@ -11,6 +11,7 @@ import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.Whitespace
+import com.github.ajalt.mordant.rendering.Widget
 import com.github.ajalt.mordant.table.Borders
 import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.TableBuilder
@@ -118,7 +119,7 @@ internal object CliTables {
             }
         }
         printSectionTitle("Image Details", leadingBlank = false)
-        terminal.println(summary)
+        printIndented(summary)
 
         renderManifestTree(data)
 
@@ -129,7 +130,7 @@ internal object CliTables {
             data.exposedPorts.isNotEmpty()
         if (hasConfig) {
             printSectionTitle("Runtime Config")
-            terminal.println(
+            printIndented(
                 sectionTable {
                     column(0) {
                         width = ColumnWidth.Fixed(14)
@@ -188,8 +189,8 @@ internal object CliTables {
     }
 
     fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
-        printSectionTitle("Repositories in $registry ($totalRepos)")
-        terminal.println(
+        printSectionTitle("Repositories in $registry ($totalRepos)", leadingBlank = false)
+        printIndented(
             sectionTable {
                 column(0) { whitespace = Whitespace.NOWRAP }
                 column(1) { whitespace = Whitespace.NOWRAP }
@@ -260,8 +261,8 @@ internal object CliTables {
     }
 
     fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
-        printSectionTitle("Tags in $repo ($totalTags)")
-        terminal.println(
+        printSectionTitle("Tags in $repo ($totalTags)", leadingBlank = false)
+        printIndented(
             sectionTable {
                 header {
                     row(bold("Tag"), bold("Digest"), bold("Platforms"), bold("Size"), bold("Layers"), bold("Created"))
@@ -290,7 +291,7 @@ internal object CliTables {
             for (r in rows) {
                 if (r.labels.isEmpty() && r.annotations.isEmpty() && r.env.isEmpty()) continue
                 printSectionTitle("Details for ${r.tag}")
-                terminal.println(
+                printIndented(
                     sectionTable {
                         header {
                             row(bold("Section"), bold("Key"), bold("Value"))
@@ -320,7 +321,7 @@ internal object CliTables {
         val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
         val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
         if (data.isIndex && data.platforms.isNotEmpty()) {
-            terminal.println("${cyan(data.reference)} ${gray("(index sha256:$rootDigest · ${data.platforms.size} entries)")}")
+            terminal.println("  ${cyan(data.reference)} ${gray("(index sha256:$rootDigest · ${data.platforms.size} entries)")}")
             val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
             data.platforms.forEachIndexed { idx, p ->
                 val isLast = idx == data.platforms.lastIndex
@@ -332,20 +333,22 @@ internal object CliTables {
                 val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
                 val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
                 terminal.println(
-                    "${gray(branch)} $marker${bold(p.platform)} " +
+                    "  ${gray(branch)} $marker${bold(p.platform)} " +
                         "${gray("(manifest sha256:$shortDigest · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
-                    terminal.println("${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
-                    terminal.println("${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+                    terminal.println("  ${gray("$childPrefix├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+                    terminal.println("  ${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
                 }
             }
         } else {
             terminal.println(
-                "${cyan(data.reference)} ${gray("(manifest sha256:$rootDigest · ${data.os}/${data.architecture})")}  ${green("[inspecting]")}",
+                "  ${cyan(data.reference)} ${gray("(manifest sha256:$rootDigest · ${data.os}/${data.architecture})")}  ${green(
+                    "[inspecting]",
+                )}",
             )
-            terminal.println("${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
-            terminal.println("${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+            terminal.println("  ${gray("├──")} config ${gray("(sha256:$cfgDigest · $cfgSize)")}")
+            terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
     }
 
@@ -366,7 +369,7 @@ internal object CliTables {
         var cumulativeBytes = 0L
         val emptyBar = gray("░".repeat(20))
 
-        terminal.println(
+        printIndented(
             sectionTable {
                 column(0) { whitespace = Whitespace.NOWRAP }
                 column(1) { whitespace = Whitespace.NOWRAP }
@@ -456,6 +459,12 @@ internal object CliTables {
         return "$prefix$fill$suffix"
     }
 
+    private fun printIndented(widget: Widget) {
+        for (line in terminal.render(widget).lines()) {
+            terminal.println(if (line.isEmpty()) "" else "  $line")
+        }
+    }
+
     private fun printSectionTitle(title: String, leadingBlank: Boolean = true) {
         if (leadingBlank) {
             terminal.println()
@@ -481,7 +490,7 @@ internal object CliTables {
     private fun renderKeyValueTable(title: String, entries: Map<String, String>) {
         if (entries.isEmpty()) return
         printSectionTitle(title)
-        terminal.println(
+        printIndented(
             sectionTable {
                 column(0) {
                     whitespace = Whitespace.NORMAL
