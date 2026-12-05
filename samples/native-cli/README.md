@@ -40,17 +40,17 @@ progress/status output on `stderr`:
 # Uncompressed tar to stdout -> push to another registry
 kirc copy alpine:3.21 docker-archive:- | kirc copy docker-archive:- mirror.example.com/alpine:3.21
 
-# Compressed tar.zst / tar.gz to stdout (no file extension on '-', so select explicitly)
-kirc copy alpine:3.21 oci-archive:- --dest-compress-format zstd | kirc inspect oci-archive:-
-kirc copy alpine:3.21 docker-archive:- --dest-compress | docker load
+# Compress in the pipeline with standard Unix tools
+kirc copy alpine:3.21 oci-archive:- | zstd > alpine.tar.zst
+kirc copy alpine:3.21 docker-archive:- | gzip | docker load
 
 # Unpack an OCI layout stream into a directory (dir:/oci: are multi-file directories and cannot be raw-streamed)
 kirc copy alpine:3.21 oci-archive:- | tar -xf - -C ./alpine-layout
 ```
 
 - **Format**: chosen by the transport prefix (`oci-archive:-` vs `docker-archive:-`, plus `-f/--format oci|v2s2|v2s1` for `docker-archive`).
-- **Compression on stdout**: `--dest-compress` selects `gzip`, `--dest-compress-format gzip|zstd` selects `gzip` or `zstd`; omitting both writes uncompressed `tar`.
-- **Compression on stdin**: auto-detected by magic bytes (`tar`, `.tar.gz`, `.tar.zst`).
+- **Stdout (`-`)**: always streams uncompressed `tar` (pipe to `gzip` or `zstd` if compressed output is needed).
+- **Stdin (`-`)**: compression (`tar`, `.tar.gz`, `.tar.zst`) is auto-detected by magic bytes.
 
 Credentials come from the Docker config (`~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, credential
 helpers); results go to stdout, progress to stderr. Exit codes: 0 success, 1 error, 2 usage. kirc's log warnings (an

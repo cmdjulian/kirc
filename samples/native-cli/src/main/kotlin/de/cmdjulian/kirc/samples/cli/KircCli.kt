@@ -131,9 +131,8 @@ private class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
         |
         |**Piping (`-`)**:
-        |Use `oci-archive:-` or `docker-archive:-` to stream archives over stdout/stdin (progress stays on stderr).
-        |When writing to `-`, there is no file extension, so stdout defaults to uncompressed tar unless
-        |`--dest-compress` (gzip) or `--dest-compress-format gzip|zstd` is set. On stdin, compression is auto-detected.
+        |Use `oci-archive:-` or `docker-archive:-` to stream uncompressed tar over stdout/stdin (progress stays on stderr).
+        |Pipe stdout into `gzip` / `zstd` to compress in the pipeline; on stdin, tar/gzip/zstd is auto-detected.
     """.trimMargin()
 
     override suspend fun run() {
@@ -489,17 +488,20 @@ private class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
     }
 
-    private fun resolveCompression(target: Path? = null): Compression? = when (destCompressFormat) {
-        "gzip" -> Compression.GZIP
+    private fun resolveCompression(target: Path? = null): Compression? {
+        if (target == STDIN_STDOUT_PATH) return Compression.NONE
+        return when (destCompressFormat) {
+            "gzip" -> Compression.GZIP
 
-        "zstd" -> Compression.ZSTD
+            "zstd" -> Compression.ZSTD
 
-        else -> when {
-            destCompress -> Compression.GZIP
-            target == null -> null
-            target.toString().endsWith(".zst") || target.toString().endsWith(".zstd") -> Compression.ZSTD
-            target.toString().endsWith(".gz") || target.toString().endsWith(".tgz") -> Compression.GZIP
-            else -> null
+            else -> when {
+                destCompress -> Compression.GZIP
+                target == null -> null
+                target.toString().endsWith(".zst") || target.toString().endsWith(".zstd") -> Compression.ZSTD
+                target.toString().endsWith(".gz") || target.toString().endsWith(".tgz") -> Compression.GZIP
+                else -> null
+            }
         }
     }
 }
