@@ -614,15 +614,25 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 val topLevel = runCatching { client.manifest(target.reference) }.getOrNull()
                 val index = topLevel?.parsed as? ImageIndex
                 val platformRows = index?.manifests.orEmpty().map { desc ->
-                    val plat = desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
-                    PlatformRow(plat, desc.digest.toString(), desc.size, desc.mediaType.orEmpty())
+                    val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+                        (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
+                    val plat = if (isAttestation) {
+                        val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
+                        if (refDigest != null) "attestation ($refDigest)" else "attestation"
+                    } else {
+                        desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
+                    }
+                    val media = if (isAttestation) "BuildKit attestation" else desc.mediaType.orEmpty()
+                    PlatformRow(plat, desc.digest.toString(), desc.size, media)
                 }
                 val annotations = (index?.annotations.orEmpty()) + manifest.annotations
+                val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
                 val viewData = buildViewData(
                     repository = target.reference.repositoryRef.toString(),
                     reference = target.reference.familiarString,
                     digest = (topLevel?.digest ?: resolved.digest).toString(),
                     mediaType = manifest.mediaType.orEmpty(),
+                    platformSelection = platformSelection,
                     manifest = manifest,
                     config = config,
                     repoTags = tags,
@@ -676,11 +686,13 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
                         else -> {
                             val manifest = meta.imageManifest
+                            val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
                             val viewData = buildViewData(
                                 repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
                                 reference = image.reference?.familiarString ?: path.toString(),
                                 digest = meta.manifest.digest.toString(),
                                 mediaType = manifest.mediaType.orEmpty(),
+                                platformSelection = platformSelection,
                                 manifest = manifest,
                                 config = meta.config.parsed,
                                 repoTags = meta.repoTags,
@@ -706,6 +718,7 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         reference: String,
         digest: String,
         mediaType: String,
+        platformSelection: String,
         manifest: ImageManifest,
         config: de.cmdjulian.kirc.model.ImageConfig,
         repoTags: List<String>,
@@ -714,6 +727,9 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
             LayerRow(idx + 1, layer.digest.toString(), layer.mediaType.orEmpty(), layer.size)
+        }
+        val history = config.history.mapIndexed { idx, h ->
+            HistoryRow(idx + 1, h.created.orEmpty(), h.emptyLayer, h.createdBy.orEmpty())
         }
         val totalSize = manifest.config.size + manifest.layers.sumOf { it.size }
         val container = config.config
@@ -724,9 +740,11 @@ private class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             mediaType = mediaType,
             architecture = config.architecture,
             os = config.os,
+            platformSelection = platformSelection,
             created = config.created.orEmpty(),
             totalSizeBytes = totalSize,
             layers = layers,
+            history = history,
             repoTags = repoTags,
             platforms = platforms,
             labels = container?.labels.orEmpty(),
@@ -767,8 +785,31 @@ private class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                 val repos = client.catalog(registry)
                 when {
                     json -> println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
+
                     plain -> repos.forEach(::println)
-                    else -> CliTables.renderCatalogTable(registry.value, repos)
+
+                    else -> {
+                        val selectedRepos = if (all) repos else repos.take(limit)
+                        val semaphore = Semaphore(parallelism.coerceAtLeast(1))
+                        val rows = coroutineScope {
+                            selectedRepos.mapIndexed { idx, repoName ->
+                                async {
+                                    semaphore.withPermit {
+                                        val tags = runCatching {
+                                            client.tags(RepositoryRef(registry, Repository(repoName)))
+                                        }.getOrNull()
+                                        CatalogRow(
+                                            index = idx + 1,
+                                            repository = repoName,
+                                            tagCount = tags?.size,
+                                            sampleTags = tags.orEmpty().take(3),
+                                        )
+                                    }
+                                }
+                            }.awaitAll()
+                        }
+                        CliTables.renderCatalogTable(registry.value, rows, repos.size)
+                    }
                 }
             } else {
                 val repo = parseRepo(clean)
