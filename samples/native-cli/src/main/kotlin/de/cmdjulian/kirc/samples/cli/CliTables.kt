@@ -118,7 +118,7 @@ internal object CliTables {
                 }
             }
         }
-        printSectionTitle("Image Details", leadingBlank = false)
+        printSectionTitle("Image Details")
         printIndented(summary)
 
         renderManifestTree(data)
@@ -190,7 +190,7 @@ internal object CliTables {
     }
 
     fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
-        printSectionTitle("Repositories in $registry ($totalRepos)", leadingBlank = false)
+        printSectionTitle("Repositories in $registry ($totalRepos)")
         printIndented(
             sectionTable {
                 column(0) { whitespace = Whitespace.NOWRAP }
@@ -263,7 +263,7 @@ internal object CliTables {
     }
 
     fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
-        printSectionTitle("Tags in $repo ($totalTags)", leadingBlank = false)
+        printSectionTitle("Tags in $repo ($totalTags)")
         printIndented(
             sectionTable {
                 header {
@@ -478,19 +478,17 @@ internal object CliTables {
     }
 
     private fun printIndented(widget: Widget) {
-        val contentWidth = (terminal.size.width - 4).coerceAtLeast(40)
+        val contentWidth = (terminal.size.width - 8).coerceIn(60, 120)
         for (line in terminal.render(widget, width = contentWidth).lines()) {
             val trimmed = line.trimEnd()
             terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
         }
     }
 
-    private fun printSectionTitle(title: String, leadingBlank: Boolean = true) {
-        if (leadingBlank) {
-            terminal.println()
-            terminal.println()
-        }
-        val lineWidth = terminal.size.width.coerceIn(60, 100)
+    private fun printSectionTitle(title: String) {
+        terminal.println()
+        terminal.println()
+        val lineWidth = terminal.size.width.coerceIn(60, 122)
         val prefix = "══ "
         val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
         terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
