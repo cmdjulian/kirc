@@ -23,13 +23,11 @@ application {
     applicationName = "kirc"
 }
 
-val nativeMarch = providers.gradleProperty("kirc.nativeMarch").getOrElse("native")
-
 graalvmNative {
     binaries.named("main") {
         imageName = "kirc"
         mainClass = application.mainClass
-        buildArgs.addAll("-O3", "-march=$nativeMarch")
+        buildArgs.addAll("-O3", "-march=native")
     }
 }
 
