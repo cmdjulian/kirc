@@ -45,7 +45,7 @@ internal class KircCli : CliktCommand(name = "kirc") {
 
     init {
         context {
-            helpFormatter = { MordantMarkdownHelpFormatter(it) }
+            helpFormatter = { MordantMarkdownHelpFormatter(it, showDefaultValues = true) }
         }
         subcommands(
             CopyCommand(),
