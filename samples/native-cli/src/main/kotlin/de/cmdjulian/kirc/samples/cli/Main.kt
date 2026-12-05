@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnauthorizedException
+import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import kotlin.system.exitProcess
 
@@ -17,7 +18,9 @@ internal class CliExecutionError(message: String, statusCode: Int = 1) :
 /**
  * `kirc`, a Skopeo/crane-style registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt.
  */
-suspend fun main(args: Array<String>) {
+// runBlocking binds the CLI's ContinuationInterceptor to the main platform thread so Mordant's
+// GraalVM TerminalDetection (StackValue) never runs on a virtual thread after coroutine suspension.
+fun main(args: Array<String>): Unit = runBlocking {
     configureLogging()
     val cli = KircCli()
     try {
