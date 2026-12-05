@@ -158,15 +158,18 @@ jobs:
           cache-read-only: false
       - name: Native tests
         # nativeTest runs the JVM tests first (to list the tests for the native image); the Docker parity tests run on
-        # the JVM only and the JVM job already runs them, so -Pkirc.dockerParity=false leaves them out here
+        # the JVM only and the JVM job already runs them, so -Pkirc.dockerParity=false leaves them out here (giving
+        # kirc:test its own cache key). BuildNativeImageTask and nativeTest opt into the Gradle build cache
+        # (outputs.cacheIf { true }, relative kirc.it.endpoints) so unchanged modules/commits restore FROM-CACHE.
         run: ./gradlew nativeTest -Pkirc.dockerParity=false
       - name: Reflection guard
-        # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code
+        # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code (cached via agentTest)
         run: ./gradlew reflectionGuard
       - name: Sample CLI (native)
-        # builds samples/native-cli with nativeCompile and runs every command against the integration registries
+        # builds samples/native-cli with nativeCompile (cached) and runs every command against fresh registries (uncached)
         run: ./gradlew :samples:native-cli:nativeSmokeTest
       - name: Native resource test
+        # nativeResourceTestCompile and nativeResourceTest opt into the Gradle build cache; code/registry changes still miss and run afresh
         run: ./gradlew nativeResourceTest -Pkirc.resource.divisor=4
       - name: Test results
         if: ${{ !cancelled() }}

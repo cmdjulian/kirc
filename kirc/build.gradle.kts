@@ -84,8 +84,11 @@ val stopRegistries = tasks.register<Exec>("stopRegistries") {
     commandLine("bash", registriesScript.absolutePath, "down", registriesState.absolutePath)
 }
 
+val registriesEndpointArg = registriesEndpoints.relativeTo(projectDir).path
+
 fun Task.usesRegistries() {
     if (!integrationEnabled) return
+    inputs.files(rootProject.file("integration/compose.yaml"), registriesScript)
     doFirst {
         execOperations.exec { commandLine("bash", registriesScript.absolutePath, "up", registriesState.absolutePath) }
     }
@@ -111,7 +114,7 @@ val dockerParityEnabled = providers.gradleProperty("kirc.dockerParity").map { it
 
 tasks.test {
     usesRegistries()
-    if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
+    if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpointArg)
     if (!dockerParityEnabled) useJUnitPlatform { excludeTags("docker-parity") }
 }
 
@@ -124,7 +127,7 @@ graalvmNative {
     binaries.named("test") {
         // JUnit evaluates @Tag("integration") while discovering the tests at image build time.
         buildArgs.add("--initialize-at-build-time=org.junit.platform.engine.TestTag")
-        if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=${registriesEndpoints.absolutePath}")
+        if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=$registriesEndpointArg")
     }
 }
 
@@ -164,7 +167,7 @@ val resourceTest = tasks.register<Test>("resourceTest") {
     shouldRunAfter(tasks.test)
     testLogging.showStandardStreams = true
     usesFreshRegistries()
-    if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpoints.absolutePath)
+    if (integrationEnabled) systemProperty("kirc.it.endpoints", registriesEndpointArg)
     systemProperty("kirc.resource.divisor", resourceDivisor)
 }
 
@@ -177,12 +180,14 @@ graalvmNative {
         buildArgs.add("--initialize-at-build-time=org.junit.platform.engine.TestTag")
         runtimeArgs.add("-Xmx48m")
         runtimeArgs.add("-Dkirc.resource.divisor=$resourceDivisor")
-        if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=${registriesEndpoints.absolutePath}")
+        if (integrationEnabled) runtimeArgs.add("-Dkirc.it.endpoints=$registriesEndpointArg")
     }
 }
 
 tasks.named("nativeResourceTest") {
     usesFreshRegistries()
+    outputs.dir(layout.buildDirectory.dir("test-results/resourceTest-native"))
+    outputs.cacheIf { true }
 }
 
 // Coverage comes from test; without this, kover would make check (and so build) run the slow resource test too.
