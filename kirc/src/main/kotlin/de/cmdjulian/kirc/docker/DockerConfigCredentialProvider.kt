@@ -3,7 +3,9 @@ package de.cmdjulian.kirc.docker
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.kircLogger
 import de.cmdjulian.kirc.model.Registry
+import io.github.oshai.kotlinlogging.KLogger
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Duration
@@ -22,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
  * 3. the first configuration with credentials wins, [Credentials.Anonymous] if none has any
  *
  * Like the Docker CLI, a credential helper that is not installed, fails or times out is ignored and the `auths` entry
- * used instead (logged as a warning on the `System.Logger` `de.cmdjulian.kirc.docker`);
+ * used instead (logged as a warning on the SLF4J logger `de.cmdjulian.kirc.docker`);
  * [Builder.failOnHelperError] makes it throw a [CredentialsException] instead. A malformed configuration always
  * throws.
  *
@@ -124,7 +126,7 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
 
     private fun helperFailed(e: CredentialsException, registry: Registry, fallback: Credentials): Credentials {
         if (failOnHelperError) throw e
-        LOGGER.log(System.Logger.Level.WARNING, "ignoring credential helper for $registry: ${e.message}")
+        LOGGER.warn { "ignoring credential helper for $registry: ${e.message}" }
         return fallback
     }
 
@@ -193,7 +195,7 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         private fun Map<String, String>.getIgnoringCase(name: String): String? =
             get(name) ?: entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
 
-        private val LOGGER: System.Logger = System.getLogger("de.cmdjulian.kirc.docker")
+        private val LOGGER: KLogger = kircLogger("de.cmdjulian.kirc.docker")
 
         /** A provider for the default locations of this process, see the class documentation. */
         @JvmStatic

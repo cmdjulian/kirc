@@ -10,6 +10,8 @@ plugins {
 dependencies {
     implementation(project(":kirc"))
     implementation(project(":kirc-coroutines"))
+    // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
+    runtimeOnly(libs.slf4j.simple)
 }
 
 application {

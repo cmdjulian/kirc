@@ -5,6 +5,8 @@ kotlinx-coroutines = "1.11.0"
 reactor = "3.9.0"
 aircompressor = "2.0.3"
 commons-compress = "1.28.0"
+kotlin-logging = "8.0.7"
+slf4j = "2.0.20"
 ktor = "3.6.2"
 testcontainers = "2.0.5"
 junit = "6.1.3"
@@ -23,6 +25,11 @@ reactor-core = { module = "io.projectreactor:reactor-core", version.ref = "react
 aircompressor = { module = "io.airlift:aircompressor", version.ref = "aircompressor" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+# kotlin-logging declares slf4j-api compileOnly only: kirc depends on slf4j-api itself
+kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
+slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
+# tests only: an SLF4J provider, so the tests do not print the "no SLF4J providers" notice
+slf4j-simple = { module = "org.slf4j:slf4j-simple", version.ref = "slf4j" }
 ktor-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }
 testcontainers = { module = "org.testcontainers:testcontainers", version.ref = "testcontainers" }
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }

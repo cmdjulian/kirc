@@ -29,6 +29,7 @@ import kotlin.system.exitProcess
  * Docker config (`~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, credential helpers).
  */
 fun main(args: Array<String>) {
+    configureLogging()
     val code = try {
         run(args.toList())
     } catch (e: UsageException) {
@@ -127,6 +128,18 @@ private class Arguments(arguments: List<String>) {
     fun expect(count: IntRange) {
         if (positional.size - 1 !in count) throw UsageException("wrong number of arguments for ${positional.first()}")
     }
+}
+
+/**
+ * kirc logs through SLF4J (`de.cmdjulian.kirc.http` at DEBUG, `de.cmdjulian.kirc.docker` at WARN); the CLI uses
+ * slf4j-simple, which writes to stderr. Warnings only (`WARN de.cmdjulian.kirc.docker - …`), unless the system
+ * property `org.slf4j.simpleLogger.defaultLogLevel` says otherwise (`JAVA_OPTS` of the JVM build).
+ */
+private fun configureLogging() {
+    mapOf(
+        "org.slf4j.simpleLogger.defaultLogLevel" to "warn",
+        "org.slf4j.simpleLogger.showThreadName" to "false",
+    ).forEach { [key, value] -> if (System.getProperty(key) == null) System.setProperty(key, value) }
 }
 
 private fun platform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageException("invalid platform $value")

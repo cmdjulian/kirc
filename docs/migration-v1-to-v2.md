@@ -16,8 +16,10 @@ maps the 1.x API to 2.0, lists the behavioural changes.
 
 Java 21 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, manifests, platforms),
 `.client` (`RegistryClient`), `.image` (high-level operations), `.archive`, `.auth`, `.docker`, `.transport`, and the
-exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, kotlin-logging, Fuel,
-goodforgod graalvm hints.
+exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, Fuel, goodforgod graalvm
+hints. kirc still logs with kotlin-logging (`io.github.oshai:kotlin-logging-jvm` 8, like 1.x) over SLF4J and brings
+`slf4j-api` itself; the loggers are `de.cmdjulian.kirc.http` (DEBUG, HTTP exchanges) and `de.cmdjulian.kirc.docker`
+(WARN), see [Logging](../README.md#logging).
 
 ## Types and methods
 

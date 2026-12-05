@@ -41,7 +41,10 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 - New modules `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
   `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
 - JDK 21 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
-  serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress and aircompressor
+  serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress, aircompressor,
+  kotlin-logging and slf4j-api
+- Logging through kotlin-logging over SLF4J 2 (any SLF4J provider: Logback, Log4j2, …): HTTP exchanges at DEBUG on
+  `de.cmdjulian.kirc.http`, ignored credential helpers at WARN on `de.cmdjulian.kirc.docker`
 - New model in `de.cmdjulian.kirc.model`: `ImageReference` with the Docker CLI's normalization, `Digest` with
   verifying streams, `Platform` with containerd's normalization and `PlatformMatcher`, `ImageManifest`, `ImageIndex`,
   `ManifestResponse` (original bytes, lazy parsing), `ImageConfig`; one sealed `KircException` hierarchy
