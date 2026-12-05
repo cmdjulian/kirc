@@ -3,7 +3,9 @@ package de.cmdjulian.kirc.samples.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
+import com.github.ajalt.clikt.output.MordantMarkdownHelpFormatter
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
@@ -40,6 +42,9 @@ internal class KircCli : CliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()
 
     init {
+        context {
+            helpFormatter = { MordantMarkdownHelpFormatter(it) }
+        }
         subcommands(
             CopyCommand(),
             DeleteCommand(),
@@ -55,12 +60,17 @@ internal class KircCli : CliktCommand(name = "kirc") {
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
     override fun helpEpilog(context: Context): String = """
-        |Transports (no prefix defaults to registry):
-        |  [docker://]<registry/repo[:tag|@digest]>   Remote OCI/Docker registry (default)
-        |  oci:<dir>[:tag]                           Local OCI image layout directory
-        |  oci-archive:<file.tar[.gz|.zst]>[:tag]    OCI image archive tarball
-        |  docker-archive:<file.tar[.gz|.zst]>[:tag] Docker image archive tarball
-        |  docker-daemon:<repo[:tag]>                Local Docker daemon via socket
+        |### Transports
+        |
+        |Unprefixed references default to a remote registry.
+        |
+        || Prefix | Target | Example |
+        ||---|---|---|
+        || *(none)* / `docker://` | Remote OCI/Docker registry | `alpine:3.21` |
+        || `oci:` | Local OCI image layout directory | `oci:/tmp/alpine-layout` |
+        || `oci-archive:` | OCI image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `oci-archive:alpine.tar.zst` |
+        || `docker-archive:` | Docker image archive (`.tar`, `.tar.gz`, `.tar.zst`) | `docker-archive:alpine.tar.gz` |
+        || `docker-daemon:` | Local Docker daemon via socket | `docker-daemon:alpine:3.21` |
     """.trimMargin()
 
     override fun run() {
@@ -100,14 +110,14 @@ private class CopyCommand : CliktCommand(name = "copy") {
     override fun help(context: Context): String = "Copy an image from SOURCE to DESTINATION."
 
     override fun helpEpilog(context: Context): String = """
-        |Transports: [docker://]ref, oci:dir[:tag], oci-archive:file[.tar|.tar.gz|.tar.zst],
-        |docker-archive:file[.tar|.tar.gz|.tar.zst], docker-daemon:ref.
+        |### Examples
         |
-        |Examples:
-        |  kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
-        |  kirc copy alpine:3.21 oci:/tmp/alpine-layout
-        |  kirc copy alpine:3.21 docker-archive:alpine.tar.zst
-        |  kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
+        |```sh
+        |kirc copy alpine:3.21 ghcr.io/org/alpine:3.21
+        |kirc copy alpine:3.21 oci:/tmp/alpine-layout
+        |kirc copy alpine:3.21 docker-archive:alpine.tar.zst
+        |kirc copy docker-daemon:alpine:3.21 ghcr.io/org/alpine:3.21
+        |```
     """.trimMargin()
 
     override fun run() = runBlocking {

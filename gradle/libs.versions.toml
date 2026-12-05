@@ -44,6 +44,7 @@ kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest"
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+clikt-markdown = { module = "com.github.ajalt.clikt:clikt-markdown", version.ref = "clikt" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":kirc"))
     implementation(project(":kirc-coroutines"))
     implementation(libs.clikt)
+    implementation(libs.clikt.markdown)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
