@@ -5,7 +5,7 @@ A Skopeo + crane-style container registry CLI built on `kirc`, `kirc-kotlin`, `k
 **Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`) and rich terminal inspection (`Manifest Tree`, `Layers & Build History` with waterfall size bars, labels, annotations, and env) in a single ~48 MB native binary.
 
 ```shell
-./gradlew :samples:native-cli:nativeCompile          # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 21)
+./gradlew :samples:native-cli:nativeCompile          # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 25)
 ./gradlew :samples:native-cli:installDist            # JVM variant: build/install/kirc/bin/kirc
 ./gradlew :samples:native-cli:fatJar                 # standalone fat JAR: build/libs/native-cli-*-all.jar
 

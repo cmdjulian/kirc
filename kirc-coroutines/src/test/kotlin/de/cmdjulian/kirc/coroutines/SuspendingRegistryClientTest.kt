@@ -64,11 +64,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Arrays
@@ -560,19 +562,53 @@ class SuspendingRegistryClientTest {
             }
         }
         try {
+            val image = ImageBuilder.image(amd64)
+            registry.put("app", image, "v1")
             SuspendingDockerDaemon.connect(socketPath).use { daemon ->
                 daemon.exists(ref).shouldBeTrue()
                 daemon.source(ref).use { src ->
                     src.root().size shouldBe src.manifest(src.root()).size.toLong()
                 }
-                daemon.load(ImageBuilder.image(amd64).source(), ref)
-                daemon.load(java.io.ByteArrayInputStream(byteArrayOf(1, 2)))
-                daemon.remove(ref)
+                daemon.load(client, registry.reference("app:v1"))
+                daemon.load(image.source(), ref)
+                daemon.load(ByteArrayInputStream(byteArrayOf(1, 2)))
+                daemon.remove(ref, force = true)
             }
         } finally {
             server.close()
             thread.interrupt()
             sockDir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    suspend fun `suspending docker daemon connects over tcp`() {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val thread = Thread.startVirtualThread {
+            try {
+                server.accept().use { sock ->
+                    val input = sock.inputStream.bufferedReader()
+                    while (true) {
+                        val line = input.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    sock.outputStream.apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+                        flush()
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            SuspendingDockerDaemon.connect("tcp://127.0.0.1:$port").use { daemon ->
+                daemon.exists(de.cmdjulian.kirc.model.ImageReference.parse("alpine:3.21")).shouldBeTrue()
+            }
+        } finally {
+            server.close()
+            thread.interrupt()
         }
     }
 

@@ -36,7 +36,7 @@ in [docs/v2-plan.md](docs/v2-plan.md).
 | `kirc-reactor` | `RegistryClient.reactive()` / `KircReactor.reactive(client)`: `Mono` twins, pages as `Flux` | kirc, reactor-core |
 | `kirc-testing` | Testcontainers registry (anonymous, Basic, token auth) and small image fixtures for tests | kirc, testcontainers |
 
-Requires Java 21. Published on [JitPack](https://jitpack.io/#cmdjulian/kirc) as `com.github.cmdjulian.kirc:<module>:<version>`:
+Requires Java 25. Published on [JitPack](https://jitpack.io/#cmdjulian/kirc) as `com.github.cmdjulian.kirc:<module>:<version>`:
 
 ```kotlin
 repositories {
@@ -410,14 +410,14 @@ ids), multi-platform indexes and Docker media types, and pushes them. JVM only. 
 
 ```shell
 ./gradlew build                 # tests incl. integration tests against registries started with docker compose
-./gradlew nativeTest            # the same tests as native image (GRAALVM_HOME = a GraalVM for JDK 21)
+./gradlew nativeTest            # the same tests as native image (GRAALVM_HOME = a GraalVM for JDK 25)
 ./gradlew resourceTest          # bounded memory with multi-GiB images (-Pkirc.resource.divisor=4 for less RAM)
 ./gradlew reflectionGuard       # no reachability metadata needed (GraalVM JDK)
 ./gradlew :samples:native-cli:nativeSmokeTest
 ./gradlew ktlintCheck           # code style (ktlintFormat fixes what it can)
 ```
 
-Only a JDK 21 and Docker are needed (GraalVM for JDK 21 for the native tasks). Integration tests run against
+Only a JDK 25 and Docker are needed (GraalVM for JDK 25 for the native tasks). Integration tests run against
 registries Gradle starts with `docker compose`; without Docker they are skipped (`-Pkirc.integration=false` skips them
 explicitly). See [integration/README.md](integration/README.md). The Docker parity tests (JVM only) run Docker
 (`docker:dind`, both image stores), crane and zstd in containers pinned by digest, so they need nothing else on the

@@ -17,12 +17,14 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.net.ServerSocket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
 import java.nio.channels.ServerSocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicReference
@@ -116,10 +118,15 @@ class DockerDaemonTest {
                 daemon.source(ImageReference.parse("alpine:3.21")).use { src ->
                     src.root().size shouldBe src.manifest(src.root()).size.toLong()
                 }
+                daemon.load(ImageBuilder.image(Platform("linux", "amd64")).source(), ImageReference.parse("alpine:3.21"))
                 daemon.load(ByteArrayInputStream(byteArrayOf(1, 2, 3, 4)))
                 lastRequest.get() shouldBe "POST /images/load HTTP/1.1"
-                daemon.remove(ImageReference.parse("alpine:3.21"))
+                daemon.remove(ImageReference.parse("alpine:3.21"), force = true)
                 shouldThrow<NotFoundException> { daemon.remove(ImageReference.parse("missing:latest")) }
+            }
+            DockerDaemon.connect(socketPath).let { closed ->
+                closed.close()
+                shouldThrow<IllegalStateException> { closed.exists(ImageReference.parse("alpine:3.21")) }
             }
         } finally {
             server.close()
@@ -224,13 +231,57 @@ class DockerDaemonTest {
             client.request("GET", "/images/alpine%3A3.21/json").use { resp ->
                 resp.status shouldBe 200
             }
+            client.request("POST", "/images/load", "application/x-tar") { out ->
+                out.write("payload".encodeToByteArray())
+            }.use { resp ->
+                resp.status shouldBe 200
+            }
             val insecureEnv = mapOf("DOCKER_TLS_VERIFY" to "0", "DOCKER_CERT_PATH" to dir.toString())
             val httpsClient = DockerEngineClient.parse("https://127.0.0.1:$port", insecureEnv)
             httpsClient.request("GET", "/images/alpine%3A3.21/json").use { resp ->
                 resp.status shouldBe 200
             }
+            // PKCS#1 RSA PRIVATE KEY wrapping round-trip
+            val rsaKey = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair().private
+            val pkcs1 = rsaKey.encoded.copyOfRange(26, rsaKey.encoded.size)
+            val rsaPem = "-----BEGIN RSA PRIVATE KEY-----\n${enc.encodeToString(pkcs1)}\n-----END RSA PRIVATE KEY-----\n"
+            Files.writeString(dir.resolve("key.pem"), rsaPem)
+            DockerEngineClient.parse("tcp://127.0.0.1:$port", env)
+            shouldThrow<IllegalArgumentException> { DockerEngineClient.parse("ftp://127.0.0.1:$port") }
+            shouldThrow<IllegalArgumentException> { DockerEngineClient.parse("tcp://localhost") }
         } finally {
             serverSocket.close()
+            thread.interrupt()
+        }
+    }
+
+    @Test
+    fun `DockerDaemon connects over plain tcp`() {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val thread = Thread.startVirtualThread {
+            try {
+                server.accept().use { sock ->
+                    val input = sock.inputStream.bufferedReader()
+                    while (true) {
+                        val line = input.readLine() ?: break
+                        if (line.isEmpty()) break
+                    }
+                    sock.outputStream.apply {
+                        write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+                        flush()
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            DockerDaemon.connect("tcp://127.0.0.1:$port").use { daemon ->
+                daemon.exists(ImageReference.parse("alpine:3.21")).shouldBeTrue()
+            }
+        } finally {
+            server.close()
             thread.interrupt()
         }
     }

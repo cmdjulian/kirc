@@ -83,9 +83,9 @@ subprojects {
         }
 
         configure<KotlinJvmProjectExtension> {
-            jvmToolchain(21)
+            jvmToolchain(25)
             compilerOptions {
-                jvmTarget = JvmTarget.JVM_21
+                jvmTarget = JvmTarget.JVM_25
                 javaParameters = true
                 freeCompilerArgs.addAll("-Xjsr305=strict")
             }

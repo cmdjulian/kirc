@@ -9,8 +9,13 @@ registries=${2:?registries.sh missing}
 state=${3:?state dir missing}
 work=$state/work
 
+dind_cid=""
+cleanup() {
+  [ -n "$dind_cid" ] && docker rm -f "$dind_cid" > /dev/null 2>&1 || true
+  bash "$registries" down "$state"
+}
 KIRC_IT_REQUIRED=true bash "$registries" up "$state"
-trap 'bash "$registries" down "$state"' EXIT
+trap cleanup EXIT
 rm -rf "$work"
 mkdir -p "$work"
 endpoint() { grep "^$1=" "$state/endpoints.properties" | cut -d= -f2; }
@@ -175,6 +180,25 @@ expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
 expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
 "$kirc" copy "$R3/smoke/app:copied" "oci-archive:-" 2> /dev/null | "$kirc" inspect --json "oci-archive:-" > "$work/pipe-inspect.json"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
+
+step "docker-daemon via dind (tcp:// and http://)"
+dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:27-dind)
+dind_port=$(docker port "$dind_cid" 2375/tcp | tail -n 1 | sed 's/.*://')
+dind_ready=false
+for _ in $(seq 1 60); do
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$dind_port/_ping" || true)" = "200" ]; then
+    dind_ready=true
+    break
+  fi
+  sleep 0.5
+done
+[ "$dind_ready" = "true" ] || fail "dind daemon did not become ready on port $dind_port"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:$R3/smoke/app:copied" 2> "$work/dind-push.txt"
+expect "1 manifests, 2 blobs" "$work/dind-push.txt"
+DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:$R3/smoke/app:copied" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
+expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
+"$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
+expect '"Architecture": "amd64"' "$work/dind-inspect.json"
 
 step "completion"
 "$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"

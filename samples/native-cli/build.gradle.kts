@@ -27,12 +27,17 @@ application {
 }
 
 graalvmNative {
+    val isQuickBuild = providers.gradleProperty("quickBuild").map(String::toBoolean).orElse(false)
     binaries.named("main") {
         imageName = "kirc"
         mainClass = application.mainClass
-        buildArgs.addAll("-O3", "-march=native")
+        quickBuild = isQuickBuild
+        if (!isQuickBuild.get()) {
+            buildArgs.add("-O3")
+        }
+        buildArgs.addAll("-march=native", "--sun-misc-unsafe-memory-access=allow")
         if (System.getProperty("os.name").lowercase().contains("linux")) {
-            buildArgs.add("-H:+StaticExecutableWithDynamicLibC")
+            buildArgs.add("--static-nolibc")
         }
     }
 }
