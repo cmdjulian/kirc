@@ -76,7 +76,7 @@ internal class TarContent private constructor(
             val target = entry.link ?: return entry
             entry = entries[target] ?: return null
         }
-        corrupt("$file: too many links at $name")
+        ArchiveErrors.corrupt("$file: too many links at $name")
     }
 
     /**
@@ -84,9 +84,14 @@ internal class TarContent private constructor(
      * only entries kept by the first pass can be read this way.
      */
     fun read(entry: TarEntry, limit: Int, what: String): ByteArray {
-        if (entry.size > limit) corrupt("$what ${entry.name} in $file is too large: ${entry.size} bytes, at most $limit are allowed")
+        if (entry.size >
+            limit
+        ) {
+            ArchiveErrors.corrupt("$what ${entry.name} in $file is too large: ${entry.size} bytes, at most $limit are allowed")
+        }
         if (!randomAccess) {
-            return metadata[entry.name] ?: corrupt("$what ${entry.name} in $file is not JSON or exceeds the metadata kept in memory")
+            return metadata[entry.name]
+                ?: ArchiveErrors.corrupt("$what ${entry.name} in $file is not JSON or exceeds the metadata kept in memory")
         }
         return open(entry).use { it.readNBytes(entry.size.toInt()) }
     }
@@ -171,7 +176,7 @@ internal class TarContent private constructor(
                             if (entry.dataOffset + entry.size >
                                 fileSize
                             ) {
-                                corrupt("$file is truncated: entry $name ends after the end of the file")
+                                ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
                             }
                             val head = ByteBuffer.allocate(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
                             while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) {
@@ -198,13 +203,17 @@ internal class TarContent private constructor(
 
                     entry.isFile -> {
                         val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
-                        if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) corrupt("$file is truncated in entry $name")
+                        if (head.size.toLong() !=
+                            minOf(entry.size, HEAD_SIZE.toLong())
+                        ) {
+                            ArchiveErrors.corrupt("$file is truncated in entry $name")
+                        }
                         entries[name] = TarEntry(name, entry.size, pass.ordinal, -1, null, head)
                         if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
                             val rest = pass.tar.readNBytes((entry.size - head.size).toInt())
-                            if (head.size + rest.size < entry.size) corrupt("$file is truncated in entry $name")
+                            if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
                             kept += entry.size
-                            if (kept > maxMetadata) corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                            if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
                             metadata[name] = head + rest
                         }
                     }
@@ -215,7 +224,7 @@ internal class TarContent private constructor(
         }
     }
 
-    private fun tooManyEntries(): Nothing = corrupt("$file has more than $maxEntries entries")
+    private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
 
     private fun linkTarget(entry: TarArchiveEntry, name: String): String {
         val target = entry.linkName
@@ -237,7 +246,7 @@ internal class TarContent private constructor(
         is CorruptArchiveException, is NoSuchFileException, is InterruptedException, is Error -> e
 
         // reading a file channel on an interrupted thread closes it: that is an interrupt, not a broken archive
-        is ClosedByInterruptException -> interrupted(e)
+        is ClosedByInterruptException -> ArchiveErrors.interrupted(e)
 
         is IOException, is IllegalArgumentException, is IllegalStateException -> CorruptArchiveException(
             "cannot read archive $file: ${e.message}",
@@ -274,7 +283,7 @@ internal class TarContent private constructor(
 
         /** Moves to byte [offset] of [entry], which must not be behind the current position. */
         fun seek(entry: TarEntry, offset: Long) {
-            while (ordinal < entry.ordinal) next() ?: corrupt("$file changed: entry ${entry.name} not found again")
+            while (ordinal < entry.ordinal) next() ?: ArchiveErrors.corrupt("$file changed: entry ${entry.name} not found again")
             check(ordinal == entry.ordinal && position <= offset) { "cannot seek back to $offset in ${entry.name}" }
             tar.skipNBytes(offset - position)
             position = offset
@@ -301,7 +310,7 @@ internal class TarContent private constructor(
             val n = guarded { pass.tar.read(b, off, minOf(len.toLong(), remaining).toInt()) }
             if (n < 0) {
                 pass.failed = true
-                corrupt("$file is truncated")
+                ArchiveErrors.corrupt("$file is truncated")
             }
             remaining -= n
             pass.position += n
@@ -337,7 +346,7 @@ internal class TarContent private constructor(
             val n = try {
                 channel.read(ByteBuffer.wrap(b, off, minOf(len.toLong(), remaining).toInt()), position)
             } catch (e: ClosedByInterruptException) {
-                throw interrupted(e)
+                throw ArchiveErrors.interrupted(e)
             }
             if (n < 0) throw CorruptArchiveException("archive ends early")
             position += n
