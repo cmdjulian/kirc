@@ -179,68 +179,52 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      *
      * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog interrupts only that
      * thread, so the caller's interrupt flag carries nothing but the caller's own cancel and a timeout can never
-     * swallow it. Interrupting the caller aborts the exchange; a response that still arrives is closed.
+     * swallow it. Interrupting the caller aborts the exchange; a response that still arrives is closed. The caller waits
+     * on a latch, not a `Future` (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel
+     * either throws `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
      */
     private fun send(request: HttpRequest): HttpResponse {
         val timeout = settings.responseTimeout
         if (timeout == null || watchdog == null) return transport.execute(request)
-        // null while running, then the worker's Result, or ABANDONED once the caller gave up: whoever comes second
-        // closes a response nobody will read
-        val outcome = AtomicReference<Any?>()
+        val outcome = AtomicReference<Result<HttpResponse>>()
         val done = CountDownLatch(1)
-        lateinit var pending: PendingExchange
-        val worker = Thread.ofVirtual().name("kirc-exchange").unstarted {
-            val result = runCatching {
-                transport.execute(HttpRequest(request.method, request.uri, request.headers, tracked(request.body, pending)))
-            }
-            if (!outcome.compareAndSet(null, result)) result.getOrNull()?.close()
+        val pending = PendingExchange(timeout.toNanos()) { exchange ->
+            outcome.set(
+                runCatching {
+                    transport.execute(HttpRequest(request.method, request.uri, request.headers, tracked(request.body, exchange)))
+                },
+            )
             done.countDown()
         }
-        pending = PendingExchange(worker, timeout.toNanos())
         watchdog.register(pending)
-        worker.start()
+        pending.start()
         try {
-            // a latch, not a Future: it never drops an interrupt that races the completion (CompletableFuture.get can)
             done.await()
         } catch (e: InterruptedException) {
-            abandon(outcome, worker)
+            pending.worker.interrupt()
+            // nobody reads what the aborted exchange still returns
+            Thread.ofVirtual().name("kirc-exchange").start {
+                pending.worker.join()
+                outcome.get().onSuccess(HttpResponse::close)
+            }
             throw e
         } finally {
             watchdog.unregister(pending)
         }
         val timedOut = pending.finish()
-
-        @Suppress("UNCHECKED_CAST")
-        val result = outcome.get() as Result<HttpResponse>
-        if (Thread.interrupted()) {
-            // the caller was cancelled while the exchange completed: the cancel wins over whatever arrived
-            result.getOrNull()?.close()
-            throw InterruptedException("interrupted while waiting for the response")
-        }
-        val response = result.getOrElse { cause ->
-            if (timedOut) {
-                throw RequestTimeoutException(
-                    "$request: no response within ${timeout.toMillis()} ms",
-                    cause.takeUnless { it is InterruptedException },
-                )
-            }
+        val response = outcome.get().getOrElse { cause ->
+            if (timedOut) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
             throw cause
         }
         if (timedOut) {
             response.close()
-            throw RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms")
+            throw responseTimeout(request, timeout, null)
         }
         return response
     }
 
-    /** The caller was cancelled: aborts the exchange of [worker]; a response it still returns is closed by it or here. */
-    private fun abandon(outcome: AtomicReference<Any?>, worker: Thread) {
-        if (!outcome.compareAndSet(null, ABANDONED)) {
-            @Suppress("UNCHECKED_CAST")
-            (outcome.get() as Result<HttpResponse>).getOrNull()?.close()
-        }
-        worker.interrupt()
-    }
+    private fun responseTimeout(request: HttpRequest, timeout: Duration, cause: Throwable?) =
+        RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms", cause)
 
     /** [body] reporting its read progress to [pending]; in-memory bodies are sent at once and need no tracking. */
     private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
@@ -349,9 +333,6 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         private val RETRY_STATUS = setOf(429, 502, 503, 504)
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private const val DISCARD_LIMIT = 64 * 1024
-
-        /** The outcome of an exchange whose caller gave up waiting, see [send]. */
-        private val ABANDONED = Any()
 
         /** Reads a little of the body so the connection can be reused, then closes it. */
         fun discard(response: HttpResponse) {

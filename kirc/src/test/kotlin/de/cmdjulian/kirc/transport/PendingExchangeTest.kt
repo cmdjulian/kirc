@@ -4,9 +4,11 @@ import de.cmdjulian.kirc.RequestTimeoutException
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.net.URI
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
@@ -20,26 +22,24 @@ class PendingExchangeTest {
 
     @Test
     fun `a timeout interrupts the worker and reports true, never the caller`() {
-        val worker = Thread.ofVirtual().unstarted {}
-        val pending = PendingExchange(worker, timeoutNanos = 10L)
+        val pending = PendingExchange(timeoutNanos = 10L) {}
 
         pending.check(System.nanoTime() + 1_000_000_000L)
 
-        worker.isInterrupted.shouldBeTrue()
+        pending.worker.isInterrupted.shouldBeTrue()
         Thread.currentThread().isInterrupted.shouldBeFalse()
         pending.finish().shouldBeTrue()
     }
 
     @Test
     fun `finish returns false when no timeout occurred, and a later check does nothing`() {
-        val worker = Thread.ofVirtual().unstarted {}
-        val pending = PendingExchange(worker, timeoutNanos = 60_000_000_000L)
+        val pending = PendingExchange(timeoutNanos = 60_000_000_000L) {}
         pending.touch()
         pending.check(System.nanoTime())
 
         pending.finish().shouldBeFalse()
         pending.check(System.nanoTime() + 120_000_000_000L)
-        worker.isInterrupted.shouldBeFalse()
+        pending.worker.isInterrupted.shouldBeFalse()
     }
 
     @Test
@@ -130,6 +130,50 @@ class PendingExchangeTest {
         HttpExecutor(transport, settings).use { executor ->
             shouldThrow<RequestTimeoutException> { executor.execute(request) }
             Thread.currentThread().isInterrupted.shouldBeFalse()
+        }
+    }
+
+    @Test
+    fun `a transport failing on the watchdog's interrupt times out with that failure as cause`() {
+        val transport = object : HttpTransport {
+            override fun execute(request: HttpRequest): HttpResponse {
+                try {
+                    Thread.sleep(Duration.ofSeconds(20))
+                } catch (e: InterruptedException) {
+                    throw IOException("exchange aborted", e)
+                }
+                error("not interrupted")
+            }
+
+            override fun close() = Unit
+        }
+        HttpExecutor(transport, settings.copy(maxAttempts = 1)).use { executor ->
+            val timeout = shouldThrow<RequestTimeoutException> { executor.execute(request) }
+            timeout.cause.shouldBeInstanceOf<IOException>().message shouldBe "exchange aborted"
+        }
+    }
+
+    @Test
+    fun `a response that still arrives after the timeout is closed and the call times out`() {
+        val closed = CountDownLatch(1)
+        val transport = object : HttpTransport {
+            override fun execute(request: HttpRequest): HttpResponse {
+                try {
+                    Thread.sleep(Duration.ofSeconds(20))
+                } catch (_: InterruptedException) {
+                    // the response was on its way when the watchdog fired
+                }
+                val body = object : ByteArrayInputStream(ByteArray(4)) {
+                    override fun close() = closed.countDown()
+                }
+                return HttpResponse(200, Headers.EMPTY, body)
+            }
+
+            override fun close() = Unit
+        }
+        HttpExecutor(transport, settings).use { executor ->
+            shouldThrow<RequestTimeoutException> { executor.execute(request) }.cause shouldBe null
+            closed.await(10, TimeUnit.SECONDS).shouldBeTrue()
         }
     }
 
