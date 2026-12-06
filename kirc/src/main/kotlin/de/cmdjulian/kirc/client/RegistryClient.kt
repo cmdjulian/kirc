@@ -37,6 +37,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -372,6 +373,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
             }
             return size
+        } catch (e: ClosedByInterruptException) {
+            throw InterruptedException(e.message).apply { initCause(e) }
         } finally {
             Files.deleteIfExists(temp)
         }

@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.docker
 
+import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.archive.ArchiveImageSource
@@ -24,6 +25,7 @@ import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.URLEncoder
+import java.nio.channels.ClosedByInterruptException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +54,21 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         val response = engine.request("GET", path)
         return response.use { res ->
             if (res.status !in 200..299) throw engine.errorOf("GET", path, res)
-            val archive = ImageArchive.open(res.body)
+            val body = object : FilterInputStream(res.body) {
+                override fun read(): Int = mapped { super.read() }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = mapped { super.read(b, off, len) }
+
+                private inline fun <T> mapped(block: () -> T): T = try {
+                    block()
+                } catch (e: IOException) {
+                    if (e is ClosedByInterruptException || Thread.interrupted()) {
+                        throw InterruptedException(e.message).apply { initCause(e) }
+                    }
+                    throw NetworkException("docker daemon GET $path: ${e.message}", e)
+                }
+            }
+            val archive = ImageArchive.open(body)
             try {
                 DaemonImageSource(archive, archive.image().source() as ArchiveImageSource)
             } catch (t: Throwable) {
@@ -80,7 +96,14 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         }
         response.use { res ->
             if (res.status !in 200..299) throw engine.errorOf("POST", path, res)
-            val body = res.body.readAllBytes().decodeToString()
+            val body = try {
+                res.body.readAllBytes().decodeToString()
+            } catch (e: IOException) {
+                if (e is ClosedByInterruptException || Thread.interrupted()) {
+                    throw InterruptedException(e.message).apply { initCause(e) }
+                }
+                throw NetworkException("docker daemon POST $path: ${e.message}", e)
+            }
             checkLoadErrors(res.status, body)
         }
     }

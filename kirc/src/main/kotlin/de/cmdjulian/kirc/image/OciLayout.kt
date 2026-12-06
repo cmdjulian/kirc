@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -40,6 +41,8 @@ internal object OciLayout {
             } catch (_: AtomicMoveNotSupportedException) {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
             }
+        } catch (e: ClosedByInterruptException) {
+            throw InterruptedException(e.message).apply { initCause(e) }
         } finally {
             Files.deleteIfExists(temp)
         }

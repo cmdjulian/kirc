@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.model.ManifestResponse
+import io.airlift.compress.v3.MalformedInputException
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
@@ -264,7 +265,7 @@ internal class TarContent private constructor(
         // reading a file channel on an interrupted thread closes it: that is an interrupt, not a broken archive
         is ClosedByInterruptException -> ArchiveErrors.interrupted(e)
 
-        is IOException, is IllegalArgumentException, is IllegalStateException -> CorruptArchiveException(
+        is IOException, is IllegalArgumentException, is IllegalStateException, is MalformedInputException -> CorruptArchiveException(
             "cannot read archive $file: ${e.message}",
             e,
         )

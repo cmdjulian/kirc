@@ -135,7 +135,14 @@ internal class DockerEngineClient private constructor(
     }
 
     fun errorOf(method: String, path: String, response: Response): RuntimeException {
-        val message = runCatching { response.body.readNBytes(ERROR_BODY_LIMIT).decodeToString().trim() }.getOrDefault("")
+        val message = try {
+            response.body.readNBytes(ERROR_BODY_LIMIT).decodeToString().trim()
+        } catch (e: IOException) {
+            if (e is ClosedByInterruptException || Thread.interrupted()) {
+                throw InterruptedException(e.message).apply { initCause(e) }
+            }
+            ""
+        }
         val detail = if (message.isEmpty()) "HTTP ${response.status}" else "HTTP ${response.status}: $message"
         return when (response.status) {
             404 -> NotFoundException("docker daemon $method $path: $detail")
@@ -257,7 +264,7 @@ internal class DockerEngineClient private constructor(
 
         private fun parseStatus(line: String): Int {
             val parts = line.split(' ', limit = 3)
-            require(parts.size >= 2 && parts[0].startsWith("HTTP/")) { "invalid HTTP status line: $line" }
+            if (parts.size < 2 || !parts[0].startsWith("HTTP/")) throw IOException("invalid HTTP status line: $line")
             return parts[1].toIntOrNull() ?: throw IOException("invalid HTTP status code in: $line")
         }
 
@@ -325,7 +332,11 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
         if (eof) return -1
         if (remaining == 0) {
             val sizeLine = readLineAscii() ?: throw EOFException("unexpected EOF in chunked stream")
-            val size = sizeLine.substringBefore(';').trim().toInt(16)
+            val size = try {
+                sizeLine.substringBefore(';').trim().toInt(16)
+            } catch (e: NumberFormatException) {
+                throw IOException("malformed chunk size: $sizeLine", e)
+            }
             if (size == 0) {
                 eof = true
                 // consume trailing CRLF
