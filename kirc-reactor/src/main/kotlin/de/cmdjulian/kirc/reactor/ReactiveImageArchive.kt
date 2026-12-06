@@ -15,7 +15,6 @@ import reactor.core.publisher.Mono
 import reactor.core.publisher.SignalType
 import java.io.InputStream
 import java.nio.file.Path
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -109,25 +108,37 @@ public class ReactiveImageArchive private constructor(
         public fun open(input: InputStream, vararg options: ArchiveOption): Mono<ReactiveImageArchive> =
             open { ImageArchive.open(input, *options) }
 
+        /** The state of [open] before the archive was emitted. */
+        private val NONE = Any()
+
+        /** The state of [open] after its subscription was cancelled before the archive was emitted. */
+        private val CANCELLED = Any()
+
         /**
          * Every subscription opens the archive on a scheduler of its own, which the archive owns from then on; if the
          * opening fails or the subscription is disposed, the scheduler is closed (after the cancellation reached the
          * call, so its failure is not signalled). Disposing interrupts the opening; an archive opened for a
-         * subscription that was disposed before it was emitted is closed. One dropped downstream after it was emitted is
-         * not (see the class documentation).
+         * subscription that was disposed before it was emitted is closed, also when the cancel races with the opening
+         * call returning. One dropped downstream after it was emitted is not (see the class documentation).
+         *
+         * Emitting and cancelling hand over through one state: emitting claims it (`NONE` to the facade), a cancel
+         * marks it `CANCELLED`; whichever comes second sees the other, so exactly one side closes what was opened.
          */
         private fun open(open: () -> ImageArchive): Mono<ReactiveImageArchive> = Mono.defer {
             val threads = VirtualThreadScheduler("kirc-archive")
-            val produced = AtomicReference<ReactiveImageArchive>()
-            val emitted = AtomicBoolean()
+            val state = AtomicReference<Any>(NONE)
             threads.mono(open)
-                .map { ReactiveImageArchive(it, threads).also(produced::set) }
-                .doOnNext { emitted.set(true) }
-                .doFinally {
+                .handle<ReactiveImageArchive> { archive, sink ->
+                    val facade = ReactiveImageArchive(archive, threads)
+                    if (state.compareAndSet(NONE, facade)) sink.next(facade) else runCatching { facade.close() }
+                }.doFinally {
                     when (it) {
                         SignalType.ON_COMPLETE -> Unit
-                        SignalType.ON_ERROR -> produced.get()?.let { a -> runCatching { a.close() } } ?: threads.shutdown()
-                        else -> if (!emitted.get()) produced.get()?.let { a -> runCatching { a.close() } } ?: threads.close()
+
+                        SignalType.ON_ERROR -> (state.get() as? ReactiveImageArchive)?.let { a -> runCatching { a.close() } }
+                            ?: threads.shutdown()
+
+                        else -> if (state.getAndSet(CANCELLED) === NONE) threads.close()
                     }
                 }
         }.doOnDiscard(AutoCloseable::class.java) { it.close() }
