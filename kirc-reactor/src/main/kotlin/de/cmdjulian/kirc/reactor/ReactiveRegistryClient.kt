@@ -210,8 +210,10 @@ public class ReactiveRegistryClient internal constructor(
         // called on a request and after each page; the flag lets only one of them fetch
         fun next() {
             if (sink.isCancelled || sink.requestedFromDownstream() == 0L || !fetching.compareAndSet(false, true)) return
+            val slot = Disposables.swap()
+            current.replace(slot)
             @Suppress("CallingSubscribeInNonBlockingScope") // deliberate, see above; nothing here blocks
-            current.replace(
+            slot.update(
                 fetch(last).subscribe({ page ->
                     sink.next(page)
                     last = page.last
