@@ -207,5 +207,8 @@ expect '"Architecture": "amd64"' "$work/dind-inspect.json"
 step "completion"
 "$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
 
+step "update help"
+"$kirc" update --help | grep -q -- '--check' || fail "update --help missing --check"
+
 echo
 echo "smoke test passed: $kirc"

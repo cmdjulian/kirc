@@ -31,6 +31,7 @@ internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
             LoginCommand(),
             LogoutCommand(),
             SyncCommand(),
+            UpdateCommand(),
             VersionCommand(),
             SuspendingCompletionCommand(name = "completion"),
         )
