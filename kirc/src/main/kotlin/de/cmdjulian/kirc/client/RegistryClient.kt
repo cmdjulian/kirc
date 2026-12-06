@@ -409,13 +409,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         read(verifyingBlob(repository, digest, expectedSize, strictSize = false), reader)
 
     @Throws(IOException::class, InterruptedException::class)
-    internal fun <T> blob(
-        repository: RepositoryRef,
-        digest: Digest,
-        expectedSize: Long,
-        strictSize: Boolean,
-        reader: BlobReader<T>,
-    ): T = read(verifyingBlob(repository, digest, expectedSize, strictSize), reader)
+    internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, strictSize: Boolean, reader: BlobReader<T>): T =
+        read(verifyingBlob(repository, digest, expectedSize, strictSize), reader)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {
