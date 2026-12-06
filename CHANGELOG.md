@@ -19,7 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- `PendingExchange.finish()` preserves an already-pending caller interrupt flag instead of clearing it as a watchdog timeout
+- A cancel (interrupt) of a call waiting for response headers is never swallowed by a response timeout: the exchange runs on a
+  virtual thread of its own that the watchdog interrupts, so the caller's interrupt flag only ever carries the caller's own
+  cancel (previously both shared one flag, and a cancel arriving after the watchdog fired was reported as a timeout and lost).
+  A response that arrives after the caller was cancelled is closed. Custom `HttpTransport`s no longer see the caller's
+  thread locals in `execute` while a response timeout is set
 
 ## [2.0.0-RC1]
 

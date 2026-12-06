@@ -5,20 +5,15 @@ import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * An exchange of [thread] waiting in `HttpTransport.execute` for the response headers. If neither request body
- * progress ([touch]) nor the response arrives within the timeout, the watchdog interrupts [thread], which aborts the
- * exchange by the transport contract; [finish] then tells the timeout apart from an interrupt by someone else.
+ * An exchange that [worker] runs in `HttpTransport.execute` while it waits for the response headers. If neither request
+ * body progress ([touch]) nor the response arrives within the timeout, the watchdog interrupts [worker], which aborts
+ * the exchange by the transport contract. [worker] is a thread of its own, never the caller's: the caller's interrupt
+ * flag stays its own, so a cancel by the caller can never be mistaken for a timeout or swallowed by one.
  */
-internal class PendingExchange(private val thread: Thread, private val timeoutNanos: Long) : Watched {
+internal class PendingExchange(private val worker: Thread, private val timeoutNanos: Long) : Watched {
     @Volatile
     private var lastActivity = System.nanoTime()
     private val state = AtomicInteger(WAITING)
-
-    @Volatile
-    private var interruptSent = false
-
-    @Volatile
-    private var alreadyInterrupted = false
 
     /** Records progress of the request body. */
     fun touch() {
@@ -26,27 +21,11 @@ internal class PendingExchange(private val thread: Thread, private val timeoutNa
     }
 
     override fun check(now: Long) {
-        if (now - lastActivity > timeoutNanos && state.compareAndSet(WAITING, TIMED_OUT)) {
-            if (thread.isInterrupted) {
-                alreadyInterrupted = true
-            } else {
-                thread.interrupt()
-            }
-            interruptSent = true
-        }
+        if (now - lastActivity > timeoutNanos && state.compareAndSet(WAITING, TIMED_OUT)) worker.interrupt()
     }
 
-    /**
-     * Stops watching. Returns whether the exchange timed out; the watchdog's interrupt is consumed then, so it does
-     * not leak into later blocking calls, while an interrupt that was already pending on [thread] is preserved.
-     */
-    fun finish(): Boolean {
-        if (state.compareAndSet(WAITING, DONE)) return false
-        while (!interruptSent) Thread.onSpinWait()
-        if (alreadyInterrupted) return false
-        Thread.interrupted()
-        return true
-    }
+    /** Stops watching. Returns whether the exchange timed out. */
+    fun finish(): Boolean = !state.compareAndSet(WAITING, DONE) && state.get() == TIMED_OUT
 
     private companion object {
         const val WAITING = 0
