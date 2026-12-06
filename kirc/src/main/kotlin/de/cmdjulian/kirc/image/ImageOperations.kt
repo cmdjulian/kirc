@@ -366,7 +366,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val sameRegistry =
             settings.mount && repository.registry == destination.registry && repository != destination.repositoryRef
         val mountFrom = repository.takeIf { sameRegistry }
-        val parallelism = settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers)
+        val parallelism =
+            settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers)
         val result = copyGraph(
             graph,
             resolver,

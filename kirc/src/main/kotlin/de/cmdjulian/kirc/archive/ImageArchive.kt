@@ -561,7 +561,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
         override fun config(descriptor: Descriptor): ConfigResponse = wrapInvalid {
             descriptor.decodeData()?.let { return@wrapInvalid ConfigResponse(it, descriptor.digest).also { c -> c.parsed } }
-            ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest).also { it.parsed }
+            ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest).also {
+                it.parsed
+            }
         }
 
         private inline fun <T> wrapInvalid(block: () -> T): T = try {

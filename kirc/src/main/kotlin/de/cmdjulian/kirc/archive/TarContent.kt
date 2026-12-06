@@ -201,7 +201,11 @@ internal class TarContent private constructor(
                                 val rest = tar.readNBytes((entry.size - head.size).toInt())
                                 if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
                                 kept += entry.size
-                                if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                                if (kept >
+                                    maxMetadata
+                                ) {
+                                    ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                                }
                                 metadata[name] = head + rest
                             }
                         }

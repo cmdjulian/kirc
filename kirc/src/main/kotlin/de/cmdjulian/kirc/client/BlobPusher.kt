@@ -49,7 +49,11 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
         val size = source.size
         return when {
             known != null && size != null && size <= MONOLITHIC_MAX ->
-                PushedBlob(client.completeUpload(session, known, bounded(source.body(0, size), size, known)), size, PushedBlob.Outcome.UPLOADED)
+                PushedBlob(
+                    client.completeUpload(session, known, bounded(source.body(0, size), size, known)),
+                    size,
+                    PushedBlob.Outcome.UPLOADED,
+                )
 
             chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
 

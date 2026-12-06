@@ -149,7 +149,10 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
             val entry = root.copy(annotations = annotations)
             val others = existing?.manifests.orEmpty().filter { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] != name }
             val index =
-                (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(mediaType = MediaTypes.OCI_INDEX, manifests = others + entry)
+                (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(
+                    mediaType = MediaTypes.OCI_INDEX,
+                    manifests = others + entry,
+                )
             OciLayout.writeAtomically(indexFile) { it.write(index.encode()) }
         }
     }

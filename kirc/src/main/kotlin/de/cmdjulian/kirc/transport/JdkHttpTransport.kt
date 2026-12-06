@@ -149,7 +149,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         bodyFailure: AtomicReference<Throwable>,
         exchangeEnded: AtomicBoolean,
     ): JdkRequest {
-        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies, bodyFailure, exchangeEnded))
+        val builder =
+            JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies, bodyFailure, exchangeEnded))
         request.headers.toMap().forEach { (name, values) ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
