@@ -15,6 +15,8 @@ import reactor.core.publisher.Mono
 import reactor.core.publisher.SignalType
 import java.io.InputStream
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * An [ImageArchive] for Reactor: what reads the archive ([open], [metadata], [blob], [verify]) returns a lazy [Mono]
@@ -108,13 +110,16 @@ public class ReactiveImageArchive private constructor(
          */
         private fun open(open: () -> ImageArchive): Mono<ReactiveImageArchive> = Mono.defer {
             val threads = VirtualThreadScheduler("kirc-archive")
+            val produced = AtomicReference<ReactiveImageArchive>()
+            val emitted = AtomicBoolean()
             threads.mono(open)
-                .map { ReactiveImageArchive(it, threads) }
+                .map { ReactiveImageArchive(it, threads).also(produced::set) }
+                .doOnNext { emitted.set(true) }
                 .doFinally {
                     when (it) {
                         SignalType.ON_COMPLETE -> Unit
-                        SignalType.ON_ERROR -> threads.shutdown()
-                        else -> threads.close()
+                        SignalType.ON_ERROR -> produced.get()?.let { a -> runCatching { a.close() } } ?: threads.shutdown()
+                        else -> if (!emitted.get()) produced.get()?.let { a -> runCatching { a.close() } } ?: threads.close()
                     }
                 }
         }.doOnDiscard(AutoCloseable::class.java) { it.close() }
