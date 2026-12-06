@@ -332,9 +332,18 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest): InputStream = AbortingInputStream(verifyingBlob(repository, digest))
 
-    private fun verifyingBlob(repository: RepositoryRef, digest: Digest): DigestingInputStream {
+    @Throws(InterruptedException::class)
+    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long): InputStream =
+        AbortingInputStream(verifyingBlob(repository, digest, expectedSize))
+
+    private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
         val input = openBlob(repository, digest, 0, null)
-        val size = input.firstLength
+        val firstLength = input.firstLength
+        if (expectedSize != null && firstLength != null && firstLength != expectedSize) {
+            input.close()
+            throw DigestMismatchException(digest, null, "size mismatch: expected $expectedSize bytes, got $firstLength")
+        }
+        val size = expectedSize ?: firstLength
         return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
     }
 
@@ -390,6 +399,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun <T> blob(repository: RepositoryRef, digest: Digest, reader: BlobReader<T>): T =
         read(verifyingBlob(repository, digest), reader)
+
+    @Throws(IOException::class, InterruptedException::class)
+    internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, reader: BlobReader<T>): T =
+        read(verifyingBlob(repository, digest, expectedSize), reader)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {

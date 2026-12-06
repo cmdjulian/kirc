@@ -34,7 +34,7 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
             failures.remove(descriptor.digest)
             val input = try {
                 if (offset == 0L && (length == null || length == descriptor.size)) {
-                    client.blob(repository, descriptor.digest)
+                    client.blob(repository, descriptor.digest, descriptor.size)
                 } else {
                     client.blobRange(repository, descriptor.digest, offset, length)
                 }

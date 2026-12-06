@@ -220,7 +220,7 @@ internal class TarContent private constructor(
                 }
             }
             // the end of the tar must also be the end of the compressed stream, else the archive was cut
-            drain(pass.tar)
+            drain(pass.decompressed)
         }
     }
 
@@ -260,10 +260,9 @@ internal class TarContent private constructor(
 
     /** One sequential read of a compressed archive from its start. */
     private inner class Pass : Closeable {
-        val tar =
-            TarArchiveInputStream(
-                compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow),
-            )
+        val decompressed: InputStream =
+            compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow)
+        val tar = TarArchiveInputStream(decompressed)
 
         /** The ordinal of the current entry, `-1` before the first one. */
         var ordinal = -1

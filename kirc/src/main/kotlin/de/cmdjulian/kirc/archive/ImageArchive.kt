@@ -163,9 +163,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
      */
     @Throws(IOException::class)
     public fun verify() {
-        val layers = LinkedHashMap<Digest, LayerDiffId>()
-        images.forEach { image -> diffIds(image.graph()).forEach { layers.putIfAbsent(it.layer.digest, it) } }
-        verifyLayers(layers.values.toList())
+        val layers = LinkedHashSet<LayerDiffId>()
+        images.forEach { image -> layers += diffIds(image.graph()) }
+        verifyLayers(layers.toList())
     }
 
     override fun close() {
