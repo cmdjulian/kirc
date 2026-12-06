@@ -15,20 +15,28 @@ import de.cmdjulian.kirc.kircLogger
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
 import io.github.oshai.kotlinlogging.KLogger
+import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
@@ -43,23 +51,40 @@ internal class AuthContext(val authorizer: Authorizer, val registry: Registry, v
  * The HTTP plumbing above an [HttpTransport]: `User-Agent`, authentication, redirects, retries, timeouts for stalled
  * exchanges (waiting for headers, reading bodies), logging and mapping of error responses to [RegistryException]s.
  *
- * Thread-safe. Closing it stops the watchdog; the transport belongs to the caller.
+ * Thread-safe. Closing it fails running calls with `IllegalStateException`, whether they wait for response headers,
+ * pause before a retry or read a response body (their exchanges are aborted, the callers' threads are not interrupted),
+ * and stops the watchdog; the transport belongs to the caller and stays open.
  */
 internal class HttpExecutor(private val transport: HttpTransport, val settings: HttpSettings = HttpSettings()) : AutoCloseable {
     private val watchdog = listOfNotNull(settings.idleTimeout, settings.responseTimeout).minOrNull()
         ?.let { Watchdog(Watchdog.periodFor(it)) }
+    private val running = ConcurrentHashMap.newKeySet<RunningCall>()
+    private val closed = AtomicBoolean()
+
+    /** Counted down by [close], so retry pauses end at once. */
+    private val closing = CountDownLatch(1)
+
+    /** Response bodies handed out and not closed yet; [close] aborts them. */
+    private val openBodies: MutableSet<ResponseBodyStream> = ConcurrentHashMap.newKeySet()
 
     /**
      * Executes [request], following redirects (at most [HttpSettings.maxRedirects], `Authorization` is dropped when
      * the scheme, host or port changes), retrying transient failures and, with [auth], authenticating against the
      * registry and retrying once after a 401. Returns the final response whatever its status; the caller closes it.
      *
+     * With [retryPostSend] `false` (for requests the registry may have committed before failing, like `DELETE`), an
+     * idempotent request is not repeated after an I/O error once it was sent, nor after a 502, 503 or 504; a 429 is
+     * still retried, since the registry did not process the request.
+     *
      * @throws NetworkException if the connection failed after all attempts
+     * @throws IOException if the request body's source cannot be opened or read (e.g. a deleted file); such a failure
+     *   is the caller's, so it is thrown as is and never retried
      * @throws RequestTimeoutException if connecting timed out after all attempts, or the response headers did not
      *   arrive within [HttpSettings.responseTimeout]
      * @throws UnexpectedStatusException if there were too many redirects
      */
-    fun execute(request: HttpRequest, auth: AuthContext? = null): HttpResponse {
+    fun execute(request: HttpRequest, auth: AuthContext? = null, retryPostSend: Boolean = true): HttpResponse {
+        check(!closed.get()) { "client is closed" }
         val original = request.withHeaders(request.headers.with("User-Agent", settings.userAgent))
         val origin = Origin.of(original.uri)
         var hop = original
@@ -73,7 +98,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 auth != null -> auth.authorizer.authorize(hop, auth.registry, scopes)
                 else -> hop
             }
-            val response = executeWithRetries(toSend)
+            val response = executeWithRetries(toSend, retryPostSend)
 
             if (response.status == 401 && auth != null && sameOrigin && !authRetried) {
                 val retryScopes = try {
@@ -148,24 +173,27 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
-    private fun executeWithRetries(request: HttpRequest): HttpResponse {
+    private fun executeWithRetries(request: HttpRequest, retryPostSend: Boolean): HttpResponse {
         var attempt = 1
         while (true) {
             val started = System.nanoTime()
+            val sourceFailure = AtomicReference<IOException>()
             val response = try {
-                watched(request, send(request))
+                watched(request, send(request, sourceFailure))
             } catch (e: IOException) {
                 log(request, attempt, started) { "failed: ${e.javaClass.simpleName}: ${e.message}" }
-                if (attempt >= settings.maxAttempts || !isRetryable(request, e)) throw networkError(request, e)
-                Thread.sleep(backoff(attempt++))
+                // the transport reports a failing body source like a network failure; it is the caller's, not retryable
+                sourceFailure.get()?.let { throw it }
+                if (attempt >= settings.maxAttempts || !isRetryable(request, e, retryPostSend)) throw networkError(request, e)
+                pause(backoff(attempt++))
                 continue
             }
             log(request, attempt, started) { "${response.status}" }
-            if (attempt < settings.maxAttempts && response.status in RETRY_STATUS && request.isIdempotent()) {
+            if (attempt < settings.maxAttempts && isRetryable(request, response.status, retryPostSend)) {
                 val delay = retryAfter(response.headers) ?: backoff(attempt)
                 if (delay <= settings.maxRetryAfter) {
                     discard(response)
-                    Thread.sleep(delay)
+                    pause(delay)
                     attempt++
                     continue
                 }
@@ -177,58 +205,140 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     /**
      * Sends [request], aborting it if the response headers do not arrive within [HttpSettings.responseTimeout].
      *
-     * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog interrupts only that
-     * thread, so the caller's interrupt flag carries nothing but the caller's own cancel and a timeout can never
-     * swallow it. Interrupting the caller aborts the exchange; a response that still arrives is closed. The caller waits
-     * on a latch, not a `Future` (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel
-     * either throws `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
+     * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog and [close] interrupt
+     * only that thread, never the caller's, so the caller's interrupt flag carries nothing but the caller's own cancel
+     * and neither a timeout nor closing can swallow it or leave a stray interrupt behind. Interrupting the caller aborts
+     * the exchange; a response that still arrives is closed. The caller waits on a latch, not a `Future`
+     * (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel either throws
+     * `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
+     *
+     * @throws IllegalStateException if the client is closed before or while the exchange runs
      */
-    private fun send(request: HttpRequest): HttpResponse {
-        val timeout = settings.responseTimeout
-        if (timeout == null || watchdog == null) return transport.execute(request)
+    private fun send(original: HttpRequest, sourceFailure: AtomicReference<IOException>): HttpResponse {
+        check(!closed.get()) { "client is closed" }
+        val request = HttpRequest(original.method, original.uri, original.headers, sourced(original.body, sourceFailure))
+        val timeout = settings.responseTimeout?.takeIf { watchdog != null }
         val outcome = AtomicReference<Result<HttpResponse>>()
         val done = CountDownLatch(1)
-        val pending = PendingExchange(timeout.toNanos()) { exchange ->
-            outcome.set(
-                runCatching {
-                    transport.execute(HttpRequest(request.method, request.uri, request.headers, tracked(request.body, exchange)))
-                },
-            )
+        val pending = PendingExchange(timeout?.toNanos() ?: Long.MAX_VALUE) { exchange ->
+            val body = if (timeout != null) tracked(request.body, exchange) else request.body
+            outcome.set(runCatching { transport.execute(HttpRequest(request.method, request.uri, request.headers, body)) })
             done.countDown()
         }
-        watchdog.register(pending)
-        pending.start()
+        val call = RunningCall(pending, done)
+        running.add(call)
         try {
-            done.await()
-        } catch (e: InterruptedException) {
-            pending.worker.interrupt()
-            // nobody reads what the aborted exchange still returns
-            Thread.ofVirtual().name("kirc-exchange").start {
-                pending.worker.join()
-                outcome.get().onSuccess(HttpResponse::close)
+            // a close() that iterated before the call was added must still be seen
+            check(!closed.get()) { "client is closed" }
+            if (timeout != null) watchdog?.register(pending)
+            pending.start()
+            try {
+                done.await()
+            } catch (e: InterruptedException) {
+                abandon(pending, outcome)
+                throw e
+            } finally {
+                if (timeout != null) watchdog?.unregister(pending)
             }
-            throw e
+            if (call.aborted) {
+                abandon(pending, outcome)
+                throw IllegalStateException("client is closed", outcome.get()?.exceptionOrNull())
+            }
+            val timedOut = pending.finish()
+            val response = outcome.get().getOrElse { cause ->
+                if (timedOut && timeout != null) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
+                throw cause
+            }
+            if (timedOut && timeout != null) {
+                response.close()
+                throw responseTimeout(request, timeout, null)
+            }
+            return response
         } finally {
-            watchdog.unregister(pending)
+            running.remove(call)
         }
-        val timedOut = pending.finish()
-        val response = outcome.get().getOrElse { cause ->
-            if (timedOut) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
-            throw cause
+    }
+
+    /** Aborts the exchange of [pending]; nobody reads what it still returns, so a late response is closed. */
+    private fun abandon(pending: PendingExchange, outcome: AtomicReference<Result<HttpResponse>>) {
+        pending.worker.interrupt()
+        Thread.ofVirtual().name("kirc-exchange").start {
+            pending.worker.join()
+            outcome.get()?.onSuccess(HttpResponse::close)
         }
-        if (timedOut) {
-            response.close()
-            throw responseTimeout(request, timeout, null)
+    }
+
+    /** A running [send]: [abort] interrupts its exchange's worker (never the caller) and wakes the waiting caller. */
+    private class RunningCall(private val pending: PendingExchange, private val done: CountDownLatch) {
+        @Volatile
+        var aborted = false
+            private set
+
+        fun abort() {
+            aborted = true
+            pending.worker.interrupt()
+            done.countDown()
         }
-        return response
+    }
+
+    /**
+     * Waits [delay] before a retry, or less if the executor is closed meanwhile.
+     *
+     * @throws IllegalStateException if the executor is closed
+     * @throws InterruptedException if the calling thread is interrupted
+     */
+    private fun pause(delay: Duration) {
+        if (closing.await(delay.toNanos(), TimeUnit.NANOSECONDS)) throw IllegalStateException("client is closed")
+    }
+
+    /** Reads [delegate], recording the first source [IOException] (but an interrupt) in [failure]. */
+    private class SourceInputStream(delegate: InputStream, private val failure: AtomicReference<IOException>) :
+        FilterInputStream(delegate) {
+        override fun read(): Int = recorded(failure) { super.read() }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = recorded(failure) { super.read(b, off, len) }
+
+        override fun skip(n: Long): Long = recorded(failure) { super.skip(n) }
+
+        override fun available(): Int = recorded(failure) { super.available() }
     }
 
     private fun responseTimeout(request: HttpRequest, timeout: Duration, cause: Throwable?) =
         RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms", cause)
 
-    /** [body] reporting its read progress to [pending]; in-memory bodies are sent at once and need no tracking. */
-    private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
+    /**
+     * [body] recording the first [IOException] its source throws when opened or read in [failure], to tell it apart
+     * from a transport failure. A file becomes a stream for that. Interrupts are not recorded: they are cancels.
+     */
+    private fun sourced(body: RequestBody, failure: AtomicReference<IOException>): RequestBody = when (body) {
         is RequestBody.Empty, is RequestBody.Bytes -> body
+
+        is RequestBody.File -> RequestBody.Stream(
+            body.length,
+            { SourceInputStream(recorded(failure) { Files.newInputStream(body.path) }, failure) },
+            body.contentType,
+        )
+
+        is RequestBody.Stream -> RequestBody.Stream(
+            body.length,
+            { SourceInputStream(recorded(failure) { body.opener.open() }, failure) },
+            body.contentType,
+        )
+    }
+
+    /** [body] reporting its read progress to [pending]; small in-memory bodies are sent at once and need no tracking. */
+    private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
+        is RequestBody.Empty -> body
+
+        is RequestBody.Bytes -> if (body.bytes.size <= BYTES_TRACKING_THRESHOLD) {
+            body
+        } else {
+            RequestBody.Stream(
+                body.bytes.size.toLong(),
+                { ProgressInputStream(ByteArrayInputStream(body.bytes), pending::touch) },
+                body.contentType,
+            )
+        }
 
         is RequestBody.File -> RequestBody.Stream(
             body.length,
@@ -243,14 +353,18 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         )
     }
 
-    private fun isRetryable(request: HttpRequest, e: IOException): Boolean = when (e) {
+    private fun isRetryable(request: HttpRequest, e: IOException, retryPostSend: Boolean): Boolean = when (e) {
         is SSLException -> false
 
         // Nothing was sent, so even non-idempotent requests can be repeated.
         is ConnectException, is HttpConnectTimeoutException -> true
 
-        else -> request.isIdempotent()
+        else -> retryPostSend && request.isIdempotent()
     }
+
+    /** A 429 means the registry did not process the request, so it is retried even without [retryPostSend]. */
+    private fun isRetryable(request: HttpRequest, status: Int, retryPostSend: Boolean): Boolean =
+        status in RETRY_STATUS && request.isIdempotent() && (retryPostSend || status == 429)
 
     private fun HttpRequest.isIdempotent() = method in IDEMPOTENT
 
@@ -290,11 +404,22 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
-    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse = HttpResponse(
-        response.status,
-        response.headers,
-        ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout),
-    )
+    /**
+     * [response] with its body tracked: it times out when idle and [close] aborts it. A response arriving after [close]
+     * is closed at once.
+     *
+     * @throws IllegalStateException if the executor is closed
+     */
+    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse {
+        val body = ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        openBodies.add(body)
+        // close() may have run between the add and here; it either aborted the body already or we do it now
+        if (closed.get()) {
+            body.abort()
+            throw IllegalStateException("client is closed")
+        }
+        return HttpResponse(response.status, response.headers, body)
+    }
 
     private inline fun log(request: HttpRequest, attempt: Int, started: Long, crossinline outcome: () -> String) {
         LOGGER.debug {
@@ -305,6 +430,10 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        closing.countDown()
+        running.forEach(RunningCall::abort)
+        openBodies.forEach(ResponseBodyStream::abort)
         watchdog?.close()
     }
 
@@ -328,11 +457,21 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     internal companion object {
+        private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
+            block()
+        } catch (e: IOException) {
+            if (e !is InterruptedIOException && e !is ClosedByInterruptException && !Thread.currentThread().isInterrupted) {
+                failure.compareAndSet(null, e)
+            }
+            throw e
+        }
+
         private val LOGGER: KLogger = kircLogger("de.cmdjulian.kirc.http")
         private val IDEMPOTENT = setOf("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE")
         private val RETRY_STATUS = setOf(429, 502, 503, 504)
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private const val DISCARD_LIMIT = 64 * 1024
+        private const val BYTES_TRACKING_THRESHOLD = 64 * 1024
 
         /** Reads a little of the body so the connection can be reused, then closes it. */
         fun discard(response: HttpResponse) {

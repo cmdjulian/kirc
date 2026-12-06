@@ -25,7 +25,10 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
+import io.airlift.compress.v3.MalformedInputException
 import java.io.BufferedInputStream
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -143,7 +146,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
     public fun <T> blob(digest: Digest, reader: BlobReader<T>): T {
         generated[digest]?.let { return reader.read(it.inputStream()) }
         val entry = blobEntry(digest)
-        return DigestingInputStream(content.open(entry), digest, entry.size).use { reader.read(it) }
+        val stream = DigestingInputStream(content.open(entry), digest, entry.size)
+        var ok = false
+        try {
+            val result = reader.read(stream)
+            ok = true
+            return result
+        } finally {
+            if (ok) stream.close() else stream.abort()
+        }
     }
 
     /**
@@ -152,12 +163,13 @@ public class ImageArchive private constructor(private val content: TarContent, p
      *
      * @throws DigestMismatchException if a layer does not match
      * @throws CorruptArchiveException if the archive is malformed or incomplete
+     * @throws IllegalStateException if the archive is (or gets) closed
      */
     @Throws(IOException::class)
     public fun verify() {
-        val layers = LinkedHashMap<Digest, LayerDiffId>()
-        images.forEach { image -> diffIds(image.graph()).forEach { layers.putIfAbsent(it.layer.digest, it) } }
-        verifyLayers(layers.values.toList())
+        val layers = LinkedHashSet<LayerDiffId>()
+        images.forEach { image -> layers += diffIds(image.graph()) }
+        verifyLayers(layers.toList())
     }
 
     override fun close() {
@@ -192,6 +204,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
     internal fun diffIds(graph: List<Descriptor>): List<LayerDiffId> = graph.flatMap { descriptor ->
+        if (descriptor.mediaType == MediaTypes.OCI_INDEX || descriptor.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+            return@flatMap emptyList()
+        }
         val parsedManifest = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
         val config = parsedManifest.config
         val layers1 = parsedManifest.layers
@@ -209,7 +224,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /**
      * Reads every layer of [layers] (with its expected diff id) in archive order, checking its digest and the digest
-     * of its decompressed content.
+     * of its decompressed content. A close of the archive during the read surfaces as [IllegalStateException], not as
+     * a corrupt layer.
      */
     internal fun verifyLayers(layers: List<LayerDiffId>) {
         for ((layer, diffId) in layers.sortedBy { ordinal(it.layer.digest) }) {
@@ -228,6 +244,14 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: ClosedByInterruptException) {
                     throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
+                    ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
+                } catch (e: MalformedInputException) {
+                    ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
+                } catch (e: IllegalArgumentException) {
+                    ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
+                } catch (e: IllegalStateException) {
+                    // a concurrent close aborts the read of a compressed archive: that is not a broken layer
+                    if (content.closed) throw e
                     ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
                 }
                 if (actual != diffId) {
@@ -279,13 +303,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
         }
     }
 
-    private fun configsOf(root: Descriptor): List<Digest> {
+    private fun configsOf(root: Descriptor): List<Digest> = try {
         val manifest = resolver.manifest(root)
-        return if (manifest.isIndex) {
+        if (manifest.isIndex) {
             resolver.candidates(manifest).map { (resolver.manifest(it.descriptor).parsed as ImageManifest).config.digest }
         } else {
             listOfNotNull((manifest.parsed as? ImageManifest)?.config?.digest)
         }
+    } catch (e: InvalidManifestException) {
+        ArchiveErrors.corrupt("${e.message} in $file", e)
     }
 
     /** Whether the archive has the manifest or blob [digest]. */
@@ -376,15 +402,23 @@ public class ImageArchive private constructor(private val content: TarContent, p
             )
         }
         paths[configDigest] = configEntry.name
-        val layerEntries = entry.layers.map { content.entry(it) ?: ArchiveErrors.corrupt("layer $it of $MANIFEST_JSON missing in $file") }
-        val compressions = layerEntries.map { Compression.sniff(it.head) }
+        val layerEntries = entry.layers.mapIndexed { i, path ->
+            val source = entry.layerSources?.get(diffIds[i])
+            if (source != null && MediaTypes.isNonDistributable(source.mediaType)) {
+                null
+            } else {
+                content.entry(path) ?: ArchiveErrors.corrupt("layer $path of $MANIFEST_JSON missing in $file")
+            }
+        }
+        val compressions = layerEntries.map { it?.let { Compression.sniff(it.head) } }
         // Docker schema 2 has no zstd media type: like containerd, such an image gets an OCI manifest
         val docker = Compression.ZSTD !in compressions
         val layers = layerEntries.mapIndexed { i, layer ->
             val diffId = diffIds[i]
             val source = entry.layerSources?.get(diffId)
             if (source != null && MediaTypes.isNonDistributable(source.mediaType)) return@mapIndexed source
-            val compression = compressions[i]
+            layer!!
+            val compression = compressions[i]!!
             val digest = when {
                 // written by Docker 25+ and kirc: the descriptor of the file
                 source != null && source.size == layer.size && Compression.ofLayer(source.mediaType) == compression -> source.digest
@@ -475,7 +509,12 @@ public class ImageArchive private constructor(private val content: TarContent, p
         private fun metadata(filter: PlatformFilter): ArchiveMetadata {
             val top = resolver.manifest(root)
             val (index, manifest) = if (top.isIndex) {
-                top to resolver.manifest(resolver.select(resolver.candidates(top), filter).descriptor)
+                val chosen = try {
+                    resolver.select(resolver.candidates(top), filter).descriptor
+                } catch (e: InvalidManifestException) {
+                    ArchiveErrors.corrupt("${e.message} in $file", e)
+                }
+                top to resolver.manifest(chosen)
             } else {
                 null to top
             }
@@ -523,13 +562,13 @@ public class ImageArchive private constructor(private val content: TarContent, p
     private inner class Reader : ContentReader {
         override fun manifest(descriptor: Descriptor): ManifestResponse {
             val bytes = generated[descriptor.digest] ?: content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "manifest")
-            return wrapInvalid { ManifestResponse(bytes, descriptor.mediaType, descriptor.digest) }
+            return wrapInvalid { ManifestResponse(bytes, descriptor.mediaType, descriptor.digest).also { it.parsed } }
         }
 
-        override fun config(descriptor: Descriptor): ConfigResponse {
-            descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
-            return wrapInvalid {
-                ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest)
+        override fun config(descriptor: Descriptor): ConfigResponse = wrapInvalid {
+            descriptor.decodeData()?.let { return@wrapInvalid ConfigResponse(it, descriptor.digest).also { c -> c.parsed } }
+            ConfigResponse(content.read(blobEntry(descriptor.digest), ManifestResponse.MAX_SIZE, "config"), descriptor.digest).also {
+                it.parsed
             }
         }
 
@@ -579,14 +618,57 @@ public class ImageArchive private constructor(private val content: TarContent, p
             try {
                 val buffered = BufferedInputStream(input, Compression.BUFFER_SIZE)
                 val compression = Compression.sniff(buffered)
-                try {
-                    Files.newOutputStream(spool).use { out ->
-                        compression.decompress(buffered, settings.maxZstdWindow).copyTo(out, Compression.BUFFER_SIZE)
+                var inputFailure: IOException? = null
+                var spoolFailure: IOException? = null
+                val trackedInput = object : FilterInputStream(buffered) {
+                    override fun read(): Int = try {
+                        super.read()
+                    } catch (e: IOException) {
+                        inputFailure = e
+                        throw e
                     }
+
+                    override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+                        super.read(b, off, len)
+                    } catch (e: IOException) {
+                        inputFailure = e
+                        throw e
+                    }
+                }
+                try {
+                    Files.newOutputStream(spool).use { rawOut ->
+                        val trackedOut = object : FilterOutputStream(rawOut) {
+                            override fun write(b: Int) = try {
+                                rawOut.write(b)
+                            } catch (e: IOException) {
+                                spoolFailure = e
+                                throw e
+                            }
+
+                            override fun write(b: ByteArray, off: Int, len: Int) = try {
+                                rawOut.write(b, off, len)
+                            } catch (e: IOException) {
+                                spoolFailure = e
+                                throw e
+                            }
+                        }
+                        compression.decompress(trackedInput, settings.maxZstdWindow).copyTo(trackedOut, Compression.BUFFER_SIZE)
+                    }
+                } catch (e: ClosedByInterruptException) {
+                    throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
-                    // the spool file's channel or [input] was interrupted (a socket timeout is no interrupt)
-                    val interruptedIo = e is InterruptedIOException && e !is SocketTimeoutException
-                    if (e is ClosedByInterruptException || interruptedIo) throw ArchiveErrors.interrupted(e)
+                    val interruptedIo = e is InterruptedIOException &&
+                        e !is SocketTimeoutException &&
+                        (e.message == null || e.message.equals("interrupted", ignoreCase = true))
+                    if (Thread.interrupted() || interruptedIo) throw ArchiveErrors.interrupted(e)
+                    inputFailure?.let { throw it }
+                    spoolFailure?.let { throw it }
+                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                } catch (e: MalformedInputException) {
+                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                } catch (e: IllegalArgumentException) {
+                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                } catch (e: IllegalStateException) {
                     ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
                 return create(TarContent.open(spool, Compression.NONE, settings, true), settings)

@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.image.ImageOperations
+import de.cmdjulian.kirc.image.OciLayout
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
@@ -37,6 +38,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -332,10 +334,40 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest): InputStream = AbortingInputStream(verifyingBlob(repository, digest))
 
-    private fun verifyingBlob(repository: RepositoryRef, digest: Digest): DigestingInputStream {
+    /**
+     * Like [blob], but bounded by the trusted descriptor size [expectedSize] (ignored if negative, i.e. unknown)
+     * rather than the registry's `Content-Length`. A `Content-Length` differing from [expectedSize] fails with
+     * [DigestMismatchException] before the body is read.
+     */
+    @Throws(InterruptedException::class)
+    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long): InputStream =
+        AbortingInputStream(verifyingBlob(repository, digest, expectedSize))
+
+    /**
+     * Opens [digest] as a verifying stream. A known (non-negative) [expectedSize] from a descriptor bounds the stream
+     * and must match the `Content-Length` if the registry sends one, so an untrusted length cannot make the download
+     * exceed the descriptor. Without a known size, the `Content-Length` (if any) bounds it. A negative size
+     * (descriptors carry `-1` for an unknown size) counts as unknown, so only the digest is verified. The opened GET is
+     * closed if the stream cannot be built.
+     */
+    private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
+        val known = expectedSize?.takeIf { it >= 0 }
         val input = openBlob(repository, digest, 0, null)
-        val size = input.firstLength
-        return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
+        try {
+            val announced = input.firstLength?.takeIf { it >= 0 }
+            if (known != null && announced != null && announced != known) {
+                throw DigestMismatchException(
+                    digest,
+                    null,
+                    "size mismatch for $digest: descriptor states $known bytes, registry announced $announced",
+                )
+            }
+            val size = known ?: announced
+            return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
+        } catch (e: Throwable) {
+            input.close()
+            throw e
+        }
     }
 
     /**
@@ -349,20 +381,22 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Long {
         val input = verifyingBlob(repository, digest)
+        val absolute = target.toAbsolutePath()
+        val existingPerms = OciLayout.existingPosixPermissions(absolute)
         val temp = try {
-            Files.createTempFile(target.toAbsolutePath().parent, ".${target.fileName}.", ".part")
+            Files.createDirectories(absolute.parent)
+            OciLayout.createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
         } catch (e: Throwable) {
             input.abort()
             throw e
         }
         try {
             val size = read(input) { verified -> Files.newOutputStream(temp).use { copy(verified, it) } }
-            try {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
-            }
+            if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
+            OciLayout.moveReplacing(temp, absolute)
             return size
+        } catch (e: ClosedByInterruptException) {
+            throw InterruptedException(e.message).apply { initCause(e) }
         } finally {
             Files.deleteIfExists(temp)
         }
@@ -390,6 +424,11 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun <T> blob(repository: RepositoryRef, digest: Digest, reader: BlobReader<T>): T =
         read(verifyingBlob(repository, digest), reader)
+
+    /** Like the [BlobReader] overload of [blob], bounded by the descriptor size [expectedSize] as the stream overload is. */
+    @Throws(IOException::class, InterruptedException::class)
+    internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, reader: BlobReader<T>): T =
+        read(verifyingBlob(repository, digest, expectedSize), reader)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {
@@ -420,6 +459,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long, length: Long?): InputStream {
         require(offset >= 0) { "negative offset: $offset" }
         require(length == null || length >= 0) { "negative length: $length" }
+        if (length == 0L) return InputStream.nullInputStream()
         return openBlob(repository, digest, offset, length?.let { offset + it })
     }
 
@@ -577,6 +617,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val response = http.execute(session.repository.registry, push(session.repository), request)
         if (response.status !in 200..299) {
             val error = executor.errorOf(request, response)
+            if (ErrorCode.BLOB_UPLOAD_UNKNOWN in error.errorCodes && headBlob(session.repository, digest) != null) {
+                return digest
+            }
             if (ErrorCode.DIGEST_INVALID in error.errorCodes) {
                 throw DigestMismatchException(digest, null, "${error.message} (the uploaded content does not match $digest)")
             }
@@ -673,7 +716,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     private fun delete(repository: RepositoryRef, suffix: String, what: String) {
         val request = request("DELETE", repository, suffix)
-        val response = http.execute(repository.registry, setOf(Scope.repository(repository.path, "delete")), request)
+        val response = http.execute(repository.registry, setOf(Scope.repository(repository.path, "delete")), request, retryPostSend = false)
         if (response.status in 200..299) {
             HttpExecutor.discard(response)
             return
@@ -727,7 +770,11 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         }
     }
 
-    /** Closes the HTTP machinery and, if the client created it, the transport. Running calls are aborted. */
+    /**
+     * Closes the HTTP machinery and, if the client created it, the transport. Running calls are aborted, also with a
+     * caller-supplied transport: waits for responses, pauses before retries and response body reads in progress fail
+     * with `IllegalStateException`.
+     */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         executor.close()

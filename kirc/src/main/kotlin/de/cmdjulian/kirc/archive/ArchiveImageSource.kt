@@ -13,7 +13,7 @@ import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.MediaTypes
 
 /** [ImageArchive.ArchiveImage.source]: an image of an archive as [ImageSource], with what a push needs beyond it. */
-internal class ArchiveImageSource(private val archive: ImageArchive, private val image: ImageArchive.ArchiveImage) : ImageSource {
+internal class ArchiveImageSource(internal val archive: ImageArchive, private val image: ImageArchive.ArchiveImage) : ImageSource {
     override fun root(): Descriptor = image.root
 
     override fun manifest(descriptor: Descriptor): ByteArray = archive.resolver.manifest(descriptor).bytes()

@@ -19,6 +19,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Blob downloads for layers and copies are bounded by the descriptor size even when the registry sends a `Content-Length`; a differing `Content-Length` fails with `DigestMismatchException` before the body is read
+- Requests without post-send retries (`DELETE`) are still retried on 429, so deletes on a rate-limited registry no longer fail at once
+- Uncompressed archives compute entry offsets from the raw file bytes; sparse tar entries, which made every later offset wrong, are refused
+- An archive whose tar repeats an entry name no longer returns the earlier entry's cached JSON for the later entry
+- `DockerConfigCredentialProvider.reload()` is no longer undone by a `configs()` lookup racing on an empty cache
+- `RegistryClient.close()` fails running calls with `IllegalStateException` instead of interrupting the caller's thread (which the coroutine facade reported as a silent cancellation and which could leave a stray interrupt behind)
+- `RegistryClient.close()` also aborts response body reads and pauses before retries with a caller-supplied transport, so a download on a stalled connection no longer hangs forever
+- A negative blob size (descriptor size `-1` without `Content-Length`) is treated as unknown instead of throwing `IllegalArgumentException` and leaking the opened GET
+- Interrupting a chunked `pushBlob(BlobSource.of(path))` during the digest pre-pass throws `InterruptedException` instead of `ClosedByInterruptException`
+- `ImageArchive.verify()` and the diff-id check before a push report a concurrent close as `IllegalStateException`, not `CorruptArchiveException`
+- `DockerDaemon.load`: an interrupt while waiting for export data throws `InterruptedException` (previously `NetworkException`, losing the interrupt flag)
+- A negative or signed chunk size in a Docker daemon response is rejected as malformed instead of escaping as a raw `IndexOutOfBoundsException`
+- `ReactiveImageArchive.open`: an archive opened as its subscription is cancelled, before emission, is always closed (a race in the cancel handling leaked it)
+- `DockerDaemon.load` reports the real cause (caller interrupt or the daemon's early error) instead of the follow-on error of the aborted export
+- `DockerDaemon.load` never ends the upload cleanly when the export failed: the export error is recorded before the pipe closes and EOF waits for the exporter
+- An `IOException` from a request body's source (open or read) is thrown as is and not retried, instead of being reported as `NetworkException`
 - CLI release binaries for linux-amd64 and windows-amd64 are built for `haswell` (x86-64-v3 plus AES-NI and PCLMULQDQ)
   instead of plain `x86-64-v3`, so TLS decryption runs in hardware: a registry copy uses about 8x fewer CPU instructions
   on the same machines. `-march` is set only in `samples/native-cli/build.gradle.kts` (`-PnativeMarch`, default `native`).
@@ -33,6 +49,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `io.containerd.image.name` is now Docker Hub qualified (`docker.io/team/app:1`, `docker.io/library/app:1`), `RepoTags` keep
   the familiar name, and without tag and digest the tag is `latest`. The unqualified annotation made Docker's containerd
   image store load the image under a name `docker run` could not find (verified by the Docker parity tests)
+- Unwrap request-body exceptions in `JdkHttpTransport`, scope copy source errors per attempt, and report size mismatches on monolithic and chunked uploads as `DigestMismatchException` (G1)
+- Abort stalled request bodies without blocking `InterruptibleBody.close()`, skip synchronous `DELETE` on interrupted `BlobPusher` workers, and abort `CompressingInputStream` / `ImageArchive.blob` on early failure instead of draining (G2)
+- Keep the `Watchdog` thread alive when a watched check throws (G3)
+- Write `CredentialHelper` stdin within the process timeout and interrupt bounds (G4)
+- Verify blob digests on registry-less `ImageOperations.copy` and `ImageOperations.export` (G5)
+- Support platform-subset `PlatformFilter.matching` in `ArchiveWriter` export and `ArchiveImageSource` push (G6)
+- Support zero-length `RequestBody.Stream` in `JdkHttpTransport` without `IllegalArgumentException` (G7)
+- Abort `DockerDaemon.streamLoad` on export failure, read early daemon error responses on write failure, and map stream timeouts to `NetworkException` instead of `InterruptedException` (G8)
+- Keep `ReactiveImageArchive.open()` scheduler alive after emission when downstream cancels on receipt (`next()`, `blockFirst()`) (G9)
+- Close spooled `DaemonImageSource` and unemitted `ReactiveImageArchive` instances on cancellation (G10)
+- Fix `ReactiveRegistryClient.pages` dispose race and stop `ProgressBridge` delivery immediately on coroutine cancellation (G11)
+- Close late-opened `SourceStreams` after release and prevent `BlobInputStream` from opening new range requests after `close()` (G12)
+- Drain the compressed stream trailer in `TarContent`, check all `(layer, diffId)` pairs in `ImageArchive.verify()`, and bound blob downloads by `descriptor.size` (G13)
+- Rename `SuspendingDockerDaemon.load`'s `layerCompression` parameter to `compression` to match `export` and its actual tar-stream behavior (G14)
+- Allow `ImageArchive` to open `LEGACY` archives whose `manifest.json` lists foreign layers not present in the tar (G15)
+- Handle already-committed `completeUpload` `PUT`s returning `404 BLOB_UPLOAD_UNKNOWN` and avoid retrying `DELETE` on 5xx or post-send I/O errors (G16)
+- Abort `CompressingInputStream` compressors on early close, close failed `TarContent.Pass` streams, and synchronize `TarContent.close()` with in-flight reads (G17)
+- Enforce `ArchiveOption.maxEntries` while streaming uncompressed tar headers instead of parsing all headers into `TarFile` first (G18)
+- Version `DockerConfigCredentialProvider`'s cache so `reload()` is not undone by in-flight lookups (G19)
+- Return an empty stream for zero-length `RegistryClient.blobRange` without sending an invalid `Range` header (G20)
+- Map zstd `MalformedInputException`, lazy manifest/config `InvalidManifestException`, malformed Docker status/chunk headers, `ClosedByInterruptException`, and non-interrupt `InterruptedIOException` timeouts to their documented exception types (G21)
+- Copy compressed archives in one archive-ordered pass, clean up and real-path-key `OciLayoutSink` locks, abort running calls and reject new ones on `RegistryClient.close()`, clamp `TransferOption.parallelism` to `maxParallelTransfers`, track `RequestBody.Bytes` upload progress for `responseTimeout`, and honor umask / preserve existing file permissions on atomic writes (G22)
 
 ## [2.0.0-RC1]
 

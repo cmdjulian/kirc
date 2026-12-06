@@ -457,6 +457,18 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a negative expected blob size is treated as unknown`() {
+        route("GET", blobPath(blobDigest)) { exchange ->
+            // length 0 makes the server stream the body chunked, without Content-Length
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { it.write(blobContent) }
+        }
+
+        client.blob(repository, blobDigest, -1) { it.readAllBytes() } shouldBe blobContent
+        client.blob(repository, blobDigest, -1).use { it.readAllBytes() } shouldBe blobContent
+    }
+
+    @Test
     fun `a broken blob download is resumed with Range`() {
         val half = blobContent.size / 2
         route("GET", blobPath(blobDigest)) { exchange ->
@@ -509,6 +521,27 @@ class RegistryClientTest {
         client.blobRange(repository, blobDigest, 100, 50).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(100, 150)
         client.blobRange(repository, blobDigest, 1000).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(1000, blobContent.size)
         requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=100-149", "bytes=1000-")
+    }
+
+    @Test
+    fun `an empty blob range is empty without a request`() {
+        // like registry:2 / S3 storage: a malformed or unsatisfiable range is answered with 416
+        route("GET", blobPath(blobDigest)) { exchange ->
+            val range = exchange.requestHeaders.getFirst("Range")
+            val match = range?.let { Regex("bytes=(\\d+)-(\\d*)").matchEntire(it) }
+            val valid = match != null && match.groupValues[2].let { it.isEmpty() || it.toLong() >= match.groupValues[1].toLong() }
+            if (!valid) {
+                exchange.respond(416, "", "Content-Range" to "bytes */${blobContent.size}")
+            } else {
+                val start = match.groupValues[1].toInt()
+                val last = match.groupValues[2].toIntOrNull() ?: (blobContent.size - 1)
+                exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
+                exchange.respond(206, blobContent.copyOfRange(start, last + 1))
+            }
+        }
+
+        client.blobRange(repository, blobDigest, 5, 0).use { it.readAllBytes() } shouldBe ByteArray(0)
+        requests("GET", blobPath(blobDigest)).shouldBeEmpty()
     }
 
     @Test

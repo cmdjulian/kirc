@@ -7,6 +7,8 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.RequestBody
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -27,13 +29,17 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
                 session = mount.session
             }
         }
+        var interrupted = false
         try {
             session = session ?: client.startUpload(repository)
             val pushed = upload(session, source)
             session = null
             return pushed
+        } catch (e: InterruptedException) {
+            interrupted = true
+            throw e
         } finally {
-            session?.let { release(it, abandoned) }
+            session?.let { release(it, abandoned, interrupted || Thread.currentThread().isInterrupted) }
         }
     }
 
@@ -43,7 +49,11 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
         val size = source.size
         return when {
             known != null && size != null && size <= MONOLITHIC_MAX ->
-                PushedBlob(client.completeUpload(session, known, source.body(0, size)), size, PushedBlob.Outcome.UPLOADED)
+                PushedBlob(
+                    client.completeUpload(session, known, bounded(source.body(0, size), size, known)),
+                    size,
+                    PushedBlob.Outcome.UPLOADED,
+                )
 
             chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
 
@@ -55,8 +65,8 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
      * Cancels the failed upload [session]. An interrupted thread cannot send the `DELETE`: the registry expires the
      * session unless [abandoned] cancels it.
      */
-    private fun release(session: UploadSession, abandoned: ((UploadSession) -> Unit)?) {
-        if (Thread.currentThread().isInterrupted) {
+    private fun release(session: UploadSession, abandoned: ((UploadSession) -> Unit)?, interrupted: Boolean) {
+        if (interrupted) {
             abandoned?.invoke(session)
             return
         }
@@ -73,7 +83,8 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
         var stalled = 0
         while (session.offset < size) {
             val offset = session.offset
-            val next = client.uploadChunk(session, source.body(offset, minOf(chunkSize, size - offset)))
+            val length = minOf(chunkSize, size - offset)
+            val next = client.uploadChunk(session, bounded(source.body(offset, length), length, digest))
             if (next.offset > size) {
                 throw UnexpectedStatusException(
                     "upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes",
@@ -114,6 +125,53 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
     private fun sizeMismatch(sent: DigestingInputStream, size: Long, known: Digest?): DigestMismatchException {
         val read = if (sent.bytesRead > size) "more" else sent.bytesRead.toString()
         return DigestMismatchException(known ?: sent.currentDigest(), null, "size mismatch: expected $size bytes, got $read")
+    }
+
+    private fun bounded(body: RequestBody, expectedLength: Long, digest: Digest): RequestBody = when (body) {
+        is RequestBody.Stream -> RequestBody.Stream(
+            body.length,
+            { ExactLengthInputStream(body.opener.open(), expectedLength, digest) },
+            body.contentType,
+        )
+
+        else -> body
+    }
+
+    private class ExactLengthInputStream(input: InputStream, private val expected: Long, private val digest: Digest) :
+        FilterInputStream(input) {
+        private var read = 0L
+
+        override fun read(): Int {
+            val b = super.read()
+            if (b < 0) {
+                if (read != expected) throw DigestMismatchException(digest, null, "size mismatch: expected $expected bytes, got $read")
+                return -1
+            }
+            if (++read > expected) throw DigestMismatchException(digest, null, "size mismatch: expected $expected bytes, got more")
+            return b
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            val n = super.read(b, off, len)
+            if (n < 0) {
+                if (read != expected) throw DigestMismatchException(digest, null, "size mismatch: expected $expected bytes, got $read")
+                return -1
+            }
+            read += n
+            if (read > expected) throw DigestMismatchException(digest, null, "size mismatch: expected $expected bytes, got more")
+            return n
+        }
+
+        override fun skip(n: Long): Long {
+            val skipped = super.skip(n)
+            if (skipped > 0) {
+                read += skipped
+                if (read > expected) throw DigestMismatchException(digest, null, "size mismatch: expected $expected bytes, got more")
+            }
+            return skipped
+        }
+
+        override fun markSupported(): Boolean = false
     }
 
     private companion object {

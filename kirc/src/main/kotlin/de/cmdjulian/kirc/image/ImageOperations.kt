@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
@@ -169,10 +170,10 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             graph,
             resolver,
             sink,
-            settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers),
+            settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers),
             settings.progress,
         ) { descriptor, consumer ->
-            client.blob(repository, descriptor.digest, consumer)
+            client.blob(repository, descriptor.digest, descriptor.size, consumer)
         }
     }
 
@@ -240,7 +241,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val root = source.root()
         val resolver = Resolver(SourceReader(source))
         val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
-        val parallelism = settings.parallelism ?: client.maxParallelTransfers
+        val parallelism = minOf(settings.parallelism ?: client.maxParallelTransfers, client.maxParallelTransfers)
         val archiveSource = when (source) {
             is ArchiveImageSource -> source
             is DaemonImageSource -> source.archiveSource
@@ -306,7 +307,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             ExportImage(reference, resolver.graph(descriptorOf(root), root, settings.platforms), resolver)
         }
         val transferred = ArchiveWriter(settings).write(output, images) { image, descriptor, consumer ->
-            client.blob(image.reference.repositoryRef, descriptor.digest, consumer)
+            client.blob(image.reference.repositoryRef, descriptor.digest, descriptor.size, consumer)
         }
         return images.mapIndexed { i, image ->
             TransferResult(
@@ -365,7 +366,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val sameRegistry =
             settings.mount && repository.registry == destination.registry && repository != destination.repositoryRef
         val mountFrom = repository.takeIf { sameRegistry }
-        val parallelism = settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers)
+        val parallelism =
+            settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers)
         val result = copyGraph(
             graph,
             resolver,
@@ -441,15 +443,26 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val root = source.root()
             val resolver = Resolver(SourceReader(source))
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
+            val archiveSource = when (source) {
+                is ArchiveImageSource -> source
+                is DaemonImageSource -> source.archiveSource
+                else -> null
+            }
+            val sequential = archiveSource != null && !archiveSource.archive.randomAccess
+            val ordered = if (sequential) {
+                ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archiveSource.archive.ordinal(it.digest) })
+            } else {
+                graph
+            }
             return pullGraph(
                 reference,
-                graph,
+                ordered,
                 resolver,
                 sink,
-                settings.parallelism ?: DOWNLOADS,
+                if (sequential) 1 else (settings.parallelism ?: DOWNLOADS),
                 settings.progress,
             ) { descriptor, consumer ->
-                source.blob(descriptor).open(0L, null).use(consumer)
+                readVerified(resolver, source, descriptor, consumer)
             }
         }
 
@@ -482,11 +495,33 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val root = source.root()
             val resolver = Resolver(SourceReader(source))
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
+            val archiveSource = when (source) {
+                is ArchiveImageSource -> source
+                is DaemonImageSource -> source.archiveSource
+                else -> null
+            }
+            val ordered = if (archiveSource != null && !archiveSource.archive.randomAccess) {
+                ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archiveSource.archive.ordinal(it.digest) })
+            } else {
+                graph
+            }
             val transferred =
-                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
-                    source.blob(descriptor).open(0L, null).use(consumer)
+                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, ordered, resolver))) { _, descriptor, consumer ->
+                    readVerified(resolver, source, descriptor, consumer)
                 }
-            return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.single())
+            return TransferResult(reference, ordered.root, ordered.manifests.map { it.descriptor }, ordered.blobs, transferred.single())
+        }
+
+        private fun readVerified(resolver: Resolver, source: ImageSource, descriptor: Descriptor, consumer: (InputStream) -> Unit) {
+            val blob = resolver.cachedBlob(descriptor) ?: source.blob(descriptor)
+            val stream = DigestingInputStream(blob.open(0L, null), descriptor.digest, descriptor.size)
+            var ok = false
+            try {
+                consumer(stream)
+                ok = true
+            } finally {
+                if (ok) stream.close() else stream.abort()
+            }
         }
 
         private fun pullGraph(

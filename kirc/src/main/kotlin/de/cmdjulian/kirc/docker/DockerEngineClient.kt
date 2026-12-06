@@ -9,9 +9,9 @@ import nl.altindag.ssl.pem.util.PemUtils
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.SocketAddress
@@ -19,6 +19,7 @@ import java.net.StandardProtocolFamily
 import java.net.URI
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
+import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.SocketChannel
 import java.nio.file.Files
 import java.nio.file.Path
@@ -64,15 +65,54 @@ internal class DockerEngineClient private constructor(
                 append("\r\n")
             }
             out.write(header.encodeToByteArray())
+            var socketWriteFailure: IOException? = null
             if (body != null) {
-                val chunked = ChunkedOutputStream(out)
-                body(chunked)
-                chunked.finish()
+                var writeFailed = false
+                val trackedOut = object : FilterOutputStream(out) {
+                    override fun write(b: Int) = try {
+                        out.write(b)
+                    } catch (e: IOException) {
+                        writeFailed = true
+                        throw e
+                    }
+
+                    override fun write(b: ByteArray, off: Int, len: Int) = try {
+                        out.write(b, off, len)
+                    } catch (e: IOException) {
+                        writeFailed = true
+                        throw e
+                    }
+
+                    override fun flush() = try {
+                        out.flush()
+                    } catch (e: IOException) {
+                        writeFailed = true
+                        throw e
+                    }
+                }
+                try {
+                    val chunked = ChunkedOutputStream(trackedOut)
+                    body(chunked)
+                    chunked.finish()
+                    trackedOut.flush()
+                } catch (e: IOException) {
+                    if (!writeFailed || e is ClosedByInterruptException || Thread.currentThread().isInterrupted) throw e
+                    socketWriteFailure = e
+                }
+            } else {
+                out.flush()
             }
-            out.flush()
 
             val input = BufferedInputStream(conn.input, BUFFER_SIZE)
-            val statusLine = readLine(input) ?: throw EOFException("unexpected EOF reading status line from $display")
+            val statusLine = try {
+                readLine(input)
+            } catch (readEx: IOException) {
+                socketWriteFailure?.let {
+                    it.addSuppressed(readEx)
+                    throw it
+                }
+                throw readEx
+            } ?: socketWriteFailure?.let { throw it } ?: throw EOFException("unexpected EOF reading status line from $display")
             val status = parseStatus(statusLine)
             val headers = readHeaders(input)
             val contentLength = headers["content-length"]?.toLongOrNull()
@@ -82,12 +122,11 @@ internal class DockerEngineClient private constructor(
                 else -> input
             }
             return Response(status, headers, responseStream, conn.closeable)
-        } catch (e: InterruptedIOException) {
-            closeQuietly(conn.closeable)
-            throw InterruptedException(e.message)
         } catch (e: IOException) {
             closeQuietly(conn.closeable)
-            if (Thread.interrupted()) throw InterruptedException(e.message)
+            if (e is ClosedByInterruptException || Thread.interrupted()) {
+                throw InterruptedException(e.message).apply { initCause(e) }
+            }
             throw NetworkException("docker daemon $method $path ($display): ${e.message}", e)
         } catch (t: Throwable) {
             closeQuietly(conn.closeable)
@@ -96,7 +135,14 @@ internal class DockerEngineClient private constructor(
     }
 
     fun errorOf(method: String, path: String, response: Response): RuntimeException {
-        val message = runCatching { response.body.readNBytes(ERROR_BODY_LIMIT).decodeToString().trim() }.getOrDefault("")
+        val message = try {
+            response.body.readNBytes(ERROR_BODY_LIMIT).decodeToString().trim()
+        } catch (e: IOException) {
+            if (e is ClosedByInterruptException || Thread.interrupted()) {
+                throw InterruptedException(e.message).apply { initCause(e) }
+            }
+            ""
+        }
         val detail = if (message.isEmpty()) "HTTP ${response.status}" else "HTTP ${response.status}: $message"
         return when (response.status) {
             404 -> NotFoundException("docker daemon $method $path: $detail")
@@ -134,7 +180,7 @@ internal class DockerEngineClient private constructor(
             }
         }
     } catch (e: IOException) {
-        if (Thread.interrupted()) throw InterruptedException(e.message)
+        if (e is ClosedByInterruptException || Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
         throw NetworkException("cannot connect to docker daemon at $display: ${e.message}", e)
     }
 
@@ -218,7 +264,7 @@ internal class DockerEngineClient private constructor(
 
         private fun parseStatus(line: String): Int {
             val parts = line.split(' ', limit = 3)
-            require(parts.size >= 2 && parts[0].startsWith("HTTP/")) { "invalid HTTP status line: $line" }
+            if (parts.size < 2 || !parts[0].startsWith("HTTP/")) throw IOException("invalid HTTP status line: $line")
             return parts[1].toIntOrNull() ?: throw IOException("invalid HTTP status code in: $line")
         }
 
@@ -286,7 +332,17 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
         if (eof) return -1
         if (remaining == 0) {
             val sizeLine = readLineAscii() ?: throw EOFException("unexpected EOF in chunked stream")
-            val size = sizeLine.substringBefore(';').trim().toInt(16)
+            val sizeField = sizeLine.substringBefore(';').trim()
+            // toInt(16) alone accepts a leading sign; a negative size would later blow up as an
+            // IndexOutOfBoundsException in read(), escaping every IOException mapping.
+            if (sizeField.isEmpty() || !sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                throw IOException("malformed chunk size: $sizeLine")
+            }
+            val size = try {
+                sizeField.toInt(16)
+            } catch (e: NumberFormatException) {
+                throw IOException("malformed chunk size: $sizeLine", e)
+            }
             if (size == 0) {
                 eof = true
                 // consume trailing CRLF

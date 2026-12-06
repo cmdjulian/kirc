@@ -55,6 +55,24 @@ fun dribble(exchange: HttpExchange, size: Long, aborted: CountDownLatch) {
     }
 }
 
+/**
+ * Sends a chunked body (no `Content-Length`, which would have to match the descriptor size) one byte every 50 ms until
+ * the client aborts the exchange, then counts down [aborted]. A small layer (about 100 bytes) takes seconds to fail.
+ */
+fun trickle(exchange: HttpExchange, aborted: CountDownLatch) {
+    try {
+        exchange.sendResponseHeaders(200, 0)
+        while (true) {
+            exchange.responseBody.write(ByteArray(1))
+            exchange.responseBody.flush()
+            Thread.sleep(50)
+        }
+    } catch (e: IOException) {
+        aborted.countDown()
+        throw e
+    }
+}
+
 /** Polls [condition] every 20 ms and fails if it is not met within 20 s. */
 fun waitUntil(condition: () -> Boolean) {
     val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)

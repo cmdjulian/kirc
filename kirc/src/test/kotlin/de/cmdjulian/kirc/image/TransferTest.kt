@@ -889,10 +889,11 @@ class TransferTest {
                     }
                     aborted.countDown()
                 } else {
-                    exchange.sendResponseHeaders(200, 10L * 1024 * 1024)
+                    // chunked (no Content-Length): a length differing from the descriptor size fails the download up front
+                    exchange.sendResponseHeaders(200, 0)
                     val out = exchange.responseBody
                     while (true) {
-                        out.write(ByteArray(1024))
+                        out.write(ByteArray(1))
                         out.flush()
                         Thread.sleep(50)
                     }
