@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * makes running and later reads fail with an [IllegalStateException]. `InterruptedException` passes unchanged.
  *
  * @param onClose called once when the stream is closed, by the caller, a timeout or [abort]
+ * @param nanoTime the clock idle time is measured with, `System.nanoTime()` unless a test replaces it
  */
 internal class ResponseBodyStream(
     private val delegate: InputStream,
@@ -20,6 +21,7 @@ internal class ResponseBodyStream(
     private val watchdog: Watchdog?,
     private val idleTimeout: Duration?,
     private val onClose: (ResponseBodyStream) -> Unit = {},
+    private val nanoTime: () -> Long = System::nanoTime,
 ) : InputStream(),
     Watched {
     private val timeoutNanos = idleTimeout?.toNanos() ?: Long.MAX_VALUE
@@ -42,7 +44,11 @@ internal class ResponseBodyStream(
 
     override fun read(b: ByteArray, off: Int, len: Int): Int = io { delegate.read(b, off, len) }
 
-    override fun skip(n: Long): Long = io { delegate.skip(n) }
+    /**
+     * Skips at most [MAX_SKIP] bytes per call, so a long skip (`skipNBytes` loops) is timed like a series of reads:
+     * a skip that discards data arriving steadily is not mistaken for one read waiting longer than [idleTimeout].
+     */
+    override fun skip(n: Long): Long = io { delegate.skip(minOf(n, MAX_SKIP)) }
 
     override fun available(): Int = if (closed.get()) 0 else io { delegate.available() }
 
@@ -75,7 +81,7 @@ internal class ResponseBodyStream(
     private inline fun <T> io(block: () -> T): T {
         if (aborted) throw clientClosed(null)
         if (timedOut) throw timeout(null)
-        readingSince = System.nanoTime().let { if (it == NOT_READING) it + 1 else it }
+        readingSince = nanoTime().let { if (it == NOT_READING) it + 1 else it }
         try {
             val result = block()
             if (aborted) throw clientClosed(null)
@@ -100,5 +106,8 @@ internal class ResponseBodyStream(
 
     private companion object {
         const val NOT_READING = Long.MIN_VALUE
+
+        /** The most [skip] discards per call, one buffer like a single read. */
+        const val MAX_SKIP = 8192L
     }
 }
