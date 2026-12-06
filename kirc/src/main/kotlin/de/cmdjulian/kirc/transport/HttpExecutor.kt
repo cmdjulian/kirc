@@ -31,6 +31,7 @@ import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
@@ -46,14 +47,21 @@ internal class AuthContext(val authorizer: Authorizer, val registry: Registry, v
  * The HTTP plumbing above an [HttpTransport]: `User-Agent`, authentication, redirects, retries, timeouts for stalled
  * exchanges (waiting for headers, reading bodies), logging and mapping of error responses to [RegistryException]s.
  *
- * Thread-safe. Closing it stops the watchdog and fails running calls with `IllegalStateException` (their exchanges are
- * aborted, the callers' threads are not interrupted); the transport belongs to the caller.
+ * Thread-safe. Closing it fails running calls with `IllegalStateException`, whether they wait for response headers,
+ * pause before a retry or read a response body (their exchanges are aborted, the callers' threads are not interrupted),
+ * and stops the watchdog; the transport belongs to the caller and stays open.
  */
 internal class HttpExecutor(private val transport: HttpTransport, val settings: HttpSettings = HttpSettings()) : AutoCloseable {
     private val watchdog = listOfNotNull(settings.idleTimeout, settings.responseTimeout).minOrNull()
         ?.let { Watchdog(Watchdog.periodFor(it)) }
     private val running = ConcurrentHashMap.newKeySet<RunningCall>()
     private val closed = AtomicBoolean()
+
+    /** Counted down by [close], so retry pauses end at once. */
+    private val closing = CountDownLatch(1)
+
+    /** Response bodies handed out and not closed yet; [close] aborts them. */
+    private val openBodies: MutableSet<ResponseBodyStream> = ConcurrentHashMap.newKeySet()
 
     /**
      * Executes [request], following redirects (at most [HttpSettings.maxRedirects], `Authorization` is dropped when
@@ -168,7 +176,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             } catch (e: IOException) {
                 log(request, attempt, started) { "failed: ${e.javaClass.simpleName}: ${e.message}" }
                 if (attempt >= settings.maxAttempts || !isRetryable(request, e, retryPostSend)) throw networkError(request, e)
-                Thread.sleep(backoff(attempt++))
+                pause(backoff(attempt++))
                 continue
             }
             log(request, attempt, started) { "${response.status}" }
@@ -176,7 +184,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 val delay = retryAfter(response.headers) ?: backoff(attempt)
                 if (delay <= settings.maxRetryAfter) {
                     discard(response)
-                    Thread.sleep(delay)
+                    pause(delay)
                     attempt++
                     continue
                 }
@@ -263,6 +271,16 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
+    /**
+     * Waits [delay] before a retry, or less if the executor is closed meanwhile.
+     *
+     * @throws IllegalStateException if the executor is closed
+     * @throws InterruptedException if the calling thread is interrupted
+     */
+    private fun pause(delay: Duration) {
+        if (closing.await(delay.toNanos(), TimeUnit.NANOSECONDS)) throw IllegalStateException("client is closed")
+    }
+
     private fun responseTimeout(request: HttpRequest, timeout: Duration, cause: Throwable?) =
         RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms", cause)
 
@@ -344,11 +362,22 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
-    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse = HttpResponse(
-        response.status,
-        response.headers,
-        ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout),
-    )
+    /**
+     * [response] with its body tracked: it times out when idle and [close] aborts it. A response arriving after [close]
+     * is closed at once.
+     *
+     * @throws IllegalStateException if the executor is closed
+     */
+    private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse {
+        val body = ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        openBodies.add(body)
+        // close() may have run between the add and here; it either aborted the body already or we do it now
+        if (closed.get()) {
+            body.abort()
+            throw IllegalStateException("client is closed")
+        }
+        return HttpResponse(response.status, response.headers, body)
+    }
 
     private inline fun log(request: HttpRequest, attempt: Int, started: Long, crossinline outcome: () -> String) {
         LOGGER.debug {
@@ -360,7 +389,9 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        closing.countDown()
         running.forEach(RunningCall::abort)
+        openBodies.forEach(ResponseBodyStream::abort)
         watchdog?.close()
     }
 
