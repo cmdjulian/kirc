@@ -23,6 +23,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 
 @Timeout(60)
 @DisabledOnOs(OS.WINDOWS)
@@ -265,6 +266,22 @@ class DockerConfigCredentialProviderTest {
         writeHome(DockerConfig.of("a.io", basic("third")))
         provider.reload()
         provider.credentials(Registry("a.io")) shouldBe basic("third")
+    }
+
+    @Test
+    fun `a huge TTL caches for good instead of overflowing`() {
+        writeHome(DockerConfig.of("a.io", basic("first")))
+        val clock = MutableClock()
+        val forever = provider { cacheTtl(ChronoUnit.FOREVER.duration).clock(clock) }
+        val maxSeconds = provider { cacheTtl(Duration.ofSeconds(Long.MAX_VALUE)).clock(clock) }
+
+        forever.credentials(Registry("a.io")) shouldBe basic("first")
+        maxSeconds.credentials(Registry("a.io")) shouldBe basic("first")
+        writeHome(DockerConfig.of("a.io", basic("second")))
+        clock.now = clock.now.plus(Duration.ofDays(365 * 1000))
+        forever.credentials(Registry("a.io")) shouldBe basic("first")
+        maxSeconds.credentials(Registry("a.io")) shouldBe basic("first")
+        forever.configs().single().authEntry(Registry("a.io"))?.credentials() shouldBe basic("first")
     }
 
     @Test
