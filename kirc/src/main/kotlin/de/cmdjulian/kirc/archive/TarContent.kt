@@ -227,6 +227,8 @@ internal class TarContent private constructor(
                 val entry = pass.next() ?: break
                 val name = normalize(entry.name)
                 if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
+                // a name written again (tar append semantics) means its last entry: drop what an earlier one kept
+                if (entry.isFile || entry.isLink || entry.isSymbolicLink) metadata.remove(name)?.let { kept -= it.size }
                 when {
                     entry.isSymbolicLink || entry.isLink -> entries[name] =
                         TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
