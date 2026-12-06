@@ -29,6 +29,7 @@ import de.cmdjulian.kirc.spoolFiles
 import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
+import de.cmdjulian.kirc.trickle
 import de.cmdjulian.kirc.waitUntil
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
@@ -198,7 +199,7 @@ class SuspendingRegistryClientTest {
         val layer = ImageManifest.parse(image.manifestBytes()).layers.single()
         val aborted = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest == layer.digest) dribble(exchange, 1L shl 30, aborted)
+            if (digest == layer.digest) trickle(exchange, aborted)
             digest == layer.digest
         }
         val failure = AtomicReference<Throwable>()
@@ -228,7 +229,7 @@ class SuspendingRegistryClientTest {
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
         val aborted = CountDownLatch(layers.size)
         registry.blobGet = { _, digest, exchange ->
-            if (digest in layers) dribble(exchange, 1L shl 30, aborted)
+            if (digest in layers) trickle(exchange, aborted)
             digest in layers
         }
         val started = CopyOnWriteArrayList<Digest>()

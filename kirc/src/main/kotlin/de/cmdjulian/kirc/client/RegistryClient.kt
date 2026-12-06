@@ -334,18 +334,33 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest): InputStream = AbortingInputStream(verifyingBlob(repository, digest))
 
+    /**
+     * Like [blob], but bounded by the trusted descriptor size [expectedSize] (ignored if negative, i.e. unknown)
+     * rather than the registry's `Content-Length`. A `Content-Length` differing from [expectedSize] fails with
+     * [DigestMismatchException] before the body is read.
+     */
     @Throws(InterruptedException::class)
-    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, strictSize: Boolean = false): InputStream =
-        AbortingInputStream(verifyingBlob(repository, digest, expectedSize, strictSize))
+    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long): InputStream =
+        AbortingInputStream(verifyingBlob(repository, digest, expectedSize))
 
-    private fun verifyingBlob(
-        repository: RepositoryRef,
-        digest: Digest,
-        expectedSize: Long? = null,
-        strictSize: Boolean = false,
-    ): DigestingInputStream {
+    /**
+     * Opens [digest] as a verifying stream. A known (non-negative) [expectedSize] from a descriptor bounds the stream
+     * and must match the `Content-Length` if the registry sends one, so an untrusted length cannot make the download
+     * exceed the descriptor. Without a known size, the `Content-Length` (if any) bounds it.
+     */
+    private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
         val input = openBlob(repository, digest, 0, null)
-        val size = if (strictSize) expectedSize ?: input.firstLength else input.firstLength ?: expectedSize
+        val known = expectedSize?.takeIf { it >= 0 }
+        val announced = input.firstLength
+        if (known != null && announced != null && announced != known) {
+            input.close()
+            throw DigestMismatchException(
+                digest,
+                null,
+                "size mismatch for $digest: descriptor states $known bytes, registry announced $announced",
+            )
+        }
+        val size = known ?: announced
         return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
     }
 
@@ -404,13 +419,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun <T> blob(repository: RepositoryRef, digest: Digest, reader: BlobReader<T>): T =
         read(verifyingBlob(repository, digest), reader)
 
+    /** Like the [BlobReader] overload of [blob], bounded by the descriptor size [expectedSize] as the stream overload is. */
     @Throws(IOException::class, InterruptedException::class)
     internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, reader: BlobReader<T>): T =
-        read(verifyingBlob(repository, digest, expectedSize, strictSize = false), reader)
-
-    @Throws(IOException::class, InterruptedException::class)
-    internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, strictSize: Boolean, reader: BlobReader<T>): T =
-        read(verifyingBlob(repository, digest, expectedSize, strictSize), reader)
+        read(verifyingBlob(repository, digest, expectedSize), reader)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {

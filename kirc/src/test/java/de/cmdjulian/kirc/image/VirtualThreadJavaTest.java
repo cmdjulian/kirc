@@ -196,14 +196,17 @@ class VirtualThreadJavaTest {
         return ImageManifest.Companion.parse(image.manifestBytes(image.getDigest())).getLayers().stream().map(Descriptor::getDigest).toList();
     }
 
-    /** Sends a huge blob very slowly until the client aborts, then counts down {@code aborted}. */
+    /**
+     * Sends a blob very slowly (one byte every 50 ms, chunked so no Content-Length contradicts the descriptor size)
+     * until the client aborts, then counts down {@code aborted}.
+     */
     private static void dribble(HttpExchange exchange, CountDownLatch aborted) {
         serving.incrementAndGet();
         try (exchange) {
-            exchange.sendResponseHeaders(200, 1L << 30);
+            exchange.sendResponseHeaders(200, 0);
             OutputStream out = exchange.getResponseBody();
             while (true) {
-                out.write(new byte[1024]);
+                out.write(new byte[1]);
                 out.flush();
                 Thread.sleep(50);
             }
