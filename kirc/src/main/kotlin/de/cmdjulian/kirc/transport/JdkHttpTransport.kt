@@ -174,7 +174,12 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         is RequestBody.File -> BodyPublishers.ofFile(body.path)
 
-        is RequestBody.Stream -> {
+        is RequestBody.Stream -> if (body.length == 0L) {
+            body.opener.open().use { stream ->
+                if (stream.read() >= 0) throw IOException("request body exceeded declared length 0")
+            }
+            BodyPublishers.ofByteArray(ByteArray(0))
+        } else {
             val stream = BodyPublishers.ofInputStream {
                 val raw = try {
                     body.opener.open()
