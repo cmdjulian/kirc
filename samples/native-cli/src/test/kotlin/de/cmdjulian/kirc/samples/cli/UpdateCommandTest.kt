@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeEmpty
@@ -220,28 +221,47 @@ class UpdateCommandTest {
     }
 
     @Test
-    fun `resolveCliVersion derives version from git properties with fallback`() {
+    fun `resolveCliVersion derives version from git properties and fails when missing`() {
         val exactTag = Properties().apply {
             setProperty("git.closest.tag.name", "v2.0.0-RC2")
             setProperty("git.closest.tag.commit.count", "0")
             setProperty("git.commit.id.abbrev", "abc1234")
         }
-        resolveCliVersion(exactTag, "1.0.0") shouldBe "2.0.0-RC2"
+        resolveCliVersion(exactTag) shouldBe "2.0.0-RC2"
 
         val ahead = Properties().apply {
             setProperty("git.closest.tag.name", "v2.0.0-RC2")
             setProperty("git.closest.tag.commit.count", "3")
             setProperty("git.commit.id.abbrev", "abc1234")
         }
-        resolveCliVersion(ahead, "1.0.0") shouldBe "2.0.0-RC2+3.gabc1234"
+        resolveCliVersion(ahead) shouldBe "2.0.0-RC2+3.gabc1234"
 
-        val noTag = Properties().apply {
-            setProperty("git.build.version", "2.0.0-SNAPSHOT")
+        val dirty = Properties().apply {
+            setProperty("kirc.git.tag", "v2.0.0-RC3")
+            setProperty("kirc.git.tag.commit.count", "0")
+            setProperty("git.commit.id.abbrev", "abc1234")
+            setProperty("git.dirty", "true")
         }
-        resolveCliVersion(noTag, "1.0.0") shouldBe "2.0.0-SNAPSHOT"
+        resolveCliVersion(dirty) shouldBe "2.0.0-RC3+gabc1234.dirty"
 
-        resolveCliVersion(Properties(), "1.0.0") shouldBe "1.0.0"
+        val commitOnly = Properties().apply {
+            setProperty("git.commit.id.abbrev", "abc1234")
+        }
+        resolveCliVersion(commitOnly) shouldBe "0.0.0+gabc1234"
+
+        val customTag = Properties().apply {
+            setProperty("kirc.git.tag", "v2.0.0-RC3")
+            setProperty("kirc.git.tag.commit.count", "0")
+            setProperty("git.closest.tag.name", "v1.3.2.1")
+            setProperty("git.closest.tag.commit.count", "250")
+        }
+        resolveCliVersion(customTag) shouldBe "2.0.0-RC3"
+
+        shouldThrow<IllegalStateException> {
+            resolveCliVersion(Properties())
+        }
         CliVersion.VERSION.shouldNotBeEmpty()
+        Semver.parse(CliVersion.VERSION).shouldNotBeNull()
     }
 
     @Test

@@ -18,6 +18,20 @@ gitProperties {
         "git.build.version",
         "git.dirty",
     )
+    val closestTag = providers.exec {
+        commandLine("git", "describe", "--tags", "--abbrev=0")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+    val closestTagCount = if (closestTag.isEmpty()) {
+        ""
+    } else {
+        providers.exec {
+            commandLine("git", "rev-list", "$closestTag..HEAD", "--count")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    }
+    customProperty("kirc.git.tag", closestTag)
+    customProperty("kirc.git.tag.commit.count", closestTagCount)
 }
 
 dependencies {
@@ -54,6 +68,9 @@ graalvmNative {
         if (System.getProperty("os.name").lowercase().contains("linux")) {
             buildArgs.add("--static-nolibc")
         }
+    }
+    binaries.all {
+        resources.autodetect()
     }
 }
 
