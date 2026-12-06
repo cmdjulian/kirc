@@ -17,6 +17,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -119,8 +120,20 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
                 }
             }
         }
+        val wrappedIn = object : FilterInputStream(pipeIn) {
+            override fun read(): Int = checked { super.read() }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int = checked { super.read(b, off, len) }
+
+            private inline fun checked(block: () -> Int): Int {
+                exportError.get()?.let { throw IOException("export failed", it) }
+                val n = block()
+                if (n < 0) exportError.get()?.let { throw IOException("export failed", it) }
+                return n
+            }
+        }
         try {
-            pipeIn.use { input -> load(input) }
+            wrappedIn.use { input -> load(input) }
         } catch (t: Throwable) {
             try {
                 pipeIn.close()
@@ -128,7 +141,10 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
             }
             exporter.interrupt()
             exporter.join()
-            exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
+            exportError.get()?.let { err ->
+                if (err !== t) err.addSuppressed(t)
+                throw err
+            }
             throw t
         }
         exporter.join()
