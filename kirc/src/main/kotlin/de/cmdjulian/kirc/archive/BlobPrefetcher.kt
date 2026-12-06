@@ -120,7 +120,12 @@ internal class BlobPrefetcher(
         if (Thread.interrupted()) throw InterruptedException()
         val progress = BlobProgress(progressListener, task.descriptor)
         writeEntry(task) { out ->
-            writerDownloading = true
+            // A prefetch may have failed while the entry header was being written (possibly blocked on a slow sink).
+            // It could not interrupt the writer then, so check under the lock before downloading the blob at all.
+            lock.withLock {
+                failure?.let { throw it }
+                writerDownloading = true
+            }
             try {
                 downloader.download(task.image, task.descriptor) { input ->
                     progress.track(input).copyTo(out, Compression.BUFFER_SIZE)

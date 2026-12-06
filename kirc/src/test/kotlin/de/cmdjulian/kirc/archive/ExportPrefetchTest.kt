@@ -272,6 +272,65 @@ class ExportPrefetchTest {
     }
 
     @Test
+    fun `prefetch failure recorded before the direct download starts aborts it without streaming the blob`() {
+        val big = sizedLayer("big", 32 * 1024)
+        val failing = sizedLayer("failing", 16 * 1024)
+        val sibling = sizedLayer("sibling", 8 * 1024)
+        val image = ImageBuilder.image(amd64, layers = listOf(big, failing, sibling))
+        registry.put("app", image, "v1")
+
+        val siblingStarted = CountDownLatch(1)
+        val siblingInterrupted = CountDownLatch(1)
+        val bigDownloads = AtomicInteger(0)
+
+        registry.client().use { client ->
+            val ref = registry.reference("app:v1")
+            val root = client.manifest(ref)
+            val resolver = Resolver(RegistryReader(client, ref.repositoryRef)).also { it.remember(root) }
+            val descriptor = Descriptor(root.mediaType, root.digest, root.size.toLong())
+            val exportImage = ExportImage(ref, resolver.graph(descriptor, root, PlatformFilter.current()), resolver)
+            val tasks = listOf(big, failing, sibling).map { BlobTask("blobs/${it.descriptor.digest.hex}", 0, it.descriptor, exportImage) }
+
+            val prefetcher = BlobPrefetcher(tasks, 3, ProgressListener.NONE, { img, desc, consumer ->
+                when (desc.digest) {
+                    failing.descriptor.digest -> {
+                        siblingStarted.await(10, TimeUnit.SECONDS)
+                        throw IOException("boom from prefetch")
+                    }
+
+                    sibling.descriptor.digest -> {
+                        siblingStarted.countDown()
+                        try {
+                            CountDownLatch(1).await()
+                        } catch (e: InterruptedException) {
+                            // the failure is recorded before the other prefetches are interrupted
+                            siblingInterrupted.countDown()
+                            throw e
+                        }
+                    }
+
+                    else -> {
+                        bigDownloads.incrementAndGet()
+                        client.blob(img.reference.repositoryRef, desc.digest, consumer)
+                    }
+                }
+            })
+
+            val thrown = shouldThrow<IOException> {
+                prefetcher.run(LongArray(1)) { _, body ->
+                    // the writer is still busy writing the tar header (e.g. blocked on a slow pipe) when the
+                    // prefetch failure is recorded, so it is not downloading yet and cannot be interrupted
+                    siblingInterrupted.await(10, TimeUnit.SECONDS) shouldBe true
+                    body(ByteArrayOutputStream())
+                }
+            }
+            thrown.message shouldBe "boom from prefetch"
+        }
+
+        withClue("the direct blob must not be downloaded after a recorded failure") { bigDownloads.get() shouldBe 0 }
+    }
+
+    @Test
     fun `caller interrupt stops all downloads and leaves no spool files`(@TempDir dir: Path) {
         val layers = (1..3).map { sizedLayer("l$it", 16 * 1024 + it * 1024) }
         val image = ImageBuilder.image(amd64, layers = layers)
