@@ -443,7 +443,9 @@ class ReactiveRegistryClientTest {
     fun `disposing a parallel export aborts all downloads and deletes spool files`(@TempDir dir: Path) {
         val spooledBefore = exportSpoolDirs()
         val layers = (1..3).map { i ->
-            val bytes = ByteArray(64 shl 10).also { Random(i.toLong()).nextBytes(it) }
+            // layers that take minutes at the registry's pace: smaller ones are fully sent within the test's
+            // timeouts and fail on their own (digest mismatch), so the test would pass even without any abort
+            val bytes = ByteArray(8 shl 20).also { Random(i.toLong()).nextBytes(it) }
             TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)
         }
         val image = ImageBuilder.image(amd64, layers = layers)
@@ -454,7 +456,7 @@ class ReactiveRegistryClientTest {
         registry.blobGet = { _, digest, exchange ->
             if (digest in layerDigests) {
                 allStarted.countDown()
-                dribble(exchange, 64L shl 10, aborted)
+                dribble(exchange, 8L shl 20, aborted)
             }
             digest in layerDigests
         }
