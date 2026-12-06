@@ -19,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- CLI release binaries for linux-amd64 and windows-amd64 are built for `haswell` (x86-64-v3 plus AES-NI and PCLMULQDQ)
+  instead of plain `x86-64-v3`, so TLS decryption runs in hardware: a registry copy uses about 8x fewer CPU instructions
+  on the same machines. `-march` is set only in `samples/native-cli/build.gradle.kts` (`-PnativeMarch`, default `native`).
+- `kirc update` no longer leaves a partial `.kirc-update-*.tmp` download next to the binary when it is interrupted
+  (Ctrl+C, SIGTERM), and removes leftovers of killed updates before downloading.
 - A cancel (interrupt) of a call waiting for response headers is never swallowed by a response timeout: the exchange runs on a
   virtual thread of its own that the watchdog interrupts, so the caller's interrupt flag only ever carries the caller's own
   cancel (previously both shared one flag, and a cancel arriving after the watchdog fired was reported as a timeout and lost).
