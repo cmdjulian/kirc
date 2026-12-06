@@ -590,6 +590,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val response = http.execute(session.repository.registry, push(session.repository), request)
         if (response.status !in 200..299) {
             val error = executor.errorOf(request, response)
+            if (ErrorCode.BLOB_UPLOAD_UNKNOWN in error.errorCodes && headBlob(session.repository, digest) != null) {
+                return digest
+            }
             if (ErrorCode.DIGEST_INVALID in error.errorCodes) {
                 throw DigestMismatchException(digest, null, "${error.message} (the uploaded content does not match $digest)")
             }
@@ -686,7 +689,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     private fun delete(repository: RepositoryRef, suffix: String, what: String) {
         val request = request("DELETE", repository, suffix)
-        val response = http.execute(repository.registry, setOf(Scope.repository(repository.path, "delete")), request)
+        val response = http.execute(repository.registry, setOf(Scope.repository(repository.path, "delete")), request, retryPostSend = false)
         if (response.status in 200..299) {
             HttpExecutor.discard(response)
             return

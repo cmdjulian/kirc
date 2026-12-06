@@ -57,7 +57,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      *   arrive within [HttpSettings.responseTimeout]
      * @throws UnexpectedStatusException if there were too many redirects
      */
-    fun execute(request: HttpRequest, auth: AuthContext? = null): HttpResponse {
+    fun execute(request: HttpRequest, auth: AuthContext? = null, retryPostSend: Boolean = true): HttpResponse {
         val original = request.withHeaders(request.headers.with("User-Agent", settings.userAgent))
         val origin = Origin.of(original.uri)
         var hop = original
@@ -71,7 +71,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 auth != null -> auth.authorizer.authorize(hop, auth.registry, scopes)
                 else -> hop
             }
-            val response = executeWithRetries(toSend)
+            val response = executeWithRetries(toSend, retryPostSend)
 
             if (response.status == 401 && auth != null && sameOrigin && !authRetried) {
                 val retryScopes = try {
@@ -146,7 +146,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
-    private fun executeWithRetries(request: HttpRequest): HttpResponse {
+    private fun executeWithRetries(request: HttpRequest, retryPostSend: Boolean): HttpResponse {
         var attempt = 1
         while (true) {
             val started = System.nanoTime()
@@ -154,12 +154,12 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 watched(request, send(request))
             } catch (e: IOException) {
                 log(request, attempt, started) { "failed: ${e.javaClass.simpleName}: ${e.message}" }
-                if (attempt >= settings.maxAttempts || !isRetryable(request, e)) throw networkError(request, e)
+                if (attempt >= settings.maxAttempts || !isRetryable(request, e, retryPostSend)) throw networkError(request, e)
                 Thread.sleep(backoff(attempt++))
                 continue
             }
             log(request, attempt, started) { "${response.status}" }
-            if (attempt < settings.maxAttempts && response.status in RETRY_STATUS && request.isIdempotent()) {
+            if (attempt < settings.maxAttempts && response.status in RETRY_STATUS && retryPostSend && request.isIdempotent()) {
                 val delay = retryAfter(response.headers) ?: backoff(attempt)
                 if (delay <= settings.maxRetryAfter) {
                     discard(response)
@@ -215,13 +215,13 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         )
     }
 
-    private fun isRetryable(request: HttpRequest, e: IOException): Boolean = when (e) {
+    private fun isRetryable(request: HttpRequest, e: IOException, retryPostSend: Boolean): Boolean = when (e) {
         is SSLException -> false
 
         // Nothing was sent, so even non-idempotent requests can be repeated.
         is ConnectException, is HttpConnectTimeoutException -> true
 
-        else -> request.isIdempotent()
+        else -> retryPostSend && request.isIdempotent()
     }
 
     private fun HttpRequest.isIdempotent() = method in IDEMPOTENT
