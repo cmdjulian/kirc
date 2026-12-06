@@ -332,8 +332,14 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
         if (eof) return -1
         if (remaining == 0) {
             val sizeLine = readLineAscii() ?: throw EOFException("unexpected EOF in chunked stream")
+            val sizeField = sizeLine.substringBefore(';').trim()
+            // toInt(16) alone accepts a leading sign; a negative size would later blow up as an
+            // IndexOutOfBoundsException in read(), escaping every IOException mapping.
+            if (sizeField.isEmpty() || !sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+                throw IOException("malformed chunk size: $sizeLine")
+            }
             val size = try {
-                sizeLine.substringBefore(';').trim().toInt(16)
+                sizeField.toInt(16)
             } catch (e: NumberFormatException) {
                 throw IOException("malformed chunk size: $sizeLine", e)
             }

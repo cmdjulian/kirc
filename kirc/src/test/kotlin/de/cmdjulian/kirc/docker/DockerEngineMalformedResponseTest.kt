@@ -30,6 +30,15 @@ class DockerEngineMalformedResponseTest {
         }
     }
 
+    @Test
+    fun `negative chunk size in daemon response surfaces as KircException`() {
+        withRawServer("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n-5\r\nabcde\r\n0\r\n\r\n") { port ->
+            DockerDaemon.connect("tcp://127.0.0.1:$port").use { daemon ->
+                shouldThrow<KircException> { daemon.load(ByteArrayInputStream(byteArrayOf(1))) }
+            }
+        }
+    }
+
     private fun withRawServer(raw: String, block: (Int) -> Unit) {
         val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val thread = Thread.ofPlatform().daemon().start {
