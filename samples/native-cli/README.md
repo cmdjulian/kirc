@@ -26,6 +26,7 @@ kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
 kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
 kirc login registry.example.com
+kirc update --check                                  # check / self-update native binary or fat JAR from GitHub Releases
 kirc completion zsh
 ```
 
