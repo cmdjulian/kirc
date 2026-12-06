@@ -309,7 +309,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val resolver = resolver(reference.repositoryRef, root)
             ExportImage(reference, resolver.graph(descriptorOf(root), root, settings.platforms), resolver)
         }
-        val parallelism = settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers)
+        val parallelism =
+            settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers)
         val transferred = ArchiveWriter(settings, parallelism).write(output, images) { image, descriptor, consumer ->
             client.blob(image.reference.repositoryRef, descriptor.digest, descriptor.size, consumer)
         }
