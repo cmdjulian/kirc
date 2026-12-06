@@ -46,9 +46,17 @@ kirc ships a standalone CLI ([`samples/native-cli`](samples/native-cli)) built o
 
 ### Download & run
 
-Prebuilt binaries and the fat JAR are available on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**:
+Install the latest native binary into `/usr/local/bin/kirc`:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+```
+
+Or download prebuilt binaries / the fat JAR directly from the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**:
 - Native binaries: `kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe` (with `.sha256` checksums)
-- Runnable fat JAR (Java 25+): `kirc-all.jar`
+- Runnable fat JAR (Java 25+): `kirc.jar`
+
+Once installed, `sudo kirc update` updates `/usr/local/bin/kirc` in place from GitHub Releases (or `kirc update` when installed in a user-writable location or running `kirc.jar`).
 
 Or build from source:
 
