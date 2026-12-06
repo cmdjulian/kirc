@@ -764,7 +764,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         }
     }
 
-    /** Closes the HTTP machinery and, if the client created it, the transport. Running calls are aborted. */
+    /**
+     * Closes the HTTP machinery and, if the client created it, the transport. Running calls are aborted and fail with
+     * `IllegalStateException`.
+     */
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         executor.close()

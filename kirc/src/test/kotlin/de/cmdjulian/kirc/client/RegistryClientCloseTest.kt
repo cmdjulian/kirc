@@ -137,7 +137,7 @@ class RegistryClientCloseTest {
 
         call.join(Duration.ofSeconds(10))
         call.isAlive.shouldBeFalse()
-        outcome.get().shouldBeInstanceOf<InterruptedException>()
+        outcome.get().shouldBeInstanceOf<IllegalStateException>()
 
         releaseResponse.countDown()
         closed.await(10, TimeUnit.SECONDS).shouldBeTrue()

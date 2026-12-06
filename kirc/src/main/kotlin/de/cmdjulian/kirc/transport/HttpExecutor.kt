@@ -46,12 +46,13 @@ internal class AuthContext(val authorizer: Authorizer, val registry: Registry, v
  * The HTTP plumbing above an [HttpTransport]: `User-Agent`, authentication, redirects, retries, timeouts for stalled
  * exchanges (waiting for headers, reading bodies), logging and mapping of error responses to [RegistryException]s.
  *
- * Thread-safe. Closing it stops the watchdog; the transport belongs to the caller.
+ * Thread-safe. Closing it stops the watchdog and fails running calls with `IllegalStateException` (their exchanges are
+ * aborted, the callers' threads are not interrupted); the transport belongs to the caller.
  */
 internal class HttpExecutor(private val transport: HttpTransport, val settings: HttpSettings = HttpSettings()) : AutoCloseable {
     private val watchdog = listOfNotNull(settings.idleTimeout, settings.responseTimeout).minOrNull()
         ?.let { Watchdog(Watchdog.periodFor(it)) }
-    private val activeThreads = ConcurrentHashMap.newKeySet<Thread>()
+    private val running = ConcurrentHashMap.newKeySet<RunningCall>()
     private val closed = AtomicBoolean()
 
     /**
@@ -187,56 +188,78 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     /**
      * Sends [request], aborting it if the response headers do not arrive within [HttpSettings.responseTimeout].
      *
-     * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog interrupts only that
-     * thread, so the caller's interrupt flag carries nothing but the caller's own cancel and a timeout can never
-     * swallow it. Interrupting the caller aborts the exchange; a response that still arrives is closed. The caller waits
-     * on a latch, not a `Future` (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel
-     * either throws `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
+     * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog and [close] interrupt
+     * only that thread, never the caller's, so the caller's interrupt flag carries nothing but the caller's own cancel
+     * and neither a timeout nor closing can swallow it or leave a stray interrupt behind. Interrupting the caller aborts
+     * the exchange; a response that still arrives is closed. The caller waits on a latch, not a `Future`
+     * (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel either throws
+     * `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
+     *
+     * @throws IllegalStateException if the client is closed before or while the exchange runs
      */
     private fun send(request: HttpRequest): HttpResponse {
-        val caller = Thread.currentThread()
-        activeThreads.add(caller)
+        check(!closed.get()) { "client is closed" }
+        val timeout = settings.responseTimeout?.takeIf { watchdog != null }
+        val outcome = AtomicReference<Result<HttpResponse>>()
+        val done = CountDownLatch(1)
+        val pending = PendingExchange(timeout?.toNanos() ?: Long.MAX_VALUE) { exchange ->
+            val body = if (timeout != null) tracked(request.body, exchange) else request.body
+            outcome.set(runCatching { transport.execute(HttpRequest(request.method, request.uri, request.headers, body)) })
+            done.countDown()
+        }
+        val call = RunningCall(pending, done)
+        running.add(call)
         try {
+            // a close() that iterated before the call was added must still be seen
             check(!closed.get()) { "client is closed" }
-            val timeout = settings.responseTimeout
-            if (timeout == null || watchdog == null) return transport.execute(request)
-            val outcome = AtomicReference<Result<HttpResponse>>()
-            val done = CountDownLatch(1)
-            val pending = PendingExchange(timeout.toNanos()) { exchange ->
-                outcome.set(
-                    runCatching {
-                        transport.execute(HttpRequest(request.method, request.uri, request.headers, tracked(request.body, exchange)))
-                    },
-                )
-                done.countDown()
-            }
-            watchdog.register(pending)
+            if (timeout != null) watchdog?.register(pending)
             pending.start()
             try {
                 done.await()
             } catch (e: InterruptedException) {
-                pending.worker.interrupt()
-                // nobody reads what the aborted exchange still returns
-                Thread.ofVirtual().name("kirc-exchange").start {
-                    pending.worker.join()
-                    outcome.get().onSuccess(HttpResponse::close)
-                }
+                abandon(pending, outcome)
                 throw e
             } finally {
-                watchdog.unregister(pending)
+                if (timeout != null) watchdog?.unregister(pending)
+            }
+            if (call.aborted) {
+                abandon(pending, outcome)
+                throw IllegalStateException("client is closed", outcome.get()?.exceptionOrNull())
             }
             val timedOut = pending.finish()
             val response = outcome.get().getOrElse { cause ->
-                if (timedOut) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
+                if (timedOut && timeout != null) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
                 throw cause
             }
-            if (timedOut) {
+            if (timedOut && timeout != null) {
                 response.close()
                 throw responseTimeout(request, timeout, null)
             }
             return response
         } finally {
-            activeThreads.remove(caller)
+            running.remove(call)
+        }
+    }
+
+    /** Aborts the exchange of [pending]; nobody reads what it still returns, so a late response is closed. */
+    private fun abandon(pending: PendingExchange, outcome: AtomicReference<Result<HttpResponse>>) {
+        pending.worker.interrupt()
+        Thread.ofVirtual().name("kirc-exchange").start {
+            pending.worker.join()
+            outcome.get()?.onSuccess(HttpResponse::close)
+        }
+    }
+
+    /** A running [send]: [abort] interrupts its exchange's worker (never the caller) and wakes the waiting caller. */
+    private class RunningCall(private val pending: PendingExchange, private val done: CountDownLatch) {
+        @Volatile
+        var aborted = false
+            private set
+
+        fun abort() {
+            aborted = true
+            pending.worker.interrupt()
+            done.countDown()
         }
     }
 
@@ -337,7 +360,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        activeThreads.forEach { it.interrupt() }
+        running.forEach(RunningCall::abort)
         watchdog?.close()
     }
 
