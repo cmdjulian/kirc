@@ -7,6 +7,7 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotBeEmpty
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -16,6 +17,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
+import java.util.Properties
 
 class UpdateCommandTest {
     @Test
@@ -215,6 +217,31 @@ class UpdateCommandTest {
         val fatJar = dir.resolve("kirc-all.jar").also { Files.writeString(it, "fat") }
         val fatUrl = fatJar.toUri().toURL()
         resolveRunningJarPath(cliLocation = fatUrl, coreLocation = fatUrl) shouldBe fatJar.toRealPath()
+    }
+
+    @Test
+    fun `resolveCliVersion derives version from git properties with fallback`() {
+        val exactTag = Properties().apply {
+            setProperty("git.closest.tag.name", "v2.0.0-RC2")
+            setProperty("git.closest.tag.commit.count", "0")
+            setProperty("git.commit.id.abbrev", "abc1234")
+        }
+        resolveCliVersion(exactTag, "1.0.0") shouldBe "2.0.0-RC2"
+
+        val ahead = Properties().apply {
+            setProperty("git.closest.tag.name", "v2.0.0-RC2")
+            setProperty("git.closest.tag.commit.count", "3")
+            setProperty("git.commit.id.abbrev", "abc1234")
+        }
+        resolveCliVersion(ahead, "1.0.0") shouldBe "2.0.0-RC2+3.gabc1234"
+
+        val noTag = Properties().apply {
+            setProperty("git.build.version", "2.0.0-SNAPSHOT")
+        }
+        resolveCliVersion(noTag, "1.0.0") shouldBe "2.0.0-SNAPSHOT"
+
+        resolveCliVersion(Properties(), "1.0.0") shouldBe "1.0.0"
+        CliVersion.VERSION.shouldNotBeEmpty()
     }
 
     @Test

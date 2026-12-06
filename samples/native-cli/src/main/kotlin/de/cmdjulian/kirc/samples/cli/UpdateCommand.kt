@@ -67,7 +67,7 @@ internal data class SelfUpdateTarget(val isNative: Boolean, val assetName: Strin
  */
 internal class UpdateCommand(
     private val githubApiBase: String = DEFAULT_GITHUB_API_BASE,
-    private val currentVersionProvider: () -> String = { KircVersion.VERSION },
+    private val currentVersionProvider: () -> String = { CliVersion.VERSION },
     private val targetResolver: () -> SelfUpdateTarget = ::resolveSelfUpdateTarget,
     private val writableChecker: (SelfUpdateTarget) -> Boolean = ::isTargetWritable,
     private val interactiveConsole: Boolean = System.console() != null,
