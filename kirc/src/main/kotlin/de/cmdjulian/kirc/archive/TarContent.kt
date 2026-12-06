@@ -104,19 +104,25 @@ internal class TarContent private constructor(
             check(!closed) { "archive $file is closed" }
             cursor.also { cursor = null }
         }
-        val pass = if (previous != null &&
-            (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
-        ) {
-            previous
-        } else {
-            // the wanted data is behind the cursor: start over
-            previous?.close()
-            newPass()
+        val pass = try {
+            if (previous != null &&
+                (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
+            ) {
+                previous
+            } else {
+                // the wanted data is behind the cursor: start over
+                previous?.close()
+                newPass()
+            }
+        } catch (e: Throwable) {
+            if (closed) throw IllegalStateException("archive $file is closed", e)
+            throw readError(e)
         }
         try {
             pass.seek(entry, offset)
         } catch (e: Throwable) {
             pass.close()
+            if (closed) throw IllegalStateException("archive $file is closed", e)
             throw readError(e)
         }
         return PassStream(pass, entry.size - offset)
@@ -260,8 +266,23 @@ internal class TarContent private constructor(
 
     /** One sequential read of a compressed archive from its start. */
     private inner class Pass : Closeable {
-        val decompressed: InputStream =
-            compression.decompress(BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE), maxZstdWindow)
+        private val passLock = ReentrantLock()
+
+        @Volatile
+        private var passClosed = false
+
+        val decompressed: InputStream = run {
+            val raw = BufferedInputStream(Files.newInputStream(file), Compression.BUFFER_SIZE)
+            try {
+                compression.decompress(raw, maxZstdWindow)
+            } catch (t: Throwable) {
+                try {
+                    raw.close()
+                } catch (_: Throwable) {
+                }
+                throw t
+            }
+        }
         val tar = TarArchiveInputStream(decompressed)
 
         /** The ordinal of the current entry, `-1` before the first one. */
@@ -275,13 +296,18 @@ internal class TarContent private constructor(
             passCount++
         }
 
+        inline fun <T> withOpenTar(block: () -> T): T = passLock.withLock {
+            check(!closed && !passClosed) { "archive $file is closed" }
+            block()
+        }
+
         fun next(): TarArchiveEntry? = tar.nextEntry?.also {
             ordinal++
             position = 0
         }
 
         /** Moves to byte [offset] of [entry], which must not be behind the current position. */
-        fun seek(entry: TarEntry, offset: Long) {
+        fun seek(entry: TarEntry, offset: Long) = withOpenTar {
             while (ordinal < entry.ordinal) next() ?: ArchiveErrors.corrupt("$file changed: entry ${entry.name} not found again")
             check(ordinal == entry.ordinal && position <= offset) { "cannot seek back to $offset in ${entry.name}" }
             tar.skipNBytes(offset - position)
@@ -290,7 +316,12 @@ internal class TarContent private constructor(
 
         override fun close() {
             lock.withLock { passes -= this }
-            tar.close()
+            passLock.withLock {
+                if (!passClosed) {
+                    passClosed = true
+                    tar.close()
+                }
+            }
         }
     }
 
@@ -319,9 +350,10 @@ internal class TarContent private constructor(
         override fun available(): Int = minOf(remaining, guarded { pass.tar.available() }.toLong()).toInt()
 
         private inline fun <T> guarded(block: () -> T): T = try {
-            block()
+            pass.withOpenTar { block() }
         } catch (e: Throwable) {
             pass.failed = true
+            if (closed) throw IllegalStateException("archive $file is closed", e)
             throw readError(e)
         }
 

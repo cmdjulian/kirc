@@ -11,7 +11,7 @@ import java.io.OutputStream
  * compresses its buffered windows in one go) is queued in chunks of [Compression.BUFFER_SIZE], so no array grows
  * with it (in G1, arrays of half a region or more are allocated in the old generation).
  */
-internal class CompressingInputStream(private val input: InputStream, compression: Compression) : InputStream() {
+internal class CompressingInputStream(private val input: InputStream, private val compression: Compression) : InputStream() {
     private val queue = ChunkQueue()
     private val compressor = compression.compress(queue)
     private val chunk = ByteArray(Compression.BUFFER_SIZE)
@@ -38,10 +38,14 @@ internal class CompressingInputStream(private val input: InputStream, compressio
     }
 
     override fun close() {
-        if (!finished && input is DigestingInputStream) {
-            input.abort()
-        } else {
-            input.close()
+        try {
+            if (!finished) compression.abort(compressor)
+        } finally {
+            if (!finished && input is DigestingInputStream) {
+                input.abort()
+            } else {
+                input.close()
+            }
         }
     }
 }
