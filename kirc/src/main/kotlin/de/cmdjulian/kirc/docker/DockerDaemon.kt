@@ -137,19 +137,21 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
      * thrown; if the upload fails first (daemon error, caller interrupt), that error is thrown and the failure the
      * aborted export runs into is only added as suppressed.
      */
-    private fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
+    internal fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
         checkOpen()
         val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
         val pipeOut = PipedOutputStream(pipeIn)
         val result = AtomicReference<TransferResult>()
         val exportError = AtomicReference<Throwable>()
+        // The error is recorded before the pipe is closed, and the reader waits for the exporter to finish before it
+        // accepts an EOF: otherwise a failed (or self-closing) export could be read as a clean end of upload and the
+        // daemon would receive a properly terminated but truncated tar.
         val exporter = Thread.startVirtualThread {
             try {
-                pipeOut.use { out ->
-                    result.set(export(out))
-                }
+                result.set(export(pipeOut))
             } catch (t: Throwable) {
                 exportError.set(t)
+            } finally {
                 try {
                     pipeOut.close()
                 } catch (_: Throwable) {
@@ -171,7 +173,16 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
                     if (e !is SocketTimeoutException) Thread.currentThread().interrupt()
                     throw e
                 }
-                if (n < 0) exportError.get()?.let { throw IOException("export failed", it) }
+                if (n < 0) {
+                    try {
+                        exporter.join()
+                    } catch (e: InterruptedException) {
+                        // join cleared the flag; restore it for the same reason as above
+                        Thread.currentThread().interrupt()
+                        throw InterruptedIOException(e.message).apply { initCause(e) }
+                    }
+                    exportError.get()?.let { throw IOException("export failed", it) }
+                }
                 return n
             }
         }

@@ -8,9 +8,14 @@ import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.matchers.booleans.shouldBeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.channels.Channels
@@ -82,6 +87,64 @@ class DockerDaemonStreamLoadTest {
             sawTerminatingChunk.get().shouldBeFalse()
             // and the caller must see the real export error, not the daemon's complaint about the truncated stream
             shouldThrow<NotFoundException> { throw thrown ?: AssertionError("load unexpectedly succeeded") }
+        } finally {
+            server.close()
+            thread.interrupt()
+        }
+    }
+
+    /**
+     * S20: the pipe being closed before the export error is recorded (Kotlin `use`, or an exporter whose writer closes
+     * the stream) must not let the reader take that EOF as a clean end of upload.
+     */
+    @Test
+    fun `streamLoad never sends a clean end of upload when the export fails after closing the pipe`() {
+        val terminated = AtomicBoolean()
+        val terminatorSeen = CountDownLatch(1)
+        val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
+        val thread = Thread.ofPlatform().daemon().start {
+            try {
+                server.accept().use { sock ->
+                    sock.soTimeout = 10_000
+                    val input = sock.inputStream
+                    val buf = ByteArrayOutputStream()
+                    while (true) {
+                        val b = input.read()
+                        if (b == -1) break
+                        buf.write(b)
+                        val text = buf.toString(Charsets.ISO_8859_1)
+                        val headerEnd = text.indexOf("\r\n\r\n")
+                        if (headerEnd >= 0 && text.substring(headerEnd + 4).endsWith("0\r\n\r\n")) {
+                            terminated.set(true)
+                            terminatorSeen.countDown()
+                            break
+                        }
+                    }
+                    if (terminated.get()) {
+                        sock.outputStream.apply {
+                            write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".encodeToByteArray())
+                            flush()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                // server closed
+            }
+        }
+        try {
+            DockerDaemon.connect("tcp://127.0.0.1:${server.localPort}").use { daemon ->
+                shouldThrowAny {
+                    daemon.streamLoad { out ->
+                        out.write("partial".encodeToByteArray())
+                        // close first, fail later: with the bug the reader sees EOF and the terminator goes out
+                        out.close()
+                        terminatorSeen.await(2, TimeUnit.SECONDS)
+                        throw IOException("blob failed mid-layer")
+                    }
+                }
+            }
+            thread.join(10_000)
+            terminated.get().shouldBeFalse()
         } finally {
             server.close()
             thread.interrupt()
