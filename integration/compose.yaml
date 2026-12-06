@@ -12,7 +12,7 @@ x-registry2: &registry2
   ports: [ "127.0.0.1::5000" ]
 
 x-zot: &zot
-  image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.23@sha256:63384d37f482ab49e112e006dba47855edcac567db247d2be9b0fe6a05da7b33
+  image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.24@sha256:d471b023e81a1654d0c8bc85034d6424a50186af06aeb4f3ea75b69cb75d6568
   tmpfs: [ /var/lib/registry ]
   ports: [ "127.0.0.1::5000" ]
 
