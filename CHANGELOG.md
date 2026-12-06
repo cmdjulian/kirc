@@ -19,6 +19,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Blob downloads for layers and copies are bounded by the descriptor size even when the registry sends a `Content-Length`; a differing `Content-Length` fails with `DigestMismatchException` before the body is read
+- Requests without post-send retries (`DELETE`) are still retried on 429, so deletes on a rate-limited registry no longer fail at once
+- Uncompressed archives compute entry offsets from the raw file bytes; sparse tar entries, which made every later offset wrong, are refused
+- An archive whose tar repeats an entry name no longer returns the earlier entry's cached JSON for the later entry
+- `DockerConfigCredentialProvider.reload()` is no longer undone by a `configs()` lookup racing on an empty cache
+- `RegistryClient.close()` fails running calls with `IllegalStateException` instead of interrupting the caller's thread (which the coroutine facade reported as a silent cancellation and which could leave a stray interrupt behind)
+- `RegistryClient.close()` also aborts response body reads and pauses before retries with a caller-supplied transport, so a download on a stalled connection no longer hangs forever
+- A negative blob size (descriptor size `-1` without `Content-Length`) is treated as unknown instead of throwing `IllegalArgumentException` and leaking the opened GET
+- Interrupting a chunked `pushBlob(BlobSource.of(path))` during the digest pre-pass throws `InterruptedException` instead of `ClosedByInterruptException`
+- `ImageArchive.verify()` and the diff-id check before a push report a concurrent close as `IllegalStateException`, not `CorruptArchiveException`
+- `DockerDaemon.load`: an interrupt while waiting for export data throws `InterruptedException` (previously `NetworkException`, losing the interrupt flag)
+- A negative or signed chunk size in a Docker daemon response is rejected as malformed instead of escaping as a raw `IndexOutOfBoundsException`
+- `ReactiveImageArchive.open`: an archive opened as its subscription is cancelled, before emission, is always closed (a race in the cancel handling leaked it)
+- `DockerDaemon.load` reports the real cause (caller interrupt or the daemon's early error) instead of the follow-on error of the aborted export
+- `DockerDaemon.load` never ends the upload cleanly when the export failed: the export error is recorded before the pipe closes and EOF waits for the exporter
+- An `IOException` from a request body's source (open or read) is thrown as is and not retried, instead of being reported as `NetworkException`
 - A cancel (interrupt) of a call waiting for response headers is never swallowed by a response timeout: the exchange runs on a
   virtual thread of its own that the watchdog interrupts, so the caller's interrupt flag only ever carries the caller's own
   cancel (previously both shared one flag, and a cancel arriving after the watchdog fired was reported as a timeout and lost).

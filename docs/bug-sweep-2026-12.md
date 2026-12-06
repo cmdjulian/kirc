@@ -61,6 +61,46 @@ means making its tests pass, not deleting or weakening them. Each test should be
 
 The sections below are the full per-finding detail from the sweep (severities there are per finding, before grouping).
 
+## Second pass (2026-12)
+
+A second find round over the fixed branch (head `14bc75e`) produced 21 candidates. 17 were confirmed and fixed in this
+PR (one, S08, is a test that did not exercise its fix); 4 were refuted. Locations refer to `14bc75e`.
+
+| id | severity | file:line | issue | fix |
+|---|---|---|---|---|
+| S02 | minor | `client/RegistryClient.kt:348` | The descriptor-size bound for layer and copy downloads was ignored whenever the registry sent `Content-Length` (non-strict mode preferred the server's length) | `3db3eb5` |
+| S03 | minor | `transport/HttpExecutor.kt:170` | `retryPostSend = false` (DELETE) also disabled retries on 429, so deletes on a rate-limited registry failed at once | `6fb1c48` |
+| S04 | minor | `archive/TarContent.kt:183` | The uncompressed index took data offsets from `TarArchiveInputStream.bytesRead`, which counts expanded bytes after a sparse entry, so every later entry got a wrong offset (sparse entries are now refused) | `40923d1` |
+| S06 | minor | `archive/TarContent.kt:95` | `open()` returned cached metadata by entry name, so with a tar name written twice an open of the later non-JSON entry returned the earlier JSON entry's bytes | `a6899fc` |
+| S07 | minor | `docker/DockerConfigCredentialProvider.kt:85` | `configs()` could still cache stale configs across `reload()` when the cache was empty (check-then-CAS race against `null`) | `070e35a` |
+| S08 | test | `reactor/ReactiveImageArchiveDroppedTest.kt` | The G9/F26 regression test never reached its window and passed with the fix reverted; it was racy when emission won | `68637b2`, retargeted at S18 in `f39d23f` |
+| S10 | major | `transport/HttpExecutor.kt:332` | Closing the client aborted a running call by interrupting the caller's thread: the call threw `InterruptedException`, which the coroutine facade turns into a silent cancellation, and a racing close could leave a stray interrupt on a thread that had left kirc | `01ac3ad` |
+| S11 | major | `transport/HttpExecutor.kt:332` | The F41 fix was incomplete: `close()` did not abort response body reads or retry pauses and stopped the watchdog, so with a caller-supplied transport a blob download on a stalled connection hung forever | `34cfc30` |
+| S12 | minor | `client/RegistryClient.kt:349` | A negative blob size (descriptor size `-1` without `Content-Length`) leaked the opened blob GET and threw a raw `IllegalArgumentException` | `c7f2e8d` |
+| S13 | minor | `client/BlobSource.kt:48` | Interrupting a chunked `pushBlob(BlobSource.of(path))` during the digest pre-pass threw `ClosedByInterruptException` instead of `InterruptedException` | `68954b0` |
+| S15 | minor | `archive/ImageArchive.kt:245` | `verify()` and the diff-id check before a push reported a concurrent archive close as `CorruptArchiveException` ("layer cannot be decompressed") instead of the F63 `IllegalStateException` | `ab50323` |
+| S16 | minor | `docker/DockerDaemon.kt:160` | `streamLoad`: an interrupt while waiting for export data became a `NetworkException` and the interrupt flag was lost | `34bcba1` |
+| S17 | minor | `docker/DockerEngineClient.kt:336` | A negative chunk size from the daemon escaped as a raw `IndexOutOfBoundsException` | `219a52a` |
+| S18 | minor | `reactor/ReactiveImageArchive.kt:126` | `ReactiveImageArchive.open`: a cancel landing between the callable's cancelled check and `map` leaked the opened archive (TOCTOU in the F26 fix) | `5c71eb2` |
+| S19 | minor | `docker/DockerDaemon.kt:167` | `streamLoad` threw the exporter's follow-on error ("Pipe closed") instead of the real cause (caller interrupt or the daemon's early error) | `4a59ad0` |
+| S20 | major | `docker/DockerDaemon.kt:135` | `streamLoad` could still send a clean end of upload when the export failed: `use` closed the pipe before `exportError` was set | `d58d6d7` |
+| S21 | minor | `transport/HttpExecutor.kt:165` | An `IOException` from the request-body source (open or read) was retried and reported as `NetworkException` instead of the documented `IOException` | `dfb9bdd` |
+
+Combining the fixes needed merges in `HttpExecutor` (S10's per-call exchange threads with S11's body/pause aborts and
+S21's source recording), `RegistryClient.verifyingBlob` (S02 with S12) and `DockerDaemon.streamLoad` (S16, S19, S20).
+
+**Refuted:**
+
+- S01 (`transport/JdkHttpTransport.kt:247`, `InterruptibleBody` defers `input.close()` until the in-flight read
+  returns): the behaviour is as described, but verification judged it the F01 design (close never waits for a stalled
+  read), not a defect.
+- S05 (`archive/ImageArchive.kt:169`, `verify()` deduplicates by whole descriptor): accurate mechanism, not a defect;
+  deduplication is by layer and diff id, as F33 requires.
+- S09 (`NonIdempotentRetryTest`, PUT case accepts any failure): accurate but not a defect; the test only rules out the
+  retry it guards against.
+- S14 (`image/ImageOperations.kt:370`, copy clamps parallelism by the source client only): accurate, but verification
+  judged it not a defect.
+
 ## 1. Scope and method
 
 **Scope.** `kirc` (core), `kirc-coroutines`, `kirc-reactor`; the threading parts of `kirc-kotlin`; the parts of `kirc-testing` that could make tests lie. The focus was interrupt handling, cancellation, thread and resource lifecycle, plus exception mapping, retry correctness, digest verification and memory bounds where they touch those paths.
