@@ -16,9 +16,9 @@ internal class VersionCommand : CoreSuspendingCliktCommand(name = "version") {
 
     override suspend fun run() {
         if (outputFormat == "json") {
-            println(CliJson.encodeToString(VersionOutput.serializer(), VersionOutput(KircVersion.VERSION, KircVersion.VERSION)))
+            println(CliJson.encodeToString(VersionOutput.serializer(), VersionOutput(CliVersion.VERSION, KircVersion.VERSION)))
         } else {
-            println("kirc version ${KircVersion.VERSION}")
+            println("kirc version ${CliVersion.VERSION}")
         }
     }
 }

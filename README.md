@@ -26,7 +26,7 @@ kirc ships a standalone CLI ([`samples/native-cli`](samples/native-cli)) built o
 ### What it does
 - **Inspect & explore:** `kirc inspect` renders a terminal manifest tree (including full SHA-256 digests, OCI labels, and attestations/SBOMs) and a layer size waterfall; `kirc ls` lists repositories and tags with sizes and platforms (`--json` / `--plain` available for scripting).
 - **Transfer & mirror:** `kirc copy` and `kirc sync` move images across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` transports, including Unix stdio piping (`oci-archive:-` / `docker-archive:-`).
-- **Mutate & manage:** `kirc tag`, `kirc mutate` (labels, env, annotations, attaching artifacts/SBOMs), `kirc index create`, `kirc delete`, `kirc login` / `kirc logout`, and shell `kirc completion`.
+- **Mutate & manage:** `kirc tag`, `kirc mutate` (labels, env, annotations, attaching artifacts/SBOMs), `kirc index create`, `kirc delete`, `kirc login` / `kirc logout`, `kirc update` (in-place self-update), and shell `kirc completion`.
 
 ### How it works
 - **Credentials & registries:** reads `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers (`docker-credential-*`) automatically.

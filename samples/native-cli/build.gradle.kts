@@ -5,7 +5,19 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.graalvm.native)
+    alias(libs.plugins.git.properties)
     application
+}
+
+gitProperties {
+    failOnNoGitDirectory = false
+    keys = listOf(
+        "git.closest.tag.name",
+        "git.closest.tag.commit.count",
+        "git.commit.id.abbrev",
+        "git.build.version",
+        "git.dirty",
+    )
 }
 
 dependencies {

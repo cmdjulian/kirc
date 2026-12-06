@@ -5,6 +5,7 @@ kotlinx-coroutines = "1.11.0"
 reactor = "3.9.0"
 aircompressor = "3.17"
 commons-compress = "1.28.0"
+ayza = "10.1.2"
 kotlin-logging = "8.0.7"
 slf4j = "2.0.20"
 ktor = "3.6.2"
@@ -21,6 +22,7 @@ ktlint = "2.0.0-ALPHA-5"
 clikt = "5.2.1"
 owasp-dependencycheck = "13.0.0"
 test-logger = "4.0.0"
+git-properties = "4.0.1"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -28,6 +30,8 @@ kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-c
 reactor-core = { module = "io.projectreactor:reactor-core", version.ref = "reactor" }
 aircompressor = { module = "io.airlift:aircompressor-v3", version.ref = "aircompressor" }
 commons-compress = { module = "org.apache.commons:commons-compress", version.ref = "commons-compress" }
+ayza = { module = "io.github.hakky54:ayza", version.ref = "ayza" }
+ayza-pem = { module = "io.github.hakky54:ayza-for-pem", version.ref = "ayza" }
 # kotlin-logging declares slf4j-api compileOnly only: kirc depends on slf4j-api itself
 kotlin-logging = { module = "io.github.oshai:kotlin-logging-jvm", version.ref = "kotlin-logging" }
 slf4j-api = { module = "org.slf4j:slf4j-api", version.ref = "slf4j" }
@@ -56,3 +60,4 @@ kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
 owasp-dependencycheck = { id = "org.owasp.dependencycheck", version.ref = "owasp-dependencycheck" }
 test-logger-gradle = { id = "com.adarshr.test-logger", version.ref = "test-logger" }
+git-properties = { id = "com.gorylenko.gradle-git-properties", version.ref = "git-properties" }

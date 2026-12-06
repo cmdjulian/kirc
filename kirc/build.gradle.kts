@@ -12,6 +12,8 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     implementation(libs.aircompressor)
     implementation(libs.commons.compress)
+    implementation(libs.ayza)
+    implementation(libs.ayza.pem)
     // logging: kotlin-logging over the SLF4J API (kotlin-logging declares slf4j-api compileOnly only); the application
     // chooses the SLF4J provider (Logback, Log4j2, slf4j-jdk14, ...), without one nothing is logged
     implementation(libs.kotlin.logging)
