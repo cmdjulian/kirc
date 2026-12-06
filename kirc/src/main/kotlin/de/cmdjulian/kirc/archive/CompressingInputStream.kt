@@ -13,7 +13,9 @@ import java.io.OutputStream
  */
 internal class CompressingInputStream(private val input: InputStream, private val compression: Compression) : InputStream() {
     private val queue = ChunkQueue()
-    private val compressor = compression.compress(queue)
+
+    /** The compressor writing into the queue; `internal` so tests can check it is freed on close. */
+    internal val compressor = compression.compress(queue)
     private val chunk = ByteArray(Compression.BUFFER_SIZE)
     private var finished = false
 

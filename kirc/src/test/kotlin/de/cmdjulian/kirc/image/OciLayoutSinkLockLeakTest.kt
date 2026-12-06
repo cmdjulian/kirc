@@ -3,14 +3,9 @@ package de.cmdjulian.kirc.image
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import org.junit.jupiter.api.Test
 import java.nio.file.Files
-import java.util.concurrent.ConcurrentHashMap
 
 class OciLayoutSinkLockLeakTest {
-    private fun lockCount(): Int {
-        val field = OciLayoutSink::class.java.getDeclaredField("locks")
-        field.isAccessible = true
-        return (field.get(null) as ConcurrentHashMap<*, *>).size
-    }
+    private fun lockCount(): Int = OciLayoutSink.lockCount()
 
     @Test
     fun `sinks for discarded directories do not leave lock entries behind`() {

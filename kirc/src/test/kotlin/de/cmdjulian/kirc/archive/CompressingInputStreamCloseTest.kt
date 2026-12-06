@@ -4,7 +4,6 @@ import de.cmdjulian.kirc.image.Compression
 import io.kotest.assertions.throwables.shouldThrowAny
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
-import java.io.OutputStream
 import kotlin.random.Random
 
 class CompressingInputStreamCloseTest {
@@ -16,8 +15,7 @@ class CompressingInputStreamCloseTest {
         stream.read(ByteArray(16))
         stream.close()
 
-        val field = CompressingInputStream::class.java.getDeclaredField("compressor").apply { isAccessible = true }
-        val compressor = field.get(stream) as OutputStream
+        val compressor = stream.compressor
         // a closed or ended deflater rejects further input; one still holding its native zlib state accepts it
         shouldThrowAny { compressor.write(data, 0, 1024) }
     }

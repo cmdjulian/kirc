@@ -168,6 +168,9 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
         /** The `index.json` lock of every layout directory currently finishing in this JVM. */
         private val locks = ConcurrentHashMap<Path, LockEntry>()
 
+        /** The number of directories with a live lock entry (for tests: entries must not outlive their sinks). */
+        internal fun lockCount(): Int = locks.size
+
         internal fun realKey(directory: Path): Path = try {
             directory.toRealPath()
         } catch (_: IOException) {
