@@ -224,6 +224,22 @@ class HttpExecutorTest {
     }
 
     @Test
+    fun `without post-send retries a 429 is still retried but a 502 is not`() {
+        val calls = AtomicInteger()
+        server.handler = { exchange ->
+            when (calls.incrementAndGet()) {
+                1 -> exchange.respond(429, "slow down", "Retry-After" to "0")
+                2 -> exchange.respond(502, "bad gateway")
+                else -> exchange.respond(202, "")
+            }
+        }
+
+        http.execute(HttpRequest("DELETE", server.uri("/v2/")), retryPostSend = false).use { it.status shouldBe 502 }
+
+        server.requests shouldHaveSize 2
+    }
+
+    @Test
     fun `a Retry-After longer than allowed returns the response`() {
         server.handler = { it.respond(429, "", "Retry-After" to "3600") }
 

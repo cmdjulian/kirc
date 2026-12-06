@@ -59,6 +59,10 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * the scheme, host or port changes), retrying transient failures and, with [auth], authenticating against the
      * registry and retrying once after a 401. Returns the final response whatever its status; the caller closes it.
      *
+     * With [retryPostSend] `false` (for requests the registry may have committed before failing, like `DELETE`), an
+     * idempotent request is not repeated after an I/O error once it was sent, nor after a 502, 503 or 504; a 429 is
+     * still retried, since the registry did not process the request.
+     *
      * @throws NetworkException if the connection failed after all attempts
      * @throws RequestTimeoutException if connecting timed out after all attempts, or the response headers did not
      *   arrive within [HttpSettings.responseTimeout]
@@ -167,7 +171,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 continue
             }
             log(request, attempt, started) { "${response.status}" }
-            if (attempt < settings.maxAttempts && response.status in RETRY_STATUS && retryPostSend && request.isIdempotent()) {
+            if (attempt < settings.maxAttempts && isRetryable(request, response.status, retryPostSend)) {
                 val delay = retryAfter(response.headers) ?: backoff(attempt)
                 if (delay <= settings.maxRetryAfter) {
                     discard(response)
@@ -274,6 +278,10 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
 
         else -> retryPostSend && request.isIdempotent()
     }
+
+    /** A 429 means the registry did not process the request, so it is retried even without [retryPostSend]. */
+    private fun isRetryable(request: HttpRequest, status: Int, retryPostSend: Boolean): Boolean =
+        status in RETRY_STATUS && request.isIdempotent() && (retryPostSend || status == 429)
 
     private fun HttpRequest.isIdempotent() = method in IDEMPOTENT
 
