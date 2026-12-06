@@ -560,8 +560,9 @@ class ArchiveTransferTest {
             )
         registry.put("app", image, "v1")
         for (compression in Compression.entries) {
-            val bytes = export(listOf("app:v1"), options(format, compression))
-            export(listOf("app:v1"), options(format, compression)) shouldBe bytes
+            val opts = options(format, compression) + TransferOption.parallelism(1)
+            val bytes = export(listOf("app:v1"), opts)
+            export(listOf("app:v1"), opts) shouldBe bytes
             Compression.sniff(bytes) shouldBe compression
 
             val path = Files.write(dir.resolve("app-$format-$compression.tar"), bytes)

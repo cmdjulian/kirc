@@ -125,6 +125,7 @@ public fun ImageOperations.copy(
  * @param format the layout of the archive; `null` for [ArchiveFormat.DOCKER_25]
  * @param compression the compression of the whole archive; `null` for [Compression.NONE]
  * @param platforms which platforms to export; `null` for this machine's
+ * @param parallelism how many blobs are downloaded at once; `null` for default (3)
  * @param progress receives the progress of every blob, on the transfer thread
  */
 public fun ImageOperations.export(
@@ -134,8 +135,10 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     savedAs: ImageReference? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), progress))
+): TransferResult =
+    export(reference, target, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), parallelism, progress))
 
 /** Exports [reference] into an archive file [target] tagged as [savedAs], see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -145,8 +148,10 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), progress))
+): TransferResult =
+    export(reference, target, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), parallelism, progress))
 
 /** Exports [references] into one image archive file [target], see [ImageOperations.export] and the overload with one reference. */
 public fun ImageOperations.export(
@@ -155,8 +160,9 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> = export(references, target, *exportOptions(format, compression, platforms, null, progress))
+): List<TransferResult> = export(references, target, *exportOptions(format, compression, platforms, null, parallelism, progress))
 
 /** Exports [reference] into an image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -166,8 +172,10 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     savedAs: ImageReference? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), progress))
+): TransferResult =
+    export(reference, output, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), parallelism, progress))
 
 /** Exports [reference] into an archive written to [output] (not closed) tagged as [savedAs], see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -177,8 +185,10 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), progress))
+): TransferResult =
+    export(reference, output, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), parallelism, progress))
 
 /** Exports [references] into one image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -187,8 +197,9 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    parallelism: Int? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> = export(references, output, *exportOptions(format, compression, platforms, null, progress))
+): List<TransferResult> = export(references, output, *exportOptions(format, compression, platforms, null, parallelism, progress))
 
 private fun pullOptions(platforms: PlatformFilter?, parallelism: Int?, progress: ProgressListener?): Array<PullOption> =
     listOfNotNull<PullOption>(
@@ -232,5 +243,14 @@ private fun exportOptions(
     compression: Compression?,
     platforms: PlatformFilter?,
     savedAs: ExportOption?,
+    parallelism: Int?,
     progress: ProgressListener?,
-): Array<ExportOption> = listOfNotNull(format, compression, platforms, savedAs, progress?.let(TransferOption::progress)).toTypedArray()
+): Array<ExportOption> = listOfNotNull(
+    format,
+    compression,
+    platforms,
+    savedAs,
+    parallelism?.let(TransferOption::parallelism),
+    progress?.let(TransferOption::progress),
+)
+    .toTypedArray()

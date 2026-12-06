@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.TestThreads
 import de.cmdjulian.kirc.client.Page
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
+import de.cmdjulian.kirc.exportSpoolDirs
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
@@ -436,6 +437,36 @@ class ReactiveRegistryClientTest {
         transport.awaitThreadsEnded()
         target.shouldNotExist()
         Files.list(dir).use { files -> withClue("no partial archive") { files.toList().shouldBeEmpty() } }
+    }
+
+    @Test
+    fun `disposing a parallel export aborts all downloads and deletes spool files`(@TempDir dir: Path) {
+        val spooledBefore = exportSpoolDirs()
+        val layers = (1..3).map { i ->
+            val bytes = ByteArray(64 shl 10).also { Random(i.toLong()).nextBytes(it) }
+            TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)
+        }
+        val image = ImageBuilder.image(amd64, layers = layers)
+        registry.put("app", image, "v1")
+        val layerDigests = layers.map { it.descriptor.digest }.toSet()
+        val allStarted = CountDownLatch(3)
+        val aborted = CountDownLatch(3)
+        registry.blobGet = { _, digest, exchange ->
+            if (digest in layerDigests) {
+                allStarted.countDown()
+                dribble(exchange, 64L shl 10, aborted)
+            }
+            digest in layerDigests
+        }
+        val target = dir.resolve("app.tar")
+        val subscription = images.export(registry.reference("app:v1"), target, TransferOption.parallelism(3)).subscribe()
+        withClue("all three downloads started") { allStarted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        subscription.dispose()
+
+        withClue("all downloads aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
+        transport.awaitThreadsEnded()
+        target.shouldNotExist()
+        waitUntil { exportSpoolDirs().all { it in spooledBefore } }
     }
 
     @Test

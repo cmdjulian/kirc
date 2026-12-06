@@ -409,6 +409,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     format = archiveFormat,
                     compression = compression,
                     platforms = filter,
+                    parallelism = parallelism,
                     progress = renderer::onEvent,
                 ).also { System.out.flush() }
             } else {
@@ -418,6 +419,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     format = archiveFormat,
                     compression = compression,
                     platforms = filter,
+                    parallelism = parallelism,
                     progress = renderer::onEvent,
                 )
             }

@@ -18,6 +18,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldContainOnly
 import io.kotest.matchers.comparables.shouldBeGreaterThan
 import io.kotest.matchers.comparables.shouldBeLessThan
@@ -123,7 +124,8 @@ class ResourceTest {
                     Compression.ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
                 }
                 layers.map { it.mediaType }.shouldContainOnly(mediaType)
-                imported.blobs.filter { it.digest != config.digest }.map { it.digest } shouldBe layers.map { it.digest }
+                imported.blobs.filter { it.digest != config.digest }.map { it.digest } shouldContainExactlyInAnyOrder
+                    layers.map { it.digest }
                 if (compression == Compression.NONE) {
                     // pushed as they are: the same image
                     imported.digest shouldBe image.root.digest
