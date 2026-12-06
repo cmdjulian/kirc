@@ -44,7 +44,13 @@ internal class Watchdog(private val period: Duration) : AutoCloseable {
                 return
             }
             val now = System.nanoTime()
-            watched.forEach { it.check(now) }
+            watched.forEach {
+                try {
+                    it.check(now)
+                } catch (_: Throwable) {
+                    // A failing check must not kill the shared watchdog thread.
+                }
+            }
         }
     }
 
