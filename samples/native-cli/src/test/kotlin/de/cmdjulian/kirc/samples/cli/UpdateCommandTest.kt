@@ -22,8 +22,8 @@ import java.util.Properties
 class UpdateCommandTest {
     @Test
     fun `resolveReleaseAssetName maps native OS and arch and fat JAR`() {
-        resolveReleaseAssetName(isNative = false, osName = "Linux", osArch = "amd64") shouldBe "kirc-all.jar"
-        resolveReleaseAssetName(isNative = false, osName = "Windows 11", osArch = "x86_64") shouldBe "kirc-all.jar"
+        resolveReleaseAssetName(isNative = false, osName = "Linux", osArch = "amd64") shouldBe "kirc.jar"
+        resolveReleaseAssetName(isNative = false, osName = "Windows 11", osArch = "x86_64") shouldBe "kirc.jar"
 
         resolveReleaseAssetName(isNative = true, osName = "Linux", osArch = "amd64") shouldBe "kirc-linux-amd64"
         resolveReleaseAssetName(isNative = true, osName = "Linux", osArch = "aarch64") shouldBe "kirc-linux-arm64"
@@ -54,21 +54,21 @@ class UpdateCommandTest {
 
     @Test
     fun `update replaces fat JAR in place after verifying sha256`(@TempDir dir: Path): Unit = runBlocking {
-        val jarFile = dir.resolve("kirc-all.jar")
+        val jarFile = dir.resolve("kirc.jar")
         Files.writeString(jarFile, "old-jar-bytes")
         val newBytes = "new-jar-bytes-v2.0.0".encodeToByteArray()
         val sha = sha256Hex(newBytes)
 
         withMockGitHub(
-            assetName = "kirc-all.jar",
+            assetName = "kirc.jar",
             assetBytes = newBytes,
-            checksumBody = "$sha  kirc-all.jar\n",
+            checksumBody = "$sha  kirc.jar\n",
             latestTag = "v2.0.0",
         ) { baseUrl ->
             val cmd = UpdateCommand(
                 githubApiBase = baseUrl,
                 currentVersionProvider = { "1.7.0" },
-                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc-all.jar", targetPath = jarFile) },
+                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
             )
             cmd.parse(emptyList())
         }
@@ -155,20 +155,20 @@ class UpdateCommandTest {
 
     @Test
     fun `update skips download when already up to date`(@TempDir dir: Path): Unit = runBlocking {
-        val jarFile = dir.resolve("kirc-all.jar")
+        val jarFile = dir.resolve("kirc.jar")
         val original = "current-jar".encodeToByteArray()
         Files.write(jarFile, original)
 
         withMockGitHub(
-            assetName = "kirc-all.jar",
+            assetName = "kirc.jar",
             assetBytes = "should-not-download".encodeToByteArray(),
-            checksumBody = "${"a".repeat(64)}  kirc-all.jar\n",
+            checksumBody = "${"a".repeat(64)}  kirc.jar\n",
             latestTag = "v2.0.0",
         ) { baseUrl ->
             val cmd = UpdateCommand(
                 githubApiBase = baseUrl,
                 currentVersionProvider = { "2.0.0" },
-                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc-all.jar", targetPath = jarFile) },
+                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
             )
             cmd.parse(emptyList())
         }
@@ -214,7 +214,7 @@ class UpdateCommandTest {
         }
         multiJarErr.message shouldContain "not a multi-JAR distribution"
 
-        val fatJar = dir.resolve("kirc-all.jar").also { Files.writeString(it, "fat") }
+        val fatJar = dir.resolve("kirc.jar").also { Files.writeString(it, "fat") }
         val fatUrl = fatJar.toUri().toURL()
         resolveRunningJarPath(cliLocation = fatUrl, coreLocation = fatUrl) shouldBe fatJar.toRealPath()
     }
@@ -270,16 +270,16 @@ class UpdateCommandTest {
         }
 
         withMockGitHub(
-            assetName = "kirc-all.jar",
+            assetName = "kirc.jar",
             assetBytes = "new-jar".encodeToByteArray(),
-            checksumBody = "${sha256Hex("new-jar".encodeToByteArray())}  kirc-all.jar\n",
+            checksumBody = "${sha256Hex("new-jar".encodeToByteArray())}  kirc.jar\n",
             latestTag = "v2.0.0",
         ) { baseUrl ->
             val jarCmd = UpdateCommand(
                 githubApiBase = baseUrl,
                 currentVersionProvider = { "1.7.0" },
                 targetResolver = {
-                    SelfUpdateTarget(isNative = false, assetName = "kirc-all.jar", targetPath = dir.resolve("kirc-all.jar"))
+                    SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = dir.resolve("kirc.jar"))
                 },
                 writableChecker = { false },
             )

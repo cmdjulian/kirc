@@ -73,10 +73,10 @@ jobs:
       - name: Package asset and checksum
         shell: bash
         run: |
-          cp samples/native-cli/build/libs/native-cli-*-all.jar kirc-all.jar
-          sha256sum kirc-all.jar > kirc-all.jar.sha256
+          cp samples/native-cli/build/libs/native-cli-*-all.jar kirc.jar
+          sha256sum kirc.jar > kirc.jar.sha256
       - name: Upload to release
         if: ${{ github.event_name == 'release' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" kirc-all.jar kirc-all.jar.sha256 --clobber
+        run: gh release upload "${{ github.event.release.tag_name }}" kirc.jar kirc.jar.sha256 --clobber

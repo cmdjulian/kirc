@@ -177,7 +177,7 @@ internal fun resolveReleaseAssetName(
     osName: String = System.getProperty("os.name").orEmpty(),
     osArch: String = System.getProperty("os.arch").orEmpty(),
 ): String {
-    if (!isNative) return "kirc-all.jar"
+    if (!isNative) return "kirc.jar"
 
     val os = osName.lowercase()
     val normalizedOs = when {

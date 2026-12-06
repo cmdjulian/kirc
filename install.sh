@@ -1,0 +1,172 @@
+#!/bin/sh
+set -eu
+
+REPO="cmdjulian/kirc"
+INSTALL_DIR="${KIRC_INSTALL_DIR:-/usr/local/bin}"
+VERSION="${KIRC_VERSION:-}"
+INCLUDE_PRE="${KIRC_PRE:-0}"
+
+usage() {
+  cat <<'EOF'
+Install the kirc CLI binary into /usr/local/bin/kirc.
+
+Usage:
+  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+
+Options (pass via `sh -s -- ...`):
+  -v, --version <tag>   Install a specific release tag (e.g. v2.0.0 or v2.0.0-RC3)
+  -p, --pre             Include pre-release versions
+  -d, --dir <path>      Target directory (default: /usr/local/bin)
+  -h, --help            Show this help
+
+Environment variables:
+  KIRC_VERSION          Same as --version
+  KIRC_PRE=1            Same as --pre
+  KIRC_INSTALL_DIR      Same as --dir
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -v|--version)
+      VERSION="${2:?missing value for $1}"
+      shift 2
+      ;;
+    -p|--pre)
+      INCLUDE_PRE=1
+      shift
+      ;;
+    -d|--dir)
+      INSTALL_DIR="${2:?missing value for $1}"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "kirc install: unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+need_cmd() {
+  if ! command -v "$1" >/dev/null 2>&1; then
+    echo "kirc install: required command not found: $1" >&2
+    exit 1
+  fi
+}
+
+need_cmd curl
+need_cmd mktemp
+need_cmd chmod
+need_cmd mv
+
+OS_RAW="$(uname -s)"
+ARCH_RAW="$(uname -m)"
+
+case "$OS_RAW" in
+  Linux) OS="linux" ;;
+  Darwin) OS="darwin" ;;
+  *)
+    echo "kirc install: unsupported OS '$OS_RAW' (download kirc.jar from https://github.com/$REPO/releases instead)" >&2
+    exit 1
+    ;;
+esac
+
+case "$ARCH_RAW" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *)
+    echo "kirc install: unsupported architecture '$ARCH_RAW' (download kirc.jar from https://github.com/$REPO/releases instead)" >&2
+    exit 1
+    ;;
+esac
+
+ASSET="kirc-${OS}-${ARCH}"
+if [ "$ASSET" = "kirc-darwin-amd64" ]; then
+  echo "kirc install: prebuilt native binary is not available for darwin-amd64; use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
+  exit 1
+fi
+
+if [ ! -d "$INSTALL_DIR" ]; then
+  if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
+    echo "kirc install: cannot create $INSTALL_DIR; re-run with sudo:" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh" >&2
+    exit 1
+  fi
+fi
+
+if [ ! -w "$INSTALL_DIR" ]; then
+  echo "kirc install: $INSTALL_DIR is not writable; re-run with sudo:" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh" >&2
+  exit 1
+fi
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+
+resolve_download_url() {
+  if [ -n "$VERSION" ]; then
+    echo "https://github.com/$REPO/releases/download/$VERSION/$ASSET"
+    return
+  fi
+
+  if [ "$INCLUDE_PRE" != "1" ]; then
+    latest_tag="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+      | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 || true)"
+    if [ -n "$latest_tag" ]; then
+      candidate="https://github.com/$REPO/releases/download/$latest_tag/$ASSET"
+      if curl -fsIL "$candidate" >/dev/null 2>&1; then
+        echo "$candidate"
+        return
+      fi
+    fi
+  fi
+
+  # Fall back to the newest release (including pre-releases) that ships this native asset.
+  tags="$(curl -fsSL "https://api.github.com/repos/$REPO/releases?per_page=20" \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+  for tag in $tags; do
+    candidate="https://github.com/$REPO/releases/download/$tag/$ASSET"
+    if curl -fsIL "$candidate" >/dev/null 2>&1; then
+      echo "$candidate"
+      return
+    fi
+  done
+
+  echo "kirc install: could not find a release containing $ASSET" >&2
+  exit 1
+}
+
+URL="$(resolve_download_url)"
+SHA_URL="${URL}.sha256"
+BIN_TMP="$TMP_DIR/$ASSET"
+SHA_TMP="$TMP_DIR/$ASSET.sha256"
+DEST="$INSTALL_DIR/kirc"
+
+echo "Downloading $URL..."
+curl -fL --progress-bar "$URL" -o "$BIN_TMP"
+
+if curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
+  expected="$(awk '{print $1}' "$SHA_TMP" | tr '[:upper:]' '[:lower:]')"
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$BIN_TMP" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$BIN_TMP" | awk '{print $1}')"
+  else
+    actual=""
+  fi
+  if [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
+    echo "kirc install: SHA-256 mismatch (expected $expected, got $actual)" >&2
+    exit 1
+  fi
+fi
+
+chmod 0755 "$BIN_TMP"
+mv -f "$BIN_TMP" "$DEST"
+
+echo "Installed kirc to $DEST"
+"$DEST" version || true
