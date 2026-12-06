@@ -7,6 +7,8 @@ import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.transport.HttpResponse
 import java.io.FilterInputStream
 import java.io.InputStream
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * The body of a blob from `start` (inclusive) to `end` (exclusive, `null` for the end of the blob). If reading fails
@@ -24,9 +26,12 @@ internal class BlobInputStream(
     private val maxResumes: Int,
     private val open: (offset: Long) -> HttpResponse,
 ) : InputStream() {
+    private val lock = ReentrantLock()
     private var position = start
     private var response: HttpResponse? = null
     private var resumes = 0
+
+    @Volatile
     private var closed = false
 
     /** The `Content-Length` of the first response, `null` if unknown. */
@@ -40,7 +45,10 @@ internal class BlobInputStream(
     }
 
     private fun current(): InputStream {
-        response?.let { return it.body }
+        lock.withLock {
+            if (closed) throw NetworkException("$description: stream closed")
+            response?.let { return it.body }
+        }
         val opened = open(position)
         try {
             if (opened.status == 206) {
@@ -54,8 +62,14 @@ internal class BlobInputStream(
             opened.close()
             throw e
         }
-        response = opened
-        return opened.body
+        lock.withLock {
+            if (closed) {
+                opened.close()
+                throw NetworkException("$description: stream closed")
+            }
+            response = opened
+            return opened.body
+        }
     }
 
     override fun read(): Int {
@@ -79,8 +93,7 @@ internal class BlobInputStream(
             } catch (e: KircException) {
                 if (!canResume(e)) throw e
                 resumes++
-                response?.close()
-                response = null
+                lock.withLock { response.also { response = null } }?.close()
                 continue
             }
             if (read > 0) position += read
@@ -90,12 +103,15 @@ internal class BlobInputStream(
 
     /** Whether the read that failed with [e] is retried with a new request from the current position. */
     private fun canResume(e: KircException): Boolean =
-        (e is NetworkException || e is RequestTimeoutException) && resumes < maxResumes && !Thread.currentThread().isInterrupted
+        !closed && (e is NetworkException || e is RequestTimeoutException) && resumes < maxResumes && !Thread.currentThread().isInterrupted
 
     override fun close() {
-        if (closed) return
-        closed = true
-        response?.close()
+        val toClose = lock.withLock {
+            if (closed) return
+            closed = true
+            response.also { response = null }
+        }
+        toClose?.close()
     }
 }
 

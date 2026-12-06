@@ -67,10 +67,11 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         val caller = Thread.currentThread()
         val bodies = ConcurrentLinkedQueue<InterruptibleBody>()
         val bodyFailure = AtomicReference<Throwable>()
+        val exchangeEnded = AtomicBoolean()
         val received = AtomicReference<BodySubscriber<InputStream>>()
         try {
             val response = try {
-                slot.client.send(toJdk(request, caller, bodies, bodyFailure)) {
+                slot.client.send(toJdk(request, caller, bodies, bodyFailure, exchangeEnded)) {
                     BodySubscribers.ofInputStream().also(received::set)
                 }
             } catch (e: InterruptedException) {
@@ -89,7 +90,11 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                 throw e
             } finally {
                 // a body of known length is not read to its end, so the JDK does not close it
-                bodies.forEach { it.close() }
+                exchangeEnded.set(true)
+                while (true) {
+                    val body = bodies.poll() ?: break
+                    body.close()
+                }
             }
             val headers = Headers.builder()
             response.headers().map().forEach { (name, values) ->
@@ -142,8 +147,9 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         caller: Thread,
         bodies: MutableCollection<InterruptibleBody>,
         bodyFailure: AtomicReference<Throwable>,
+        exchangeEnded: AtomicBoolean,
     ): JdkRequest {
-        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies, bodyFailure))
+        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies, bodyFailure, exchangeEnded))
         request.headers.toMap().forEach { (name, values) ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
@@ -167,6 +173,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         caller: Thread,
         bodies: MutableCollection<InterruptibleBody>,
         bodyFailure: AtomicReference<Throwable>,
+        exchangeEnded: AtomicBoolean,
     ): BodyPublisher = when (body) {
         is RequestBody.Empty -> BodyPublishers.noBody()
 
@@ -187,7 +194,10 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                     bodyFailure.compareAndSet(null, e)
                     throw e
                 }
-                InterruptibleBody(raw, caller, bodyFailure).also(bodies::add)
+                val interruptible = InterruptibleBody(raw, caller, bodyFailure)
+                bodies.add(interruptible)
+                if (exchangeEnded.get() && bodies.remove(interruptible)) interruptible.close()
+                interruptible
             }
             if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
         }
