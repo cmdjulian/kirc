@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeEmpty
@@ -260,7 +261,7 @@ class UpdateCommandTest {
             resolveCliVersion(Properties())
         }
         CliVersion.VERSION.shouldNotBeEmpty()
-        CliVersion.VERSION shouldContain "2.0.0-RC"
+        Semver.parse(CliVersion.VERSION).shouldNotBeNull()
     }
 
     @Test
