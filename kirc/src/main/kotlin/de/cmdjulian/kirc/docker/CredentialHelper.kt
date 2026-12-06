@@ -190,14 +190,16 @@ public class CredentialHelper private constructor(builder: Builder) {
             throw CredentialsException("cannot start credential helper $executable: ${e.message}", e)
         }
         try {
-            try {
-                process.outputStream.use { it.write(input) }
-            } catch (_: IOException) {
-                // The helper exited or closed stdin without reading it; its exit status tells what happened.
+            val deadline = System.nanoTime() + timeout.toNanos()
+            val writer = Thread.ofVirtual().start {
+                try {
+                    process.outputStream.use { it.write(input) }
+                } catch (_: IOException) {
+                    // The helper exited, closed stdin, or was destroyed on timeout/interrupt.
+                }
             }
             val stdout = Collector(MAX_OUTPUT, truncate = false)
             val stderr = Collector(MAX_ERROR_OUTPUT, truncate = true)
-            val deadline = System.nanoTime() + timeout.toNanos()
             var pause = 1L
             while (true) {
                 val alive = process.isAlive
