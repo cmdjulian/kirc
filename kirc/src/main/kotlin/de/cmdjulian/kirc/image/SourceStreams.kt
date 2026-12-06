@@ -29,10 +29,16 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
      */
     override fun open(descriptor: Descriptor): BlobSource = resolver.cachedBlob(descriptor) ?: BlobSource.ranged(
         { offset, length ->
-            val input = if (offset == 0L && (length == null || length == descriptor.size)) {
-                client.blob(repository, descriptor.digest)
-            } else {
-                client.blobRange(repository, descriptor.digest, offset, length)
+            failures.remove(descriptor.digest)
+            val input = try {
+                if (offset == 0L && (length == null || length == descriptor.size)) {
+                    client.blob(repository, descriptor.digest)
+                } else {
+                    client.blobRange(repository, descriptor.digest, offset, length)
+                }
+            } catch (e: KircException) {
+                failures.putIfAbsent(descriptor.digest, e)
+                throw e
             }
             val stream = Recording(descriptor.digest, input)
             open.computeIfAbsent(descriptor.digest) { ConcurrentLinkedQueue() } += stream
