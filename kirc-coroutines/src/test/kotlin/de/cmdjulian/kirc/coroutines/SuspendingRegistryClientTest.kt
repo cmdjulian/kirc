@@ -70,6 +70,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -512,7 +513,7 @@ class SuspendingRegistryClientTest {
         val server = java.net.UnixDomainSocketAddress.of(socketPath).let { addr ->
             java.nio.channels.ServerSocketChannel.open(java.net.StandardProtocolFamily.UNIX).apply { bind(addr) }
         }
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 while (true) {
                     server.accept().use { ch ->
@@ -583,11 +584,13 @@ class SuspendingRegistryClientTest {
 
     @Test
     suspend fun `suspending docker daemon connects over tcp`() {
-        val server = ServerSocket(0)
+        // a platform thread with timeouts: a stalled mock server fails fast instead of hanging the test
+        val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val port = server.localPort
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 server.accept().use { sock ->
+                    sock.soTimeout = 10_000
                     val input = sock.inputStream.bufferedReader()
                     while (true) {
                         val line = input.readLine() ?: break
