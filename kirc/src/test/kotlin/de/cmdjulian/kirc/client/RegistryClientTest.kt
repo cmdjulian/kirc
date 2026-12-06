@@ -457,6 +457,18 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a negative expected blob size is treated as unknown`() {
+        route("GET", blobPath(blobDigest)) { exchange ->
+            // length 0 makes the server stream the body chunked, without Content-Length
+            exchange.sendResponseHeaders(200, 0)
+            exchange.responseBody.use { it.write(blobContent) }
+        }
+
+        client.blob(repository, blobDigest, -1) { it.readAllBytes() } shouldBe blobContent
+        client.blob(repository, blobDigest, -1).use { it.readAllBytes() } shouldBe blobContent
+    }
+
+    @Test
     fun `a broken blob download is resumed with Range`() {
         val half = blobContent.size / 2
         route("GET", blobPath(blobDigest)) { exchange ->

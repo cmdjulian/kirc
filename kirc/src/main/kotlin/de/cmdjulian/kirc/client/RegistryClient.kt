@@ -346,22 +346,28 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     /**
      * Opens [digest] as a verifying stream. A known (non-negative) [expectedSize] from a descriptor bounds the stream
      * and must match the `Content-Length` if the registry sends one, so an untrusted length cannot make the download
-     * exceed the descriptor. Without a known size, the `Content-Length` (if any) bounds it.
+     * exceed the descriptor. Without a known size, the `Content-Length` (if any) bounds it. A negative size
+     * (descriptors carry `-1` for an unknown size) counts as unknown, so only the digest is verified. The opened GET is
+     * closed if the stream cannot be built.
      */
     private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
-        val input = openBlob(repository, digest, 0, null)
         val known = expectedSize?.takeIf { it >= 0 }
-        val announced = input.firstLength
-        if (known != null && announced != null && announced != known) {
+        val input = openBlob(repository, digest, 0, null)
+        try {
+            val announced = input.firstLength?.takeIf { it >= 0 }
+            if (known != null && announced != null && announced != known) {
+                throw DigestMismatchException(
+                    digest,
+                    null,
+                    "size mismatch for $digest: descriptor states $known bytes, registry announced $announced",
+                )
+            }
+            val size = known ?: announced
+            return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
+        } catch (e: Throwable) {
             input.close()
-            throw DigestMismatchException(
-                digest,
-                null,
-                "size mismatch for $digest: descriptor states $known bytes, registry announced $announced",
-            )
+            throw e
         }
-        val size = known ?: announced
-        return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
     }
 
     /**
