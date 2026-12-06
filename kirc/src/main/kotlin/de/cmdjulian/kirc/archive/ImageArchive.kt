@@ -200,6 +200,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
     internal fun diffIds(graph: List<Descriptor>): List<LayerDiffId> = graph.flatMap { descriptor ->
+        if (descriptor.mediaType == MediaTypes.OCI_INDEX || descriptor.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+            return@flatMap emptyList()
+        }
         val parsedManifest = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
         val config = parsedManifest.config
         val layers1 = parsedManifest.layers
