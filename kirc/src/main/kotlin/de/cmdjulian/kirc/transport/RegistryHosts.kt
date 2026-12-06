@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.transport
 
+import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.model.Registry
 import java.net.URI
 
@@ -22,10 +23,21 @@ public class RegistryHosts private constructor(builder: Builder) {
     /**
      * The base URIs of [registry] in the order to try them: the configured endpoints if any, otherwise `https`
      * and, for insecure registries, `http`.
+     *
+     * @throws InvalidReferenceException if the name of [registry] is valid but cannot be addressed as a host, e.g.
+     *   `foo.123:5000` (numeric last label), `300.1.1.1` (not an IPv4 address) or `host:99999999999` (port too large)
      */
     public fun endpoints(registry: Registry): List<URI> = endpoints[registry] ?: buildList {
-        add(URI("https://${registry.apiHost}"))
-        if (isInsecure(registry)) add(URI("http://${registry.apiHost}"))
+        add(base("https", registry))
+        if (isInsecure(registry)) add(base("http", registry))
+    }
+
+    private fun base(scheme: String, registry: Registry): URI {
+        val uri = URI("$scheme://${registry.apiHost}")
+        if (uri.host == null) {
+            throw InvalidReferenceException(registry.value, "the registry host cannot be addressed as $scheme://${registry.apiHost}")
+        }
+        return uri
     }
 
     /**

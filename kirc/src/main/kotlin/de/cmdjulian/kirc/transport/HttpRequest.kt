@@ -36,7 +36,13 @@ public class HttpRequest @JvmOverloads constructor(
 
 /** The URI without user info, query and fragment, safe to log and to put into exception messages. */
 internal fun URI.redacted(): String = buildString {
-    append(scheme).append("://").append(host)
-    if (port >= 0) append(':').append(port)
+    append(scheme).append("://")
+    if (host != null) {
+        append(host)
+        if (port >= 0) append(':').append(port)
+    } else {
+        // not parsed as server-based (e.g. `foo.123:5000`): the authority without user info
+        append(rawAuthority?.substringAfterLast('@') ?: "")
+    }
     append(rawPath ?: "")
 }

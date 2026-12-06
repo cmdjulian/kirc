@@ -442,8 +442,10 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         override fun toString(): String = "$scheme://$host:$port"
 
         companion object {
+            /** @throws IllegalArgumentException if [uri] has no scheme or no server-based host */
             fun of(uri: URI): Origin {
-                val scheme = uri.scheme.lowercase()
+                val host = requireNotNull(uri.host) { "URI has no server-based host: ${uri.redacted()}" }
+                val scheme = requireNotNull(uri.scheme) { "URI has no scheme: ${uri.redacted()}" }.lowercase()
                 val port = if (uri.port >= 0) {
                     uri.port
                 } else if (scheme == "https") {
@@ -451,7 +453,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 } else {
                     80
                 }
-                return Origin(scheme, uri.host.lowercase(), port)
+                return Origin(scheme, host.lowercase(), port)
             }
         }
     }
