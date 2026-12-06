@@ -9,6 +9,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.Closeable
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -30,8 +31,17 @@ import kotlin.concurrent.withLock
  * @property offset where its data starts in the (uncompressed) file, `-1` if the archive is compressed
  * @property link the entry it links to (hard or symbolic link, resolved to an archive path), `null` for a file
  * @property head the first bytes of its data, at least [Compression.MAGIC_SIZE] if it is that large
+ * @property sparse whether it is a GNU sparse file, which is indexed (so it can be named) but cannot be read
  */
-internal class TarEntry(val name: String, val size: Long, val ordinal: Int, val offset: Long, val link: String?, val head: ByteArray)
+internal class TarEntry(
+    val name: String,
+    val size: Long,
+    val ordinal: Int,
+    val offset: Long,
+    val link: String?,
+    val head: ByteArray,
+    val sparse: Boolean = false,
+)
 
 /**
  * The entries of a tar file, plain or compressed as a whole, read without extracting anything.
@@ -101,6 +111,7 @@ internal class TarContent private constructor(
     /** Opens the content of [entry] from [offset]; the stream must be closed. */
     fun open(entry: TarEntry, offset: Long = 0): InputStream {
         require(offset in 0..entry.size) { "offset $offset outside of ${entry.name} (${entry.size} bytes)" }
+        if (entry.sparse) ArchiveErrors.corrupt("entry ${entry.name} in $file is a sparse file, which is not supported")
         if (randomAccess) return ChannelStream(FileChannel.open(file, StandardOpenOption.READ), entry.offset + offset, entry.size - offset)
         metadata[entry.name]?.let { bytes ->
             check(!closed) { "archive $file is closed" }
@@ -176,16 +187,21 @@ internal class TarContent private constructor(
     private fun indexRandomAccess() {
         val fileSize = Files.size(file)
         FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-            TarArchiveInputStream(BufferedInputStream(Channels.newInputStream(channel), Compression.BUFFER_SIZE)).use { tar ->
+            // the file position is counted below the tar stream: its own bytesRead counts the expanded size of sparse
+            // entries, not the bytes they take in the file
+            val raw = CountingStream(BufferedInputStream(Channels.newInputStream(channel), Compression.BUFFER_SIZE))
+            TarArchiveInputStream(raw).use { tar ->
                 var ordinal = 0
                 while (true) {
                     val entry = tar.nextEntry ?: break
-                    val dataOffset = tar.bytesRead
+                    val dataOffset = raw.count
                     val name = normalize(entry.name)
                     if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
                     when {
                         entry.isSymbolicLink || entry.isLink -> entries[name] =
                             TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
+
+                        entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, ordinal)
 
                         entry.isFile -> {
                             if (dataOffset + entry.size > fileSize) {
@@ -215,6 +231,8 @@ internal class TarContent private constructor(
                     entry.isSymbolicLink || entry.isLink -> entries[name] =
                         TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
 
+                    entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, pass.ordinal)
+
                     entry.isFile -> {
                         val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
                         if (head.size.toLong() !=
@@ -237,6 +255,13 @@ internal class TarContent private constructor(
             drain(pass.decompressed)
         }
     }
+
+    /**
+     * A sparse file: its stored bytes are not its content (the holes are left out), so neither a head nor an offset is
+     * kept and [open] refuses it. Image archives never hold sparse files, but other entries of the tar stay readable.
+     */
+    private fun sparseEntry(name: String, entry: TarArchiveEntry, ordinal: Int) =
+        TarEntry(name, entry.realSize, ordinal, -1, null, EMPTY, sparse = true)
 
     private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
 
@@ -370,6 +395,20 @@ internal class TarContent private constructor(
             done = true
             release(pass)
         }
+    }
+
+    /** Counts the bytes read or skipped from [input]. */
+    private class CountingStream(input: InputStream) : FilterInputStream(input) {
+        var count = 0L
+            private set
+
+        override fun read(): Int = super.read().also { if (it >= 0) count++ }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
+
+        override fun skip(n: Long): Long = super.skip(n).also { count += it }
+
+        override fun markSupported(): Boolean = false
     }
 
     /** [remaining] bytes of [channel] from [position], read with positional reads. */
