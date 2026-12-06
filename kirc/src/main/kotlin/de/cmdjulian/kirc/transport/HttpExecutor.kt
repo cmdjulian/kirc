@@ -15,6 +15,7 @@ import de.cmdjulian.kirc.kircLogger
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
 import io.github.oshai.kotlinlogging.KLogger
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.net.ConnectException
 import java.net.URI
@@ -27,7 +28,9 @@ import java.time.Instant
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ThreadLocalRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLException
 
 /**
@@ -46,6 +49,8 @@ internal class AuthContext(val authorizer: Authorizer, val registry: Registry, v
 internal class HttpExecutor(private val transport: HttpTransport, val settings: HttpSettings = HttpSettings()) : AutoCloseable {
     private val watchdog = listOfNotNull(settings.idleTimeout, settings.responseTimeout).minOrNull()
         ?.let { Watchdog(Watchdog.periodFor(it)) }
+    private val activeThreads = ConcurrentHashMap.newKeySet<Thread>()
+    private val closed = AtomicBoolean()
 
     /**
      * Executes [request], following redirects (at most [HttpSettings.maxRedirects], `Authorization` is dropped when
@@ -58,6 +63,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * @throws UnexpectedStatusException if there were too many redirects
      */
     fun execute(request: HttpRequest, auth: AuthContext? = null, retryPostSend: Boolean = true): HttpResponse {
+        check(!closed.get()) { "client is closed" }
         val original = request.withHeaders(request.headers.with("User-Agent", settings.userAgent))
         val origin = Origin.of(original.uri)
         var hop = original
@@ -174,33 +180,50 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
 
     /** Sends [request], aborting it if the response headers do not arrive within [HttpSettings.responseTimeout]. */
     private fun send(request: HttpRequest): HttpResponse {
-        val timeout = settings.responseTimeout
-        if (timeout == null || watchdog == null) return transport.execute(request)
-        val pending = PendingExchange(Thread.currentThread(), timeout.toNanos())
-        val tracked = HttpRequest(request.method, request.uri, request.headers, tracked(request.body, pending))
-        fun timedOut(cause: Throwable?) = RequestTimeoutException(
-            "$request: no response within ${timeout.toMillis()} ms",
-            cause,
-        )
-        watchdog.register(pending)
-        val response = try {
-            transport.execute(tracked)
-        } catch (e: Throwable) {
+        val caller = Thread.currentThread()
+        activeThreads.add(caller)
+        try {
+            check(!closed.get()) { "client is closed" }
+            val timeout = settings.responseTimeout
+            if (timeout == null || watchdog == null) return transport.execute(request)
+            val pending = PendingExchange(caller, timeout.toNanos())
+            val tracked = HttpRequest(request.method, request.uri, request.headers, tracked(request.body, pending))
+            fun timedOut(cause: Throwable?) = RequestTimeoutException(
+                "$request: no response within ${timeout.toMillis()} ms",
+                cause,
+            )
+            watchdog.register(pending)
+            val response = try {
+                transport.execute(tracked)
+            } catch (e: Throwable) {
+                watchdog.unregister(pending)
+                if (pending.finish()) throw timedOut(e.takeUnless { it is InterruptedException })
+                throw e
+            }
             watchdog.unregister(pending)
-            if (pending.finish()) throw timedOut(e.takeUnless { it is InterruptedException })
-            throw e
+            if (pending.finish()) {
+                response.close()
+                throw timedOut(null)
+            }
+            return response
+        } finally {
+            activeThreads.remove(caller)
         }
-        watchdog.unregister(pending)
-        if (pending.finish()) {
-            response.close()
-            throw timedOut(null)
-        }
-        return response
     }
 
-    /** [body] reporting its read progress to [pending]; in-memory bodies are sent at once and need no tracking. */
+    /** [body] reporting its read progress to [pending]; small in-memory bodies are sent at once and need no tracking. */
     private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
-        is RequestBody.Empty, is RequestBody.Bytes -> body
+        is RequestBody.Empty -> body
+
+        is RequestBody.Bytes -> if (body.bytes.size <= BYTES_TRACKING_THRESHOLD) {
+            body
+        } else {
+            RequestBody.Stream(
+                body.bytes.size.toLong(),
+                { ProgressInputStream(ByteArrayInputStream(body.bytes), pending::touch) },
+                body.contentType,
+            )
+        }
 
         is RequestBody.File -> RequestBody.Stream(
             body.length,
@@ -277,6 +300,8 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        activeThreads.forEach { it.interrupt() }
         watchdog?.close()
     }
 
@@ -305,6 +330,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         private val RETRY_STATUS = setOf(429, 502, 503, 504)
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private const val DISCARD_LIMIT = 64 * 1024
+        private const val BYTES_TRACKING_THRESHOLD = 64 * 1024
 
         /** Reads a little of the body so the connection can be reused, then closes it. */
         fun discard(response: HttpResponse) {

@@ -7,6 +7,7 @@ import io.airlift.compress.v3.MalformedInputException
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
+import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
@@ -101,6 +102,10 @@ internal class TarContent private constructor(
     fun open(entry: TarEntry, offset: Long = 0): InputStream {
         require(offset in 0..entry.size) { "offset $offset outside of ${entry.name} (${entry.size} bytes)" }
         if (randomAccess) return ChannelStream(FileChannel.open(file, StandardOpenOption.READ), entry.offset + offset, entry.size - offset)
+        metadata[entry.name]?.let { bytes ->
+            check(!closed) { "archive $file is closed" }
+            return ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
+        }
         val previous = lock.withLock {
             check(!closed) { "archive $file is closed" }
             cursor.also { cursor = null }

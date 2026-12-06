@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.image.ImageOperations
+import de.cmdjulian.kirc.image.OciLayout
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.DigestingInputStream
@@ -359,19 +360,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Long {
         val input = verifyingBlob(repository, digest)
+        val absolute = target.toAbsolutePath()
+        val existingPerms = OciLayout.existingPosixPermissions(absolute)
         val temp = try {
-            Files.createTempFile(target.toAbsolutePath().parent, ".${target.fileName}.", ".part")
+            Files.createDirectories(absolute.parent)
+            OciLayout.createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
         } catch (e: Throwable) {
             input.abort()
             throw e
         }
         try {
             val size = read(input) { verified -> Files.newOutputStream(temp).use { copy(verified, it) } }
-            try {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
-            }
+            if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
+            OciLayout.moveReplacing(temp, absolute)
             return size
         } catch (e: ClosedByInterruptException) {
             throw InterruptedException(e.message).apply { initCause(e) }

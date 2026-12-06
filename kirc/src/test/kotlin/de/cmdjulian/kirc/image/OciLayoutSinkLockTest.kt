@@ -10,12 +10,12 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.locks.ReentrantLock
 
 /**
- * F57: the index.json lock of [OciLayoutSink] is keyed by the path's spelling, so a sink for the same directory reached
- * through a symlink takes a different lock and its finish() runs concurrently with another sink's read-modify-write.
+ * F57: the index.json lock of [OciLayoutSink] must be keyed by the real directory, so a sink for the same directory
+ * reached through a symlink shares the lock with another sink and its finish() cannot run concurrently.
  */
 class OciLayoutSinkLockTest {
     @Test
@@ -25,13 +25,17 @@ class OciLayoutSinkLockTest {
         val link = Files.createSymbolicLink(tmp.resolve("link"), real)
         Files.isSameFile(real, link) shouldBe true
 
-        val sinkA = OciLayoutSink(real)
         val sinkB = OciLayoutSink(link)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holder = Thread.ofVirtual().start {
+            OciLayoutSink.withDirectoryLock(real) {
+                entered.countDown()
+                release.await()
+            }
+        }
+        entered.await(10, TimeUnit.SECONDS) shouldBe true
 
-        // Hold sink A's index.json lock, as A's finish() would while it reads and rewrites index.json.
-        val lockField = OciLayoutSink::class.java.getDeclaredField("lock").apply { isAccessible = true }
-        val lockA = lockField.get(sinkA) as ReentrantLock
-        lockA.lock()
         val finisher = try {
             val bytes = "{}".encodeToByteArray()
             val root = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(bytes), bytes.size.toLong())
@@ -42,7 +46,8 @@ class OciLayoutSinkLockTest {
             Files.exists(real.resolve(OciLayout.INDEX_FILE)) shouldBe false
             thread
         } finally {
-            lockA.unlock()
+            release.countDown()
+            holder.join()
         }
         finisher.join()
     }
