@@ -23,7 +23,8 @@ internal class BlobTask(val path: String, val imageIndex: Int, val descriptor: D
  *
  * Every spooled blob is verified (digest and size) before it is appended. Any failure cancels all other downloads and
  * surfaces as the first failure; a caller interrupt aborts all downloads, cleans up all spool files, and throws
- * `InterruptedException`. No virtual thread or spool file outlives [run].
+ * `InterruptedException`. A caller interrupt that arrives on any other exit (a failure, or success) stays set on the
+ * calling thread. No virtual thread or spool file outlives [run].
  */
 internal class BlobPrefetcher(
     tasks: List<BlobTask>,
@@ -54,6 +55,9 @@ internal class BlobPrefetcher(
     private var failure: Throwable? = null
     private var closed = false
     private var callerInterrupted = false
+
+    /** Whether [recordFailureLocked] interrupted the writer; only that interrupt is the prefetcher's to clear. */
+    private var interruptedWriter = false
     private var spoolDir: Path? = null
 
     @Volatile
@@ -62,6 +66,7 @@ internal class BlobPrefetcher(
     @Throws(InterruptedException::class)
     fun run(transferred: LongArray, writeEntry: (BlobTask, (OutputStream) -> Unit) -> Unit) {
         if (pending.isEmpty()) return
+        var throwingInterrupt = false
         try {
             val first = lock.withLock {
                 pending.removeFirst().also { launchPrefetchesLocked() }
@@ -75,6 +80,7 @@ internal class BlobPrefetcher(
                 }
             }
         } catch (e: InterruptedException) {
+            throwingInterrupt = true
             lock.withLock {
                 callerInterrupted = true
                 closed = true
@@ -98,7 +104,8 @@ internal class BlobPrefetcher(
                 changed.signalAll()
                 startedThreads.toList()
             }
-            Transfers.joinUninterruptibly(threadsToJoin)
+            // Unlike Transfers.joinUninterruptibly, keep an interrupt that arrives here unless one is thrown already.
+            if (joinAll(threadsToJoin) && !throwingInterrupt) Thread.currentThread().interrupt()
             val remaining = lock.withLock {
                 val list = completed.toList()
                 completed.clear()
@@ -132,7 +139,8 @@ internal class BlobPrefetcher(
                 }
             } catch (e: InterruptedException) {
                 lock.withLock {
-                    if (failure != null && !callerInterrupted) {
+                    if (interruptedWriter && !callerInterrupted) {
+                        interruptedWriter = false
                         Thread.interrupted()
                         throw failure!!
                     }
@@ -142,7 +150,9 @@ internal class BlobPrefetcher(
             } finally {
                 writerDownloading = false
                 lock.withLock {
-                    if (failure != null && !callerInterrupted) {
+                    // Clear only the interrupt the prefetcher sent; a caller interrupt stays set.
+                    if (interruptedWriter) {
+                        interruptedWriter = false
                         Thread.interrupted()
                     }
                 }
@@ -278,11 +288,30 @@ internal class BlobPrefetcher(
         failure = e
         closed = true
         activeThreads.forEach { if (it !== Thread.currentThread()) it.interrupt() }
-        if (writerDownloading) writerThread.interrupt()
+        if (writerDownloading) {
+            interruptedWriter = true
+            writerThread.interrupt()
+        }
         changed.signalAll()
     }
 
     companion object {
+        /** Waits for all [threads] to end, even when interrupted; returns whether an interrupt arrived meanwhile. */
+        private fun joinAll(threads: List<Thread>): Boolean {
+            var interrupted = false
+            for (thread in threads) {
+                while (true) {
+                    try {
+                        thread.join()
+                        break
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            }
+            return interrupted
+        }
+
         /**
          * Default maximum total bytes held across in-flight and completed spool files (512 MiB).
          * Large enough to prefetch multiple typical layers concurrently, small enough to avoid exhausting
