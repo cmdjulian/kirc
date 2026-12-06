@@ -11,6 +11,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -51,16 +52,20 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
 
     private class Expiring<T>(val value: T, val until: Instant)
 
+    private val generation = AtomicLong()
     private val configs = AtomicReference<Expiring<List<DockerConfig>>?>()
     private val results = ConcurrentHashMap<Registry, Expiring<Credentials>>()
 
     @Throws(InterruptedException::class)
     override fun credentials(registry: Registry): Credentials {
         if (cacheTtl == null) return lookup(configs(), registry)
+        val gen = generation.get()
         val now = clock.instant()
         results[registry]?.takeIf { now < it.until }?.let { return it.value }
         val found = lookup(configs(), registry)
-        results[registry] = Expiring(found, now.plus(cacheTtl))
+        results.compute(registry) { _, existing ->
+            if (generation.get() == gen) Expiring(found, now.plus(cacheTtl)) else existing
+        }
         return found
     }
 
@@ -71,15 +76,20 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
      */
     public fun configs(): List<DockerConfig> {
         if (cacheTtl == null) return read()
+        val gen = generation.get()
         val now = clock.instant()
-        configs.get()?.takeIf { now < it.until }?.let { return it.value }
+        val current = configs.get()
+        current?.takeIf { now < it.until }?.let { return it.value }
         val read = read()
-        configs.set(Expiring(read, now.plus(cacheTtl)))
+        if (generation.get() == gen) {
+            configs.compareAndSet(current, Expiring(read, now.plus(cacheTtl)))
+        }
         return read
     }
 
     /** Drops cached configurations and results, so the next lookup reads everything again. */
     public fun reload() {
+        generation.incrementAndGet()
         configs.set(null)
         results.clear()
     }
