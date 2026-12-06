@@ -85,7 +85,7 @@ internal object Protocol {
      * `null`, empty if there are none.
      */
     fun query(parameters: Map<String, Any?>): String = parameters.entries.filter { it.value != null }
-        .joinToString("&") { [name, value] -> encode(name) + "=" + encode(value.toString()) }
+        .joinToString("&") { (name, value) -> encode(name) + "=" + encode(value.toString()) }
         .let { if (it.isEmpty()) "" else "?$it" }
 
     /** Reads the body of [response], at most [limit] bytes; a larger body throws what [tooLarge] returns. */

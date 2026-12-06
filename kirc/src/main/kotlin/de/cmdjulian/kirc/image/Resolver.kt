@@ -154,7 +154,9 @@ internal class Resolver(private val reader: ContentReader) {
         // A subset: a new index of the selected images and the attestations that belong to them.
         val digests = selected.map { it.descriptor.digest.toString() }.toSet()
         val kept = attestations.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in digests }
-        (val artifactType, val annotations) = root.parsed as ImageIndex
+        val parsedIndex = root.parsed as ImageIndex
+        val artifactType = parsedIndex.artifactType
+        val annotations = parsedIndex.annotations
         val entries = (selected.map { it.descriptor } + kept).distinctBy { it.digest }
         entries.forEach { builder.addAll(it, 0) }
         val bytes = ImageIndex(2, root.mediaType, artifactType, entries, null, annotations).encode()

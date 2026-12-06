@@ -84,7 +84,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                 bodies.forEach { it.close() }
             }
             val headers = Headers.builder()
-            response.headers().map().forEach { [name, values] ->
+            response.headers().map().forEach { (name, values) ->
                 if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
             }
             // The body is null when the proxy refused a CONNECT tunnel (e.g. 407); the response is the proxy's then.
@@ -131,7 +131,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
     private fun toJdk(request: HttpRequest, caller: Thread, bodies: MutableCollection<InterruptibleBody>): JdkRequest {
         val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies))
-        request.headers.toMap().forEach { [name, values] ->
+        request.headers.toMap().forEach { (name, values) ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
         val contentType = request.body.contentType

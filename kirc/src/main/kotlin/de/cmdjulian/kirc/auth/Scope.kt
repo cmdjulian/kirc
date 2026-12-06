@@ -48,7 +48,7 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
         /** Merges scopes for the same resource into one with the union of their actions, sorted by text. */
         fun merge(scopes: Collection<Scope>): Set<Scope> = scopes
             .groupBy { Resource(it.type, it.name) }
-            .map { [resource, group] -> Scope(resource.type, resource.name, group.flatMap { it.actions }) }
+            .map { (resource, group) -> Scope(resource.type, resource.name, group.flatMap { it.actions }) }
             .sortedBy { it.toString() }
             .toCollection(LinkedHashSet())
     }

@@ -50,7 +50,11 @@ public class PlatformFilter private constructor(
         @JvmStatic
         public fun current(): PlatformFilter = PlatformFilter(Mode.SINGLE, PlatformMatcher.current(), Platform.current(), false)
 
-        /** The image that suits [platform] best ([PlatformMatcher.only]), like `docker pull --platform`. */
+        /**
+         * The image that suits [platform] best ([PlatformMatcher.only]), like `docker pull --platform`.
+         * Matching is lenient (like containerd's `platforms.Only`: e.g. `arm64` matches `arm/v7` or `arm` if no exact
+         * match exists); use `single(PlatformMatcher.onlyStrict(platform))` for exact validation.
+         */
         @JvmStatic
         public fun single(platform: Platform): PlatformFilter = PlatformFilter(Mode.SINGLE, PlatformMatcher.only(platform), platform, true)
 

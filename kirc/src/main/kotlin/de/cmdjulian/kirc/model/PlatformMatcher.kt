@@ -153,7 +153,7 @@ private fun Platform.olderVariants(oldest: Int): List<Platform> {
 /** arm64 runs older arm64 versions and then 32-bit arm from `v8` down. Unknown variants (e.g. `v7`, `v10`) run nothing, like upstream. */
 private fun arm64Vector(platform: Platform): List<Platform> {
     val versions = ARM64_VERSIONS[platform.variant ?: "v8"] ?: return emptyList()
-    val arm64 = versions.flatMap { [major, newestMinor] ->
+    val arm64 = versions.flatMap { (major, newestMinor) ->
         (newestMinor downTo 0).map { minor -> platform.withVariant(if (minor == 0) "v$major" else "v$major.$minor") }
     }
     // every known arm64 variant is a v8.x or v9.x, which run arm/v8
