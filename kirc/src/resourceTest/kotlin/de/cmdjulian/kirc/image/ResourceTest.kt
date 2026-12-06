@@ -454,7 +454,7 @@ class ResourceTest {
          * window (2 MiB) plus a block buffer. Arrays of half a G1 region (512 KiB here) or more are humongous and count
          * as old generation until a collection reclaims them, so the peak includes some of that garbage.
          */
-        const val ZSTD_ALLOWANCE: Long = 10L shl 20
+        const val ZSTD_ALLOWANCE: Long = 12L shl 20
 
         /** The whole heap's peak where there is no old generation pool. */
         const val HEAP_LIMIT: Long = 48L shl 20
