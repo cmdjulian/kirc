@@ -159,7 +159,7 @@ internal class ArchiveWriter(private val options: ExportSettings) {
         val entries = images.map { image ->
             val saved = options.savedAs
             val fullName = saved?.fullName ?: image.reference.toString()
-            val tag = saved?.tag ?: image.reference.tag
+            val tag = if (saved != null) saved.tag else image.reference.tag
             val annotations = buildMap {
                 putAll(image.graph.root.annotations)
                 put(Annotations.CONTAINERD_IMAGE_NAME, fullName)
@@ -183,7 +183,7 @@ internal class ArchiveWriter(private val options: ExportSettings) {
             candidates.forEach { entries.putIfAbsent(it.descriptor.digest, it) }
             val tagged = main(candidates) ?: continue
             val list = tags.getOrPut(tagged.descriptor.digest) { ArrayList() }
-            val tag = options.savedAs?.repoTag() ?: repoTag(image.reference)
+            val tag = if (options.savedAs != null) options.savedAs.repoTag() else repoTag(image.reference)
             tag?.let { if (it !in list) list += it }
         }
         return entries.values.map { platformImage ->
@@ -220,7 +220,7 @@ internal class ArchiveWriter(private val options: ExportSettings) {
         val result = LinkedHashMap<String, MutableMap<String, String>>()
         for (image in images) {
             val saved = options.savedAs
-            val tag = saved?.tag ?: image.reference.tag ?: continue
+            val tag = (if (saved != null) saved.tag else image.reference.tag) ?: continue
             val repoName = saved?.familiarName ?: image.reference.familiarName
             val top = main(platformImages.getValue(image))?.manifest?.layers?.lastOrNull() ?: continue
             result.getOrPut(repoName) { LinkedHashMap() }[tag.value] = top.digest.hex

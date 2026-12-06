@@ -764,15 +764,27 @@ class ArchiveTransferTest {
         }
 
         val qualFile = dir.resolve("qual.tar")
+        val savedOpt = ExportOption.savedAs(ImageReference.parse("docker.io/library/ubuntu:24.04"))
+        savedOpt.toString() shouldContain "docker.io/library/ubuntu:24.04"
         images.export(
             sourceRef,
             qualFile,
-            ExportOption.savedAs(ImageReference.parse("docker.io/library/ubuntu:24.04")),
+            savedOpt,
         )
         ImageArchive.open(qualFile).use { archive ->
             archive.repoTags() shouldBe listOf("ubuntu:24.04")
             val index = ImageIndex.parse(untar(Files.readAllBytes(qualFile)).getValue("index.json"))
             index.manifests.single().annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "docker.io/library/ubuntu:24.04"
+        }
+
+        val digestOnlyFile = dir.resolve("digest-only.tar")
+        images.export(
+            sourceRef,
+            digestOnlyFile,
+            ExportOption.savedAs(RelativeReference.parse("local/only")),
+        )
+        ImageArchive.open(digestOnlyFile).use { archive ->
+            archive.images().single().name shouldBe "local/only"
         }
 
         shouldThrow<IllegalArgumentException> {

@@ -6,6 +6,7 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
 
@@ -61,7 +62,11 @@ class RelativeReferenceTest {
     fun `rejects uppercase, 64-hex identifiers, empty, and over-length inputs`() {
         shouldThrow<InvalidReferenceException> { RelativeReference.parse("") }
         shouldThrow<InvalidReferenceException> { RelativeReference.parse("Foo/bar") }
+        shouldThrow<InvalidReferenceException> { RelativeReference.parse("foo/Bar:1") }
+        shouldThrow<InvalidReferenceException> { RelativeReference.parse("foo/bar:bad!") }
+        shouldThrow<InvalidReferenceException> { RelativeReference.parse("foo@md5:${"a".repeat(32)}") }
         shouldThrow<InvalidReferenceException> { RelativeReference.parse("a".repeat(64)) }
+        shouldThrow<InvalidReferenceException> { RelativeReference.parse("a".repeat(ReferenceGrammar.NAME_TOTAL_LENGTH_MAX + 1)) }
         shouldThrow<InvalidReferenceException> { RelativeReference.parse("foo/" + "a".repeat(ReferenceGrammar.REFERENCE_TOTAL_LENGTH_MAX)) }
     }
 
@@ -88,5 +93,16 @@ class RelativeReferenceTest {
             RelativeReference(raw) shouldBe parsed
             RelativeReference.isValid(raw).shouldBeTrue()
         }
+
+        val digest = Digest.parse("sha256:" + "c".repeat(64))
+        val base = RelativeReference.of(Repository("team/app"))
+        val tagged = base.withTag(Tag("v1"))
+        val withBoth = tagged.withDigest(digest)
+        tagged shouldBe RelativeReference.parse("team/app:v1")
+        withBoth shouldBe RelativeReference.parse("team/app:v1@$digest")
+        withBoth.hashCode() shouldBe RelativeReference.parse("team/app:v1@$digest").hashCode()
+        (withBoth == base).shouldBeFalse()
+        (withBoth == tagged).shouldBeFalse()
+        (withBoth.equals("not-a-ref")).shouldBeFalse()
     }
 }

@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.TestThreads
+import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
 import de.cmdjulian.kirc.image.ArchiveFormat
@@ -17,9 +18,11 @@ import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TestLayer
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.RelativeReference
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.spoolFiles
@@ -607,11 +610,38 @@ class SuspendingRegistryClientTest {
         }
         try {
             SuspendingDockerDaemon.connect("tcp://127.0.0.1:$port").use { daemon ->
-                daemon.exists(de.cmdjulian.kirc.model.ImageReference.parse("alpine:3.21")).shouldBeTrue()
+                daemon.exists(ImageReference.parse("alpine:3.21")).shouldBeTrue()
             }
         } finally {
             server.close()
             thread.interrupt()
+        }
+    }
+
+    @Test
+    suspend fun `suspending export supports savedAs with ImageReference and RelativeReference`(@TempDir dir: Path) {
+        val image = ImageBuilder.image(amd64)
+        registry.put("src", image, "v1")
+        val src = registry.reference("src:v1")
+
+        val relFile = dir.resolve("rel.tar")
+        client.images().export(src, relFile, savedAs = RelativeReference.parse("env/app:latest"))
+        ImageArchive.open(relFile).use { it.repoTags() shouldBe listOf("env/app:latest") }
+
+        val imgFile = dir.resolve("img.tar")
+        client.images().export(src, imgFile, savedAs = ImageReference.parse("ghcr.io/org/app:2.0"))
+        ImageArchive.open(imgFile).use { it.repoTags() shouldBe listOf("ghcr.io/org/app:2.0") }
+
+        val relOut = ByteArrayOutputStream()
+        client.images().export(src, relOut, savedAs = RelativeReference.parse("env/stream:1"))
+        ImageArchive.open(ByteArrayInputStream(relOut.toByteArray())).use {
+            it.repoTags() shouldBe listOf("env/stream:1")
+        }
+
+        val imgOut = ByteArrayOutputStream()
+        client.images().export(src, imgOut, savedAs = ImageReference.parse("docker.io/library/stream:2"))
+        ImageArchive.open(ByteArrayInputStream(imgOut.toByteArray())).use {
+            it.repoTags() shouldBe listOf("stream:2")
         }
     }
 
