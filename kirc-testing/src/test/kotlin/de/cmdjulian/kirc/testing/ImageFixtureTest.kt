@@ -109,6 +109,23 @@ class ImageFixtureTest {
     }
 
     @Test
+    fun `config hook customizes container config while keeping manifest and digest consistent`() {
+        val image = ImageFixture.builder()
+            .layers(0)
+            .label("org.example", "1")
+            .config { it.copy(user = "1000:1000", env = it.env + "FOO=bar", workingDir = "/app") }
+            .build()
+        val manifest = ImageManifest.parse(image.manifestBytes())
+        val configBytes = image.blobBytes(manifest.config.digest)
+        Digest.of(configBytes) shouldBe manifest.config.digest
+        val parsed = ImageConfig.parse(configBytes).config!!
+        parsed.user shouldBe "1000:1000"
+        parsed.env.shouldContainAll("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "FOO=bar")
+        parsed.workingDir shouldBe "/app"
+        parsed.labels.shouldContain("org.example", "1")
+    }
+
+    @Test
     fun `invalid options are rejected`() {
         shouldThrow<IllegalArgumentException> { ImageFixture.builder().layers(-1) }
         shouldThrow<IllegalArgumentException> { ImageFixture.builder().file("/etc/motd", "x") }

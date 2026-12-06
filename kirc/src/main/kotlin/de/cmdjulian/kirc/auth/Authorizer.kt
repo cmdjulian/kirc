@@ -115,7 +115,7 @@ internal class Authorizer(
         val sentAuthorization = sent.headers["Authorization"]
         if (sentAuthorization != null && sentAuthorization.startsWith("Bearer ")) {
             val token = sentAuthorization.removePrefix("Bearer ")
-            tokens.entries.removeIf { [_, future] -> future.isDone && !future.isCompletedExceptionally && future.join().value == token }
+            tokens.entries.removeIf { (_, future) -> future.isDone && !future.isCompletedExceptionally && future.join().value == token }
         }
         val challenge = select(fresh.ifEmpty { challenges(sent.uri) }) ?: return null
         return when (challenge.scheme) {
@@ -167,7 +167,7 @@ internal class Authorizer(
 
     private fun pruneExpired() {
         val now = clock.instant()
-        tokens.entries.removeIf { [_, future] ->
+        tokens.entries.removeIf { (_, future) ->
             future.isDone && (future.isCompletedExceptionally || now >= future.join().refreshAt)
         }
     }
@@ -348,7 +348,7 @@ internal class Authorizer(
         fun basic(credentials: Credentials.Basic): String =
             "Basic " + Base64.getEncoder().encodeToString("${credentials.username}:${credentials.password}".encodeToByteArray())
 
-        fun formEncode(fields: List<FormField>): String = fields.joinToString("&") { (val name, val value) ->
+        fun formEncode(fields: List<FormField>): String = fields.joinToString("&") { (name, value) ->
             URLEncoder.encode(name, Charsets.UTF_8) + "=" + URLEncoder.encode(value, Charsets.UTF_8)
         }
 

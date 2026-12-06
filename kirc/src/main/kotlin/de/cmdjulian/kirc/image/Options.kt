@@ -1,7 +1,10 @@
 package de.cmdjulian.kirc.image
 
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.RelativeReference
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 
 // The options of the image operations are typed markers passed as trailing arguments, like the options of
 // java.nio.file.Files.copy: an operation accepts every option that implements its marker, options left out keep their
@@ -99,6 +102,21 @@ public sealed interface ExportOption {
         /** Sends the progress of every blob to [listener]; the same option as [TransferOption.progress]. */
         @JvmStatic
         public fun progress(listener: ProgressListener): ProgressOption = TransferOption.progress(listener)
+
+        /**
+         * Writes [reference] into the archive's `manifest.json` (`RepoTags`), `repositories`, and `index.json`
+         * annotations while still pulling from the source reference. Only valid when exporting a single image.
+         */
+        @JvmStatic
+        public fun savedAs(reference: ImageReference): ExportOption = SavedAs(reference)
+
+        /**
+         * Writes the registry-less [reference] (like `docker save` of a local image) into the archive's
+         * `manifest.json` (`RepoTags`), `repositories`, and `index.json` annotations while still pulling from the
+         * source reference. Only valid when exporting a single image.
+         */
+        @JvmStatic
+        public fun savedAs(reference: RelativeReference): ExportOption = SavedAs(reference)
     }
 }
 
@@ -157,4 +175,13 @@ internal data object NoMount : CopyOption {
 
 internal class DestinationClient(val client: RegistryClient) : CopyOption {
     override fun toString(): String = "CopyOption.destinationClient($client)"
+}
+
+internal class SavedAs private constructor(val familiarName: String, val fullName: String, val tag: Tag?) : ExportOption {
+    constructor(reference: ImageReference) : this(reference.familiarName, reference.toString(), reference.tag)
+    constructor(reference: RelativeReference) : this(reference.path, reference.toString(), reference.tag)
+
+    fun repoTag(): String? = tag?.let { "$familiarName:${it.value}" }
+
+    override fun toString(): String = "ExportOption.savedAs($fullName)"
 }

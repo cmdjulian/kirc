@@ -12,7 +12,9 @@ import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.ProgressListener
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RelativeReference
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
@@ -190,6 +192,22 @@ class ImageOperationsExtensionsTest {
         ByteArrayOutputStream().also { images.export(a, it, platforms = PlatformFilter.all()) }.size() shouldBeGreaterThan 0
         ByteArrayOutputStream().also { images.export(listOf(a, b), it) { event -> events += event } }.size() shouldBeGreaterThan 0
         ByteArrayOutputStream().also { images.export(listOf(a, b), it, compression = Compression.GZIP) }.size() shouldBeGreaterThan 0
+
+        val savedPath = dir.resolve("saved-rel.tar")
+        images.export(a, savedPath, savedAs = RelativeReference.parse("local/a:v2"))
+        ImageArchive.open(savedPath).use { it.repoTags() shouldBe listOf("local/a:v2") }
+
+        val savedImgPath = dir.resolve("saved-img.tar")
+        images.export(a, savedImgPath, savedAs = ImageReference.parse("ghcr.io/org/a:v3"))
+        ImageArchive.open(savedImgPath).use { it.repoTags() shouldBe listOf("ghcr.io/org/a:v3") }
+
+        val savedOut = ByteArrayOutputStream()
+        images.export(a, savedOut, savedAs = RelativeReference.parse("local/stream:v4"))
+        ImageArchive.open(ByteArrayInputStream(savedOut.toByteArray())).use { it.repoTags() shouldBe listOf("local/stream:v4") }
+
+        val savedImgOut = ByteArrayOutputStream()
+        images.export(a, savedImgOut, savedAs = ImageReference.parse("docker.io/library/stream:v5"))
+        ImageArchive.open(ByteArrayInputStream(savedImgOut.toByteArray())).use { it.repoTags() shouldBe listOf("stream:v5") }
     }
 
     @Test

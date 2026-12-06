@@ -38,6 +38,7 @@ import de.cmdjulian.kirc.model.ImageReference;
 import de.cmdjulian.kirc.model.MediaTypes;
 import de.cmdjulian.kirc.model.Platform;
 import de.cmdjulian.kirc.model.PlatformMatcher;
+import de.cmdjulian.kirc.model.RelativeReference;
 import de.cmdjulian.kirc.model.Registry;
 import de.cmdjulian.kirc.model.Repository;
 import de.cmdjulian.kirc.model.RepositoryRef;
@@ -118,6 +119,10 @@ class KircJavaApiTest {
         ImageReference reference = ImageReference.parse("ubuntu:22.04");
         assertThat(reference.getFamiliarString()).isEqualTo("ubuntu:22.04");
         assertThat(ImageReference.parseOrNull("Not Valid")).isNull();
+        RelativeReference relative = RelativeReference.parse("team/app:1.0");
+        assertThat(relative.withRegistry(new Registry("ghcr.io"))).isEqualTo(ImageReference.parse("ghcr.io/team/app:1.0"));
+        assertThat(ImageReference.parse("ghcr.io/team/app:1.0").getRelative()).isEqualTo(relative);
+        assertThat(RelativeReference.of(new Repository("foo"), new Tag("1")).toString()).isEqualTo("foo:1");
         assertThat(new RepositoryRef(new Registry("localhost:5000"), new Repository("a/b")).withTag(new Tag("v1")))
                 .isEqualTo(ImageReference.parse("localhost:5000/a/b:v1"));
         assertThat(RepositoryRef.parse("ubuntu")).isEqualTo(new RepositoryRef(Registry.DOCKER_HUB, new Repository("library/ubuntu")));
@@ -250,6 +255,12 @@ class KircJavaApiTest {
             }
             try (ImageArchive archive = ImageArchive.open(new ByteArrayInputStream(legacy.toByteArray()))) {
                 assertThat(archive.getFormat()).isEqualTo(ArchiveFormat.LEGACY);
+                assertThatThrownBy(() -> archive.image("missing:tag")).isInstanceOf(ArchiveException.class);
+            }
+            Path savedAsFile = dir.resolve("saved-as.tar");
+            images.export(reference, savedAsFile, ExportOption.savedAs(RelativeReference.parse("local/app:v9")));
+            try (ImageArchive savedArchive = ImageArchive.open(savedAsFile)) {
+                assertThat(savedArchive.repoTags()).containsExactly("local/app:v9");
             }
             // to the reference the archive was saved as
             assertThat(images.push(file).getReference()).isEqualTo(reference);

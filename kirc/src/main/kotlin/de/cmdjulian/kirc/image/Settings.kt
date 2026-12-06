@@ -92,6 +92,7 @@ internal class ExportSettings(
     val compression: Compression = Compression.NONE,
     val platforms: PlatformFilter = PlatformFilter.current(),
     val progress: ProgressListener = ProgressListener.NONE,
+    val savedAs: SavedAs? = null,
 ) {
     companion object {
         fun of(options: Array<out ExportOption>): ExportSettings {
@@ -101,6 +102,7 @@ internal class ExportSettings(
                 set.take<Compression>() ?: Compression.NONE,
                 set.take<PlatformFilter>() ?: PlatformFilter.current(),
                 set.take<ProgressOption>()?.listener ?: ProgressListener.NONE,
+                set.take<SavedAs>(),
             ).also { set.finish() }
         }
     }

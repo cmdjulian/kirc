@@ -100,6 +100,9 @@ public class DigestMismatchException @JvmOverloads constructor(
 public class CorruptArchiveException @JvmOverloads constructor(message: String?, cause: Throwable? = null) :
     KircException(message, cause)
 
+/** An image archive operation failed (e.g. selecting a single image from a multi-image archive or a missing image name). */
+public class ArchiveException @JvmOverloads constructor(message: String?, cause: Throwable? = null) : KircException(message, cause)
+
 /**
  * An image has no manifest for the requested platform.
  *

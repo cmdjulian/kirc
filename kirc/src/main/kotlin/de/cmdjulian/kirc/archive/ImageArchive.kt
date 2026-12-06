@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.ArchiveException
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
@@ -95,24 +96,24 @@ public class ImageArchive private constructor(private val content: TarContent, p
     /**
      * The only image of the archive.
      *
-     * @throws IllegalArgumentException if the archive holds several images (or none); choose with [image] by name
+     * @throws ArchiveException if the archive holds several images (or none); choose with [image] by name
      */
     public fun image(): ArchiveImage = images.singleOrNull()
-        ?: throw IllegalArgumentException("$file holds ${images.size} images, name the one to use: ${names()}")
+        ?: throw ArchiveException("$file holds ${images.size} images, name the one to use: ${names()}")
 
     /**
      * The image named [name]: a repository tag (`busybox:1.37.0`, compared normalized, so
      * `docker.io/library/busybox:1.37.0` matches too) or the `org.opencontainers.image.ref.name` of an OCI layout
      * (e.g. `latest`).
      *
-     * @throws IllegalArgumentException if there is no such image
+     * @throws ArchiveException if there is no such image
      */
     public fun image(name: String): ArchiveImage {
         val normalized = ImageReference.parseOrNull(name)
         return images.firstOrNull { image ->
             image.refName == name ||
                 image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
-        } ?: throw IllegalArgumentException("no image named $name in $file, available: ${names()}")
+        } ?: throw ArchiveException("no image named $name in $file, available: ${names()}")
     }
 
     private fun names(): String = images.joinToString { it.repoTags.firstOrNull() ?: it.refName ?: it.root.digest.toString() }
@@ -191,7 +192,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /** The layers of the image manifests of [graph] with the diff ids their configs list. */
     internal fun diffIds(graph: List<Descriptor>): List<LayerDiffId> = graph.flatMap { descriptor ->
-        (val config, val layers1 = layers) = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
+        val parsedManifest = resolver.manifest(descriptor).parsed as? ImageManifest ?: return@flatMap emptyList()
+        val config = parsedManifest.config
+        val layers1 = parsedManifest.layers
         if (config.mediaType != MediaTypes.OCI_CONFIG && config.mediaType != MediaTypes.DOCKER_CONFIG) return@flatMap emptyList()
         val layers = layers1.filter { Compression.ofLayer(it.mediaType) != null }
         if (layers.size != layers1.size) return@flatMap emptyList()
@@ -209,7 +212,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
      * of its decompressed content.
      */
     internal fun verifyLayers(layers: List<LayerDiffId>) {
-        for ((val layer, val diffId) in layers.sortedBy { ordinal(it.layer.digest) }) {
+        for ((layer, diffId) in layers.sortedBy { ordinal(it.layer.digest) }) {
             val entry = blobEntry(layer.digest)
             if (entry.size != layer.size) {
                 throw DigestMismatchException(
@@ -310,7 +313,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
         if (images.size == 1) return images.single()
         val digests = images.map { it.digest.toString() }.toSet()
         val entries = images + attestations.filter { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in digests }
-        (val artifactType, val annotations) = index.parsed as ImageIndex
+        val parsedIndex = index.parsed as ImageIndex
+        val artifactType = parsedIndex.artifactType
+        val annotations = parsedIndex.annotations
         val bytes = ImageIndex(2, root.mediaType, artifactType, entries, null, annotations).encode()
         val digest = Digest.of(bytes)
         generated[digest] = bytes
@@ -455,7 +460,11 @@ public class ImageArchive private constructor(private val content: TarContent, p
         @Throws(IOException::class)
         public fun metadata(): ArchiveMetadata = metadata(PlatformFilter.current())
 
-        /** The image for [platform], see [metadata]; a single image manifest must match too. */
+        /**
+         * The image for [platform], see [metadata]; a single image manifest must match too. Matching is lenient
+         * ([PlatformMatcher.only], like containerd's `platforms.Only`); use `metadata(PlatformMatcher.onlyStrict(platform))`
+         * for exact validation.
+         */
         @Throws(IOException::class)
         public fun metadata(platform: Platform): ArchiveMetadata = metadata(PlatformFilter.single(platform))
 
@@ -465,7 +474,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
         private fun metadata(filter: PlatformFilter): ArchiveMetadata {
             val top = resolver.manifest(root)
-            val [index, manifest] = if (top.isIndex) {
+            val (index, manifest) = if (top.isIndex) {
                 top to resolver.manifest(resolver.select(resolver.candidates(top), filter).descriptor)
             } else {
                 null to top
