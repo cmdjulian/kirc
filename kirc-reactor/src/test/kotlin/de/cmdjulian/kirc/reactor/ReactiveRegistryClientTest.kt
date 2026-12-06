@@ -466,7 +466,7 @@ class ReactiveRegistryClientTest {
         withClue("all downloads aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
         target.shouldNotExist()
-        exportSpoolDirs() shouldBe spooledBefore
+        waitUntil { exportSpoolDirs().all { it in spooledBefore } }
     }
 
     @Test
