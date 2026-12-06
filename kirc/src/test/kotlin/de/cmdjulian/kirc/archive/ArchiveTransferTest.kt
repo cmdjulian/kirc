@@ -759,7 +759,7 @@ class ArchiveTransferTest {
             archive.repoTags() shouldBe listOf("environment/x:latest")
             val index = ImageIndex.parse(untar(Files.readAllBytes(relFile)).getValue("index.json"))
             val entry = index.manifests.single()
-            entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "environment/x:latest"
+            entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "docker.io/environment/x:latest"
             entry.annotations[Annotations.REF_NAME] shouldBe "latest"
         }
 
@@ -784,8 +784,16 @@ class ArchiveTransferTest {
             ExportOption.savedAs(RelativeReference.parse("local/only")),
         )
         ImageArchive.open(digestOnlyFile).use { archive ->
-            archive.images().single().name shouldBe "local/only"
+            // like docker save local/only: the tag defaults to latest
+            archive.repoTags() shouldBe listOf("local/only:latest")
         }
+
+        // one component: familiar in RepoTags, filed under library/ in index.json, like docker save of a local image
+        val singleFile = dir.resolve("single.tar")
+        images.export(sourceRef, singleFile, ExportOption.savedAs(RelativeReference.parse("app:1")))
+        ImageArchive.open(singleFile).use { archive -> archive.repoTags() shouldBe listOf("app:1") }
+        ImageIndex.parse(untar(Files.readAllBytes(singleFile)).getValue("index.json"))
+            .manifests.single().annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "docker.io/library/app:1"
 
         shouldThrow<IllegalArgumentException> {
             images.export(

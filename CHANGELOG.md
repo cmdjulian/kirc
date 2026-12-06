@@ -24,6 +24,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   cancel (previously both shared one flag, and a cancel arriving after the watchdog fired was reported as a timeout and lost).
   A response that arrives after the caller was cancelled is closed. Custom `HttpTransport`s no longer see the caller's
   thread locals in `execute` while a response timeout is set
+- `ExportOption.savedAs(RelativeReference)` names the image like `docker save` of a local image: the `index.json`
+  `io.containerd.image.name` is now Docker Hub qualified (`docker.io/team/app:1`, `docker.io/library/app:1`), `RepoTags` keep
+  the familiar name, and without tag and digest the tag is `latest`. The unqualified annotation made Docker's containerd
+  image store load the image under a name `docker run` could not find (verified by the Docker parity tests)
 
 ## [2.0.0-RC1]
 
