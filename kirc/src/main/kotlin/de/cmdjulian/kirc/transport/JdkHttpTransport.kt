@@ -216,8 +216,9 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         private val caller: Thread,
         private val failure: AtomicReference<Throwable>,
     ) : InputStream() {
-        private val lock = ReentrantLock()
-        private var closed = false
+        private val closed = AtomicBoolean()
+        private val inputClosed = AtomicBoolean()
+        private val inFlight = AtomicInteger()
 
         override fun read(): Int = guarded { input.read() }
 
@@ -227,21 +228,34 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         override fun available(): Int = guarded { input.available() }
 
-        override fun close() = lock.withLock {
-            if (!closed) {
-                closed = true
-                input.close()
+        override fun close() {
+            closed.set(true)
+            if (inFlight.get() == 0) closeInputOnce()
+        }
+
+        private fun closeInputOnce() {
+            if (inputClosed.compareAndSet(false, true)) {
+                try {
+                    input.close()
+                } catch (_: IOException) {
+                    // best effort
+                }
             }
         }
 
-        private inline fun <T> guarded(block: () -> T): T = lock.withLock {
-            if (closed) throw IOException("request body closed: the exchange ended")
-            if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
+        private inline fun <T> guarded(block: () -> T): T {
+            inFlight.incrementAndGet()
             try {
-                block()
+                if (closed.get()) throw IOException("request body closed: the exchange ended")
+                if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
+                return block()
             } catch (e: Throwable) {
                 if (e !is IOException) failure.compareAndSet(null, e)
                 throw e
+            } finally {
+                if (inFlight.decrementAndGet() == 0 && closed.get()) {
+                    closeInputOnce()
+                }
             }
         }
     }

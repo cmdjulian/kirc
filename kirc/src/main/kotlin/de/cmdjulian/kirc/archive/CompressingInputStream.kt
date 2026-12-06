@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.archive
 
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.model.DigestingInputStream
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -37,7 +38,11 @@ internal class CompressingInputStream(private val input: InputStream, compressio
     }
 
     override fun close() {
-        input.close()
+        if (!finished && input is DigestingInputStream) {
+            input.abort()
+        } else {
+            input.close()
+        }
     }
 }
 

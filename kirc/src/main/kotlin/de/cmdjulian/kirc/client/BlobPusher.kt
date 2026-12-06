@@ -29,13 +29,17 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
                 session = mount.session
             }
         }
+        var interrupted = false
         try {
             session = session ?: client.startUpload(repository)
             val pushed = upload(session, source)
             session = null
             return pushed
+        } catch (e: InterruptedException) {
+            interrupted = true
+            throw e
         } finally {
-            session?.let { release(it, abandoned) }
+            session?.let { release(it, abandoned, interrupted || Thread.currentThread().isInterrupted) }
         }
     }
 
@@ -57,8 +61,8 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
      * Cancels the failed upload [session]. An interrupted thread cannot send the `DELETE`: the registry expires the
      * session unless [abandoned] cancels it.
      */
-    private fun release(session: UploadSession, abandoned: ((UploadSession) -> Unit)?) {
-        if (Thread.currentThread().isInterrupted) {
+    private fun release(session: UploadSession, abandoned: ((UploadSession) -> Unit)?, interrupted: Boolean) {
+        if (interrupted) {
             abandoned?.invoke(session)
             return
         }

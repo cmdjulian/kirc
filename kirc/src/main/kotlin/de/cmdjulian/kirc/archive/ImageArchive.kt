@@ -143,7 +143,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
     public fun <T> blob(digest: Digest, reader: BlobReader<T>): T {
         generated[digest]?.let { return reader.read(it.inputStream()) }
         val entry = blobEntry(digest)
-        return DigestingInputStream(content.open(entry), digest, entry.size).use { reader.read(it) }
+        val stream = DigestingInputStream(content.open(entry), digest, entry.size)
+        var ok = false
+        try {
+            val result = reader.read(stream)
+            ok = true
+            return result
+        } finally {
+            if (ok) stream.close() else stream.abort()
+        }
     }
 
     /**
