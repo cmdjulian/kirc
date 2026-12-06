@@ -64,7 +64,10 @@ graalvmNative {
         if (!isQuickBuild.get()) {
             buildArgs.add("-O3")
         }
-        buildArgs.add("-march=native")
+        // The only place -march is set. Local builds tune to this machine; releases pass a portable level per target
+        // (-PnativeMarch=haswell). Only features of that level are used, crypto included: x86-64-v3 lacks AES/CLMUL, so
+        // TLS runs in software there and costs about 25x the CPU; haswell is x86-64-v3 plus AES and CLMUL.
+        buildArgs.add("-march=${providers.gradleProperty("nativeMarch").getOrElse("native")}")
         if (System.getProperty("os.name").lowercase().contains("linux")) {
             buildArgs.add("--static-nolibc")
         }
