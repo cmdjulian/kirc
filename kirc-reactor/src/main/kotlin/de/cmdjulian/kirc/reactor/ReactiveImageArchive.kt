@@ -25,6 +25,13 @@ import java.util.concurrent.atomic.AtomicReference
  * [ReactiveImageOperations.push] and [source]. Close it when done (e.g. with `Mono.usingWhen` or `Flux.using`); that
  * closes the archive (and deletes the spooled copy of an `InputStream`).
  *
+ * An archive belongs to the subscriber once [open] emitted it, also when that subscriber cancels right after receiving
+ * it (`next()`, `take(1)`, `blockFirst()`). A subscriber that cancels while the archive is on its way to it, before it
+ * received the value (e.g. disposing from a `doOnNext` placed downstream of [open]), makes Reactor drop the archive to
+ * `Hooks.onNextDropped`, which this facade cannot tell apart from a delivered value; it is not closed then. When a
+ * subscription can be cancelled at that moment, use `Mono.usingWhen(open(...), use) { Mono.fromRunnable(it::close) }`
+ * or close dropped archives in `Hooks.onNextDropped`.
+ *
  * [ArchiveImage.metadata] reads the archive and blocks; use the [metadata] overloads taking an [ArchiveImage] instead.
  */
 public class ReactiveImageArchive private constructor(
@@ -106,7 +113,8 @@ public class ReactiveImageArchive private constructor(
          * Every subscription opens the archive on a scheduler of its own, which the archive owns from then on; if the
          * opening fails or the subscription is disposed, the scheduler is closed (after the cancellation reached the
          * call, so its failure is not signalled). Disposing interrupts the opening; an archive opened for a
-         * subscription that was disposed meanwhile is closed (Reactor discards it).
+         * subscription that was disposed before it was emitted is closed. One dropped downstream after it was emitted is
+         * not (see the class documentation).
          */
         private fun open(open: () -> ImageArchive): Mono<ReactiveImageArchive> = Mono.defer {
             val threads = VirtualThreadScheduler("kirc-archive")

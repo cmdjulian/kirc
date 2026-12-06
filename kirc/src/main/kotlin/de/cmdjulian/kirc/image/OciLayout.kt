@@ -55,7 +55,7 @@ internal object OciLayout {
     /** Creates an empty temporary file in [directory] honoring the process umask. */
     fun createUmaskTempFile(directory: Path, prefix: String, suffix: String): Path {
         while (true) {
-            val token = java.lang.Long.toUnsignedString(ThreadLocalRandom.current().nextLong())
+            val token = ThreadLocalRandom.current().nextLong().toULong().toString()
             val candidate = directory.resolve("$prefix$token$suffix")
             try {
                 Files.newByteChannel(candidate, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close()

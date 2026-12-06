@@ -110,7 +110,7 @@ Line numbers refer to `5a9c309`. Where a skeptic corrected a cited location, the
 | [F23](#f23) | minor | kirc | `docker/DockerConfigCredentialProvider.kt:63` | DockerConfigCredentialProvider.reload() is undone by a lookup already in progress, caching stale credentials for a full TTL | fixed (`61bd43e`) |
 | [F24](#f24) | minor | kirc-coroutines | `coroutines/SuspendingDockerDaemon.kt:26` | SuspendingDockerDaemon.source() leaks the DaemonImageSource and its full-image spool file when the coroutine is cancelled after the blocking call produced it | fixed (`501c9a1`) |
 | [F25](#f25) | minor | kirc-reactor | `reactor/ReactiveImageArchive.kt:117` | ReactiveImageArchive.open() closes the archive's own scheduler if downstream cancels after receiving the value (next(), take(1), blockFirst()) | fixed (`ed5b822`) |
-| [F26](#f26) | minor | kirc-reactor | `reactor/ReactiveImageArchive.kt:120` | An archive opened just as the subscription is cancelled can be dropped rather than discarded, leaking the archive and its spool file | fixed (`ed5b822`) |
+| [F26](#f26) | minor | kirc-reactor | `reactor/ReactiveImageArchive.kt:120` | An archive opened just as the subscription is cancelled can be dropped rather than discarded, leaking the archive and its spool file | partly fixed (`ed5b822`): cancel before emission closes the archive; a drop after emission is a documented Reactor limitation, see below |
 | [F27](#f27) | minor | kirc | `docker/DockerDaemon.kt:82` | Interrupts hitting NIO channels surface as ClosedByInterruptException instead of InterruptedException (confirmed only for the Docker socket read) | fixed (`a9e8e7e`) |
 | [F28](#f28) | minor | kirc | `archive/ImageArchive.kt:581` | ImageArchive.open(InputStream) reports every I/O failure of the input or the spool file as CorruptArchiveException | fixed (`a9e8e7e`) |
 | [F29](#f29) | minor | kirc-reactor | `reactor/ReactiveRegistryClient.kt:214` | ReactiveRegistryClient.pages can lose the handle of a running fetch, so disposing the Flux does not interrupt that request | fixed (`b01ee0a`) |
@@ -2366,6 +2366,14 @@ Caused by: java.lang.IllegalStateException: the facade is closed at VirtualThrea
 
 <a id="f26"></a>
 #### F26: An archive opened just as the subscription is cancelled can be dropped rather than discarded, leaking the archive and its spool file
+
+**Resolution.** `ed5b822` closes an archive whose subscription was cancelled before it was emitted, which is what the
+rewritten test covers. The original scenario, a subscriber disposing from a downstream `doOnNext` so that Reactor drops
+the already-emitted value to `Hooks.onNextDropped`, cannot be fixed in the facade. From upstream it looks the same as
+`next()`/`take(1)`/`blockFirst()`, where the subscriber did receive the archive and owns it (F25). Closing in that case
+would bring F25 back, and the per-subscription drop hook is internal to Reactor and lives in the subscriber's context.
+The class KDoc of `ReactiveImageArchive` now documents this and names the safe patterns (`Mono.usingWhen`, or closing
+dropped archives in `Hooks.onNextDropped`). The original reproducer still fails, as expected.
 
 - **Severity:** minor
 - **Module:** kirc-reactor
