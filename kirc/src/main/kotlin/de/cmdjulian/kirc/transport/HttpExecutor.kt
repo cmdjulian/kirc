@@ -16,12 +16,16 @@ import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
 import io.github.oshai.kotlinlogging.KLogger
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
@@ -73,6 +77,8 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * still retried, since the registry did not process the request.
      *
      * @throws NetworkException if the connection failed after all attempts
+     * @throws IOException if the request body's source cannot be opened or read (e.g. a deleted file); such a failure
+     *   is the caller's, so it is thrown as is and never retried
      * @throws RequestTimeoutException if connecting timed out after all attempts, or the response headers did not
      *   arrive within [HttpSettings.responseTimeout]
      * @throws UnexpectedStatusException if there were too many redirects
@@ -171,10 +177,13 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         var attempt = 1
         while (true) {
             val started = System.nanoTime()
+            val sourceFailure = AtomicReference<IOException>()
             val response = try {
-                watched(request, send(request))
+                watched(request, send(request, sourceFailure))
             } catch (e: IOException) {
                 log(request, attempt, started) { "failed: ${e.javaClass.simpleName}: ${e.message}" }
+                // the transport reports a failing body source like a network failure; it is the caller's, not retryable
+                sourceFailure.get()?.let { throw it }
                 if (attempt >= settings.maxAttempts || !isRetryable(request, e, retryPostSend)) throw networkError(request, e)
                 pause(backoff(attempt++))
                 continue
@@ -205,8 +214,9 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      *
      * @throws IllegalStateException if the client is closed before or while the exchange runs
      */
-    private fun send(request: HttpRequest): HttpResponse {
+    private fun send(original: HttpRequest, sourceFailure: AtomicReference<IOException>): HttpResponse {
         check(!closed.get()) { "client is closed" }
+        val request = HttpRequest(original.method, original.uri, original.headers, sourced(original.body, sourceFailure))
         val timeout = settings.responseTimeout?.takeIf { watchdog != null }
         val outcome = AtomicReference<Result<HttpResponse>>()
         val done = CountDownLatch(1)
@@ -281,8 +291,40 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         if (closing.await(delay.toNanos(), TimeUnit.NANOSECONDS)) throw IllegalStateException("client is closed")
     }
 
+    /** Reads [delegate], recording the first source [IOException] (but an interrupt) in [failure]. */
+    private class SourceInputStream(delegate: InputStream, private val failure: AtomicReference<IOException>) :
+        FilterInputStream(delegate) {
+        override fun read(): Int = recorded(failure) { super.read() }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int = recorded(failure) { super.read(b, off, len) }
+
+        override fun skip(n: Long): Long = recorded(failure) { super.skip(n) }
+
+        override fun available(): Int = recorded(failure) { super.available() }
+    }
+
     private fun responseTimeout(request: HttpRequest, timeout: Duration, cause: Throwable?) =
         RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms", cause)
+
+    /**
+     * [body] recording the first [IOException] its source throws when opened or read in [failure], to tell it apart
+     * from a transport failure. A file becomes a stream for that. Interrupts are not recorded: they are cancels.
+     */
+    private fun sourced(body: RequestBody, failure: AtomicReference<IOException>): RequestBody = when (body) {
+        is RequestBody.Empty, is RequestBody.Bytes -> body
+
+        is RequestBody.File -> RequestBody.Stream(
+            body.length,
+            { SourceInputStream(recorded(failure) { Files.newInputStream(body.path) }, failure) },
+            body.contentType,
+        )
+
+        is RequestBody.Stream -> RequestBody.Stream(
+            body.length,
+            { SourceInputStream(recorded(failure) { body.opener.open() }, failure) },
+            body.contentType,
+        )
+    }
 
     /** [body] reporting its read progress to [pending]; small in-memory bodies are sent at once and need no tracking. */
     private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
@@ -415,6 +457,15 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     internal companion object {
+        private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
+            block()
+        } catch (e: IOException) {
+            if (e !is InterruptedIOException && e !is ClosedByInterruptException && !Thread.currentThread().isInterrupted) {
+                failure.compareAndSet(null, e)
+            }
+            throw e
+        }
+
         private val LOGGER: KLogger = kircLogger("de.cmdjulian.kirc.http")
         private val IDEMPOTENT = setOf("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE")
         private val RETRY_STATUS = setOf(429, 502, 503, 504)
