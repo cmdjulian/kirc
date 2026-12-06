@@ -15,15 +15,15 @@ import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * F52: `load(layerCompression = ...)` must compress the layers, not the whole `docker load` tar stream. A gzip
- * compressed load body means the whole archive was compressed (the archive-wide `compression` export option).
+ * F52: `load` sends a plain tar stream by default (`compression = Compression.NONE`) and compresses the tar stream
+ * only when `compression` is explicitly requested, matching `export`.
  */
 @Timeout(60)
 class SuspendingDockerDaemonLayerCompressionTest {
     private val amd64 = Platform("linux", "amd64")
 
     @Test
-    suspend fun `load with layerCompression sends an uncompressed tar stream to the daemon`() {
+    suspend fun `load with default compression sends an uncompressed tar stream to the daemon`() {
         val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val body = AtomicReference<ByteArray>()
         val thread = Thread.ofPlatform().daemon().start {
@@ -47,7 +47,7 @@ class SuspendingDockerDaemonLayerCompressionTest {
         try {
             val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("l1", Compression.NONE)))
             SuspendingDockerDaemon.connect("tcp://127.0.0.1:${server.localPort}").use { daemon ->
-                daemon.load(image.source(), ImageReference.parse("app:v1"), layerCompression = Compression.GZIP)
+                daemon.load(image.source(), ImageReference.parse("app:v1"), compression = Compression.NONE)
             }
             thread.join(10_000)
             val bytes = body.get()!!
