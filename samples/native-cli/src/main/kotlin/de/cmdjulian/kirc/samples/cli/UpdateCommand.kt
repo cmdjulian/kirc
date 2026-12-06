@@ -25,9 +25,11 @@ import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.FileTime
 import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.time.Duration
+import java.time.Instant
 import java.util.Locale
 
 private const val DEFAULT_GITHUB_API_BASE = "https://api.github.com"
@@ -294,11 +296,16 @@ private fun downloadAndReplace(
 ) {
     val parent = target.targetPath.parent
         ?: throw CliExecutionError("target path has no parent directory: ${target.targetPath}")
+    deleteStaleUpdateTempFiles(parent)
     val tempFile = try {
-        Files.createTempFile(parent, ".kirc-update-", ".tmp")
+        Files.createTempFile(parent, UPDATE_TEMP_PREFIX, UPDATE_TEMP_SUFFIX)
     } catch (_: AccessDeniedException) {
         throw CliExecutionError(sudoPromptMessage(target))
     }
+    // finally does not run when the process is terminated (Ctrl+C, SIGTERM), but shutdown hooks do (the JVM and native
+    // executables both run them on these signals), so the partial download is removed in both cases
+    val cleanup = Thread { deleteQuietly(tempFile) }
+    Runtime.getRuntime().addShutdownHook(cleanup)
     try {
         val downloadReq = HttpRequest.newBuilder(URI.create(asset.browserDownloadUrl))
             .timeout(Duration.ofMinutes(5))
@@ -341,10 +348,41 @@ private fun downloadAndReplace(
         applyPermissions(tempFile, target)
         moveIntoPlace(tempFile, target)
     } finally {
+        deleteQuietly(tempFile)
         try {
-            Files.deleteIfExists(tempFile)
-        } catch (_: Throwable) {
+            Runtime.getRuntime().removeShutdownHook(cleanup)
+        } catch (_: IllegalStateException) {
+            // the JVM is already shutting down, the hook runs anyway
         }
+    }
+}
+
+private const val UPDATE_TEMP_PREFIX = ".kirc-update-"
+private const val UPDATE_TEMP_SUFFIX = ".tmp"
+
+/** How old a leftover download must be before it is deleted; a running download keeps its file's mtime fresh. */
+internal val STALE_UPDATE_TEMP_AGE: Duration = Duration.ofMinutes(10)
+
+/**
+ * Deletes downloads in [directory] left behind by updates that were killed (SIGKILL, power loss), which no cleanup
+ * hook could remove. Files modified within [STALE_UPDATE_TEMP_AGE] are kept, as they may belong to a running update.
+ */
+internal fun deleteStaleUpdateTempFiles(directory: Path, now: Instant = Instant.now()) {
+    val cutoff = FileTime.from(now.minus(STALE_UPDATE_TEMP_AGE))
+    try {
+        Files.newDirectoryStream(directory, "$UPDATE_TEMP_PREFIX*$UPDATE_TEMP_SUFFIX").use { files ->
+            files.filter { Files.isRegularFile(it) && Files.getLastModifiedTime(it) < cutoff }.forEach(::deleteQuietly)
+        }
+    } catch (_: IOException) {
+        // best effort: an unreadable directory fails the update itself with a clearer error
+    }
+}
+
+private fun deleteQuietly(file: Path) {
+    try {
+        Files.deleteIfExists(file)
+    } catch (_: IOException) {
+        // best effort
     }
 }
 

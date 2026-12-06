@@ -17,7 +17,10 @@ import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
 import java.util.Properties
 
 class UpdateCommandTest {
@@ -403,6 +406,74 @@ class UpdateCommandTest {
         } finally {
             server.stop(0)
         }
+    }
+
+    @Test
+    fun `stale update downloads are deleted, fresh ones and unrelated files are kept`(@TempDir dir: Path) {
+        val now = Instant.parse("2026-12-06T12:00:00Z")
+        fun file(name: String, age: Duration): Path = dir.resolve(name).also {
+            Files.writeString(it, "partial")
+            Files.setLastModifiedTime(it, FileTime.from(now.minus(age)))
+        }
+        val stale = file(".kirc-update-1.tmp", STALE_UPDATE_TEMP_AGE.plusMinutes(1))
+        val running = file(".kirc-update-2.tmp", Duration.ofSeconds(5))
+        val unrelated = file("other.tmp", Duration.ofDays(1))
+
+        deleteStaleUpdateTempFiles(dir, now)
+
+        Files.exists(stale).shouldBeFalse()
+        Files.exists(running).shouldBeTrue()
+        Files.exists(unrelated).shouldBeTrue()
+    }
+
+    @Test
+    fun `update removes downloads left behind by a killed update and leaves no temp file`(@TempDir dir: Path): Unit = runBlocking {
+        val jarFile = dir.resolve("kirc.jar")
+        Files.writeString(jarFile, "old-jar-bytes")
+        val leftover = dir.resolve(".kirc-update-123.tmp")
+        Files.writeString(leftover, "partial download of a killed update")
+        Files.setLastModifiedTime(leftover, FileTime.from(Instant.now().minus(Duration.ofHours(1))))
+        val newBytes = "new-jar-bytes-v2.0.0".encodeToByteArray()
+
+        withMockGitHub(
+            assetName = "kirc.jar",
+            assetBytes = newBytes,
+            checksumBody = "${sha256Hex(newBytes)}  kirc.jar\n",
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "1.7.0" },
+                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
+            ).parse(emptyList())
+        }
+
+        Files.readAllBytes(jarFile) shouldBe newBytes
+        Files.list(dir).use { files -> files.map { it.fileName.toString() }.toList() } shouldBe listOf("kirc.jar")
+    }
+
+    @Test
+    fun `a failed update leaves no temp file behind`(@TempDir dir: Path): Unit = runBlocking {
+        val jarFile = dir.resolve("kirc.jar")
+        Files.writeString(jarFile, "old-jar-bytes")
+
+        withMockGitHub(
+            assetName = "kirc.jar",
+            assetBytes = "new-jar-bytes".encodeToByteArray(),
+            checksumBody = "${"0".repeat(64)}  kirc.jar\n",
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            shouldThrow<CliExecutionError> {
+                UpdateCommand(
+                    githubApiBase = baseUrl,
+                    currentVersionProvider = { "1.7.0" },
+                    targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
+                ).parse(emptyList())
+            }
+        }
+
+        Files.readString(jarFile) shouldBe "old-jar-bytes"
+        Files.list(dir).use { files -> files.map { it.fileName.toString() }.toList() } shouldBe listOf("kirc.jar")
     }
 
     private fun sha256Hex(bytes: ByteArray): String =
