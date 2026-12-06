@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- Parallel blob prefetch for registry-to-archive `export`: streams the largest blob directly into the archive while prefetching up to `parallelism - 1` further blobs concurrently into owner-only temporary spool files (verified before appending, capped at 512 MiB); `TransferOption.parallelism` / `ExportOption.parallelism` now also apply to `export` (`parallelism(1)` keeps direct streaming with no temp files and deterministic entry order)
 - `RelativeReference` (`de.cmdjulian.kirc.model`) for registry-less references (`foo:1`, `team/app@sha256:…`) without Docker Hub / `library/` normalization, plus `RelativeReference.withRegistry(Registry)` and `ImageReference.relative`
 - `ExportOption.savedAs(ImageReference)` and `ExportOption.savedAs(RelativeReference)` (plus `savedAs` named parameters in `kirc-kotlin` and `kirc-coroutines`) to override `manifest.json` `RepoTags`, `repositories`, and `index.json` annotations during single-image export
 - `ImageFixture.Builder.config { ContainerConfig -> ContainerConfig }` hook in `kirc-testing`

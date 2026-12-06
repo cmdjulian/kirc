@@ -63,7 +63,7 @@ internal object Transfers {
     }
 
     /** Waits for [threads]; the caller was interrupted already and throws `InterruptedException` afterwards. */
-    private fun joinUninterruptibly(threads: List<Thread>) {
+    internal fun joinUninterruptibly(threads: List<Thread>) {
         for (thread in threads) {
             while (true) {
                 try {

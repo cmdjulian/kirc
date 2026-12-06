@@ -93,6 +93,7 @@ internal class ExportSettings(
     val platforms: PlatformFilter = PlatformFilter.current(),
     val progress: ProgressListener = ProgressListener.NONE,
     val savedAs: SavedAs? = null,
+    val parallelism: Int? = null,
 ) {
     companion object {
         fun of(options: Array<out ExportOption>): ExportSettings {
@@ -103,6 +104,7 @@ internal class ExportSettings(
                 set.take<PlatformFilter>() ?: PlatformFilter.current(),
                 set.take<ProgressOption>()?.listener ?: ProgressListener.NONE,
                 set.take<SavedAs>(),
+                set.take<Parallelism>()?.blobs,
             ).also { set.finish() }
         }
     }

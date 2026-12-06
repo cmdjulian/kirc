@@ -22,6 +22,7 @@ import java.io.BufferedOutputStream
 import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Path
 
 /** An image to export: what [reference] points to, restricted to the requested platforms, read by [resolver]. */
 internal class ExportImage(val reference: ImageReference, val graph: ImageGraph, val resolver: Resolver)
@@ -33,14 +34,20 @@ internal fun interface BlobDownloader {
 }
 
 /**
- * Writes images as an archive in the [ExportSettings.format], streaming every blob from the registry straight into
- * the tar (entries are sized by their descriptors, so nothing is buffered or written to temporary files). The output
- * is deterministic: fixed entry order (metadata first, then manifests, configs and layers in the order of the images),
- * modification time 0, owner 0:0.
+ * Writes images as an archive in the [ExportSettings.format]. When [parallelism] is 1, every blob is streamed from
+ * the registry straight into the tar in deterministic order (no temporary files). When [parallelism] is greater than 1,
+ * the largest blob is streamed directly into the tar while up to `parallelism - 1` further blobs are prefetched
+ * concurrently into owner-only temporary spool files (verified before appending, capped by [spoolBudgetBytes]).
  *
- * The small JSON files come first, so the archive can be read in one pass; Docker and containerd accept any order.
+ * Metadata and manifests are written first so the archive can be read in one pass; entries have modification time 0 and
+ * owner 0:0.
  */
-internal class ArchiveWriter(private val options: ExportSettings) {
+internal class ArchiveWriter(
+    private val options: ExportSettings,
+    private val parallelism: Int = 1,
+    private val spoolDirectory: Path? = null,
+    private val spoolBudgetBytes: Long = BlobPrefetcher.DEFAULT_SPOOL_BUDGET_BYTES,
+) {
     /** A blob to write: [descriptor], downloaded from the image at [imageIndex] that first referenced it. */
     private data class OwnedBlob(val imageIndex: Int, val descriptor: Descriptor)
 
@@ -111,24 +118,44 @@ internal class ArchiveWriter(private val options: ExportSettings) {
                 }
             }
         }
+        val toDownload = ArrayList<BlobTask>()
         for ((path, owned) in blobs) {
             if (path in written) continue
             val imageIndex = owned.imageIndex
             val descriptor = owned.descriptor
             val image = images[imageIndex]
-            if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
             written += path
-            val progress = BlobProgress(options.progress, descriptor)
             val cached = image.resolver.cachedConfig(descriptor.digest)
-            entry(tar, path, descriptor.size) { out ->
-                if (cached != null) {
-                    out.write(cached.bytes())
-                } else {
-                    downloader.download(image, descriptor) { input -> progress.track(input).copyTo(out, Compression.BUFFER_SIZE) }
-                    transferred[imageIndex] += descriptor.size
-                }
+            if (cached != null) {
+                val progress = BlobProgress(options.progress, descriptor)
+                writeBlobEntry(tar, path, descriptor.size) { out -> out.write(cached.bytes()) }
+                progress.finished(ProgressEvent.Kind.COMPLETED)
+            } else {
+                toDownload += BlobTask(path, imageIndex, descriptor, image)
             }
-            progress.finished(ProgressEvent.Kind.COMPLETED)
+        }
+        if (parallelism <= 1 || toDownload.size <= 1) {
+            for (task in toDownload) {
+                val progress = BlobProgress(options.progress, task.descriptor)
+                writeBlobEntry(tar, task.path, task.descriptor.size) { out ->
+                    downloader.download(task.image, task.descriptor) { input ->
+                        progress.track(input).copyTo(out, Compression.BUFFER_SIZE)
+                    }
+                    transferred[task.imageIndex] += task.descriptor.size
+                }
+                progress.finished(ProgressEvent.Kind.COMPLETED)
+            }
+        } else {
+            BlobPrefetcher(
+                toDownload,
+                parallelism,
+                options.progress,
+                downloader,
+                spoolDirectory,
+                spoolBudgetBytes,
+            ).run(transferred) { task, write ->
+                writeBlobEntry(tar, task.path, task.descriptor.size, write)
+            }
         }
         tar.finish()
         tar.close()
@@ -247,6 +274,11 @@ internal class ArchiveWriter(private val options: ExportSettings) {
     private fun layerPath(digest: Digest) = "${digest.hex}/layer.tar"
 
     // --------------------------------------------------------------------------------------------------------- tar
+
+    private fun writeBlobEntry(tar: TarArchiveOutputStream, path: String, size: Long, write: (OutputStream) -> Unit) {
+        if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
+        entry(tar, path, size, write)
+    }
 
     private fun entry(tar: TarArchiveOutputStream, name: String, size: Long, write: (OutputStream) -> Unit) {
         val entry = TarArchiveEntry(name)

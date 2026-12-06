@@ -93,6 +93,11 @@ fun spoolFiles(): Set<String> = Files.list(tempFileDirectory).use { files ->
     files.map { it.fileName.toString() }.filter { it.startsWith("kirc-archive-") }.toList().toSet()
 }
 
+/** The names of the export prefetch spool directories (`kirc-export-*`) in the temporary directory. */
+fun exportSpoolDirs(): Set<String> = Files.list(tempFileDirectory).use { files ->
+    files.map { it.fileName.toString() }.filter { it.startsWith("kirc-export-") }.toList().toSet()
+}
+
 /**
  * `java.lang.reflect` helpers for the facades' parity tests. JVM only: a native image supports reflection only for
  * registered classes, and kirc registers none.

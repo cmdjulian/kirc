@@ -213,6 +213,7 @@ public class SuspendingImageOperations internal constructor(
      * @param format the layout of the archive; `null` for [ArchiveFormat.DOCKER_25]
      * @param compression the compression of the whole archive; `null` for [Compression.NONE]
      * @param platforms which platforms to export; `null` for this machine's
+     * @param parallelism how many blobs are downloaded at once; `null` for default (3)
      * @param progress receives the progress of every blob in the caller's coroutine context, see
      *   [SuspendingImageOperations]
      */
@@ -223,6 +224,7 @@ public class SuspendingImageOperations internal constructor(
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
         savedAs: ImageReference? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
@@ -232,6 +234,7 @@ public class SuspendingImageOperations internal constructor(
             compression = compression,
             platforms = platforms,
             savedAs = savedAs,
+            parallelism = parallelism,
             progress = it,
         )
     }
@@ -244,6 +247,7 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
@@ -253,6 +257,7 @@ public class SuspendingImageOperations internal constructor(
             format = format,
             compression = compression,
             platforms = platforms,
+            parallelism = parallelism,
             progress = it,
         )
     }
@@ -264,6 +269,7 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): List<TransferResult> = transfer(progress) {
         blocking.export(
@@ -272,6 +278,7 @@ public class SuspendingImageOperations internal constructor(
             format = format,
             compression = compression,
             platforms = platforms,
+            parallelism = parallelism,
             progress = it,
         )
     }
@@ -284,6 +291,7 @@ public class SuspendingImageOperations internal constructor(
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
         savedAs: ImageReference? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
@@ -293,6 +301,7 @@ public class SuspendingImageOperations internal constructor(
             compression = compression,
             platforms = platforms,
             savedAs = savedAs,
+            parallelism = parallelism,
             progress = it,
         )
     }
@@ -305,6 +314,7 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
@@ -314,6 +324,7 @@ public class SuspendingImageOperations internal constructor(
             format = format,
             compression = compression,
             platforms = platforms,
+            parallelism = parallelism,
             progress = it,
         )
     }
@@ -325,6 +336,7 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        parallelism: Int? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): List<TransferResult> = transfer(progress) {
         blocking.export(
@@ -333,6 +345,7 @@ public class SuspendingImageOperations internal constructor(
             format = format,
             compression = compression,
             platforms = platforms,
+            parallelism = parallelism,
             progress = it,
         )
     }
