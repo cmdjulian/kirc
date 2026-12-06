@@ -37,7 +37,10 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -479,7 +482,40 @@ class ExportPrefetchTest {
         return ImageBuilder.layer(mapOf("$name.txt" to "a".repeat(size)), mediaType, Compression.NONE)
     }
 
-    private fun totalSpoolBytes(dir: Path): Long = Files.walk(dir).use { stream ->
-        stream.filter { Files.isRegularFile(it) }.mapToLong { it.fileSize() }.sum()
+    @Test
+    fun `spool size probe tolerates a spool deleted between listing and sizing`(@TempDir dir: Path) {
+        val owned = Files.createDirectory(dir.resolve("kirc-export-1"))
+        val kept = Files.write(owned.resolve("kept.blob"), ByteArray(7))
+        val appended = Files.write(owned.resolve("appended.blob"), ByteArray(5))
+
+        // simulates the writer appending and deleting a spool right after the probe listed it
+        totalSpoolBytes(dir) { if (it == appended) Files.delete(appended) } shouldBe kept.fileSize()
+    }
+
+    /**
+     * Sums the sizes of the regular files under [dir]. Runs on prefetch threads while the writer appends and deletes
+     * completed spools, so an entry that vanishes between the directory listing and its attribute read counts as 0
+     * instead of failing the download (`Files.walk` would throw there). [beforeSizing] runs right before each entry's
+     * attributes are read (test seam for that window).
+     */
+    private fun totalSpoolBytes(dir: Path, beforeSizing: (Path) -> Unit = {}): Long = try {
+        Files.newDirectoryStream(dir).use { entries ->
+            entries.sumOf { entry ->
+                beforeSizing(entry)
+                val attributes = try {
+                    Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                } catch (_: NoSuchFileException) {
+                    null
+                }
+                when {
+                    attributes == null -> 0L
+                    attributes.isDirectory -> totalSpoolBytes(entry, beforeSizing)
+                    attributes.isRegularFile -> attributes.size()
+                    else -> 0L
+                }
+            }
+        }
+    } catch (_: NoSuchFileException) {
+        0L
     }
 }
