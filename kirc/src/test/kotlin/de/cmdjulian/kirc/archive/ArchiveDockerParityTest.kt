@@ -9,12 +9,16 @@ import de.cmdjulian.kirc.image.DockerParityEnvironment.BUSYBOX
 import de.cmdjulian.kirc.image.DockerParityEnvironment.BUSYBOX_TAG
 import de.cmdjulian.kirc.image.DockerParityEnvironment.REGISTRY
 import de.cmdjulian.kirc.image.DockerParityEnvironment.unique
+import de.cmdjulian.kirc.image.ExportOption
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RelativeReference
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
@@ -23,6 +27,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
@@ -245,6 +250,39 @@ class ArchiveDockerParityTest(private val store: DockerImageStore) {
         docker("run", "--rm", pushedZstd.toString()).trim() shouldBe "kirc"
         val config = ImageConfig.parse(client.blob(pushedZstd.repositoryRef, configDescriptor.digest).use { it.readAllBytes() })
         config.platform.os shouldBe Platform.current().os
+    }
+
+    @Test
+    fun `savedAs a relative reference names the loaded image like docker save of a local image`(@TempDir dir: Path) {
+        // two components (team/app) and one (app), which Docker files under docker.io/library/
+        for (format in ArchiveFormat.entries) {
+            if (format == ArchiveFormat.OCI && !containerdStore) continue // graphdriver loads only manifest.json archives
+            val tag = "${format.name.lowercase()}-${unique()}"
+            for (saved in listOf("parity/saved-as:$tag", "savedas:$tag")) {
+                val file = dir.resolve("$format-${saved.replace('/', '_').replace(':', '_')}.tar")
+                client.images().export(base, file, format, ExportOption.savedAs(RelativeReference.parse(saved)))
+
+                withClue("$format $saved") { docker("load", "-i", dockerd.copyIn(file)) shouldContain saved }
+                docker("run", "--rm", saved).trim() shouldBe "kirc"
+
+                // docker save of the loaded image names it like kirc did (RepoTags and the OCI index annotation)
+                val resaved = save(saved, dir.resolve("resaved-$format-${saved.replace('/', '_').replace(':', '_')}.tar"))
+                withClue("$format $saved RepoTags") {
+                    ImageArchive.open(file).use { it.repoTags() } shouldBe ImageArchive.open(resaved).use { it.repoTags() }
+                }
+                if (format == ArchiveFormat.OCI) {
+                    // the containerd store may add unnamed entries to its index.json; the named one must match
+                    withClue("$format $saved index.json") { indexNames(file) shouldBe indexNames(resaved).filterNotNull() }
+                }
+                docker("rmi", "-f", saved)
+            }
+        }
+    }
+
+    /** The `io.containerd.image.name` annotations of the archive's `index.json`. */
+    private fun indexNames(archive: Path): List<String?> = TarArchiveInputStream(Files.newInputStream(archive)).use { tar ->
+        generateSequence { tar.nextEntry }.first { it.name == "index.json" }
+        ImageIndex.parse(tar.readAllBytes()).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] }
     }
 
     private fun docker(vararg arguments: String): String = dockerd.docker(*arguments)

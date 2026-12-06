@@ -29,8 +29,10 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLException
 
 /**
@@ -178,7 +180,15 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         }
     }
 
-    /** Sends [request], aborting it if the response headers do not arrive within [HttpSettings.responseTimeout]. */
+    /**
+     * Sends [request], aborting it if the response headers do not arrive within [HttpSettings.responseTimeout].
+     *
+     * The exchange runs on a virtual thread of its own and the caller waits for it: the watchdog interrupts only that
+     * thread, so the caller's interrupt flag carries nothing but the caller's own cancel and a timeout can never
+     * swallow it. Interrupting the caller aborts the exchange; a response that still arrives is closed. The caller waits
+     * on a latch, not a `Future` (`CompletableFuture.get` can drop an interrupt that races the completion): a cancel
+     * either throws `InterruptedException` here or, when it races the completion, stays set on the caller's thread.
+     */
     private fun send(request: HttpRequest): HttpResponse {
         val caller = Thread.currentThread()
         activeThreads.add(caller)
@@ -186,30 +196,48 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             check(!closed.get()) { "client is closed" }
             val timeout = settings.responseTimeout
             if (timeout == null || watchdog == null) return transport.execute(request)
-            val pending = PendingExchange(caller, timeout.toNanos())
-            val tracked = HttpRequest(request.method, request.uri, request.headers, tracked(request.body, pending))
-            fun timedOut(cause: Throwable?) = RequestTimeoutException(
-                "$request: no response within ${timeout.toMillis()} ms",
-                cause,
-            )
-            watchdog.register(pending)
-            val response = try {
-                transport.execute(tracked)
-            } catch (e: Throwable) {
-                watchdog.unregister(pending)
-                if (pending.finish()) throw timedOut(e.takeUnless { it is InterruptedException })
-                throw e
+            val outcome = AtomicReference<Result<HttpResponse>>()
+            val done = CountDownLatch(1)
+            val pending = PendingExchange(timeout.toNanos()) { exchange ->
+                outcome.set(
+                    runCatching {
+                        transport.execute(HttpRequest(request.method, request.uri, request.headers, tracked(request.body, exchange)))
+                    },
+                )
+                done.countDown()
             }
-            watchdog.unregister(pending)
-            if (pending.finish()) {
+            watchdog.register(pending)
+            pending.start()
+            try {
+                done.await()
+            } catch (e: InterruptedException) {
+                pending.worker.interrupt()
+                // nobody reads what the aborted exchange still returns
+                Thread.ofVirtual().name("kirc-exchange").start {
+                    pending.worker.join()
+                    outcome.get().onSuccess(HttpResponse::close)
+                }
+                throw e
+            } finally {
+                watchdog.unregister(pending)
+            }
+            val timedOut = pending.finish()
+            val response = outcome.get().getOrElse { cause ->
+                if (timedOut) throw responseTimeout(request, timeout, cause.takeUnless { it is InterruptedException })
+                throw cause
+            }
+            if (timedOut) {
                 response.close()
-                throw timedOut(null)
+                throw responseTimeout(request, timeout, null)
             }
             return response
         } finally {
             activeThreads.remove(caller)
         }
     }
+
+    private fun responseTimeout(request: HttpRequest, timeout: Duration, cause: Throwable?) =
+        RequestTimeoutException("$request: no response within ${timeout.toMillis()} ms", cause)
 
     /** [body] reporting its read progress to [pending]; small in-memory bodies are sent at once and need no tracking. */
     private fun tracked(body: RequestBody, pending: PendingExchange): RequestBody = when (body) {
