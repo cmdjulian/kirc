@@ -433,6 +433,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long, length: Long?): InputStream {
         require(offset >= 0) { "negative offset: $offset" }
         require(length == null || length >= 0) { "negative length: $length" }
+        if (length == 0L) return InputStream.nullInputStream()
         return openBlob(repository, digest, offset, length?.let { offset + it })
     }
 
