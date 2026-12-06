@@ -21,9 +21,11 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.nio.channels.ClosedByInterruptException
 import java.nio.charset.StandardCharsets
@@ -111,6 +113,9 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     /**
      * Exports [reference] from [client] in Docker 25 format and streams it directly into the Docker daemon
      * (`POST /images/load`) via a pipe, without writing a temporary archive file.
+     *
+     * @throws InterruptedException if the calling thread is interrupted; the export is stopped and its thread joined
+     *   before this returns, and the cancel is reported in place of any failure the aborted export ran into
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun load(client: RegistryClient, reference: ImageReference, vararg options: ExportOption): TransferResult =
@@ -119,6 +124,9 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     /**
      * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`) via a
      * pipe, without writing a temporary archive file.
+     *
+     * @throws InterruptedException if the calling thread is interrupted; the export is stopped and its thread joined
+     *   before this returns, and the cancel is reported in place of any failure the aborted export ran into
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun load(source: ImageSource, reference: ImageReference, vararg options: ExportOption): TransferResult =
@@ -150,7 +158,14 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
 
             private inline fun checked(block: () -> Int): Int {
                 exportError.get()?.let { throw IOException("export failed", it) }
-                val n = block()
+                val n = try {
+                    block()
+                } catch (e: InterruptedIOException) {
+                    // PipedInputStream turns an interrupt into a bare InterruptedIOException and clears the flag;
+                    // restore it so DockerEngineClient.request maps the cancel to InterruptedException.
+                    if (e !is SocketTimeoutException) Thread.currentThread().interrupt()
+                    throw e
+                }
                 if (n < 0) exportError.get()?.let { throw IOException("export failed", it) }
                 return n
             }
@@ -163,7 +178,13 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
             } catch (_: Throwable) {
             }
             exporter.interrupt()
-            exporter.join()
+            val interrupted = joinUninterruptibly(exporter)
+            if (t is InterruptedException) {
+                // The caller's cancel wins over whatever the interrupted exporter failed with.
+                exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
+                throw t
+            }
+            if (interrupted) Thread.currentThread().interrupt()
             exportError.get()?.let { err ->
                 if (err !== t) err.addSuppressed(t)
                 throw err
@@ -173,6 +194,22 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         exporter.join()
         exportError.get()?.let { throw it }
         return result.get()
+    }
+
+    /**
+     * Waits for [thread] to terminate even if the current thread is interrupted, so a cancelled [streamLoad] never
+     * returns while its exporter is still running. Returns `true` if an interrupt was consumed while waiting.
+     */
+    private fun joinUninterruptibly(thread: Thread): Boolean {
+        var interrupted = Thread.interrupted()
+        while (true) {
+            try {
+                thread.join()
+                return interrupted
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
     }
 
     /** Returns `true` if [image] exists in the Docker daemon (`GET /images/{name}/json`). */
