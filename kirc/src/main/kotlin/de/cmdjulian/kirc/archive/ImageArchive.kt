@@ -31,6 +31,8 @@ import java.io.FilterInputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.nio.channels.ClosedByInterruptException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -651,7 +653,10 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: ClosedByInterruptException) {
                     throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
-                    if (Thread.interrupted()) throw ArchiveErrors.interrupted(e)
+                    val interruptedIo = e is InterruptedIOException &&
+                        e !is SocketTimeoutException &&
+                        (e.message == null || e.message.equals("interrupted", ignoreCase = true))
+                    if (Thread.interrupted() || interruptedIo) throw ArchiveErrors.interrupted(e)
                     inputFailure?.let { throw it }
                     spoolFailure?.let { throw it }
                     ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)

@@ -69,6 +69,10 @@ class ReactiveImageArchiveDroppedTest {
         eofReached.await(20, TimeUnit.SECONDS).shouldBeTrue()
         subscription.get().dispose()
 
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while ((spoolFiles() - spooled).isNotEmpty() && System.nanoTime() < deadline) {
+            Thread.sleep(20)
+        }
         received.shouldBeEmpty()
         withClue("the spool file of the dropped archive is deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
     }

@@ -335,12 +335,17 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun blob(repository: RepositoryRef, digest: Digest): InputStream = AbortingInputStream(verifyingBlob(repository, digest))
 
     @Throws(InterruptedException::class)
-    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long): InputStream =
-        AbortingInputStream(verifyingBlob(repository, digest, expectedSize))
+    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, strictSize: Boolean = false): InputStream =
+        AbortingInputStream(verifyingBlob(repository, digest, expectedSize, strictSize))
 
-    private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
+    private fun verifyingBlob(
+        repository: RepositoryRef,
+        digest: Digest,
+        expectedSize: Long? = null,
+        strictSize: Boolean = false,
+    ): DigestingInputStream {
         val input = openBlob(repository, digest, 0, null)
-        val size = expectedSize ?: input.firstLength
+        val size = if (strictSize) expectedSize ?: input.firstLength else input.firstLength ?: expectedSize
         return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
     }
 
@@ -401,7 +406,16 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     @Throws(IOException::class, InterruptedException::class)
     internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, reader: BlobReader<T>): T =
-        read(verifyingBlob(repository, digest, expectedSize), reader)
+        read(verifyingBlob(repository, digest, expectedSize, strictSize = false), reader)
+
+    @Throws(IOException::class, InterruptedException::class)
+    internal fun <T> blob(
+        repository: RepositoryRef,
+        digest: Digest,
+        expectedSize: Long,
+        strictSize: Boolean,
+        reader: BlobReader<T>,
+    ): T = read(verifyingBlob(repository, digest, expectedSize, strictSize), reader)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {
