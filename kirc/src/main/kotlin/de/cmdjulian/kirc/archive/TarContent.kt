@@ -5,12 +5,12 @@ import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.model.ManifestResponse
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
-import org.apache.commons.compress.archivers.tar.TarFile
 import java.io.BufferedInputStream
 import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.channels.Channels
 import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -169,9 +169,13 @@ internal class TarContent private constructor(
 
     private fun indexRandomAccess() {
         val fileSize = Files.size(file)
-        TarFile(file).use { tar ->
-            FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-                tar.entries.forEachIndexed { ordinal, entry ->
+        var kept = 0L
+        FileChannel.open(file, StandardOpenOption.READ).use { channel ->
+            TarArchiveInputStream(BufferedInputStream(Channels.newInputStream(channel), Compression.BUFFER_SIZE)).use { tar ->
+                var ordinal = 0
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    val dataOffset = tar.bytesRead
                     val name = normalize(entry.name)
                     if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
                     when {
@@ -179,18 +183,24 @@ internal class TarContent private constructor(
                             TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
 
                         entry.isFile -> {
-                            if (entry.dataOffset + entry.size >
-                                fileSize
-                            ) {
+                            if (dataOffset + entry.size > fileSize) {
                                 ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
                             }
-                            val head = ByteBuffer.allocate(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
-                            while (head.hasRemaining() && channel.read(head, entry.dataOffset + head.position()) > 0) {
-                                // skip
+                            val head = tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
+                            if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) {
+                                ArchiveErrors.corrupt("$file is truncated in entry $name")
                             }
-                            entries[name] = TarEntry(name, entry.size, ordinal, entry.dataOffset, null, head.array())
+                            entries[name] = TarEntry(name, entry.size, ordinal, dataOffset, null, head)
+                            if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
+                                val rest = tar.readNBytes((entry.size - head.size).toInt())
+                                if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
+                                kept += entry.size
+                                if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                                metadata[name] = head + rest
+                            }
                         }
                     }
+                    ordinal++
                 }
             }
         }
