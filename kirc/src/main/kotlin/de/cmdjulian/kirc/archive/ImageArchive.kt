@@ -163,6 +163,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
      *
      * @throws DigestMismatchException if a layer does not match
      * @throws CorruptArchiveException if the archive is malformed or incomplete
+     * @throws IllegalStateException if the archive is (or gets) closed
      */
     @Throws(IOException::class)
     public fun verify() {
@@ -223,7 +224,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /**
      * Reads every layer of [layers] (with its expected diff id) in archive order, checking its digest and the digest
-     * of its decompressed content.
+     * of its decompressed content. A close of the archive during the read surfaces as [IllegalStateException], not as
+     * a corrupt layer.
      */
     internal fun verifyLayers(layers: List<LayerDiffId>) {
         for ((layer, diffId) in layers.sortedBy { ordinal(it.layer.digest) }) {
@@ -248,6 +250,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: IllegalArgumentException) {
                     ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
                 } catch (e: IllegalStateException) {
+                    // a concurrent close aborts the read of a compressed archive: that is not a broken layer
+                    if (content.closed) throw e
                     ArchiveErrors.corrupt("layer ${layer.digest} in $file cannot be decompressed ($compression): ${e.message}", e)
                 }
                 if (actual != diffId) {

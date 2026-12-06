@@ -68,7 +68,14 @@ internal class TarContent private constructor(
     private val lock = ReentrantLock()
     private var cursor: Pass? = null
     private val passes = HashSet<Pass>()
-    private var closed = false
+
+    /**
+     * Whether [close] was called; reads of a closed compressed archive throw [IllegalStateException], which callers
+     * that classify read errors must pass on rather than report as corruption.
+     */
+    @Volatile
+    var closed = false
+        private set
 
     /** The number of passes started over a compressed archive, the first one (indexing) included; for tests. */
     @Volatile
