@@ -11,6 +11,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -51,16 +52,25 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
 
     private class Expiring<T>(val value: T, val until: Instant)
 
-    private val configs = AtomicReference<Expiring<List<DockerConfig>>?>()
+    private val generation = AtomicLong()
+
+    // Never null: reload() stores a new expired entry, so a lookup that saw the cache before it cannot cache over it.
+    private val configs = AtomicReference(expiredConfigs())
     private val results = ConcurrentHashMap<Registry, Expiring<Credentials>>()
+
+    /** For tests: runs in [configs] right before freshly read configurations are cached. */
+    internal var beforeCachingConfigs: () -> Unit = {}
 
     @Throws(InterruptedException::class)
     override fun credentials(registry: Registry): Credentials {
         if (cacheTtl == null) return lookup(configs(), registry)
+        val gen = generation.get()
         val now = clock.instant()
         results[registry]?.takeIf { now < it.until }?.let { return it.value }
         val found = lookup(configs(), registry)
-        results[registry] = Expiring(found, now.plus(cacheTtl))
+        results.compute(registry) { _, existing ->
+            if (generation.get() == gen) Expiring(found, now.plus(cacheTtl)) else existing
+        }
         return found
     }
 
@@ -72,17 +82,23 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
     public fun configs(): List<DockerConfig> {
         if (cacheTtl == null) return read()
         val now = clock.instant()
-        configs.get()?.takeIf { now < it.until }?.let { return it.value }
+        val current = configs.get()
+        if (now < current.until) return current.value
         val read = read()
-        configs.set(Expiring(read, now.plus(cacheTtl)))
+        beforeCachingConfigs()
+        // fails if reload() ran since `current` was taken, so the stale read is not cached
+        configs.compareAndSet(current, Expiring(read, now.plus(cacheTtl)))
         return read
     }
 
     /** Drops cached configurations and results, so the next lookup reads everything again. */
     public fun reload() {
-        configs.set(null)
+        generation.incrementAndGet()
+        configs.set(expiredConfigs())
         results.clear()
     }
+
+    private fun expiredConfigs(): Expiring<List<DockerConfig>> = Expiring(emptyList(), Instant.MIN)
 
     override fun toString(): String =
         "DockerConfigCredentialProvider(" + (config?.let { "static" } ?: configFile?.toString() ?: "default") + ")"

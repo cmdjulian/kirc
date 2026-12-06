@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.trickle
 import de.cmdjulian.kirc.waitUntil
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -157,7 +158,7 @@ class SuspendingProgressTest {
         // and may start first), when the other downloads may not have started yet
         val aborted = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest in layers) dribble(exchange, 1L shl 30, aborted)
+            if (digest in layers) trickle(exchange, aborted)
             digest in layers
         }
 
@@ -183,7 +184,7 @@ class SuspendingProgressTest {
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
         val aborted = CountDownLatch(1)
         registry.blobGet = { _, digest, exchange ->
-            if (digest in layers) dribble(exchange, 1L shl 30, aborted)
+            if (digest in layers) trickle(exchange, aborted)
             digest in layers
         }
 
@@ -210,7 +211,7 @@ class SuspendingProgressTest {
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }
         val aborted = CountDownLatch(layers.size)
         registry.blobGet = { _, digest, exchange ->
-            if (digest in layers) dribble(exchange, 1L shl 30, aborted)
+            if (digest in layers) trickle(exchange, aborted)
             digest in layers
         }
         val inLambda = CountDownLatch(1)

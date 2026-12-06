@@ -98,12 +98,30 @@ internal class Pusher(
         val blobProgress = BlobProgress(progress, descriptor)
         val sourceFailure = AtomicReference<Throwable>()
         val tracked = if (conversion != null) {
-            BlobSource.of { SourceFailures(conversion.open { blobProgress.track(it) }, sourceFailure) }
+            BlobSource.of {
+                sourceFailure.set(null)
+                val stream = try {
+                    conversion.open { blobProgress.track(it) }
+                } catch (e: Exception) {
+                    if (e !is InterruptedException && e !is InterruptedIOException) sourceFailure.compareAndSet(null, e)
+                    throw e
+                }
+                SourceFailures(stream, sourceFailure)
+            }
         } else {
             val source = blobs.open(descriptor)
             // keeps the source seekable: a chunked upload or a retry opens it at the offset it sends from
             BlobSource.ranged(
-                { offset, length -> SourceFailures(blobProgress.track(source.open(offset, length), offset), sourceFailure) },
+                { offset, length ->
+                    sourceFailure.set(null)
+                    val stream = try {
+                        source.open(offset, length)
+                    } catch (e: Exception) {
+                        if (e !is InterruptedException && e !is InterruptedIOException) sourceFailure.compareAndSet(null, e)
+                        throw e
+                    }
+                    SourceFailures(blobProgress.track(stream, offset), sourceFailure)
+                },
                 descriptor.size,
                 descriptor.digest,
             )

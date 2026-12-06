@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
 import java.io.InputStream
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coroutine facade for [DockerDaemon]: every blocking daemon operation runs on a virtual thread this facade owns
@@ -23,25 +24,34 @@ public class SuspendingDockerDaemon private constructor(
     private val threads: VirtualThreads,
 ) : AutoCloseable {
     /** See [DockerDaemon.source]. */
-    public suspend fun source(image: ImageReference): DaemonImageSource = threads.onVirtualThread { blocking.source(image) }
+    public suspend fun source(image: ImageReference): DaemonImageSource {
+        val produced = AtomicReference<DaemonImageSource>()
+        try {
+            return threads.onVirtualThread { blocking.source(image).also(produced::set) }
+        } catch (e: Throwable) {
+            produced.get()?.let { runCatching { it.close() } }
+            throw e
+        }
+    }
 
     /** See [DockerDaemon.load]. */
     public suspend fun load(stream: InputStream): Unit = threads.onVirtualThread { blocking.load(stream) }
 
     /**
      * Exports [reference] from [client] in Docker 25 format and streams it directly into the Docker daemon
-     * (`POST /images/load`), with [progress] running in the caller's coroutine context.
+     * (`POST /images/load`), with [compression] compressing the whole tar stream sent to the daemon and [progress]
+     * running in the caller's coroutine context.
      */
     public suspend fun load(
         client: SuspendingRegistryClient,
         reference: ImageReference,
         platforms: PlatformFilter? = null,
-        layerCompression: Compression = Compression.NONE,
+        compression: Compression = Compression.NONE,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = withProgress(progress) { listener ->
         val options = buildList<ExportOption> {
             platforms?.let(::add)
-            if (layerCompression != Compression.NONE) add(layerCompression)
+            if (compression != Compression.NONE) add(compression)
             listener?.let { add(TransferOption.progress(it)) }
         }.toTypedArray()
         threads.onVirtualThread { blocking.load(client.blocking, reference, *options) }
@@ -49,18 +59,19 @@ public class SuspendingDockerDaemon private constructor(
 
     /**
      * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`),
-     * with [progress] running in the caller's coroutine context.
+     * with [compression] compressing the whole tar stream sent to the daemon and [progress] running in the caller's
+     * coroutine context.
      */
     public suspend fun load(
         source: ImageSource,
         reference: ImageReference,
         platforms: PlatformFilter? = null,
-        layerCompression: Compression = Compression.NONE,
+        compression: Compression = Compression.NONE,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = withProgress(progress) { listener ->
         val options = buildList<ExportOption> {
             platforms?.let(::add)
-            if (layerCompression != Compression.NONE) add(layerCompression)
+            if (compression != Compression.NONE) add(compression)
             listener?.let { add(TransferOption.progress(it)) }
         }.toTypedArray()
         threads.onVirtualThread { blocking.load(source, reference, *options) }

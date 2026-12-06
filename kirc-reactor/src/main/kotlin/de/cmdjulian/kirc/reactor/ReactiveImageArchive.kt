@@ -15,6 +15,7 @@ import reactor.core.publisher.Mono
 import reactor.core.publisher.SignalType
 import java.io.InputStream
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * An [ImageArchive] for Reactor: what reads the archive ([open], [metadata], [blob], [verify]) returns a lazy [Mono]
@@ -22,6 +23,13 @@ import java.nio.file.Path
  * [open] ([images], [image], [repoTags], [source], [format], [compression]) is a plain call. Push an image of it with
  * [ReactiveImageOperations.push] and [source]. Close it when done (e.g. with `Mono.usingWhen` or `Flux.using`); that
  * closes the archive (and deletes the spooled copy of an `InputStream`).
+ *
+ * An archive belongs to the subscriber once [open] emitted it, also when that subscriber cancels right after receiving
+ * it (`next()`, `take(1)`, `blockFirst()`). A subscriber that cancels while the archive is on its way to it, before it
+ * received the value (e.g. disposing from a `doOnNext` placed downstream of [open]), makes Reactor drop the archive to
+ * `Hooks.onNextDropped`, which this facade cannot tell apart from a delivered value; it is not closed then. When a
+ * subscription can be cancelled at that moment, use `Mono.usingWhen(open(...), use) { Mono.fromRunnable(it::close) }`
+ * or close dropped archives in `Hooks.onNextDropped`.
  *
  * [ArchiveImage.metadata] reads the archive and blocks; use the [metadata] overloads taking an [ArchiveImage] instead.
  */
@@ -100,21 +108,37 @@ public class ReactiveImageArchive private constructor(
         public fun open(input: InputStream, vararg options: ArchiveOption): Mono<ReactiveImageArchive> =
             open { ImageArchive.open(input, *options) }
 
+        /** The state of [open] before the archive was emitted. */
+        private val NONE = Any()
+
+        /** The state of [open] after its subscription was cancelled before the archive was emitted. */
+        private val CANCELLED = Any()
+
         /**
          * Every subscription opens the archive on a scheduler of its own, which the archive owns from then on; if the
          * opening fails or the subscription is disposed, the scheduler is closed (after the cancellation reached the
          * call, so its failure is not signalled). Disposing interrupts the opening; an archive opened for a
-         * subscription that was disposed meanwhile is closed (Reactor discards it).
+         * subscription that was disposed before it was emitted is closed, also when the cancel races with the opening
+         * call returning. One dropped downstream after it was emitted is not (see the class documentation).
+         *
+         * Emitting and cancelling hand over through one state: emitting claims it (`NONE` to the facade), a cancel
+         * marks it `CANCELLED`; whichever comes second sees the other, so exactly one side closes what was opened.
          */
         private fun open(open: () -> ImageArchive): Mono<ReactiveImageArchive> = Mono.defer {
             val threads = VirtualThreadScheduler("kirc-archive")
+            val state = AtomicReference<Any>(NONE)
             threads.mono(open)
-                .map { ReactiveImageArchive(it, threads) }
-                .doFinally {
+                .handle<ReactiveImageArchive> { archive, sink ->
+                    val facade = ReactiveImageArchive(archive, threads)
+                    if (state.compareAndSet(NONE, facade)) sink.next(facade) else runCatching { facade.close() }
+                }.doFinally {
                     when (it) {
                         SignalType.ON_COMPLETE -> Unit
-                        SignalType.ON_ERROR -> threads.shutdown()
-                        else -> threads.close()
+
+                        SignalType.ON_ERROR -> (state.get() as? ReactiveImageArchive)?.let { a -> runCatching { a.close() } }
+                            ?: threads.shutdown()
+
+                        else -> if (state.getAndSet(CANCELLED) === NONE) threads.close()
                     }
                 }
         }.doOnDiscard(AutoCloseable::class.java) { it.close() }

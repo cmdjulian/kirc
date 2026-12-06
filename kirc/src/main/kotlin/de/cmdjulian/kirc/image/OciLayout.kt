@@ -10,14 +10,20 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
@@ -31,17 +37,52 @@ internal object OciLayout {
 
     /** Writes [target] through a temporary file in the same directory that replaces it once [write] is done. */
     fun writeAtomically(target: Path, write: (OutputStream) -> Unit) {
-        Files.createDirectories(target.parent)
-        val temp = Files.createTempFile(target.parent, ".${target.fileName}.", ".part")
+        val absolute = target.toAbsolutePath()
+        Files.createDirectories(absolute.parent)
+        val existingPerms = existingPosixPermissions(absolute)
+        val temp = createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
         try {
             Files.newOutputStream(temp).use(write)
-            try {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-            } catch (_: AtomicMoveNotSupportedException) {
-                Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
-            }
+            if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
+            moveReplacing(temp, absolute)
+        } catch (e: ClosedByInterruptException) {
+            throw InterruptedException(e.message).apply { initCause(e) }
         } finally {
             Files.deleteIfExists(temp)
+        }
+    }
+
+    /** Creates an empty temporary file in [directory] honoring the process umask. */
+    fun createUmaskTempFile(directory: Path, prefix: String, suffix: String): Path {
+        while (true) {
+            val token = ThreadLocalRandom.current().nextLong().toULong().toString()
+            val candidate = directory.resolve("$prefix$token$suffix")
+            try {
+                Files.newByteChannel(candidate, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close()
+                return candidate
+            } catch (_: FileAlreadyExistsException) {
+                // retry with another random token
+            }
+        }
+    }
+
+    /** Returns the POSIX permissions of [target] if it exists on a POSIX filesystem, or `null`. */
+    fun existingPosixPermissions(target: Path): Set<PosixFilePermission>? = try {
+        if ("posix" in target.fileSystem.supportedFileAttributeViews() && Files.exists(target)) {
+            Files.getPosixFilePermissions(target)
+        } else {
+            null
+        }
+    } catch (_: IOException) {
+        null
+    }
+
+    /** Moves [temp] onto [target], atomically when the filesystem supports it. */
+    fun moveReplacing(temp: Path, target: Path) {
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING)
         }
     }
 
@@ -66,8 +107,6 @@ internal object OciLayout {
  * in other processes are not coordinated).
  */
 internal class OciLayoutSink(private val directory: Path) : ImageSink {
-    private val lock = locks.computeIfAbsent(directory.toAbsolutePath().normalize()) { ReentrantLock() }
-
     @Volatile
     private var created = false
 
@@ -96,28 +135,61 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
         OciLayout.writeAtomically(path) { it.write(bytes) }
     }
 
-    override fun finish(reference: ImageReference, root: Descriptor) = lock.withLock {
+    override fun finish(reference: ImageReference, root: Descriptor) {
         createLayout()
-        val indexFile = directory.resolve(OciLayout.INDEX_FILE)
-        val existing = if (Files.exists(indexFile)) ImageIndex.parse(Files.readAllBytes(indexFile)) else null
-        val name = reference.toString()
-        val annotations = buildMap {
-            putAll(root.annotations)
-            put(Annotations.CONTAINERD_IMAGE_NAME, name)
-            reference.tag?.let { put(Annotations.REF_NAME, it.value) }
+        withDirectoryLock(directory) {
+            val indexFile = directory.resolve(OciLayout.INDEX_FILE)
+            val existing = if (Files.exists(indexFile)) ImageIndex.parse(Files.readAllBytes(indexFile)) else null
+            val name = reference.toString()
+            val annotations = buildMap {
+                putAll(root.annotations)
+                put(Annotations.CONTAINERD_IMAGE_NAME, name)
+                reference.tag?.let { put(Annotations.REF_NAME, it.value) }
+            }
+            val entry = root.copy(annotations = annotations)
+            val others = existing?.manifests.orEmpty().filter { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] != name }
+            val index =
+                (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(
+                    mediaType = MediaTypes.OCI_INDEX,
+                    manifests = others + entry,
+                )
+            OciLayout.writeAtomically(indexFile) { it.write(index.encode()) }
         }
-        val entry = root.copy(annotations = annotations)
-        val others = existing?.manifests.orEmpty().filter { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] != name }
-        val index =
-            (existing ?: ImageIndex(MediaTypes.OCI_INDEX, emptyList())).copy(mediaType = MediaTypes.OCI_INDEX, manifests = others + entry)
-        OciLayout.writeAtomically(indexFile) { it.write(index.encode()) }
     }
 
     override fun toString(): String = "OciLayoutSink($directory)"
 
-    private companion object {
-        /** The `index.json` lock of every layout directory written in this JVM. */
-        val locks = ConcurrentHashMap<Path, ReentrantLock>()
+    private class LockEntry {
+        val lock = ReentrantLock()
+        var refs = 0
+    }
+
+    internal companion object {
+        /** The `index.json` lock of every layout directory currently finishing in this JVM. */
+        private val locks = ConcurrentHashMap<Path, LockEntry>()
+
+        /** The number of directories with a live lock entry (for tests: entries must not outlive their sinks). */
+        internal fun lockCount(): Int = locks.size
+
+        internal fun realKey(directory: Path): Path = try {
+            directory.toRealPath()
+        } catch (_: IOException) {
+            directory.toAbsolutePath().normalize()
+        }
+
+        internal fun <T> withDirectoryLock(directory: Path, block: () -> T): T {
+            val key = realKey(directory)
+            val entry = locks.compute(key) { _, existing ->
+                (existing ?: LockEntry()).also { it.refs++ }
+            }!!
+            try {
+                return entry.lock.withLock(block)
+            } finally {
+                locks.computeIfPresent(key) { _, existing ->
+                    if (existing === entry && --existing.refs == 0) null else existing
+                }
+            }
+        }
     }
 }
 

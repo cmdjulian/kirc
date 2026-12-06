@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
+import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -439,7 +440,10 @@ public class DockerConfig private constructor(
                 Files.readAllBytes(path)
             } catch (_: NoSuchFileException) {
                 return null
+            } catch (e: ClosedByInterruptException) {
+                throw InterruptedException(e.message).apply { initCause(e) }
             } catch (e: IOException) {
+                if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
                 throw CredentialsException("cannot read Docker config $path: $e", e)
             }
             return parse(bytes.decodeToString(), path.toString())

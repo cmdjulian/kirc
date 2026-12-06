@@ -66,22 +66,35 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         val slot = acquire()
         val caller = Thread.currentThread()
         val bodies = ConcurrentLinkedQueue<InterruptibleBody>()
+        val bodyFailure = AtomicReference<Throwable>()
+        val exchangeEnded = AtomicBoolean()
         val received = AtomicReference<BodySubscriber<InputStream>>()
         try {
             val response = try {
-                slot.client.send(toJdk(request, caller, bodies)) { BodySubscribers.ofInputStream().also(received::set) }
+                slot.client.send(toJdk(request, caller, bodies, bodyFailure, exchangeEnded)) {
+                    BodySubscribers.ofInputStream().also(received::set)
+                }
             } catch (e: InterruptedException) {
                 // send() cancels the exchange, which does nothing if its response arrived just before the interrupt:
                 // close that response's body, or its connection stays open and the server keeps sending
                 received.get()?.body?.toCompletableFuture()?.getNow(null)?.close()
                 throw e
             } catch (e: IOException) {
+                when (val failure = bodyFailure.get()) {
+                    is InterruptedException -> throw failure
+                    is RuntimeException -> throw failure
+                    is Error -> throw failure
+                }
                 // a request body read noticed the interrupt (see InterruptibleBody)
                 if (Thread.interrupted()) throw InterruptedException("interrupted while sending the request body").apply { initCause(e) }
                 throw e
             } finally {
                 // a body of known length is not read to its end, so the JDK does not close it
-                bodies.forEach { it.close() }
+                exchangeEnded.set(true)
+                while (true) {
+                    val body = bodies.poll() ?: break
+                    body.close()
+                }
             }
             val headers = Headers.builder()
             response.headers().map().forEach { (name, values) ->
@@ -129,8 +142,15 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         return builder.build()
     }
 
-    private fun toJdk(request: HttpRequest, caller: Thread, bodies: MutableCollection<InterruptibleBody>): JdkRequest {
-        val builder = JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies))
+    private fun toJdk(
+        request: HttpRequest,
+        caller: Thread,
+        bodies: MutableCollection<InterruptibleBody>,
+        bodyFailure: AtomicReference<Throwable>,
+        exchangeEnded: AtomicBoolean,
+    ): JdkRequest {
+        val builder =
+            JdkRequest.newBuilder(request.uri).method(request.method, publisher(request.body, caller, bodies, bodyFailure, exchangeEnded))
         request.headers.toMap().forEach { (name, values) ->
             if (name.lowercase() !in MANAGED_HEADERS) values.forEach { builder.header(name, it) }
         }
@@ -149,15 +169,37 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         false
     }
 
-    private fun publisher(body: RequestBody, caller: Thread, bodies: MutableCollection<InterruptibleBody>): BodyPublisher = when (body) {
+    private fun publisher(
+        body: RequestBody,
+        caller: Thread,
+        bodies: MutableCollection<InterruptibleBody>,
+        bodyFailure: AtomicReference<Throwable>,
+        exchangeEnded: AtomicBoolean,
+    ): BodyPublisher = when (body) {
         is RequestBody.Empty -> BodyPublishers.noBody()
 
         is RequestBody.Bytes -> BodyPublishers.ofByteArray(body.bytes)
 
         is RequestBody.File -> BodyPublishers.ofFile(body.path)
 
-        is RequestBody.Stream -> {
-            val stream = BodyPublishers.ofInputStream { InterruptibleBody(body.opener.open(), caller).also(bodies::add) }
+        is RequestBody.Stream -> if (body.length == 0L) {
+            body.opener.open().use { stream ->
+                if (stream.read() >= 0) throw IOException("request body exceeded declared length 0")
+            }
+            BodyPublishers.ofByteArray(ByteArray(0))
+        } else {
+            val stream = BodyPublishers.ofInputStream {
+                val raw = try {
+                    body.opener.open()
+                } catch (e: Throwable) {
+                    bodyFailure.compareAndSet(null, e)
+                    throw e
+                }
+                val interruptible = InterruptibleBody(raw, caller, bodyFailure)
+                bodies.add(interruptible)
+                if (exchangeEnded.get() && bodies.remove(interruptible)) interruptible.close()
+                interruptible
+            }
             if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
         }
     }
@@ -185,9 +227,14 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
      * [execute] closes it when the exchange ended; the `HttpClient` may still be reading it then (on another thread,
      * e.g. after an early response), so reads and closing exclude each other and nothing is read after closing.
      */
-    private class InterruptibleBody(private val input: InputStream, private val caller: Thread) : InputStream() {
-        private val lock = ReentrantLock()
-        private var closed = false
+    private class InterruptibleBody(
+        private val input: InputStream,
+        private val caller: Thread,
+        private val failure: AtomicReference<Throwable>,
+    ) : InputStream() {
+        private val closed = AtomicBoolean()
+        private val inputClosed = AtomicBoolean()
+        private val inFlight = AtomicInteger()
 
         override fun read(): Int = guarded { input.read() }
 
@@ -197,17 +244,35 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
 
         override fun available(): Int = guarded { input.available() }
 
-        override fun close() = lock.withLock {
-            if (!closed) {
-                closed = true
-                input.close()
+        override fun close() {
+            closed.set(true)
+            if (inFlight.get() == 0) closeInputOnce()
+        }
+
+        private fun closeInputOnce() {
+            if (inputClosed.compareAndSet(false, true)) {
+                try {
+                    input.close()
+                } catch (_: IOException) {
+                    // best effort
+                }
             }
         }
 
-        private inline fun <T> guarded(block: () -> T): T = lock.withLock {
-            if (closed) throw IOException("request body closed: the exchange ended")
-            if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
-            block()
+        private inline fun <T> guarded(block: () -> T): T {
+            inFlight.incrementAndGet()
+            try {
+                if (closed.get()) throw IOException("request body closed: the exchange ended")
+                if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
+                return block()
+            } catch (e: Throwable) {
+                if (e !is IOException) failure.compareAndSet(null, e)
+                throw e
+            } finally {
+                if (inFlight.decrementAndGet() == 0 && closed.get()) {
+                    closeInputOnce()
+                }
+            }
         }
     }
 

@@ -161,6 +161,7 @@ internal class Resolver(private val reader: ContentReader) {
         entries.forEach { builder.addAll(it, 0) }
         val bytes = ImageIndex(2, root.mediaType, artifactType, entries, null, annotations).encode()
         val descriptor = Descriptor(root.mediaType, Digest.of(bytes), bytes.size.toLong())
+        remember(ManifestResponse(bytes, root.mediaType, descriptor.digest))
         builder.add(ManifestNode(descriptor, bytes))
         return builder.build(descriptor)
     }

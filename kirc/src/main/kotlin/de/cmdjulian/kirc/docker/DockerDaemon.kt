@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.docker
 
+import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.archive.ArchiveImageSource
@@ -17,12 +18,16 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
+import java.nio.channels.ClosedByInterruptException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,7 +56,21 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         val response = engine.request("GET", path)
         return response.use { res ->
             if (res.status !in 200..299) throw engine.errorOf("GET", path, res)
-            val archive = ImageArchive.open(res.body)
+            val body = object : FilterInputStream(res.body) {
+                override fun read(): Int = mapped { super.read() }
+
+                override fun read(b: ByteArray, off: Int, len: Int): Int = mapped { super.read(b, off, len) }
+
+                private inline fun <T> mapped(block: () -> T): T = try {
+                    block()
+                } catch (e: IOException) {
+                    if (e is ClosedByInterruptException || Thread.interrupted()) {
+                        throw InterruptedException(e.message).apply { initCause(e) }
+                    }
+                    throw NetworkException("docker daemon GET $path: ${e.message}", e)
+                }
+            }
+            val archive = ImageArchive.open(body)
             try {
                 DaemonImageSource(archive, archive.image().source() as ArchiveImageSource)
             } catch (t: Throwable) {
@@ -79,7 +98,14 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         }
         response.use { res ->
             if (res.status !in 200..299) throw engine.errorOf("POST", path, res)
-            val body = res.body.readAllBytes().decodeToString()
+            val body = try {
+                res.body.readAllBytes().decodeToString()
+            } catch (e: IOException) {
+                if (e is ClosedByInterruptException || Thread.interrupted()) {
+                    throw InterruptedException(e.message).apply { initCause(e) }
+                }
+                throw NetworkException("docker daemon POST $path: ${e.message}", e)
+            }
             checkLoadErrors(res.status, body)
         }
     }
@@ -87,6 +113,9 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     /**
      * Exports [reference] from [client] in Docker 25 format and streams it directly into the Docker daemon
      * (`POST /images/load`) via a pipe, without writing a temporary archive file.
+     *
+     * @throws InterruptedException if the calling thread is interrupted; the export is stopped and its thread joined
+     *   before this returns, and the cancel is reported in place of any failure the aborted export ran into
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun load(client: RegistryClient, reference: ImageReference, vararg options: ExportOption): TransferResult =
@@ -95,45 +124,111 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     /**
      * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`) via a
      * pipe, without writing a temporary archive file.
+     *
+     * @throws InterruptedException if the calling thread is interrupted; the export is stopped and its thread joined
+     *   before this returns, and the cancel is reported in place of any failure the aborted export ran into
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun load(source: ImageSource, reference: ImageReference, vararg options: ExportOption): TransferResult =
         streamLoad { out -> ImageOperations.export(source, reference, out, ArchiveFormat.DOCKER_25, *options) }
 
-    private fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
+    /**
+     * Runs [export] on a virtual thread and streams its output into [load]. If the export fails first, its error is
+     * thrown; if the upload fails first (daemon error, caller interrupt), that error is thrown and the failure the
+     * aborted export runs into is only added as suppressed.
+     */
+    internal fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
         checkOpen()
         val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
         val pipeOut = PipedOutputStream(pipeIn)
         val result = AtomicReference<TransferResult>()
         val exportError = AtomicReference<Throwable>()
+        // The error is recorded before the pipe is closed, and the reader waits for the exporter to finish before it
+        // accepts an EOF: otherwise a failed (or self-closing) export could be read as a clean end of upload and the
+        // daemon would receive a properly terminated but truncated tar.
         val exporter = Thread.startVirtualThread {
             try {
-                pipeOut.use { out ->
-                    result.set(export(out))
-                }
+                result.set(export(pipeOut))
             } catch (t: Throwable) {
                 exportError.set(t)
+            } finally {
                 try {
                     pipeOut.close()
                 } catch (_: Throwable) {
                 }
             }
         }
+        val wrappedIn = object : FilterInputStream(pipeIn) {
+            override fun read(): Int = checked { super.read() }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int = checked { super.read(b, off, len) }
+
+            private inline fun checked(block: () -> Int): Int {
+                exportError.get()?.let { throw IOException("export failed", it) }
+                val n = try {
+                    block()
+                } catch (e: InterruptedIOException) {
+                    // PipedInputStream turns an interrupt into a bare InterruptedIOException and clears the flag;
+                    // restore it so DockerEngineClient.request maps the cancel to InterruptedException.
+                    if (e !is SocketTimeoutException) Thread.currentThread().interrupt()
+                    throw e
+                }
+                if (n < 0) {
+                    try {
+                        exporter.join()
+                    } catch (e: InterruptedException) {
+                        // join cleared the flag; restore it for the same reason as above
+                        Thread.currentThread().interrupt()
+                        throw InterruptedIOException(e.message).apply { initCause(e) }
+                    }
+                    exportError.get()?.let { throw IOException("export failed", it) }
+                }
+                return n
+            }
+        }
         try {
-            pipeIn.use { input -> load(input) }
+            wrappedIn.use { input -> load(input) }
         } catch (t: Throwable) {
+            // Only an export error recorded before the abort below can be the cause of the failure; anything the
+            // exporter fails with after pipeIn is closed and it is interrupted ("Pipe closed", an interrupted read)
+            // is a consequence of the abort and must not hide the real cause.
+            val early = exportError.get()
             try {
                 pipeIn.close()
             } catch (_: Throwable) {
             }
             exporter.interrupt()
-            exporter.join()
+            val interrupted = joinUninterruptibly(exporter)
+            // The caller's cancel wins over whatever the interrupted exporter failed with.
+            if (t !is InterruptedException) {
+                if (interrupted) Thread.currentThread().interrupt()
+                if (early != null) {
+                    if (early !== t) early.addSuppressed(t)
+                    throw early
+                }
+            }
             exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
             throw t
         }
         exporter.join()
         exportError.get()?.let { throw it }
         return result.get()
+    }
+
+    /**
+     * Waits for [thread] to terminate even if the current thread is interrupted, so a cancelled [streamLoad] never
+     * returns while its exporter is still running. Returns `true` if an interrupt was consumed while waiting.
+     */
+    private fun joinUninterruptibly(thread: Thread): Boolean {
+        var interrupted = Thread.interrupted()
+        while (true) {
+            try {
+                thread.join()
+                return interrupted
+            } catch (_: InterruptedException) {
+                interrupted = true
+            }
+        }
     }
 
     /** Returns `true` if [image] exists in the Docker daemon (`GET /images/{name}/json`). */

@@ -21,6 +21,7 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
     BlobProvider {
     private val open = ConcurrentHashMap<Digest, ConcurrentLinkedQueue<InputStream>>()
     private val failures = ConcurrentHashMap<Digest, KircException>()
+    private val released = ConcurrentHashMap.newKeySet<Digest>()
 
     /**
      * The whole blob is a verifying stream; a part (a chunk of a chunked upload, or a retry from an offset) is
@@ -29,13 +30,32 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
      */
     override fun open(descriptor: Descriptor): BlobSource = resolver.cachedBlob(descriptor) ?: BlobSource.ranged(
         { offset, length ->
-            val input = if (offset == 0L && (length == null || length == descriptor.size)) {
-                client.blob(repository, descriptor.digest)
-            } else {
-                client.blobRange(repository, descriptor.digest, offset, length)
+            if (descriptor.digest in released) throw IOException("source stream already released")
+            failures.remove(descriptor.digest)
+            val input = try {
+                if (offset == 0L && (length == null || length == descriptor.size)) {
+                    client.blob(repository, descriptor.digest, descriptor.size)
+                } else {
+                    client.blobRange(repository, descriptor.digest, offset, length)
+                }
+            } catch (e: KircException) {
+                failures.putIfAbsent(descriptor.digest, e)
+                throw e
+            }
+            if (descriptor.digest in released) {
+                try {
+                    input.close()
+                } catch (_: IOException) {
+                    // best effort
+                }
+                throw IOException("source stream already released")
             }
             val stream = Recording(descriptor.digest, input)
             open.computeIfAbsent(descriptor.digest) { ConcurrentLinkedQueue() } += stream
+            if (descriptor.digest in released) {
+                drainOpen(descriptor.digest)
+                throw IOException("source stream already released")
+            }
             stream
         },
         descriptor.size,
@@ -43,7 +63,12 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
     )
 
     override fun release(descriptor: Descriptor) {
-        open.remove(descriptor.digest)?.forEach {
+        released.add(descriptor.digest)
+        drainOpen(descriptor.digest)
+    }
+
+    private fun drainOpen(digest: Digest) {
+        open.remove(digest)?.forEach {
             try {
                 it.close()
             } catch (_: IOException) {

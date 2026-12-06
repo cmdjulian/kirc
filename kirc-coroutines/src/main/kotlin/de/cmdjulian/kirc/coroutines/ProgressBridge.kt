@@ -7,6 +7,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.locks.ReentrantLock
@@ -81,6 +82,7 @@ private class ProgressBridge : ProgressListener {
 
     suspend fun deliver(progress: SuspendingProgress) {
         while (true) {
+            currentCoroutineContext().ensureActive()
             val next = lock.withLock {
                 val pending = queue.removeFirstOrNull()
                 if (pending == null && closed) return

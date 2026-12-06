@@ -143,7 +143,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             client,
                             src.reference,
                             platforms = filter,
-                            layerCompression = compression ?: Compression.NONE,
+                            compression = compression ?: Compression.NONE,
                             progress = renderer::onEvent,
                         )
                         renderer.finish("loaded", result)
@@ -311,7 +311,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             source,
                             dest.reference,
                             platforms = filter,
-                            layerCompression = resolveCompression() ?: Compression.NONE,
+                            compression = resolveCompression() ?: Compression.NONE,
                             progress = renderer::onEvent,
                         )
                         renderer.finish("loaded", result)

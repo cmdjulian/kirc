@@ -52,8 +52,8 @@ internal class RegistryHttp(val http: HttpExecutor, val authorizer: Authorizer, 
      * endpoint of [registry] are authenticated: a request to another origin (e.g. an upload `Location` or a `Link` the
      * registry pointed to) is sent without credentials, like Docker and containerd do.
      */
-    fun execute(registry: Registry, scopes: Set<Scope>, request: HttpRequest): HttpResponse =
-        http.execute(request, authContext(registry, scopes, request))
+    fun execute(registry: Registry, scopes: Set<Scope>, request: HttpRequest, retryPostSend: Boolean = true): HttpResponse =
+        http.execute(request, authContext(registry, scopes, request), retryPostSend)
 
     /** Like [execute], but throws the matching registry exception for a response that is not 2xx. */
     fun send(registry: Registry, scopes: Set<Scope>, request: HttpRequest): HttpResponse =
