@@ -132,6 +132,11 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     public fun load(source: ImageSource, reference: ImageReference, vararg options: ExportOption): TransferResult =
         streamLoad { out -> ImageOperations.export(source, reference, out, ArchiveFormat.DOCKER_25, *options) }
 
+    /**
+     * Runs [export] on a virtual thread and streams its output into [load]. If the export fails first, its error is
+     * thrown; if the upload fails first (daemon error, caller interrupt), that error is thrown and the failure the
+     * aborted export runs into is only added as suppressed.
+     */
     private fun streamLoad(export: (OutputStream) -> TransferResult): TransferResult {
         checkOpen()
         val pipeIn = PipedInputStream(PIPE_BUFFER_SIZE)
@@ -173,22 +178,25 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         try {
             wrappedIn.use { input -> load(input) }
         } catch (t: Throwable) {
+            // Only an export error recorded before the abort below can be the cause of the failure; anything the
+            // exporter fails with after pipeIn is closed and it is interrupted ("Pipe closed", an interrupted read)
+            // is a consequence of the abort and must not hide the real cause.
+            val early = exportError.get()
             try {
                 pipeIn.close()
             } catch (_: Throwable) {
             }
             exporter.interrupt()
             val interrupted = joinUninterruptibly(exporter)
-            if (t is InterruptedException) {
-                // The caller's cancel wins over whatever the interrupted exporter failed with.
-                exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
-                throw t
+            // The caller's cancel wins over whatever the interrupted exporter failed with.
+            if (t !is InterruptedException) {
+                if (interrupted) Thread.currentThread().interrupt()
+                if (early != null) {
+                    if (early !== t) early.addSuppressed(t)
+                    throw early
+                }
             }
-            if (interrupted) Thread.currentThread().interrupt()
-            exportError.get()?.let { err ->
-                if (err !== t) err.addSuppressed(t)
-                throw err
-            }
+            exportError.get()?.let { if (it !== t) t.addSuppressed(it) }
             throw t
         }
         exporter.join()
