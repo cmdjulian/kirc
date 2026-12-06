@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
 import java.io.InputStream
 import java.nio.file.Path
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Coroutine facade for [DockerDaemon]: every blocking daemon operation runs on a virtual thread this facade owns
@@ -23,7 +24,15 @@ public class SuspendingDockerDaemon private constructor(
     private val threads: VirtualThreads,
 ) : AutoCloseable {
     /** See [DockerDaemon.source]. */
-    public suspend fun source(image: ImageReference): DaemonImageSource = threads.onVirtualThread { blocking.source(image) }
+    public suspend fun source(image: ImageReference): DaemonImageSource {
+        val produced = AtomicReference<DaemonImageSource>()
+        try {
+            return threads.onVirtualThread { blocking.source(image).also(produced::set) }
+        } catch (e: Throwable) {
+            produced.get()?.let { runCatching { it.close() } }
+            throw e
+        }
+    }
 
     /** See [DockerDaemon.load]. */
     public suspend fun load(stream: InputStream): Unit = threads.onVirtualThread { blocking.load(stream) }

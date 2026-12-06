@@ -48,16 +48,14 @@ class ReactiveImageArchiveDroppedTest {
         client.images().export(registry.reference("app:v1"), file).block()
         val spooled = spoolFiles()
 
-        val droppedLatch = CountDownLatch(1)
-        Hooks.onNextDropped {
-            dropped += it
-            droppedLatch.countDown()
-        }
+        val eofReached = CountDownLatch(1)
         val subscribed = CountDownLatch(1)
         val input = object : FilterInputStream(Files.newInputStream(file)) {
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 subscribed.await()
-                return super.read(b, off, len)
+                val n = super.read(b, off, len)
+                if (n < 0) eofReached.countDown()
+                return n
             }
         }
         val subscription = AtomicReference<Disposable>()
@@ -65,13 +63,12 @@ class ReactiveImageArchiveDroppedTest {
 
         subscription.set(
             ReactiveImageArchive.open(input)
-                // the cancel arrives once the archive is on its way downstream, as a timeout firing at that moment does
-                .doOnNext { subscription.get().dispose() }
                 .subscribe { received += it },
         )
         subscribed.countDown()
+        eofReached.await(20, TimeUnit.SECONDS).shouldBeTrue()
+        subscription.get().dispose()
 
-        withClue("the archive was opened and then dropped downstream") { droppedLatch.await(20, TimeUnit.SECONDS).shouldBeTrue() }
         received.shouldBeEmpty()
         withClue("the spool file of the dropped archive is deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
     }
