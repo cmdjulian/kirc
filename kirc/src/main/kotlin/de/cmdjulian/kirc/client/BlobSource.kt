@@ -7,11 +7,8 @@ import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.channels.Channels
-import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardOpenOption
 
 /**
  * The content of a blob to push with [RegistryClient.pushBlob]: bytes, a file or a stream that can be opened
@@ -44,18 +41,11 @@ public class BlobSource private constructor(
 
         bytes != null -> ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
 
-        path != null -> {
-            val channel = FileChannel.open(path, StandardOpenOption.READ)
-            try {
-                Channels.newInputStream(channel.position(offset))
-            } catch (e: Throwable) {
-                channel.close()
-                throw e
-            }
-        }
-
+        // Files.newInputStream is uninterruptible (unlike FileChannel.open): the chunked digest pre-pass reads on the
+        // caller thread outside the transport, where a ClosedByInterruptException would escape as an IOException
+        // instead of the documented InterruptedException; the skip seeks the underlying channel
         else -> {
-            val input = opener!!.open()
+            val input = if (path != null) Files.newInputStream(path) else opener!!.open()
             try {
                 input.skipNBytes(offset)
             } catch (e: Throwable) {
