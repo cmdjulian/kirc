@@ -104,7 +104,7 @@ class ReactiveRegistryClientTest {
         transport.threads.shouldNotBeEmpty()
         transport.threads.forAll { thread ->
             withClue("$thread is virtual") { thread.isVirtual.shouldBeTrue() }
-            thread.name shouldMatch "kirc-reactor-\\d+|kirc-transfer-\\d+"
+            thread.name shouldMatch "kirc-reactor-\\d+|kirc-transfer-\\d+|kirc-exchange"
         }
     }
 

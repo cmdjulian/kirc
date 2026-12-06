@@ -103,14 +103,14 @@ class SuspendingRegistryClientTest {
         TestThreads.awaitEnded(baseline)
     }
 
-    /** The core ran on virtual threads only: the facade's, or the transfer threads the core started from them. */
+    /** The core ran on virtual threads only: the facade's, or the transfer and exchange threads the core started from them. */
     private fun assertCoreRanOnVirtualThreads() {
         transport.threads.shouldNotBeEmpty()
         transport.threads.forAll { thread ->
             withClue("$thread is virtual") { thread.isVirtual.shouldBeTrue() }
             // with assertions on, kotlinx.coroutines' debug mode appends " @coroutine#N" to the name while a coroutine
             // runs on the thread, and the name may still carry it when it is read here
-            thread.name shouldMatch "(kirc-coroutines-\\d+|kirc-transfer-\\d+)( @coroutine#\\d+)?"
+            thread.name shouldMatch "(kirc-coroutines-\\d+|kirc-transfer-\\d+|kirc-exchange)( @coroutine#\\d+)?"
         }
     }
 
