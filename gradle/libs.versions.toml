@@ -22,6 +22,7 @@ ktlint = "2.0.0-ALPHA-5"
 clikt = "5.2.1"
 owasp-dependencycheck = "13.0.0"
 test-logger = "4.0.0"
+git-properties = "4.0.1"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -59,3 +60,4 @@ kover = { id = "org.jetbrains.kotlinx.kover", version.ref = "kover" }
 sonarqube = { id = "org.sonarqube", version.ref = "sonarqube" }
 owasp-dependencycheck = { id = "org.owasp.dependencycheck", version.ref = "owasp-dependencycheck" }
 test-logger-gradle = { id = "com.adarshr.test-logger", version.ref = "test-logger" }
+git-properties = { id = "com.gorylenko.gradle-git-properties", version.ref = "git-properties" }
