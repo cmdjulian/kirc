@@ -53,8 +53,13 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
     private class Expiring<T>(val value: T, val until: Instant)
 
     private val generation = AtomicLong()
-    private val configs = AtomicReference<Expiring<List<DockerConfig>>?>()
+
+    // Never null: reload() stores a new expired entry, so a lookup that saw the cache before it cannot cache over it.
+    private val configs = AtomicReference(expiredConfigs())
     private val results = ConcurrentHashMap<Registry, Expiring<Credentials>>()
+
+    /** For tests: runs in [configs] right before freshly read configurations are cached. */
+    internal var beforeCachingConfigs: () -> Unit = {}
 
     @Throws(InterruptedException::class)
     override fun credentials(registry: Registry): Credentials {
@@ -76,23 +81,24 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
      */
     public fun configs(): List<DockerConfig> {
         if (cacheTtl == null) return read()
-        val gen = generation.get()
         val now = clock.instant()
         val current = configs.get()
-        current?.takeIf { now < it.until }?.let { return it.value }
+        if (now < current.until) return current.value
         val read = read()
-        if (generation.get() == gen) {
-            configs.compareAndSet(current, Expiring(read, now.plus(cacheTtl)))
-        }
+        beforeCachingConfigs()
+        // fails if reload() ran since `current` was taken, so the stale read is not cached
+        configs.compareAndSet(current, Expiring(read, now.plus(cacheTtl)))
         return read
     }
 
     /** Drops cached configurations and results, so the next lookup reads everything again. */
     public fun reload() {
         generation.incrementAndGet()
-        configs.set(null)
+        configs.set(expiredConfigs())
         results.clear()
     }
+
+    private fun expiredConfigs(): Expiring<List<DockerConfig>> = Expiring(emptyList(), Instant.MIN)
 
     override fun toString(): String =
         "DockerConfigCredentialProvider(" + (config?.let { "static" } ?: configFile?.toString() ?: "default") + ")"
