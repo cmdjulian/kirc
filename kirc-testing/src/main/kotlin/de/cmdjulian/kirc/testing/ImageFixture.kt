@@ -56,7 +56,9 @@ public class ImageFixture private constructor(
     public fun images(): List<ImageFixture> {
         if (!MediaTypes.isIndex(root.mediaType)) return listOf(this)
         return ImageIndex.parse(manifests.getValue(root.digest)).manifests.map { descriptor ->
-            (val layers, val config) = ImageManifest.parse(manifests.getValue(descriptor.digest))
+            val parsed = ImageManifest.parse(manifests.getValue(descriptor.digest))
+            val layers = parsed.layers
+            val config = parsed.config
             val own = (layers + config).associate { it.digest to blobs.getValue(it.digest) }
             ImageFixture(descriptor, mapOf(descriptor.digest to manifests.getValue(descriptor.digest)), own)
         }
@@ -89,6 +91,7 @@ public class ImageFixture private constructor(
         private val files = ArrayList<FixtureFile>()
         private val labels = LinkedHashMap<String, String>()
         private var cmd: List<String>? = null
+        private var configTransform: (ContainerConfig) -> ContainerConfig = { it }
 
         /** The platform of the image (config and index entry), default `linux/amd64`. */
         public fun platform(platform: Platform): Builder = apply { this.platform = platform }
@@ -126,11 +129,20 @@ public class ImageFixture private constructor(
         /** The default command of the image config, e.g. `["/bin/sh"]`; none by default. */
         public fun cmd(vararg cmd: String): Builder = apply { this.cmd = cmd.toList() }
 
+        /**
+         * Transforms the [ContainerConfig] (e.g. `user`, `env`, `workingDir`, `entrypoint`, `labels`) after [cmd],
+         * default `env`, and [label] are applied.
+         */
+        public fun config(transform: (ContainerConfig) -> ContainerConfig): Builder = apply {
+            val previous = configTransform
+            configTransform = { transform(previous(it)) }
+        }
+
         /** Builds the image. */
         public fun build(): ImageFixture {
             val random = Random(seed ?: SecureRandom().nextLong())
             val tars = List(layers) { i -> tar("fixture/layer-$i.bin", ByteArray(layerSize).also(random::nextBytes)) } +
-                files.map { (val path, val content) -> tar(path, content) }
+                files.map { f -> tar(f.path, f.content) }
             val layerBlobs = tars.map(::gzip)
             val config = ImageConfig(
                 architecture = platform.architecture,
@@ -138,10 +150,12 @@ public class ImageFixture private constructor(
                 osVersion = platform.osVersion,
                 variant = platform.variant,
                 created = "1970-01-01T00:00:00Z",
-                config = ContainerConfig(
-                    cmd = cmd,
-                    env = listOf("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
-                    labels = labels,
+                config = configTransform(
+                    ContainerConfig(
+                        cmd = cmd,
+                        env = listOf("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+                        labels = labels,
+                    ),
                 ),
                 rootfs = RootFs(diffIds = tars.map { Digest.of(it) }),
                 history = tars.map { History(created = "1970-01-01T00:00:00Z", createdBy = "kirc-testing ImageFixture") },

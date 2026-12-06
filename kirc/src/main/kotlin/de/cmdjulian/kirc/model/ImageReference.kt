@@ -58,6 +58,9 @@ public class ImageReference private constructor(parts: Parts) {
     /** The repository this reference points into, without tag and digest; its `toString` is [name]. */
     public val repositoryRef: RepositoryRef get() = RepositoryRef(registry, repository)
 
+    /** Everything except the registry, with [repository] kept as stored (so [RelativeReference.withRegistry] round-trips). */
+    public val relative: RelativeReference get() = RelativeReference(repository, tag, digest)
+
     /**
      * The name the Docker CLI shows, without tag and digest: `ubuntu` for `docker.io/library/ubuntu`,
      * `cmdjulian/kirc` for `docker.io/cmdjulian/kirc`, `ghcr.io/cmdjulian/kirc` for other registries.
@@ -141,8 +144,8 @@ public class ImageReference private constructor(parts: Parts) {
             requireNotEmpty()
             requireNotTooLong()
             requireNotIdentifier()
-            (val name, val tag, val digest) = matchReference(qualifiedName())
-            (val domain, val path) = matchName(name)
+            val (name, tag, digest) = matchReference(qualifiedName())
+            val (domain, path) = matchName(name)
             return Parts.of(Registry(domain), Repository(path), tag?.let(::Tag), digest?.let(::parseDigest))
         }
 
@@ -168,7 +171,7 @@ public class ImageReference private constructor(parts: Parts) {
 
         /** The input with the default domain and `library/` prefix added; its repository name must be lowercase. */
         private fun qualifiedName(): String {
-            (val domain, val remainder) = splitDockerDomain(input)
+            val (domain, remainder) = splitDockerDomain(input)
             val remote = remainder.substringBefore(':')
             if (remote.lowercase() != remote) fail("repository name ($remote) must be lowercase")
             return "$domain/$remainder"
@@ -209,7 +212,7 @@ public class ImageReference private constructor(parts: Parts) {
         /** `splitDockerDomain` of normalize.go. */
         private fun splitDockerDomain(name: String): DomainSplit {
             val first = name.substringBefore('/', missingDelimiterValue = "")
-            (val splitDomain = domain, val remainder) = if (isDomain(first)) {
+            val (splitDomain, remainder) = if (isDomain(first)) {
                 DomainSplit(first, name.substringAfter('/'))
             } else {
                 DomainSplit(Registry.DOCKER_HUB_NAME, name)

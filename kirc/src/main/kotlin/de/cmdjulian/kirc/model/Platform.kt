@@ -42,7 +42,7 @@ public class Platform @JvmOverloads constructor(
      * added (`arm` → `arm/v7`), os features sorted and deduplicated. An empty os becomes the host os.
      */
     public fun normalize(): Platform {
-        (val arch = architecture, val normalizedVariant = variant) = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
+        val (arch, normalizedVariant) = PlatformNormalization.normalizeArch(architecture, variant.orEmpty())
         val features = if (osFeatures.isEmpty()) osFeatures else osFeatures.sorted().distinct()
         return Platform(PlatformNormalization.normalizeOs(os), arch, normalizedVariant, osVersion, features)
     }
@@ -155,7 +155,7 @@ public class Platform @JvmOverloads constructor(
 
         /** A specifier of one component that is no known os: an architecture on the host os. */
         private fun hostOsWithArchitecture(component: String, specifier: String): Platform {
-            (val architecture, val variant) = PlatformNormalization.normalizeArch(component, "").withoutDefaultArmVariant()
+            val (architecture, variant) = PlatformNormalization.normalizeArch(component, "").withoutDefaultArmVariant()
             require(PlatformNormalization.isKnownArch(architecture)) { "\"$specifier\": unknown operating system or architecture" }
             return Platform(HostPlatform.os, architecture, variant)
         }

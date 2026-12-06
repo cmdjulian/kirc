@@ -82,6 +82,7 @@ class ErrorsTest {
             RequestTimeoutException("idle"),
             DigestMismatchException(digest, null),
             CorruptArchiveException("truncated"),
+            ArchiveException("multiple images"),
             PlatformNotFoundException(Platform.LINUX_ARM64, listOf(Platform.LINUX_AMD64)),
             InvalidReferenceException("UPPER", "repository name must be lowercase"),
             InvalidManifestException("broken"),
@@ -92,12 +93,12 @@ class ErrorsTest {
 
         described.shouldContainExactly(
             "404 [MANIFEST_UNKNOWN]", "401 []", "403 []", "429 []", "502 []",
-            "network", "timeout", "digest", "archive", "platform", "reference", "manifest", "credentials",
+            "network", "timeout", "digest", "corrupt-archive", "archive", "platform", "reference", "manifest", "credentials",
         )
         (exceptions[3] as RateLimitedException).retryAfter shouldBe Duration.ofSeconds(10)
         exceptions[7].message shouldBe "digest mismatch: expected $digest, got null"
-        exceptions[9].message shouldBe "no manifest for platform linux/arm64, available: linux/amd64"
-        exceptions[10].message shouldBe "invalid reference \"UPPER\": repository name must be lowercase"
+        exceptions[10].message shouldBe "no manifest for platform linux/arm64, available: linux/amd64"
+        exceptions[11].message shouldBe "invalid reference \"UPPER\": repository name must be lowercase"
         exceptions.forAll { it.shouldBeInstanceOf<RuntimeException>() }
     }
 
@@ -107,7 +108,8 @@ class ErrorsTest {
         is NetworkException -> "network"
         is RequestTimeoutException -> "timeout"
         is DigestMismatchException -> "digest"
-        is CorruptArchiveException -> "archive"
+        is CorruptArchiveException -> "corrupt-archive"
+        is ArchiveException -> "archive"
         is PlatformNotFoundException -> "platform"
         is InvalidReferenceException -> "reference"
         is InvalidManifestException -> "manifest"

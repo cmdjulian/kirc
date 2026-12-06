@@ -111,9 +111,10 @@ internal class ArchiveWriter(private val options: ExportSettings) {
                 }
             }
         }
-        for ([path, owned] in blobs) {
+        for ((path, owned) in blobs) {
             if (path in written) continue
-            (val imageIndex, val descriptor) = owned
+            val imageIndex = owned.imageIndex
+            val descriptor = owned.descriptor
             val image = images[imageIndex]
             if (options.format == ArchiveFormat.LEGACY && '/' in path) directory(tar, path.substringBeforeLast('/') + "/")
             written += path
@@ -156,11 +157,13 @@ internal class ArchiveWriter(private val options: ExportSettings) {
     /** `index.json`: one entry per reference, named like `docker save` names them. */
     private fun index(images: List<ExportImage>): ByteArray {
         val entries = images.map { image ->
-            val reference = image.reference
+            val saved = options.savedAs
+            val fullName = saved?.fullName ?: image.reference.toString()
+            val tag = if (saved != null) saved.tag else image.reference.tag
             val annotations = buildMap {
                 putAll(image.graph.root.annotations)
-                put(Annotations.CONTAINERD_IMAGE_NAME, reference.toString())
-                reference.tag?.let { put(Annotations.REF_NAME, it.value) }
+                put(Annotations.CONTAINERD_IMAGE_NAME, fullName)
+                tag?.let { put(Annotations.REF_NAME, it.value) }
             }
             image.graph.root.copy(annotations = annotations)
         }
@@ -180,10 +183,12 @@ internal class ArchiveWriter(private val options: ExportSettings) {
             candidates.forEach { entries.putIfAbsent(it.descriptor.digest, it) }
             val tagged = main(candidates) ?: continue
             val list = tags.getOrPut(tagged.descriptor.digest) { ArrayList() }
-            repoTag(image.reference)?.let { if (it !in list) list += it }
+            val tag = if (options.savedAs != null) options.savedAs.repoTag() else repoTag(image.reference)
+            tag?.let { if (it !in list) list += it }
         }
         return entries.values.map { platformImage ->
-            (val config, val layers) = platformImage.manifest
+            val config = platformImage.manifest.config
+            val layers = platformImage.manifest.layers
             val sources = if (layers.size ==
                 platformImage.diffIds.size
             ) {
@@ -202,7 +207,7 @@ internal class ArchiveWriter(private val options: ExportSettings) {
                 repoTags = tags[platformImage.descriptor.digest]?.takeIf { it.isNotEmpty() },
                 layers = layers.map { if (options.format == ArchiveFormat.LEGACY) layerPath(it.digest) else blobPath(it.digest) },
                 layerSources =
-                sources?.mapValues { [_, layer] -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
+                sources?.mapValues { (_, layer) -> Descriptor(layer.mediaType, layer.digest, layer.size, urls = layer.urls) },
             )
         }
     }
@@ -214,9 +219,11 @@ internal class ArchiveWriter(private val options: ExportSettings) {
     ): Map<String, Map<String, String>> {
         val result = LinkedHashMap<String, MutableMap<String, String>>()
         for (image in images) {
-            val tag = image.reference.tag ?: continue
+            val saved = options.savedAs
+            val tag = (if (saved != null) saved.tag else image.reference.tag) ?: continue
+            val repoName = saved?.familiarName ?: image.reference.familiarName
             val top = main(platformImages.getValue(image))?.manifest?.layers?.lastOrNull() ?: continue
-            result.getOrPut(image.reference.familiarName) { LinkedHashMap() }[tag.value] = top.digest.hex
+            result.getOrPut(repoName) { LinkedHashMap() }[tag.value] = top.digest.hex
         }
         return result
     }

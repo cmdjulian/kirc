@@ -82,7 +82,7 @@ public class CredentialsDsl internal constructor() {
 
             registries.isEmpty() && single is Source.Provider -> builder.credentials(single.provider)
 
-            sources.isEmpty() && registries.size == 1 -> registries.entries.single().let { [registry, credentials] ->
+            sources.isEmpty() && registries.size == 1 -> registries.entries.single().let { (registry, credentials) ->
                 builder.credentials(registry.value, credentials)
             }
 

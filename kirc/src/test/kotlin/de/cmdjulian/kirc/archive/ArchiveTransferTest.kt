@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.ArchiveException
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.client.RegistryClient
@@ -25,8 +27,10 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RelativeReference
 import de.cmdjulian.kirc.model.RootFs
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -414,7 +418,7 @@ class ArchiveTransferTest {
         // several images: choose one
         val two = ImageBuilder.image(arm64)
         ImageArchive.open(file(dir, ArchiveBuilder.legacy(Saved(image, "one:v1"), Saved(two, "two:v1")))).use { archive2 ->
-            shouldThrow<IllegalArgumentException> { images.push(registry.reference("x:v1"), archive2.source()) }
+            shouldThrow<ArchiveException> { images.push(registry.reference("x:v1"), archive2.source()) }
             val pushed = images.push(registry.reference("two:v1"), archive2.image("two:v1").source())
             ImageManifest.parse(registry.manifest("two", "v1")!!.bytes).config.digest shouldBe
                 ImageManifest.parse(two.manifestBytes()).config.digest
@@ -739,6 +743,76 @@ class ArchiveTransferTest {
                 }
             }
             registry.blob("long-copy", layerDigest) shouldBe gz
+        }
+    }
+
+    @Test
+    fun `ExportOption savedAs rewrites RepoTags and index annotations while pulling from source`(@TempDir dir: Path) {
+        val image = ImageBuilder.image(amd64)
+        val sourceRef = registry.reference("team/src:1.0")
+        registry.put("team/src", image, "1.0")
+
+        val relFile = dir.resolve("rel.tar")
+        val relResult = images.export(sourceRef, relFile, ExportOption.savedAs(RelativeReference.parse("environment/x:latest")))
+        relResult.reference shouldBe sourceRef
+        ImageArchive.open(relFile).use { archive ->
+            archive.repoTags() shouldBe listOf("environment/x:latest")
+            val index = ImageIndex.parse(untar(Files.readAllBytes(relFile)).getValue("index.json"))
+            val entry = index.manifests.single()
+            entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "environment/x:latest"
+            entry.annotations[Annotations.REF_NAME] shouldBe "latest"
+        }
+
+        val qualFile = dir.resolve("qual.tar")
+        val savedOpt = ExportOption.savedAs(ImageReference.parse("docker.io/library/ubuntu:24.04"))
+        savedOpt.toString() shouldContain "docker.io/library/ubuntu:24.04"
+        images.export(
+            sourceRef,
+            qualFile,
+            savedOpt,
+        )
+        ImageArchive.open(qualFile).use { archive ->
+            archive.repoTags() shouldBe listOf("ubuntu:24.04")
+            val index = ImageIndex.parse(untar(Files.readAllBytes(qualFile)).getValue("index.json"))
+            index.manifests.single().annotations[Annotations.CONTAINERD_IMAGE_NAME] shouldBe "docker.io/library/ubuntu:24.04"
+        }
+
+        val digestOnlyFile = dir.resolve("digest-only.tar")
+        images.export(
+            sourceRef,
+            digestOnlyFile,
+            ExportOption.savedAs(RelativeReference.parse("local/only")),
+        )
+        ImageArchive.open(digestOnlyFile).use { archive ->
+            archive.images().single().name shouldBe "local/only"
+        }
+
+        shouldThrow<IllegalArgumentException> {
+            images.export(
+                listOf(sourceRef, sourceRef),
+                ByteArrayOutputStream(),
+                ExportOption.savedAs(RelativeReference.parse("environment/x:latest")),
+            )
+        }
+    }
+
+    @Test
+    fun `ImageArchive image throws ArchiveException for multi-image or missing name`(@TempDir dir: Path) {
+        val a = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a")))
+        val b = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("b")))
+        registry.put("a", a, "1")
+        registry.put("b", b, "2")
+        val multi = dir.resolve("multi.tar")
+        images.export(listOf(registry.reference("a:1"), registry.reference("b:2")), multi)
+
+        ImageArchive.open(multi).use { archive ->
+            val multiErr = shouldThrow<KircException> { archive.image() }
+            multiErr.shouldBeInstanceOf<ArchiveException>()
+            multiErr.message shouldContain "holds 2 images"
+
+            val missingErr = shouldThrow<KircException> { archive.image("nope:1") }
+            missingErr.shouldBeInstanceOf<ArchiveException>()
+            missingErr.message shouldContain "no image named nope:1"
         }
     }
 

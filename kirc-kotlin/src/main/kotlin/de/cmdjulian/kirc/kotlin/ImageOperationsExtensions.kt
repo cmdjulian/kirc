@@ -15,6 +15,7 @@ import de.cmdjulian.kirc.image.PushOption
 import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.TransferResult
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.RelativeReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.OutputStream
 import java.nio.file.Path
@@ -132,8 +133,20 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    savedAs: ImageReference? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, progress))
+): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), progress))
+
+/** Exports [reference] into an archive file [target] tagged as [savedAs], see [ImageOperations.export]. */
+public fun ImageOperations.export(
+    reference: ImageReference,
+    target: Path,
+    savedAs: RelativeReference,
+    format: ArchiveFormat? = null,
+    compression: Compression? = null,
+    platforms: PlatformFilter? = null,
+    progress: ProgressListener? = null,
+): TransferResult = export(reference, target, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), progress))
 
 /** Exports [references] into one image archive file [target], see [ImageOperations.export] and the overload with one reference. */
 public fun ImageOperations.export(
@@ -143,7 +156,7 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> = export(references, target, *exportOptions(format, compression, platforms, progress))
+): List<TransferResult> = export(references, target, *exportOptions(format, compression, platforms, null, progress))
 
 /** Exports [reference] into an image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -152,8 +165,20 @@ public fun ImageOperations.export(
     format: ArchiveFormat? = null,
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
+    savedAs: ImageReference? = null,
     progress: ProgressListener? = null,
-): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, progress))
+): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, savedAs?.let(ExportOption::savedAs), progress))
+
+/** Exports [reference] into an archive written to [output] (not closed) tagged as [savedAs], see [ImageOperations.export]. */
+public fun ImageOperations.export(
+    reference: ImageReference,
+    output: OutputStream,
+    savedAs: RelativeReference,
+    format: ArchiveFormat? = null,
+    compression: Compression? = null,
+    platforms: PlatformFilter? = null,
+    progress: ProgressListener? = null,
+): TransferResult = export(reference, output, *exportOptions(format, compression, platforms, ExportOption.savedAs(savedAs), progress))
 
 /** Exports [references] into one image archive written to [output] (not closed), see [ImageOperations.export]. */
 public fun ImageOperations.export(
@@ -163,7 +188,7 @@ public fun ImageOperations.export(
     compression: Compression? = null,
     platforms: PlatformFilter? = null,
     progress: ProgressListener? = null,
-): List<TransferResult> = export(references, output, *exportOptions(format, compression, platforms, progress))
+): List<TransferResult> = export(references, output, *exportOptions(format, compression, platforms, null, progress))
 
 private fun pullOptions(platforms: PlatformFilter?, parallelism: Int?, progress: ProgressListener?): Array<PullOption> =
     listOfNotNull<PullOption>(
@@ -206,5 +231,6 @@ private fun exportOptions(
     format: ArchiveFormat?,
     compression: Compression?,
     platforms: PlatformFilter?,
+    savedAs: ExportOption?,
     progress: ProgressListener?,
-): Array<ExportOption> = listOfNotNull(format, compression, platforms, progress?.let(TransferOption::progress)).toTypedArray()
+): Array<ExportOption> = listOfNotNull(format, compression, platforms, savedAs, progress?.let(TransferOption::progress)).toTypedArray()

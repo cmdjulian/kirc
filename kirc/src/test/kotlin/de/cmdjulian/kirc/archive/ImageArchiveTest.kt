@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.ArchiveException
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
@@ -265,12 +266,12 @@ class ImageArchiveTest {
         archive(dir, entries(format, Saved(one, "one:v1"), Saved(two, "ghcr.io/acme/two:v2")), Compression.ZSTD, Random(4)).use { archive ->
             archive.images() shouldHaveSize 2
             archive.repoTags().shouldContainExactly("one:v1", "ghcr.io/acme/two:v2")
-            shouldThrow<IllegalArgumentException> { archive.image() }.message shouldContain "one:v1"
+            shouldThrow<ArchiveException> { archive.image() }.message shouldContain "one:v1"
             archive.image("one:v1").metadata().platform shouldBe amd64
             archive.image("docker.io/library/one:v1").metadata().platform shouldBe amd64
             archive.image("ghcr.io/acme/two:v2").metadata().platform shouldBe arm64
             archive.images()[1].reference.toString() shouldBe "ghcr.io/acme/two:v2"
-            shouldThrow<IllegalArgumentException> { archive.image("three:v3") }
+            shouldThrow<ArchiveException> { archive.image("three:v3") }
             archive.verify()
         }
     }

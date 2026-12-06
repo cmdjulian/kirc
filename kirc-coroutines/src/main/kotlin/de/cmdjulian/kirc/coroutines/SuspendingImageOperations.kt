@@ -23,6 +23,7 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
+import de.cmdjulian.kirc.model.RelativeReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.OutputStream
 import java.nio.file.Path
@@ -221,11 +222,34 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        savedAs: ImageReference? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
             reference,
             target,
+            format = format,
+            compression = compression,
+            platforms = platforms,
+            savedAs = savedAs,
+            progress = it,
+        )
+    }
+
+    /** Exports [reference] into an archive file [target] tagged as [savedAs], see [ImageOperations.export]. */
+    public suspend fun export(
+        reference: ImageReference,
+        target: Path,
+        savedAs: RelativeReference,
+        format: ArchiveFormat? = null,
+        compression: Compression? = null,
+        platforms: PlatformFilter? = null,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = transfer(progress) {
+        blocking.export(
+            reference,
+            target,
+            savedAs = savedAs,
             format = format,
             compression = compression,
             platforms = platforms,
@@ -259,11 +283,34 @@ public class SuspendingImageOperations internal constructor(
         format: ArchiveFormat? = null,
         compression: Compression? = null,
         platforms: PlatformFilter? = null,
+        savedAs: ImageReference? = null,
         progress: (suspend (ProgressEvent) -> Unit)? = null,
     ): TransferResult = transfer(progress) {
         blocking.export(
             reference,
             output,
+            format = format,
+            compression = compression,
+            platforms = platforms,
+            savedAs = savedAs,
+            progress = it,
+        )
+    }
+
+    /** Exports [reference] into an archive written to [output] (on a virtual thread, not closed) tagged as [savedAs]. */
+    public suspend fun export(
+        reference: ImageReference,
+        output: OutputStream,
+        savedAs: RelativeReference,
+        format: ArchiveFormat? = null,
+        compression: Compression? = null,
+        platforms: PlatformFilter? = null,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = transfer(progress) {
+        blocking.export(
+            reference,
+            output,
+            savedAs = savedAs,
             format = format,
             compression = compression,
             platforms = platforms,
