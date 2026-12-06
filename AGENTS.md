@@ -25,6 +25,7 @@
 
 - **Imports**: Always use explicit `import` statements (no inline fully-qualified class names).
 - **No `Unsafe` / JNI**: Avoid `sun.misc.Unsafe` and native/JNI code in library code; the GraalVM native binary should run with zero `Unsafe` or native-access warnings.
+- **No reflection**: Do not use reflection anywhere, in library code or in tests (`getDeclaredField`, `isAccessible`, `java.lang.reflect`, `kotlin.reflect`, `Class.forName`, `MethodHandles`, ...). If a test needs internal state, expose a small `internal` accessor instead; tests share the module. `:kirc:reflectionGuard` fails on reflective access to kirc classes, including field access from tests.
 - **GraalVM compatibility**: Prefer dependencies that work with GraalVM `native-image` out of the box without manual reflection hints.
 - **Coverage**: Keep Sonar New Code coverage >= 80% by adding unit tests for new or modified code.
 - **CLI smoke tests**: Keep `samples/native-cli/smoke-test.sh` covering all CLI commands and transports (including `docker-daemon` via `dind`).
