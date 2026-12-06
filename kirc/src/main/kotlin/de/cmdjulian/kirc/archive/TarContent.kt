@@ -175,7 +175,6 @@ internal class TarContent private constructor(
 
     private fun indexRandomAccess() {
         val fileSize = Files.size(file)
-        var kept = 0L
         FileChannel.open(file, StandardOpenOption.READ).use { channel ->
             TarArchiveInputStream(BufferedInputStream(Channels.newInputStream(channel), Compression.BUFFER_SIZE)).use { tar ->
                 var ordinal = 0
@@ -197,17 +196,6 @@ internal class TarContent private constructor(
                                 ArchiveErrors.corrupt("$file is truncated in entry $name")
                             }
                             entries[name] = TarEntry(name, entry.size, ordinal, dataOffset, null, head)
-                            if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
-                                val rest = tar.readNBytes((entry.size - head.size).toInt())
-                                if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
-                                kept += entry.size
-                                if (kept >
-                                    maxMetadata
-                                ) {
-                                    ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
-                                }
-                                metadata[name] = head + rest
-                            }
                         }
                     }
                     ordinal++

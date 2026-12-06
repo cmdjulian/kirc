@@ -340,12 +340,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     private fun verifyingBlob(repository: RepositoryRef, digest: Digest, expectedSize: Long? = null): DigestingInputStream {
         val input = openBlob(repository, digest, 0, null)
-        val firstLength = input.firstLength
-        if (expectedSize != null && firstLength != null && firstLength != expectedSize) {
-            input.close()
-            throw DigestMismatchException(digest, null, "size mismatch: expected $expectedSize bytes, got $firstLength")
-        }
-        val size = expectedSize ?: firstLength
+        val size = expectedSize ?: input.firstLength
         return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
     }
 

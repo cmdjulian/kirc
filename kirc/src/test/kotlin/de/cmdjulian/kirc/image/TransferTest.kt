@@ -892,7 +892,7 @@ class TransferTest {
                     exchange.sendResponseHeaders(200, 10L * 1024 * 1024)
                     val out = exchange.responseBody
                     while (true) {
-                        out.write(ByteArray(1024))
+                        out.write(ByteArray(1))
                         out.flush()
                         Thread.sleep(50)
                     }
