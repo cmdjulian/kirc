@@ -101,16 +101,18 @@ class BlobPrefetcherInterruptTest {
             spoolDirectory = dir,
         )
 
-        shouldThrow<InterruptedException> {
+        shouldThrow<IOException> {
             prefetcher.run(LongArray(1)) { _, write ->
                 // The prefetch failure is recorded before the writer starts downloading, so the prefetcher never
-                // interrupts the writer. The interrupt that follows is the caller's own.
+                // interrupts the writer. The interrupt that follows is the caller's own. The writer sees the recorded
+                // failure before it downloads anything and rethrows it, but the caller's interrupt must stay set.
                 prefetchFailing.await()
                 while (Transfers.alive.get() != 0) Thread.onSpinWait()
                 Thread.currentThread().interrupt()
                 write(OutputStream.nullOutputStream())
             }
-        }
+        }.message shouldBe "boom from prefetch"
+        withClue("caller interrupt status is kept") { Thread.interrupted() shouldBe true }
     }
 
     private fun exportImage(): ExportImage {
