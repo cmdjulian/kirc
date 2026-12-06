@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.spoolFiles
+import de.cmdjulian.kirc.waitUntil
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -88,7 +89,7 @@ class ReactiveImageArchiveDroppedTest {
         }
         received.shouldBeEmpty()
         withClue("the spool file of the archive built for the disposed subscription is deleted") {
-            (spoolFiles() - spooled).shouldBeEmpty()
+            waitUntil { (spoolFiles() - spooled).isEmpty() }
         }
     }
 

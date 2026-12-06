@@ -97,12 +97,20 @@ public sealed interface CopyOption {
  * - a [PlatformFilter]: which platforms of every reference to export; default [PlatformFilter.current], like
  *   `docker pull`. [ArchiveFormat.LEGACY] has no indexes: each platform becomes an image of its own there.
  * - [progress] (the same as [TransferOption.progress]): receives the progress of every blob
+ * - [TransferOption.parallelism] (also [parallelism]): how many blobs are downloaded at once; default 3 like
+ *   `docker pull`, at most [RegistryClient.maxParallelTransfers]. With parallelism > 1, the largest blob is streamed
+ *   straight into the archive while up to `N - 1` further blobs are prefetched concurrently into owner-only temporary
+ *   spool files (capped by a 512 MiB byte budget); `parallelism(1)` streams every blob directly with no temp files.
  */
 public sealed interface ExportOption {
     public companion object {
         /** Sends the progress of every blob to [listener]; the same option as [TransferOption.progress]. */
         @JvmStatic
         public fun progress(listener: ProgressListener): ProgressOption = TransferOption.progress(listener)
+
+        /** How many [blobs] are downloaded at once (at least 1); the same option as [TransferOption.parallelism]. */
+        @JvmStatic
+        public fun parallelism(blobs: Int): TransferOption = TransferOption.parallelism(blobs)
 
         /**
          * Writes [reference] into the archive's `manifest.json` (`RepoTags`), `repositories`, and `index.json`
@@ -123,14 +131,15 @@ public sealed interface ExportOption {
 }
 
 /**
- * An option of the transfers [ImageOperations.pull], [ImageOperations.push] and [ImageOperations.copy]; see
- * [parallelism] and [progress]. [progress] is an [ExportOption] of [ImageOperations.export] too (also available as
- * [ExportOption.progress]).
+ * An option of the transfers [ImageOperations.pull], [ImageOperations.push], [ImageOperations.copy] and
+ * [ImageOperations.export]; see [parallelism] and [progress]. Both are [ExportOption]s too (also available as
+ * [ExportOption.parallelism] and [ExportOption.progress]).
  */
 public sealed interface TransferOption :
     PullOption,
     PushOption,
-    CopyOption {
+    CopyOption,
+    ExportOption {
     public companion object {
         /**
          * How many [blobs] are transferred at once (at least 1). The defaults are those of Docker: 3 for pulls and

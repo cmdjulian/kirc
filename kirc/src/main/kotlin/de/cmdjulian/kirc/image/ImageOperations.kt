@@ -35,10 +35,11 @@ import java.util.concurrent.atomic.AtomicLong
  * and settings.
  *
  * Transfers move blobs in parallel on virtual threads (3 downloads, 5 uploads by default, like Docker; see
- * [TransferOption.parallelism]), stream every blob through a fixed buffer (never into memory or temporary files,
- * except where an [ImageSink] writes them), verify every digest, resume broken downloads with `Range` requests and
- * report progress to a [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the
- * calling thread aborts all transfers and throws `InterruptedException`, no thread outlives a call.
+ * [TransferOption.parallelism]), stream every blob through a fixed buffer (never into memory, and without temporary
+ * files except where an [ImageSink] writes them or when [export] prefetches additional blobs in parallel into
+ * owner-only spool files), verify every digest, resume broken downloads with `Range` requests and report progress to a
+ * [ProgressListener]. The first failing blob cancels the others and its exception is thrown; interrupting the calling
+ * thread aborts all transfers and throws `InterruptedException`, no thread outlives a call.
  *
  * References are passed parsed: turn a `String` into an [ImageReference] with [ImageReference.parse]. Pulls, pushes,
  * copies and exports take their options as trailing arguments, like `java.nio.file.Files.copy` does ([PullOption],
@@ -277,11 +278,13 @@ public class ImageOperations internal constructor(private val client: RegistryCl
      * with the image for this machine of every reference; see [ExportOption] for the format, the compression of the
      * whole archive and the platforms. Blobs shared by the images are written once.
      *
-     * Every blob is streamed from the registry straight into the archive, one after the other, and verified (no
-     * temporary files, memory independent of layer sizes); manifests and indexes keep their original bytes, layers
-     * are written as the registry stores them (gzip or zstd). `index.json` names each reference with the
-     * annotations `io.containerd.image.name` and `org.opencontainers.image.ref.name`, `manifest.json` lists its tag
-     * as `RepoTags`. The output is deterministic: equal images give equal archives.
+     * With default download parallelism (3, or [TransferOption.parallelism] > 1), the largest blob is streamed directly
+     * into the archive while up to `N - 1` further blobs are prefetched concurrently into owner-only temporary spool
+     * files (capped by a 512 MiB byte budget), verified before they are appended, and deleted as soon as they are
+     * written or on any error/interrupt; `TransferOption.parallelism(1)` streams every blob directly with no temporary
+     * files and deterministic entry order. Manifests and indexes keep their original bytes, layers are written as the
+     * registry stores them (gzip or zstd). `index.json` names each reference with the annotations
+     * `io.containerd.image.name` and `org.opencontainers.image.ref.name`, `manifest.json` lists its tag as `RepoTags`.
      *
      * If a blob fails (e.g. [DigestMismatchException]), the exception is thrown and [output] holds an incomplete
      * archive.
@@ -306,7 +309,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val resolver = resolver(reference.repositoryRef, root)
             ExportImage(reference, resolver.graph(descriptorOf(root), root, settings.platforms), resolver)
         }
-        val transferred = ArchiveWriter(settings).write(output, images) { image, descriptor, consumer ->
+        val parallelism = settings.parallelism ?: minOf(DOWNLOADS, client.maxParallelTransfers)
+        val transferred = ArchiveWriter(settings, parallelism).write(output, images) { image, descriptor, consumer ->
             client.blob(image.reference.repositoryRef, descriptor.digest, descriptor.size, consumer)
         }
         return images.mapIndexed { i, image ->

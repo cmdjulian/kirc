@@ -7,6 +7,7 @@ import de.cmdjulian.kirc.TestThreads
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.dribble
+import de.cmdjulian.kirc.exportSpoolDirs
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.FakeRegistry
@@ -403,6 +404,44 @@ class SuspendingRegistryClientTest {
         transport.awaitThreadsEnded()
         target.shouldNotExist()
         withClue("no partial archive") { withContext(Dispatchers.IO) { Files.list(dir).use { it.toList() } }.shouldBeEmpty() }
+    }
+
+    @Test
+    suspend fun `cancelling a parallel export aborts all downloads and deletes spool files`(@TempDir dir: Path) {
+        val spooledBefore = exportSpoolDirs()
+        val layers = (1..3).map { i ->
+            val bytes = ByteArray(64 shl 10).also { Random(i.toLong()).nextBytes(it) }
+            TestLayer(bytes, Digest.of(bytes), MediaTypes.OCI_LAYER_TAR)
+        }
+        val image = ImageBuilder.image(amd64, layers = layers)
+        registry.put("app", image, "v1")
+        val layerDigests = layers.map { it.descriptor.digest }.toSet()
+        val allStarted = CountDownLatch(3)
+        val aborted = CountDownLatch(3)
+        registry.blobGet = { _, digest, exchange ->
+            if (digest in layerDigests) {
+                allStarted.countDown()
+                dribble(exchange, 64L shl 10, aborted)
+            }
+            digest in layerDigests
+        }
+        val target = dir.resolve("app.tar")
+        coroutineScope {
+            val job = launch(Dispatchers.Default) {
+                images.export(registry.reference("app:v1"), target, parallelism = 3)
+            }
+            withClue("all three downloads started") {
+                withContext(Dispatchers.IO) { allStarted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+            }
+            withTimeout(10.seconds) { job.cancelAndJoinQuietly() }
+            job.isCancelled.shouldBeTrue()
+        }
+        withClue("all downloads aborted") {
+            withContext(Dispatchers.IO) { aborted.await(10, TimeUnit.SECONDS) }.shouldBeTrue()
+        }
+        transport.awaitThreadsEnded()
+        target.shouldNotExist()
+        exportSpoolDirs() shouldBe spooledBefore
     }
 
     @Test
