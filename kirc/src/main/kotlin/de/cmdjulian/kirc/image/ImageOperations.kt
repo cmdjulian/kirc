@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
@@ -449,7 +450,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
                 settings.parallelism ?: DOWNLOADS,
                 settings.progress,
             ) { descriptor, consumer ->
-                source.blob(descriptor).open(0L, null).use(consumer)
+                readVerified(source, descriptor, consumer)
             }
         }
 
@@ -484,9 +485,20 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
             val transferred =
                 ArchiveWriter(settings).write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
-                    source.blob(descriptor).open(0L, null).use(consumer)
+                    readVerified(source, descriptor, consumer)
                 }
             return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.single())
+        }
+
+        private fun readVerified(source: ImageSource, descriptor: Descriptor, consumer: (InputStream) -> Unit) {
+            val stream = DigestingInputStream(source.blob(descriptor).open(0L, null), descriptor.digest, descriptor.size)
+            var ok = false
+            try {
+                consumer(stream)
+                ok = true
+            } finally {
+                if (ok) stream.close() else stream.abort()
+            }
         }
 
         private fun pullGraph(
