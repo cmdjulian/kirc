@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.reactor
 
+import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.model.Platform
@@ -24,15 +25,16 @@ import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * F26/G9: an archive the facade built for a subscription that is disposed before it was emitted (the cancel lands
- * after the opening call returned and the facade wrapped the archive, but before it went downstream) is closed, so
- * the spool file of `open(InputStream)` is deleted.
+ * F26/G9/S18: an archive opened for a subscription that is disposed before it was emitted (the cancel lands after the
+ * opening call returned, but before the facade claimed emission) is closed, so the spool file of `open(InputStream)` is
+ * deleted.
  *
- * The test reaches that window deterministically: an assembly hook wraps the subscriber right below the facade's `map`
- * step and disposes the subscription when the wrapped archive arrives there, before it is forwarded to `doOnNext`.
+ * The test reaches that window deterministically: an assembly hook wraps the subscribers and disposes the subscription,
+ * on the emitting thread, when the opened [ImageArchive] first arrives, before it is forwarded towards the facade.
  */
 @Timeout(60)
 class ReactiveImageArchiveDroppedTest {
@@ -65,11 +67,12 @@ class ReactiveImageArchiveDroppedTest {
         }
         val subscription = AtomicReference<Disposable>()
         val disposedInWindow = CountDownLatch(1)
+        val disposing = AtomicBoolean()
         Hooks.onEachOperator(
             HOOK,
-            Operators.lift({ it.stepName() == "map" }) { _: Scannable, actual: CoreSubscriber<in Any> ->
+            Operators.lift { _: Scannable, actual: CoreSubscriber<in Any> ->
                 DisposeBeforeNext(actual) { value ->
-                    if (value is ReactiveImageArchive) {
+                    if (value is ImageArchive && disposing.compareAndSet(false, true)) {
                         subscription.get().dispose()
                         disposedInWindow.countDown()
                     }
@@ -80,7 +83,7 @@ class ReactiveImageArchiveDroppedTest {
         subscription.set(ReactiveImageArchive.open(input).subscribe { received += it })
         subscribed.countDown()
 
-        withClue("the subscription was disposed between the facade's map and doOnNext") {
+        withClue("the subscription was disposed between opening and emission") {
             disposedInWindow.await(20, TimeUnit.SECONDS).shouldBeTrue()
         }
         received.shouldBeEmpty()
