@@ -109,7 +109,7 @@ public class CredentialHelper private constructor(builder: Builder) {
      */
     @Throws(InterruptedException::class)
     public fun store(serverUrl: String, credentials: Credentials) {
-        val [username, secret] = when (credentials) {
+        val (username, secret) = when (credentials) {
             is Credentials.Basic -> credentials.username to credentials.password
             is Credentials.IdentityToken -> TOKEN_USERNAME to credentials.token
             else -> throw IllegalArgumentException("credential helpers store only Basic credentials and identity tokens, not $credentials")
@@ -141,7 +141,7 @@ public class CredentialHelper private constructor(builder: Builder) {
     public fun list(): Map<String, String> {
         val result = run("list", "unused".encodeToByteArray(), secret = null)
         if (result.exitCode != 0) throw result.failure("list")
-        return parseObject(result.stdout, "list").mapValues { [_, value] ->
+        return parseObject(result.stdout, "list").mapValues { (_, value) ->
             (value as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: throw CredentialsException("$program list returned an invalid answer: not an object of strings")
         }

@@ -15,7 +15,7 @@ maps the 1.x API to 2.0, lists the behavioural changes, and names the call sites
 | – | `kirc-kotlin` (optional for blocking Kotlin: `RegistryClient { … }` DSL, named arguments; brings `kirc`) |
 | – | `kirc-testing` (Testcontainers registry + image fixtures, test scope) |
 
-Java 21 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, manifests, platforms),
+Java 25 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, manifests, platforms),
 `.client` (`RegistryClient`), `.image` (high-level operations), `.archive`, `.auth`, `.docker`, `.transport`, and the
 exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, Fuel, goodforgod graalvm
 hints. kirc still logs with kotlin-logging (`io.github.oshai:kotlin-logging-jvm` 8, like 1.x) over SLF4J and brings

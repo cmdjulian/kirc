@@ -41,7 +41,7 @@ internal object ManifestRewriter {
     private fun rewrite(manifest: ImageManifest, replaced: Map<Digest, Descriptor>): ImageManifest? {
         if (manifest.config.digest !in replaced && manifest.layers.none { it.digest in replaced }) return null
         fun replace(descriptor: Descriptor) = replaced[descriptor.digest]
-            ?.let { (val mediaType, val digest, val size) -> descriptor.copy(mediaType = mediaType, digest = digest, size = size) }
+            ?.let { d -> descriptor.copy(mediaType = d.mediaType, digest = d.digest, size = d.size) }
             ?: descriptor
         val updated = manifest.copy(config = replace(manifest.config), layers = manifest.layers.map(::replace))
         if (updated.mediaType != MediaTypes.DOCKER_MANIFEST ||

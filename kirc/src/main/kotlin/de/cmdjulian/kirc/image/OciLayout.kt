@@ -148,8 +148,8 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
             ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to push: ${names(entries)}")
     }
 
-    private fun names(entries: List<Descriptor>): String = entries.joinToString { (val annotations, val digest) ->
-        annotations[Annotations.CONTAINERD_IMAGE_NAME] ?: annotations[Annotations.REF_NAME] ?: digest.toString()
+    private fun names(entries: List<Descriptor>): String = entries.joinToString { entry ->
+        entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] ?: entry.annotations[Annotations.REF_NAME] ?: entry.digest.toString()
     }
 
     override fun manifest(descriptor: Descriptor): ByteArray {

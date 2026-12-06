@@ -17,6 +17,9 @@ internal class PendingExchange(private val thread: Thread, private val timeoutNa
     @Volatile
     private var interruptSent = false
 
+    @Volatile
+    private var alreadyInterrupted = false
+
     /** Records progress of the request body. */
     fun touch() {
         lastActivity = System.nanoTime()
@@ -24,18 +27,23 @@ internal class PendingExchange(private val thread: Thread, private val timeoutNa
 
     override fun check(now: Long) {
         if (now - lastActivity > timeoutNanos && state.compareAndSet(WAITING, TIMED_OUT)) {
-            thread.interrupt()
+            if (thread.isInterrupted) {
+                alreadyInterrupted = true
+            } else {
+                thread.interrupt()
+            }
             interruptSent = true
         }
     }
 
     /**
      * Stops watching. Returns whether the exchange timed out; the watchdog's interrupt is consumed then, so it does
-     * not leak into later blocking calls.
+     * not leak into later blocking calls, while an interrupt that was already pending on [thread] is preserved.
      */
     fun finish(): Boolean {
         if (state.compareAndSet(WAITING, DONE)) return false
         while (!interruptSent) Thread.onSpinWait()
+        if (alreadyInterrupted) return false
         Thread.interrupted()
         return true
     }

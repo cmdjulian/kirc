@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.0.0-RC5]
+
+### Added
+
+- `RelativeReference` (`de.cmdjulian.kirc.model`) for registry-less references (`foo:1`, `team/app@sha256:…`) without Docker Hub / `library/` normalization, plus `RelativeReference.withRegistry(Registry)` and `ImageReference.relative`
+- `ExportOption.savedAs(ImageReference)` and `ExportOption.savedAs(RelativeReference)` (plus `savedAs` named parameters in `kirc-kotlin` and `kirc-coroutines`) to override `manifest.json` `RepoTags`, `repositories`, and `index.json` annotations during single-image export
+- `ImageFixture.Builder.config { ContainerConfig -> ContainerConfig }` hook in `kirc-testing`
+
+### Changed
+
+- Enforced Kotlin 2.4 API and language floor (`apiVersion = 2.4`, `languageVersion = 2.4`, `coreLibrariesVersion = "2.4.21"`) across all published modules
+- `ImageArchive.image()` and `ImageArchive.image(name)` now throw `ArchiveException` (a `KircException` subtype) instead of `IllegalArgumentException`
+
+### Fixed
+
+- `PendingExchange.finish()` preserves an already-pending caller interrupt flag instead of clearing it as a watchdog timeout
+
 ## [2.0.0-RC1]
 
 kirc 2 is a rewrite and not compatible with 1.x: see the [migration guide](docs/migration-v1-to-v2.md). The 1.x line
@@ -40,7 +57,7 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 
 - New modules `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
   `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
-- JDK 21 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
+- JDK 25 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
   serialization replaces Jackson; dependencies are kotlinx-serialization-json, commons-compress, aircompressor,
   kotlin-logging and slf4j-api
 - Logging through kotlin-logging over SLF4J 2 (any SLF4J provider: Logback, Log4j2, …): HTTP exchanges at DEBUG on

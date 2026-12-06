@@ -181,8 +181,9 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     /**
      * Pushes the image of [source] to [reference]: an OCI image layout directory ([ImageSource.ociLayout], which must
      * hold one image) or an image archive file ([ImageArchive.source], e.g. from `docker save`, plain, gzip or zstd
-     * compressed, which must hold one image; for several, open it and push [ImageArchive.ArchiveImage.source]). See
-     * the overload with an [ImageSource] and [PushOption].
+     * compressed, which must hold one image; for several, open it and push [ImageArchive.ArchiveImage.source]).
+     * Uncompressed archive layers are compressed with gzip by default (`Compression.GZIP`); pass [Compression.NONE] for
+     * a byte-identical push. See the overload with an [ImageSource] and [PushOption].
      *
      * @throws de.cmdjulian.kirc.CorruptArchiveException if the archive or layout is malformed
      */
@@ -296,6 +297,9 @@ public class ImageOperations internal constructor(private val client: RegistryCl
 
     private fun export(references: List<ImageReference>, output: OutputStream, settings: ExportSettings): List<TransferResult> {
         require(references.isNotEmpty()) { "no references to export" }
+        require(references.size == 1 || settings.savedAs == null) {
+            "ExportOption.savedAs requires a single reference (got ${references.size})"
+        }
         val images = references.map { reference ->
             val root = client.manifest(reference)
             val resolver = resolver(reference.repositoryRef, root)

@@ -22,7 +22,7 @@ dependencies {
 // A temporary directory of its own for the tests: they check that no archive spool file (kirc-archive-*) is left,
 // which other test tasks running in parallel (org.gradle.parallel) would otherwise create in the shared one.
 val testTmpDir: File = layout.buildDirectory.dir("tmp/test-java-io-tmpdir").get().asFile
-tasks.test {
+tasks.withType<Test>().configureEach {
     systemProperty("java.io.tmpdir", testTmpDir.absolutePath)
     doFirst { testTmpDir.mkdirs() }
 }

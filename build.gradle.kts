@@ -6,6 +6,7 @@ import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryEx
 import org.graalvm.buildtools.gradle.tasks.BuildNativeImageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
+import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -139,6 +140,17 @@ subprojects {
         pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
             configure<KotlinJvmProjectExtension> {
                 explicitApi()
+                coreLibrariesVersion = "2.4.21"
+                compilerOptions {
+                    apiVersion = KotlinVersion.KOTLIN_2_4
+                }
+                target.compilations.named("main") {
+                    compileTaskProvider.configure {
+                        compilerOptions {
+                            languageVersion = KotlinVersion.KOTLIN_2_4
+                        }
+                    }
+                }
             }
 
             val kdocCheck = tasks.register("kdocCheck") {

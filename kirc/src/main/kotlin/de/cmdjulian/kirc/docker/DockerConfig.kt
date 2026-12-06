@@ -186,9 +186,9 @@ public class DockerConfig private constructor(
      */
     public fun toBuilder(): Builder = Builder().also { builder ->
         // Entries already under their canonical key win over legacy spellings of the same registry.
-        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, entry] -> builder.auths[canonicalKey(key)] = entry }
+        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, entry) -> builder.auths[canonicalKey(key)] = entry }
         builder.credsStore(credsStore)
-        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { [key, helper] ->
+        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, helper) ->
             builder.credHelpers[canonicalKey(key)] = helper
         }
         builder.extra.putAll(extra)
@@ -203,10 +203,10 @@ public class DockerConfig private constructor(
     /** The canonical JSON as a JSON object. */
     public fun toJsonObject(): JsonObject = JsonObject(
         buildMap {
-            put(AUTHS, JsonObject(auths.toSortedMap().mapValues { [_, entry] -> entry.toJson() }))
+            put(AUTHS, JsonObject(auths.toSortedMap().mapValues { (_, entry) -> entry.toJson() }))
             credsStore?.let { put(CREDS_STORE, JsonPrimitive(it)) }
             if (credHelpers.isNotEmpty()) put(CRED_HELPERS, JsonObject(credHelpers.toSortedMap().mapValues { JsonPrimitive(it.value) }))
-            extra.forEach { [key, value] -> if (key !in this) put(key, value) }
+            extra.forEach { (key, value) -> if (key !in this) put(key, value) }
         },
     )
 
@@ -363,7 +363,7 @@ public class DockerConfig private constructor(
         /** A configuration with the credentials per registry (keys normalized like [Builder.auth]). */
         @JvmStatic
         public fun of(credentials: Map<String, Credentials>): DockerConfig =
-            Builder().apply { credentials.forEach { [registry, it] -> auth(registry, it) } }.build()
+            Builder().apply { credentials.forEach { (registry, it) -> auth(registry, it) } }.build()
 
         /**
          * The key Docker uses for [registry] in `auths`, `credHelpers` and towards credential helpers: [DOCKER_HUB_KEY]
@@ -505,14 +505,14 @@ public class DockerConfig private constructor(
             val credHelpersKey = root.fieldKey(CRED_HELPERS)
             val auths = when (val value = authsKey?.let { root[it] }) {
                 null, JsonNull -> emptyMap()
-                is JsonObject -> value.mapValues { [key, entry] -> authEntry(entry) { invalid("auths[\"$key\"]: $it") } }
+                is JsonObject -> value.mapValues { (key, entry) -> authEntry(entry) { invalid("auths[\"$key\"]: $it") } }
                 else -> invalid("auths is not an object")
             }
             val credsStore = credsStoreKey?.let { root[it] }?.let { string(it) { invalid("credsStore is not a string") } }
             val credHelpers = when (val value = credHelpersKey?.let { root[it] }) {
                 null, JsonNull -> emptyMap()
 
-                is JsonObject -> value.mapValues { [key, helper] ->
+                is JsonObject -> value.mapValues { (key, helper) ->
                     string(helper) { invalid("credHelpers[\"$key\"] is not a string") }.orEmpty()
                 }
 
