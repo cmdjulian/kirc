@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.transport
 
+import nl.altindag.ssl.SSLFactory
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
@@ -22,13 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.locks.ReentrantLock
-import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509ExtendedTrustManager
-import javax.net.ssl.X509TrustManager
 import kotlin.concurrent.withLock
 import java.net.http.HttpRequest as JdkRequest
 
@@ -339,38 +337,30 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             if (!insecure && selective == null && trustStore == null && trustedCertificates.isEmpty() && keyStore == null) {
                 return SSLContext.getDefault()
             }
-            val trustManagers = when {
-                insecure -> arrayOf(InsecureTrustManager)
-                trustStore != null -> trustManagers(trustStore)
-                trustedCertificates.isNotEmpty() -> trustManagers(defaultTrustStoreWith(trustedCertificates))
-                else -> if (selective != null) trustManagers(null) else null
-            }?.let { managers ->
-                if (insecure || selective == null) {
-                    managers
-                } else {
-                    val verifying = managers.filterIsInstance<X509ExtendedTrustManager>().firstOrNull()
-                        ?: error("no X509ExtendedTrustManager available to combine with insecureRegistries")
-                    arrayOf(SelectiveTrustManager(verifying, selective))
+            val builder = SSLFactory.builder()
+            when {
+                insecure -> builder.withTrustingAllCertificatesWithoutValidation()
+                trustStore != null -> builder.withTrustMaterial(trustStore)
+                trustedCertificates.isNotEmpty() -> builder.withDefaultTrustMaterial().withTrustMaterial(trustedCertificates)
+                else -> builder.withDefaultTrustMaterial()
+            }
+            keyStore?.let { store ->
+                builder.withIdentityMaterial(store, keyPassword ?: CharArray(0))
+            }
+            val factory = builder.build()
+            if (insecure || selective == null) {
+                return factory.sslContext
+            }
+            val verifying = factory.trustManager.orElseThrow {
+                IllegalStateException("no X509ExtendedTrustManager available to combine with insecureRegistries")
+            }
+            return SSLFactory.builder()
+                .withTrustMaterial(SelectiveTrustManager(verifying, selective))
+                .apply {
+                    keyStore?.let { store -> withIdentityMaterial(store, keyPassword ?: CharArray(0)) }
                 }
-            }
-            val keyManagers = keyStore?.let { store ->
-                KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
-                    .apply { init(store, keyPassword) }
-                    .keyManagers
-            }
-            return SSLContext.getInstance("TLS").apply { init(keyManagers, trustManagers, null) }
-        }
-
-        private fun trustManagers(store: KeyStore?) =
-            TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(store) }.trustManagers
-
-        private fun defaultTrustStoreWith(certificates: List<X509Certificate>): KeyStore {
-            val defaults = trustManagers(null).filterIsInstance<X509TrustManager>().flatMap { it.acceptedIssuers.asList() }
-            val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
-            (defaults + certificates).forEachIndexed { index, certificate ->
-                store.setCertificateEntry("cert-$index", certificate)
-            }
-            return store
+                .build()
+                .sslContext
         }
     }
 
@@ -406,26 +396,6 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = verifying.acceptedIssuers
-    }
-
-    /**
-     * Trusts every certificate. Being an [X509ExtendedTrustManager], it also replaces the JDK's host name check,
-     * which the JDK only adds around plain `X509TrustManager`s.
-     */
-    private object InsecureTrustManager : X509ExtendedTrustManager() {
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
-
-        override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
-
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
-
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) = Unit
-
-        override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?, engine: SSLEngine?) = Unit
-
-        override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
     }
 
     public companion object {
