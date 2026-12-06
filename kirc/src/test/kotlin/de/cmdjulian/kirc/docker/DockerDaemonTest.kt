@@ -19,6 +19,7 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -47,7 +48,7 @@ class DockerDaemonTest {
             val ref = ImageReference.parse("alpine:3.21")
             ImageOperations.export(ImageBuilder.image(Platform("linux", "amd64")).source(), ref, out, ArchiveFormat.DOCKER_25)
         }.toByteArray()
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 while (true) {
                     val client = server.accept()
@@ -146,7 +147,7 @@ class DockerDaemonTest {
             val ref = ImageReference.parse("alpine:3.21")
             ImageOperations.export(ImageBuilder.image(Platform("linux", "amd64")).source(), ref, out, ArchiveFormat.DOCKER_25)
         }.toByteArray()
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 server.accept().use { ch ->
                     val input = Channels.newInputStream(ch).bufferedReader()
@@ -208,7 +209,7 @@ class DockerDaemonTest {
             needClientAuth = true
         }
         val port = serverSocket.localPort
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 while (true) {
                     serverSocket.accept().use { sock ->
@@ -255,11 +256,13 @@ class DockerDaemonTest {
 
     @Test
     fun `DockerDaemon connects over plain tcp`() {
-        val server = ServerSocket(0)
+        // a platform thread with timeouts: a stalled mock server fails fast instead of hanging the test
+        val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val port = server.localPort
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 server.accept().use { sock ->
+                    sock.soTimeout = 10_000
                     val input = sock.inputStream.bufferedReader()
                     while (true) {
                         val line = input.readLine() ?: break
@@ -298,7 +301,7 @@ class DockerDaemonTest {
                 "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\nboom",
             ),
         )
-        val thread = Thread.startVirtualThread {
+        val thread = Thread.ofPlatform().daemon().start {
             try {
                 while (!server.isClosed) {
                     val raw = synchronized(responses) { responses.removeFirstOrNull() } ?: break
