@@ -33,6 +33,17 @@ kirc ships a standalone CLI ([`samples/native-cli`](samples/native-cli)) built o
 - **Streaming & parallelism:** streams blobs directly with bounded memory (default `-j 8` parallel transfers), prints progress to `stderr`, and writes results or piped archive streams to `stdout`.
 - **Native or JVM:** compiles to a self-contained GraalVM native executable (no JVM required at runtime) or runs anywhere as a fat JAR.
 
+### Why kirc? (Replacing `skopeo`, `crane`, `oras`, and `docker` CLI)
+
+`kirc` covers the full day-to-day container registry & archive workflow in one binary (or directly in JVM/native code without shelling out):
+
+| Replacing | What `kirc` provides |
+|---|---|
+| **`skopeo`** | `copy`, `sync`, `inspect`, `list-tags`, `delete`, `login`/`logout` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` (including `--json` compatible with Skopeo `inspect`/`list-tags`) |
+| **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform OCI indexes |
+| **`oras`** | OCI 1.1 Referrers & artifact attachment (`kirc mutate --attach`, surfaced in `kirc inspect` with SBOM/provenance summaries) |
+| **`docker` CLI** | `docker save`/`load` archive import/export (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming (`unix://`, `tcp://`, `http://`, `https://`) without needing a daemon for registry ops |
+
 ### Download & run
 
 Prebuilt binaries and the fat JAR are available on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**:
@@ -74,6 +85,8 @@ Requires **Java 25+**. Artifacts are published on [JitPack](https://jitpack.io/#
 
 ### Installation
 
+Pick **one** module — each facade (`kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`) already pulls in `kirc` as a transitive dependency, so you do not need to declare both.
+
 **Gradle (Kotlin DSL):**
 
 ```kotlin
@@ -83,12 +96,10 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.cmdjulian.kirc:kirc:<version>")
-    // Pick any optional facade:
+    // Pick one (kirc, kirc-kotlin, kirc-coroutines, or kirc-reactor):
     implementation("com.github.cmdjulian.kirc:kirc-kotlin:<version>")
-    implementation("com.github.cmdjulian.kirc:kirc-coroutines:<version>")
-    implementation("com.github.cmdjulian.kirc:kirc-reactor:<version>")
 
+    // Optional Testcontainers helpers for JVM tests:
     testImplementation("com.github.cmdjulian.kirc:kirc-testing:<version>")
 }
 ```
@@ -105,7 +116,7 @@ dependencies {
 
 <dependency>
     <groupId>com.github.cmdjulian.kirc</groupId>
-    <artifactId>kirc</artifactId>
+    <artifactId>kirc-reactor</artifactId> <!-- or kirc -->
     <version>VERSION</version>
 </dependency>
 ```
@@ -233,28 +244,7 @@ client.images().resolve(ImageReference.parse("nginx:1.27"))
 
 In Java: `ReactiveRegistryClient client = KircReactor.reactive(RegistryClient.create());`.
 
-### `kirc-testing` — Testcontainers & Fixtures
-
-`RegistryContainer` runs CNCF `distribution` (`registry:3` or `RegistryImages.DISTRIBUTION_2`) with no auth, Basic auth, or token auth (`cesanta/docker_auth`), and `ImageFixture` builds synthetic single- or multi-platform images for tests (JVM only).
-
-```kotlin
-@Testcontainers
-class MyTest {
-    @Container
-    val registry = RegistryContainer().withTokenAuth()
-
-    @Test
-    fun `pushes and resolves`() {
-        registry.client().use { client ->
-            val image = ImageFixture.multiPlatform(Platform.LINUX_AMD64, Platform.LINUX_ARM64)
-            image.push(client, registry.reference("team/app:1.0"))
-            client.images().manifestDigest(registry.reference("team/app:1.0")) shouldBe image.digest
-        }
-    }
-}
-```
-
-> `@Testcontainers` and `@Container` come from `org.testcontainers:testcontainers-junit-jupiter`.
+> For JVM integration tests, `kirc-testing` also provides `RegistryContainer` (Testcontainers `distribution` with no/Basic/Token auth) and `ImageFixture`.
 
 ---
 
