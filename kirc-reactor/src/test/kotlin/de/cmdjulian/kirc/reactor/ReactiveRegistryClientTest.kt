@@ -390,6 +390,24 @@ class ReactiveRegistryClientTest {
     }
 
     @Test
+    fun `fast-failing open does not interrupt its onErrorResume fallback`(@TempDir dir: Path) {
+        val notAnArchive = Files.writeString(dir.resolve("not-an-archive.tar"), "no tar")
+        val target = Files.createFile(dir.resolve("written"))
+        repeat(200) {
+            val fallback = ReactiveImageArchive.open(notAnArchive)
+                .map { "opened" }
+                .onErrorResume {
+                    Mono.fromCallable {
+                        FileChannel.open(target, StandardOpenOption.WRITE).use { it.write(ByteBuffer.wrap(byteArrayOf(1))) }
+                        "fallback"
+                    }
+                }
+                .block()
+            fallback shouldBe "fallback"
+        }
+    }
+
+    @Test
     fun `disposing an export aborts it and leaves no file`(@TempDir dir: Path) {
         // a layer that takes minutes at the registry's pace, with its true size (the archive entry is written with it)
         val bytes = ByteArray(8 shl 20).also { Random(1).nextBytes(it) }
