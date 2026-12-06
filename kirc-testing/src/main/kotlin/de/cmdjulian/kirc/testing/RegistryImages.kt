@@ -7,10 +7,10 @@ import org.testcontainers.utility.DockerImageName
  * digest (the digest of the tag named in its documentation), so the same image runs on every machine.
  */
 public object RegistryImages {
-    /** The CNCF distribution registry, version 3 (`registry:3.1.2` by digest), the default of [RegistryContainer]. */
+    /** The CNCF distribution registry, version 3 (`registry:3.1.3` by digest), the default of [RegistryContainer]. */
     @JvmField
     public val DISTRIBUTION: DockerImageName =
-        DockerImageName.parse("registry@sha256:82f6ff4a7f982960c8aa51617fea3aabc485df6e55cce80d22deb1de36f1bc3c")
+        DockerImageName.parse("registry@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469")
 
     /** The CNCF distribution registry, version 2 (`registry:2.8.3` by digest). */
     @JvmField
