@@ -387,15 +387,23 @@ public class ImageArchive private constructor(private val content: TarContent, p
             )
         }
         paths[configDigest] = configEntry.name
-        val layerEntries = entry.layers.map { content.entry(it) ?: ArchiveErrors.corrupt("layer $it of $MANIFEST_JSON missing in $file") }
-        val compressions = layerEntries.map { Compression.sniff(it.head) }
+        val layerEntries = entry.layers.mapIndexed { i, path ->
+            val source = entry.layerSources?.get(diffIds[i])
+            if (source != null && MediaTypes.isNonDistributable(source.mediaType)) {
+                null
+            } else {
+                content.entry(path) ?: ArchiveErrors.corrupt("layer $path of $MANIFEST_JSON missing in $file")
+            }
+        }
+        val compressions = layerEntries.map { it?.let { Compression.sniff(it.head) } }
         // Docker schema 2 has no zstd media type: like containerd, such an image gets an OCI manifest
         val docker = Compression.ZSTD !in compressions
         val layers = layerEntries.mapIndexed { i, layer ->
             val diffId = diffIds[i]
             val source = entry.layerSources?.get(diffId)
             if (source != null && MediaTypes.isNonDistributable(source.mediaType)) return@mapIndexed source
-            val compression = compressions[i]
+            layer!!
+            val compression = compressions[i]!!
             val digest = when {
                 // written by Docker 25+ and kirc: the descriptor of the file
                 source != null && source.size == layer.size && Compression.ofLayer(source.mediaType) == compression -> source.digest
