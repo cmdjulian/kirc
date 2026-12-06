@@ -11,8 +11,13 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import org.reactivestreams.Subscription
+import reactor.core.CoreSubscriber
 import reactor.core.Disposable
+import reactor.core.Scannable
 import reactor.core.publisher.Hooks
+import reactor.core.publisher.Operators
+import reactor.util.context.Context
 import java.io.FilterInputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -22,58 +27,86 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 /**
- * F26: an archive whose subscription is cancelled after the value left the opening call (e.g. a `timeout` firing just
- * as spooling ends) is dropped by the downstream operator (`Operators.onNextDropped`), not discarded, so nobody closes
- * it and the spool file of `open(InputStream)` stays.
+ * F26/G9: an archive the facade built for a subscription that is disposed before it was emitted (the cancel lands
+ * after the opening call returned and the facade wrapped the archive, but before it went downstream) is closed, so
+ * the spool file of `open(InputStream)` is deleted.
+ *
+ * The test reaches that window deterministically: an assembly hook wraps the subscriber right below the facade's `map`
+ * step and disposes the subscription when the wrapped archive arrives there, before it is forwarded to `doOnNext`.
  */
 @Timeout(60)
 class ReactiveImageArchiveDroppedTest {
     private val registry = FakeRegistry()
     private val client = registry.client().reactive()
-    private val dropped = CopyOnWriteArrayList<Any>()
+    private val received = CopyOnWriteArrayList<ReactiveImageArchive>()
 
     @AfterEach
     fun close() {
-        Hooks.resetOnNextDropped()
-        dropped.filterIsInstance<AutoCloseable>().forEach { it.close() }
+        Hooks.resetOnEachOperator(HOOK)
+        received.forEach { it.close() }
         client.close()
         registry.close()
     }
 
     @Test
-    fun `an archive opened as the subscription is disposed is closed and its spool file deleted`(@TempDir dir: Path) {
+    fun `an archive built as the subscription is disposed is closed and its spool file deleted`(@TempDir dir: Path) {
         val image = ImageBuilder.image(Platform("linux", "amd64"))
         registry.put("app", image, "v1")
         val file = dir.resolve("app.tar")
         client.images().export(registry.reference("app:v1"), file).block()
         val spooled = spoolFiles()
 
-        val eofReached = CountDownLatch(1)
         val subscribed = CountDownLatch(1)
         val input = object : FilterInputStream(Files.newInputStream(file)) {
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 subscribed.await()
-                val n = super.read(b, off, len)
-                if (n < 0) eofReached.countDown()
-                return n
+                return super.read(b, off, len)
             }
         }
         val subscription = AtomicReference<Disposable>()
-        val received = CopyOnWriteArrayList<ReactiveImageArchive>()
-
-        subscription.set(
-            ReactiveImageArchive.open(input)
-                .subscribe { received += it },
+        val disposedInWindow = CountDownLatch(1)
+        Hooks.onEachOperator(
+            HOOK,
+            Operators.lift({ it.stepName() == "map" }) { _: Scannable, actual: CoreSubscriber<in Any> ->
+                DisposeBeforeNext(actual) { value ->
+                    if (value is ReactiveImageArchive) {
+                        subscription.get().dispose()
+                        disposedInWindow.countDown()
+                    }
+                }
+            },
         )
-        subscribed.countDown()
-        eofReached.await(20, TimeUnit.SECONDS).shouldBeTrue()
-        subscription.get().dispose()
 
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-        while ((spoolFiles() - spooled).isNotEmpty() && System.nanoTime() < deadline) {
-            Thread.sleep(20)
+        subscription.set(ReactiveImageArchive.open(input).subscribe { received += it })
+        subscribed.countDown()
+
+        withClue("the subscription was disposed between the facade's map and doOnNext") {
+            disposedInWindow.await(20, TimeUnit.SECONDS).shouldBeTrue()
         }
         received.shouldBeEmpty()
-        withClue("the spool file of the dropped archive is deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
+        withClue("the spool file of the archive built for the disposed subscription is deleted") {
+            (spoolFiles() - spooled).shouldBeEmpty()
+        }
+    }
+
+    /** Runs [beforeNext] with a value before forwarding it to [actual]. */
+    private class DisposeBeforeNext(private val actual: CoreSubscriber<in Any>, private val beforeNext: (Any) -> Unit) :
+        CoreSubscriber<Any> {
+        override fun currentContext(): Context = actual.currentContext()
+
+        override fun onSubscribe(s: Subscription) = actual.onSubscribe(s)
+
+        override fun onNext(t: Any) {
+            beforeNext(t)
+            actual.onNext(t)
+        }
+
+        override fun onError(t: Throwable) = actual.onError(t)
+
+        override fun onComplete() = actual.onComplete()
+    }
+
+    private companion object {
+        const val HOOK = "ReactiveImageArchiveDroppedTest"
     }
 }
