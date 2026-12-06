@@ -41,13 +41,15 @@ internal class VirtualThreadScheduler(name: String) : AutoCloseable {
     fun <T : Any> mono(block: () -> T?): Mono<T> = Mono.defer {
         check(!closed) { "the facade is closed" }
         val cancelled = AtomicBoolean()
+        // .hide() prevents Reactor from using MonoSubscribeOnCallable, whose setMainFuture() races with fast errors
+        // and calls future.cancel(true) from the subscribing thread while onErrorResume is already running.
         Mono.fromCallable {
             try {
                 block()
             } catch (e: Throwable) {
                 if (cancelled.get()) null else throw e
             }
-        }.subscribeOn(scheduler).doOnCancel { cancelled.set(true) }
+        }.hide().subscribeOn(scheduler).doOnCancel { cancelled.set(true) }
     }
 
     /** [mono] for a call without result. */
