@@ -76,6 +76,14 @@ class CliTest {
             Files.writeString(it.resolve("manifest.json"), "{}")
         }
         parseImageLocation(plainDir.toString()).shouldBeInstanceOf<ImageLocation.DirLoc>().path shouldBe plainDir
+
+        val newTar = dir.resolve("new-export.tar.gz")
+        parseImageLocation(newTar.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe newTar
+
+        val newOciDir = dir.resolve("new-oci-dir")
+        parseImageLocation(newOciDir.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe newOciDir
     }
 
     @Test

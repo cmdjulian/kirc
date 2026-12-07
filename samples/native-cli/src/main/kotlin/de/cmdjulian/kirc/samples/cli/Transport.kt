@@ -30,7 +30,7 @@ internal sealed interface RepositoryLocation {
     data class OciDirRepo(val path: Path) : RepositoryLocation
 }
 
-internal fun parseImageLocation(raw: String): ImageLocation = when {
+internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation = when {
     raw.startsWith("docker://") -> ImageLocation.RegistryRefLoc(parseRef(raw.removePrefix("docker://")))
 
     raw.startsWith("docker-daemon:") -> ImageLocation.DockerDaemonLoc(parseRef(raw.removePrefix("docker-daemon:")))
@@ -56,7 +56,7 @@ internal fun parseImageLocation(raw: String): ImageLocation = when {
         ImageLocation.DockerArchive(Path.of(path), tag)
     }
 
-    else -> detectUnprefixedLocation(raw)
+    else -> detectUnprefixedLocation(raw, isDestination)
 }
 
 private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
@@ -71,7 +71,7 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
 
 private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2")
 
-private fun detectUnprefixedLocation(raw: String): ImageLocation {
+private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): ImageLocation {
     val colonIdx = raw.indexOf(':')
     if (colonIdx > 0) {
         val scheme = raw.substring(0, colonIdx)
@@ -82,9 +82,16 @@ private fun detectUnprefixedLocation(raw: String): ImageLocation {
     }
 
     val candidate = runCatching { Path.of(raw) }.getOrNull()
+    val lower = raw.lowercase()
+    val hasArchiveExt = colonIdx == -1 && ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
+
     if (candidate != null) {
         if (Files.isRegularFile(candidate)) {
-            return ImageLocation.OciArchive(candidate, null)
+            return if (isDestination) {
+                ImageLocation.DockerArchive(candidate, null)
+            } else {
+                ImageLocation.OciArchive(candidate, null)
+            }
         }
         if (Files.isDirectory(candidate)) {
             if (Files.isRegularFile(candidate.resolve("oci-layout"))) {
@@ -93,17 +100,21 @@ private fun detectUnprefixedLocation(raw: String): ImageLocation {
             if (Files.isRegularFile(candidate.resolve("manifest.json"))) {
                 return ImageLocation.DirLoc(candidate)
             }
+            if (isDestination) {
+                return ImageLocation.OciDir(candidate, null)
+            }
         }
     }
 
-    val lower = raw.lowercase()
-    val looksLikeLocalPath = colonIdx == -1 && (
-        raw.startsWith("./") ||
-            raw.startsWith("../") ||
-            raw.startsWith("/") ||
-            ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
-        )
-    if (looksLikeLocalPath) {
+    val looksLikeDirPath = colonIdx == -1 && (raw.startsWith("./") || raw.startsWith("../") || raw.startsWith("/"))
+    if (isDestination) {
+        if (hasArchiveExt) {
+            return ImageLocation.DockerArchive(Path.of(raw), null)
+        }
+        if (looksLikeDirPath) {
+            return ImageLocation.OciDir(Path.of(raw), null)
+        }
+    } else if (hasArchiveExt || looksLikeDirPath) {
         throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
     }
 
