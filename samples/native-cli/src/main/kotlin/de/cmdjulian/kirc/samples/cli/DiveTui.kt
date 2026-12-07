@@ -70,6 +70,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
     var filterActive: Boolean = false
     var splitPercent: Int? = null
     var showStackedDetails: Boolean = false
+    var showHelpPopup: Boolean = false
     val expandedPaths: MutableSet<String> = hashSetOf("")
 
     init {
@@ -104,6 +105,19 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
     /** Processes [key] and returns `false` if the user requested to quit. */
     fun handleKey(key: DiveKey, filePageSize: Int = 20, layerPageSize: Int = 10): Boolean {
+        if (showHelpPopup) {
+            when (key) {
+                DiveKey.CtrlC -> return false
+
+                DiveKey.Char('?'), DiveKey.Escape, DiveKey.Enter, DiveKey.Space, DiveKey.Char('q'), DiveKey.Char('Q') -> {
+                    showHelpPopup = false
+                }
+
+                else -> Unit
+            }
+            return true
+        }
+
         if (filterActive) {
             when (key) {
                 DiveKey.CtrlC -> return false
@@ -180,6 +194,8 @@ internal class DiveState(val analysis: DiveAnalysis) {
             DiveKey.Char('c'), DiveKey.Char('C') -> collapseAllDirs()
 
             DiveKey.Char('d'), DiveKey.Char('D') -> showStackedDetails = !showStackedDetails
+
+            DiveKey.Char('?') -> showHelpPopup = true
 
             DiveKey.CtrlF, DiveKey.Char('/') -> {
                 filterActive = true
@@ -660,6 +676,9 @@ internal fun renderFrame(
     }
     sb.append("\u001B[$h;1H")
     sb.append(renderFooter(state, w, terminal)).append("\u001B[K")
+    if (state.showHelpPopup) {
+        sb.append(renderHelpPopup(w, h, terminal))
+    }
     return sb.toString()
 }
 
@@ -687,6 +706,9 @@ private fun renderStackedFrame(state: DiveState, width: Int, height: Int, termin
     }
     sb.append("\u001B[$height;1H")
     sb.append(renderFooter(state, width, terminal)).append("\u001B[K")
+    if (state.showHelpPopup) {
+        sb.append(renderHelpPopup(width, height, terminal))
+    }
     return sb.toString()
 }
 
@@ -1018,6 +1040,9 @@ private fun formatFileRow(
 
 private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): String {
     val safeWidth = (width - 1).coerceAtLeast(1)
+    if (state.showHelpPopup) {
+        return style(cyan, padTruncate(" Press ?, Esc, Enter, or q to close help", safeWidth), terminal)
+    }
     if (state.filterActive) {
         val prompt = " Filter: ${state.filterQuery}_   (Enter: apply | Esc: clear)"
         return style(cyan, padTruncate(prompt, safeWidth), terminal)
@@ -1030,22 +1055,105 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
     val rowCount = state.visibleRows().size
     val filePos = if (rowCount > 0) "F${state.selectedFileIndex + 1}/$rowCount" else "F0/0"
     val stacked = width < STACKED_LAYOUT_THRESHOLD
-    val help = when {
-        safeWidth >= 135 ->
-            " $layerPos $filePos │ Tab: Pane │ ↑↓/jk: Move │ Enter: Expand │ e/c: Exp/Col All │ [/]: Resize │ " +
-                "a: Agg/Layer │ u: Unchanged │ s: Sort │ /: Filter │ q: Quit"
-
-        safeWidth >= 92 ->
-            if (stacked) {
-                " $layerPos $filePos │ Tab:Pane ↑↓:Nav ↵:Exp e/c:All d:Info a:Diff u:Unch s:Sort /:Find q:Quit"
-            } else {
-                " $layerPos $filePos │ Tab:Pane ↑↓:Nav ↵:Exp e/c:All [/]:Size a:Diff u:Unch s:Sort /:Find q:Quit"
-            }
-
-        else ->
-            " $layerPos $filePos │ Tab ↑↓ ↵ e/c ${if (stacked) "d " else ""}a u s / q"
+    val core = if (safeWidth >= 90) {
+        listOf(
+            " $layerPos $filePos",
+            "Tab: Pane",
+            "↑↓: Move",
+            "Enter: Expand",
+            "/: Filter",
+            "?: Help",
+            "q: Quit",
+        )
+    } else {
+        listOf(
+            " $layerPos $filePos",
+            "Tab",
+            "↑↓",
+            "↵",
+            "/",
+            "?:Help",
+            "q:Quit",
+        )
     }
-    return style(gray, padTruncate(help, safeWidth), terminal)
+    val extras = if (stacked) {
+        listOf("d: Details", "a: Diff", "e/c: All")
+    } else {
+        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort")
+    }
+    val items = core.toMutableList()
+    val insertIdx = items.size - 2
+    var currentLen = items.joinToString(" │ ").length
+    for (extra in extras) {
+        val added = 3 + extra.length
+        if (currentLen + added <= safeWidth) {
+            items.add(insertIdx + (items.size - core.size), extra)
+            currentLen += added
+        }
+    }
+    return style(gray, padTruncate(items.joinToString(" │ "), safeWidth), terminal)
+}
+
+private fun renderHelpPopup(width: Int, height: Int, terminal: Terminal): String {
+    val entries = listOf(
+        "Tab" to "Switch focus (Layers / Filetree)",
+        "↑ / ↓ or j / k" to "Move selection up / down",
+        "PgUp / PgDn" to "Scroll page up / down",
+        "Home / End" to "Jump to top / bottom",
+        "Enter / Space" to "Expand or collapse directory",
+        "→ / l  |  ← / h" to "Expand dir  |  Collapse or parent",
+        "e / c" to "Expand all  |  Collapse all",
+        "a" to "Toggle Aggregated / Layer Changes",
+        "u" to "Toggle unchanged files",
+        "s" to "Toggle sort (Name / Size)",
+        "/  |  Esc" to "Filter paths  |  Clear filter",
+        "[ / ]" to "Resize split left / right",
+        "d" to "Toggle full Details (narrow mode)",
+        "?  |  q / Ctrl+C" to "Toggle help  |  Quit",
+    )
+    val boxWidth = (entries.maxOf { it.first.length + it.second.length + 7 }).coerceAtMost(width - 4).coerceAtLeast(36)
+    val boxHeight = (entries.size + 4).coerceAtMost(height - 2)
+    val startCol = ((width - boxWidth) / 2 + 1).coerceAtLeast(1)
+    val startRow = ((height - boxHeight) / 2 + 1).coerceAtLeast(1)
+    val innerWidth = boxWidth - 2
+
+    val sb = StringBuilder()
+    val title = " Keybindings "
+    val topBar = "╭─$title${"─".repeat((innerWidth - title.length - 1).coerceAtLeast(0))}╮"
+    sb.append("\u001B[$startRow;${startCol}H").append(style(cyan, topBar, terminal))
+
+    val visibleEntries = (boxHeight - 3).coerceAtLeast(1)
+    for (i in 0 until visibleEntries) {
+        val row = startRow + 1 + i
+        val entry = entries.getOrNull(i)
+        val line = if (entry == null) {
+            " ".repeat(innerWidth)
+        } else {
+            val keyCol = entry.first.padEnd(17)
+            val descMax = (innerWidth - 2 - keyCol.length).coerceAtLeast(1)
+            val desc = truncatePlain(entry.second, descMax)
+            val pad = (innerWidth - 2 - keyCol.length - desc.length).coerceAtLeast(0)
+            " ${style(cyan, keyCol, terminal)}$desc${" ".repeat(pad)} "
+        }
+        sb.append("\u001B[$row;${startCol}H")
+            .append(style(cyan, "│", terminal))
+            .append(line)
+            .append(style(cyan, "│", terminal))
+    }
+
+    val closeHint = " Press ?, Esc, Enter, or q to close "
+    val hintText = truncatePlain(closeHint, innerWidth)
+    val hintPad = (innerWidth - hintText.length).coerceAtLeast(0)
+    val hintRow = startRow + 1 + visibleEntries
+    sb.append("\u001B[$hintRow;${startCol}H")
+        .append(style(cyan, "│", terminal))
+        .append(style(gray, "$hintText${" ".repeat(hintPad)}", terminal))
+        .append(style(cyan, "│", terminal))
+
+    val bottomRow = hintRow + 1
+    sb.append("\u001B[$bottomRow;${startCol}H")
+        .append(style(cyan, "╰${"─".repeat(innerWidth)}╯", terminal))
+    return sb.toString()
 }
 
 private fun paneTitle(title: String, active: Boolean, width: Int, terminal: Terminal): String {

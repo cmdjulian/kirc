@@ -200,6 +200,14 @@ class DiveTest {
         fullDetailsNarrow shouldContain "Layer Size Distribution:"
         state.handleKey(DiveKey.Char('d')) shouldBe true
 
+        state.handleKey(DiveKey.Char('?')) shouldBe true
+        state.showHelpPopup shouldBe true
+        val helpFrame = renderFrame(state, 120, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        helpFrame shouldContain "Keybindings"
+        helpFrame shouldContain "Resize split left / right"
+        state.handleKey(DiveKey.Escape) shouldBe true
+        state.showHelpPopup shouldBe false
+
         state.handleKey(DiveKey.Char('q')) shouldBe false
     }
 
