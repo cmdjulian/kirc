@@ -824,9 +824,17 @@ private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, te
             width,
             terminal,
         )
-        list += style(gray, padTruncate("Command:", width), terminal)
-        for (chunk in wrapText(layer.command, width)) {
-            list += padTruncate(chunk, width)
+        val cmdPrefix = "Command: "
+        val firstMax = (width - cmdPrefix.length).coerceAtLeast(1)
+        val cmd = layer.command
+        if (cmd.length <= firstMax) {
+            val pad = (width - cmdPrefix.length - cmd.length).coerceAtLeast(0)
+            list += "${style(gray, cmdPrefix, terminal)}$cmd${" ".repeat(pad)}"
+        } else {
+            list += "${style(gray, cmdPrefix, terminal)}${cmd.substring(0, firstMax)}"
+            for (chunk in wrapText(cmd.substring(firstMax), width)) {
+                list += padTruncate(chunk, width)
+            }
         }
         list
     }

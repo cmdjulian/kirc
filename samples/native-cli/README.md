@@ -2,7 +2,19 @@
 
 A Skopeo + crane-style container registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt (`CoreSuspendingCliktCommand` + `suspend fun main`), compiled to a GraalVM native executable (using `-H:+StaticExecutableWithDynamicLibC` on Linux) without any reachability metadata.
 
-**Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`) and rich terminal inspection (`Manifest Tree`, `Layers & Build History` with waterfall size bars, labels, annotations, and env) in a single ~48 MB native binary.
+**Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`), rich terminal inspection (`inspect`), and an interactive `dive`-style layer explorer (`dive`) in a single ~48 MB native binary.
+
+### Install
+
+Install the latest native binary into `/usr/local/bin/kirc`:
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+```
+
+Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`) or the runnable fat JAR (`kirc.jar`, Java 25+) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`).
+
+### Build & Usage
 
 ```shell
 ./gradlew :samples:native-cli:nativeCompile          # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 25)
