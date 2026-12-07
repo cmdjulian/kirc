@@ -117,6 +117,62 @@ class DiveTest {
     }
 
     @Test
+    fun `buildDiveAnalysis drops lower directory tree replaced by a symlink or file without whiteouts`() {
+        val dirMode = 0b111_101_101
+        val fileMode = 0b110_100_100
+        val layer0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "c".repeat(64),
+            sizeBytes = 600L,
+            command = "ADD app",
+            entries = listOf(
+                TarFileEntry("opt", "opt", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app", "app", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app/lib", "lib", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app/lib/big.jar", "big.jar", isDir = false, size = 500L, mode = fileMode, uid = 0, gid = 0),
+                TarFileEntry("foo", "foo", isDir = false, size = 100L, mode = fileMode, uid = 0, gid = 0),
+            ),
+        )
+        val layer1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "d".repeat(64),
+            sizeBytes = 10L,
+            command = "RUN rm -rf /opt/app && ln -s /srv/app /opt/app && rm foo && mkdir foo && touch foo/bar",
+            entries = listOf(
+                // overlay2 emits only the symlink, no whiteouts for opt/app/**
+                TarFileEntry(
+                    "opt/app",
+                    "app",
+                    isDir = false,
+                    size = 0L,
+                    mode = 0b111_111_111,
+                    uid = 0,
+                    gid = 0,
+                    isSymlink = true,
+                    linkName = "/srv/app",
+                ),
+                // implicit parent: foo/bar with no foo/ entry replaces the regular file foo
+                TarFileEntry("foo/bar", "bar", isDir = false, size = 10L, mode = fileMode, uid = 0, gid = 0),
+            ),
+        )
+
+        val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", listOf(layer0, layer1))
+
+        analysis.totalLayerBytes shouldBe 610L
+        analysis.totalSizeBytes shouldBe 10L
+        analysis.wastedBytes shouldBe 600L
+
+        val l1 = analysis.layers[1]
+        val app = l1.tree.children["opt"]?.children?.get("app")
+        app?.isSymlink shouldBe true
+        app?.children?.values?.filter { it.change != ChangeType.REMOVED } shouldBe emptyList()
+        l1.removedCount shouldBe 3
+        l1.tree.children["foo"]?.isDir shouldBe true
+        l1.tree.children["foo"]?.children?.get("bar")?.change shouldBe ChangeType.ADDED
+        l1.tree.size shouldBe 10L
+    }
+
+    @Test
     fun `DiveState navigates layers, expands directories, filters, and renders`() {
         val l0 = LayerInput(
             index = 0,

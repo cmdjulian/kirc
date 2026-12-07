@@ -554,9 +554,9 @@ internal fun buildDiveAnalysis(
             }
         }
 
-        fun markRemoved(targetPath: String) {
+        fun markRemoved(targetPath: String, includeSelf: Boolean = true) {
             val prefix = "$targetPath/"
-            val toRemove = currentFiles.keys.filter { it == targetPath || it.startsWith(prefix) }
+            val toRemove = currentFiles.keys.filter { (includeSelf && it == targetPath) || it.startsWith(prefix) }
             for (path in toRemove) {
                 val prev = currentFiles.remove(path) ?: continue
                 if (!prev.isDir && prev.size > 0L) {
@@ -589,6 +589,17 @@ internal fun buildDiveAnalysis(
         for (entry in regularEntries) {
             if (!entry.isDir && !entry.isSymlink) {
                 totalLayerBytes += entry.size
+            }
+            // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
+            // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
+            if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
+                markRemoved(entry.path, includeSelf = false)
+            }
+            var ancestor = entry.path.substringBeforeLast('/', "")
+            while (ancestor.isNotEmpty()) {
+                val existing = currentFiles[ancestor]
+                if (existing != null && !existing.isDir) markRemoved(ancestor)
+                ancestor = ancestor.substringBeforeLast('/', "")
             }
             val prev = currentFiles[entry.path]
             val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
