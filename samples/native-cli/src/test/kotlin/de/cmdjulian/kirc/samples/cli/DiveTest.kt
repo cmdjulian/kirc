@@ -2,12 +2,14 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.terminal.Terminal
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.doubles.shouldBeBetween
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
@@ -170,6 +172,56 @@ class DiveTest {
         l1.tree.children["foo"]?.isDir shouldBe true
         l1.tree.children["foo"]?.children?.get("bar")?.change shouldBe ChangeType.ADDED
         l1.tree.size shouldBe 10L
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `buildDiveAnalysis does not materialize a full snapshot tree per repeated empty layer`() {
+        // One layer with 100k files followed by 1,000 repeats of the empty layer, as in old Docker or
+        // schema-1-converted images. Building one cumulative tree per layer up front would need ~10^8 tree
+        // nodes and run out of memory long before finishing.
+        val fileCount = 100_000
+        val emptyLayers = 1_000
+        val files = ArrayList<TarFileEntry>(fileCount)
+        for (i in 0 until fileCount) {
+            files += TarFileEntry("d${i / 1_000}/f$i", "f$i", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val emptyDigest = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+        val layers = listOf(LayerInput(0, "sha256:" + "f".repeat(64), 1L, "ADD files", files)) +
+            (1..emptyLayers).map { LayerInput(it, emptyDigest, 32L, "(empty)", emptyList()) }
+
+        val analysis = buildDiveAnalysis("big:test", "sha256:root", "amd64", "linux", layers)
+
+        analysis.layers.size shouldBe emptyLayers + 1
+        analysis.layers[0].addedCount shouldBe fileCount
+        analysis.layers.last().addedCount shouldBe 0
+        val last = analysis.layers.last().tree
+        last.children.size shouldBe fileCount / 1_000
+        last.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.UNCHANGED
+        analysis.layers[0].tree.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.ADDED
+        // Going back and forth again yields the same per-layer view
+        analysis.layers.last().tree.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.UNCHANGED
+    }
+
+    @Test
+    fun `dive rejects images with more entries than the limit`() {
+        val entries = (0 until 3).map { TarFileEntry("f$it", "f$it", isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0) }
+        val layers = listOf(LayerInput(0, "sha256:" + "a".repeat(64), 1L, "ADD", entries))
+        shouldThrow<IllegalStateException> {
+            buildDiveAnalysis("x", "sha256:root", "amd64", "linux", layers, maxEntries = 2)
+        }.message shouldContain "more than the 2"
+
+        val baos = ByteArrayOutputStream()
+        TarArchiveOutputStream(baos).use { tar ->
+            for (i in 0 until 3) {
+                tar.putArchiveEntry(TarArchiveEntry("f$i"))
+                tar.closeArchiveEntry()
+            }
+        }
+        shouldThrow<IllegalStateException> {
+            readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 2)
+        }.message shouldContain "more than 2"
+        readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 3).size shouldBe 3
     }
 
     @Test

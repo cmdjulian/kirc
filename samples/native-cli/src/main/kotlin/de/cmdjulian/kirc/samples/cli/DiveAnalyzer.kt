@@ -112,18 +112,26 @@ internal data class LayerInput(
     val entries: List<TarFileEntry>,
 )
 
-/** Analyzed layer with its cumulative filesystem tree snapshot and change counts. */
-internal data class AnalyzedLayer(
+/**
+ * Analyzed layer with its change counts. [tree] is the layer's cumulative filesystem snapshot; it is built on demand
+ * by [snapshots] and not retained per layer, so many layers over many files do not multiply memory use.
+ */
+internal class AnalyzedLayer(
     val index: Int,
     val digest: String,
     val shortId: String,
     val sizeBytes: Long,
     val command: String,
-    val tree: TreeNode,
     val addedCount: Int,
     val modifiedCount: Int,
     val removedCount: Int,
-)
+    private val position: Int,
+    private val snapshots: LayerSnapshots,
+) {
+    /** The cumulative filesystem tree up to and including this layer, with this layer's changes marked. */
+    val tree: TreeNode
+        get() = snapshots.treeAt(position)
+}
 
 /** Path that contributed to wasted space (overwritten or deleted in a later layer). */
 @Serializable
@@ -219,11 +227,12 @@ internal fun formatUnixMode(mode: Int, isDir: Boolean, isSymlink: Boolean): Stri
     return String(chars)
 }
 
-internal fun readTarEntries(input: InputStream): List<TarFileEntry> {
+internal fun readTarEntries(input: InputStream, maxEntries: Int = MAX_DIVE_ENTRIES): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
+            check(entries.size < maxEntries) { "Layer has more than $maxEntries filesystem entries, more than kirc dive can analyze" }
             val normalized = normalizeTarPath(entry.name) ?: continue
             val slash = normalized.lastIndexOf('/')
             val name = if (slash >= 0) normalized.substring(slash + 1) else normalized
@@ -514,206 +523,284 @@ private suspend fun analyzeLayersFromFiles(
     )
 }
 
+/**
+ * Upper bound on the number of tar entries `kirc dive` reads across all layers of one image. The analysis keeps every
+ * entry in memory, so an image with more entries is rejected with a clear error instead of an [OutOfMemoryError].
+ */
+internal const val MAX_DIVE_ENTRIES: Int = 5_000_000
+
+/** Accumulates wasted-space statistics while layers are applied in order. */
+private class WasteStats {
+    val wastedByPath = HashMap<String, Long>()
+    val countByPath = HashMap<String, Int>()
+    var totalLayerBytes = 0L
+}
+
+/** The changes one layer made to the cumulative filesystem: change type per path and the entries it removed. */
+private class LayerDelta(val changes: Map<String, ChangeType>, val removedEntries: Map<String, TarFileEntry>)
+
+/**
+ * Applies [layer] on top of [currentFiles] (the cumulative filesystem of all earlier layers) and returns what changed.
+ * When [stats] is given, wasted space and layer bytes are recorded in it.
+ */
+private fun applyLayer(layer: LayerInput, currentFiles: LinkedHashMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
+    val changesInLayer = LinkedHashMap<String, ChangeType>()
+    val removedEntries = LinkedHashMap<String, TarFileEntry>()
+
+    // Process opaque whiteouts first, then regular whiteouts, then normal entries
+    val opaqueDirs = ArrayList<String>()
+    val whiteouts = ArrayList<String>()
+    val regularEntries = ArrayList<TarFileEntry>()
+
+    for (entry in layer.entries) {
+        when {
+            entry.name == ".wh..wh..opq" -> {
+                val parent = entry.path.substringBeforeLast('/', "")
+                opaqueDirs += parent
+            }
+
+            entry.name.startsWith(".wh.") -> {
+                val targetName = entry.name.removePrefix(".wh.")
+                val parent = entry.path.substringBeforeLast('/', "")
+                val targetPath = if (parent.isEmpty()) targetName else "$parent/$targetName"
+                whiteouts += targetPath
+            }
+
+            else -> regularEntries += entry
+        }
+    }
+
+    fun remove(paths: List<String>) {
+        for (path in paths) {
+            val prev = currentFiles.remove(path) ?: continue
+            if (stats != null) {
+                if (!prev.isDir && prev.size > 0L) {
+                    stats.wastedByPath[path] = (stats.wastedByPath[path] ?: 0L) + prev.size
+                }
+                stats.countByPath[path] = (stats.countByPath[path] ?: 1) + 1
+            }
+            removedEntries[path] = prev
+            changesInLayer[path] = ChangeType.REMOVED
+        }
+    }
+
+    for (dir in opaqueDirs) {
+        val prefix = if (dir.isEmpty()) "" else "$dir/"
+        remove(currentFiles.keys.filter { it.startsWith(prefix) })
+    }
+
+    fun markRemoved(targetPath: String, includeSelf: Boolean = true) {
+        val prefix = "$targetPath/"
+        remove(currentFiles.keys.filter { (includeSelf && it == targetPath) || it.startsWith(prefix) })
+    }
+
+    for (targetPath in whiteouts) {
+        markRemoved(targetPath)
+    }
+
+    for (entry in regularEntries) {
+        if (stats != null && !entry.isDir && !entry.isSymlink) {
+            stats.totalLayerBytes += entry.size
+        }
+        // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
+        // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
+        if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
+            markRemoved(entry.path, includeSelf = false)
+        }
+        var ancestor = entry.path.substringBeforeLast('/', "")
+        while (ancestor.isNotEmpty()) {
+            val existing = currentFiles[ancestor]
+            if (existing != null && !existing.isDir) markRemoved(ancestor)
+            ancestor = ancestor.substringBeforeLast('/', "")
+        }
+        val prev = currentFiles[entry.path]
+        val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
+        if (prev != null) {
+            if (stats != null) {
+                if (!prev.isDir && prev.size > 0L) {
+                    stats.wastedByPath[entry.path] = (stats.wastedByPath[entry.path] ?: 0L) + prev.size
+                }
+                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 1) + 1
+            }
+            changesInLayer[entry.path] = ChangeType.MODIFIED
+        } else if (wasRemovedInSameLayer) {
+            removedEntries.remove(entry.path)
+            changesInLayer[entry.path] = ChangeType.MODIFIED
+        } else {
+            if (stats != null) {
+                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 0) + 1
+            }
+            changesInLayer[entry.path] = ChangeType.ADDED
+        }
+        currentFiles[entry.path] = entry
+    }
+    return LayerDelta(changesInLayer, removedEntries)
+}
+
+/** Builds the tree of the cumulative filesystem [currentFiles], marking the changes of [delta]. */
+private fun buildLayerTree(currentFiles: Map<String, TarFileEntry>, delta: LayerDelta): TreeNode {
+    val root = TreeNode(
+        name = "/",
+        path = "",
+        isDir = true,
+        size = 0L,
+        mode = 0b111_101_101,
+        uid = 0L,
+        gid = 0L,
+        change = ChangeType.UNCHANGED,
+    )
+
+    fun ensureParentDirs(path: String): TreeNode {
+        val parts = path.split('/')
+        var node = root
+        var acc = ""
+        for (i in 0 until parts.size - 1) {
+            val part = parts[i]
+            acc = if (acc.isEmpty()) part else "$acc/$part"
+            node = node.children.getOrPut(part) {
+                TreeNode(
+                    name = part,
+                    path = acc,
+                    isDir = true,
+                    size = 0L,
+                    mode = 0b111_101_101,
+                    uid = 0L,
+                    gid = 0L,
+                    change = ChangeType.UNCHANGED,
+                )
+            }
+        }
+        return node
+    }
+
+    for ((path, entry) in currentFiles) {
+        val parent = ensureParentDirs(path)
+        val change = delta.changes[path] ?: ChangeType.UNCHANGED
+        val existing = parent.children[entry.name]
+        if (existing != null) {
+            existing.isDir = entry.isDir
+            existing.size = entry.size
+            existing.mode = entry.mode
+            existing.uid = entry.uid
+            existing.gid = entry.gid
+            existing.isSymlink = entry.isSymlink
+            existing.linkName = entry.linkName
+            existing.change = change
+        } else {
+            parent.children[entry.name] = TreeNode(
+                name = entry.name,
+                path = entry.path,
+                isDir = entry.isDir,
+                size = entry.size,
+                mode = entry.mode,
+                uid = entry.uid,
+                gid = entry.gid,
+                isSymlink = entry.isSymlink,
+                linkName = entry.linkName,
+                change = change,
+            )
+        }
+    }
+
+    for ((path, entry) in delta.removedEntries) {
+        val parent = ensureParentDirs(path)
+        if (entry.name !in parent.children) {
+            parent.children[entry.name] = TreeNode(
+                name = entry.name,
+                path = entry.path,
+                isDir = entry.isDir,
+                size = entry.size,
+                mode = entry.mode,
+                uid = entry.uid,
+                gid = entry.gid,
+                isSymlink = entry.isSymlink,
+                linkName = entry.linkName,
+                change = ChangeType.REMOVED,
+            )
+        }
+    }
+
+    root.recomputeDirSizes()
+    return root
+}
+
+/**
+ * Builds per-layer snapshot trees on demand. Only each layer's own tar entries are kept; the cumulative tree of a
+ * layer is rebuilt by replaying the layers up to it, and only the few most recently used trees are retained, so
+ * memory stays proportional to the number of entries instead of layers x files.
+ */
+internal class LayerSnapshots(private val layers: List<LayerInput>) {
+    private var replayedUpTo = -1
+    private var replayedFiles = LinkedHashMap<String, TarFileEntry>()
+    private val cache = object : LinkedHashMap<Int, TreeNode>(CACHE_SIZE + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, TreeNode>): Boolean = size > CACHE_SIZE
+    }
+
+    /** Returns the cumulative filesystem tree of the layer at [position], building it if it is not cached. */
+    @Synchronized
+    fun treeAt(position: Int): TreeNode {
+        cache[position]?.let { return it }
+        require(position in layers.indices) { "No layer at position $position" }
+        if (position <= replayedUpTo) {
+            replayedFiles = LinkedHashMap()
+            replayedUpTo = -1
+        }
+        while (replayedUpTo < position - 1) {
+            replayedUpTo++
+            applyLayer(layers[replayedUpTo], replayedFiles, stats = null)
+        }
+        val delta = applyLayer(layers[position], replayedFiles, stats = null)
+        replayedUpTo = position
+        val tree = buildLayerTree(replayedFiles, delta)
+        cache[position] = tree
+        return tree
+    }
+
+    private companion object {
+        const val CACHE_SIZE = 2
+    }
+}
+
+/**
+ * Diffs [layers] in order and returns the analysis. Per-layer trees are not built here; [AnalyzedLayer.tree] builds
+ * them on demand. Fails with [IllegalStateException] when the layers hold more than [maxEntries] tar entries.
+ */
 internal fun buildDiveAnalysis(
     imageName: String,
     digest: String,
     architecture: String,
     os: String,
     layers: List<LayerInput>,
+    maxEntries: Int = MAX_DIVE_ENTRIES,
 ): DiveAnalysis {
+    val totalEntries = layers.sumOf { it.entries.size.toLong() }
+    check(totalEntries <= maxEntries) {
+        "Image has $totalEntries filesystem entries across ${layers.size} layers, more than the $maxEntries " +
+            "kirc dive can analyze"
+    }
     val currentFiles = LinkedHashMap<String, TarFileEntry>()
-    val wastedByPath = HashMap<String, Long>()
-    val countByPath = HashMap<String, Int>()
-    var totalLayerBytes = 0L
+    val stats = WasteStats()
+    val wastedByPath = stats.wastedByPath
+    val countByPath = stats.countByPath
+    val snapshots = LayerSnapshots(layers)
     val analyzedLayers = ArrayList<AnalyzedLayer>(layers.size)
 
-    for (layer in layers) {
-        val changesInLayer = LinkedHashMap<String, ChangeType>()
-        val removedEntries = LinkedHashMap<String, TarFileEntry>()
-
-        // Process opaque whiteouts first, then regular whiteouts, then normal entries
-        val opaqueDirs = ArrayList<String>()
-        val whiteouts = ArrayList<String>()
-        val regularEntries = ArrayList<TarFileEntry>()
-
-        for (entry in layer.entries) {
-            when {
-                entry.name == ".wh..wh..opq" -> {
-                    val parent = entry.path.substringBeforeLast('/', "")
-                    opaqueDirs += parent
-                }
-
-                entry.name.startsWith(".wh.") -> {
-                    val targetName = entry.name.removePrefix(".wh.")
-                    val parent = entry.path.substringBeforeLast('/', "")
-                    val targetPath = if (parent.isEmpty()) targetName else "$parent/$targetName"
-                    whiteouts += targetPath
-                }
-
-                else -> regularEntries += entry
-            }
-        }
-
-        fun markRemoved(targetPath: String, includeSelf: Boolean = true) {
-            val prefix = "$targetPath/"
-            val toRemove = currentFiles.keys.filter { (includeSelf && it == targetPath) || it.startsWith(prefix) }
-            for (path in toRemove) {
-                val prev = currentFiles.remove(path) ?: continue
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[path] = (wastedByPath[path] ?: 0L) + prev.size
-                }
-                countByPath[path] = (countByPath[path] ?: 1) + 1
-                removedEntries[path] = prev
-                changesInLayer[path] = ChangeType.REMOVED
-            }
-        }
-
-        for (dir in opaqueDirs) {
-            val prefix = if (dir.isEmpty()) "" else "$dir/"
-            val toRemove = currentFiles.keys.filter { it.startsWith(prefix) }
-            for (path in toRemove) {
-                val prev = currentFiles.remove(path) ?: continue
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[path] = (wastedByPath[path] ?: 0L) + prev.size
-                }
-                countByPath[path] = (countByPath[path] ?: 1) + 1
-                removedEntries[path] = prev
-                changesInLayer[path] = ChangeType.REMOVED
-            }
-        }
-
-        for (targetPath in whiteouts) {
-            markRemoved(targetPath)
-        }
-
-        for (entry in regularEntries) {
-            if (!entry.isDir && !entry.isSymlink) {
-                totalLayerBytes += entry.size
-            }
-            // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
-            // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
-            if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
-                markRemoved(entry.path, includeSelf = false)
-            }
-            var ancestor = entry.path.substringBeforeLast('/', "")
-            while (ancestor.isNotEmpty()) {
-                val existing = currentFiles[ancestor]
-                if (existing != null && !existing.isDir) markRemoved(ancestor)
-                ancestor = ancestor.substringBeforeLast('/', "")
-            }
-            val prev = currentFiles[entry.path]
-            val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
-            if (prev != null) {
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[entry.path] = (wastedByPath[entry.path] ?: 0L) + prev.size
-                }
-                countByPath[entry.path] = (countByPath[entry.path] ?: 1) + 1
-                changesInLayer[entry.path] = ChangeType.MODIFIED
-            } else if (wasRemovedInSameLayer) {
-                removedEntries.remove(entry.path)
-                changesInLayer[entry.path] = ChangeType.MODIFIED
-            } else {
-                countByPath[entry.path] = (countByPath[entry.path] ?: 0) + 1
-                changesInLayer[entry.path] = ChangeType.ADDED
-            }
-            currentFiles[entry.path] = entry
-        }
-
-        val root = TreeNode(
-            name = "/",
-            path = "",
-            isDir = true,
-            size = 0L,
-            mode = 0b111_101_101,
-            uid = 0L,
-            gid = 0L,
-            change = ChangeType.UNCHANGED,
-        )
-
-        fun ensureParentDirs(path: String): TreeNode {
-            val parts = path.split('/')
-            var node = root
-            var acc = ""
-            for (i in 0 until parts.size - 1) {
-                val part = parts[i]
-                acc = if (acc.isEmpty()) part else "$acc/$part"
-                node = node.children.getOrPut(part) {
-                    TreeNode(
-                        name = part,
-                        path = acc,
-                        isDir = true,
-                        size = 0L,
-                        mode = 0b111_101_101,
-                        uid = 0L,
-                        gid = 0L,
-                        change = ChangeType.UNCHANGED,
-                    )
-                }
-            }
-            return node
-        }
-
-        for ((path, entry) in currentFiles) {
-            val parent = ensureParentDirs(path)
-            val change = changesInLayer[path] ?: ChangeType.UNCHANGED
-            val existing = parent.children[entry.name]
-            if (existing != null) {
-                existing.isDir = entry.isDir
-                existing.size = entry.size
-                existing.mode = entry.mode
-                existing.uid = entry.uid
-                existing.gid = entry.gid
-                existing.isSymlink = entry.isSymlink
-                existing.linkName = entry.linkName
-                existing.change = change
-            } else {
-                parent.children[entry.name] = TreeNode(
-                    name = entry.name,
-                    path = entry.path,
-                    isDir = entry.isDir,
-                    size = entry.size,
-                    mode = entry.mode,
-                    uid = entry.uid,
-                    gid = entry.gid,
-                    isSymlink = entry.isSymlink,
-                    linkName = entry.linkName,
-                    change = change,
-                )
-            }
-        }
-
-        for ((path, entry) in removedEntries) {
-            val parent = ensureParentDirs(path)
-            if (entry.name !in parent.children) {
-                parent.children[entry.name] = TreeNode(
-                    name = entry.name,
-                    path = entry.path,
-                    isDir = entry.isDir,
-                    size = entry.size,
-                    mode = entry.mode,
-                    uid = entry.uid,
-                    gid = entry.gid,
-                    isSymlink = entry.isSymlink,
-                    linkName = entry.linkName,
-                    change = ChangeType.REMOVED,
-                )
-            }
-        }
-
-        root.recomputeDirSizes()
-
+    for ((position, layer) in layers.withIndex()) {
+        val changes = applyLayer(layer, currentFiles, stats).changes.values
         analyzedLayers += AnalyzedLayer(
             index = layer.index,
             digest = layer.digest,
             shortId = layer.digest.removePrefix("sha256:").take(12),
             sizeBytes = layer.sizeBytes,
             command = layer.command,
-            tree = root,
-            addedCount = changesInLayer.values.count { it == ChangeType.ADDED },
-            modifiedCount = changesInLayer.values.count { it == ChangeType.MODIFIED },
-            removedCount = changesInLayer.values.count { it == ChangeType.REMOVED },
+            addedCount = changes.count { it == ChangeType.ADDED },
+            modifiedCount = changes.count { it == ChangeType.MODIFIED },
+            removedCount = changes.count { it == ChangeType.REMOVED },
+            position = position,
+            snapshots = snapshots,
         )
     }
+    val totalLayerBytes = stats.totalLayerBytes
 
     val totalImageSize = currentFiles.values.filter { !it.isDir && !it.isSymlink }.sumOf { it.size }
     val wastedBytes = wastedByPath.values.sum()
