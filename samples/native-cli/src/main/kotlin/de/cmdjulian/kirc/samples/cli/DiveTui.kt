@@ -505,7 +505,21 @@ internal object DiveTui {
         data object Eof : InputEvent
     }
 
-    fun run(analysis: DiveAnalysis) {
+    /**
+     * Runs the interactive explorer for [analysis] until the user quits.
+     *
+     * Frames are written to stdout while keys are read from the controlling TTY, so stdout must be a terminal:
+     * when [stdoutIsTerminal] reports otherwise (e.g. `kirc dive img > out.txt` or `kirc dive img | head`) this
+     * fails with a [CliExecutionError] before the TTY is switched to raw mode, instead of writing escape sequences
+     * into the file or pipe while the terminal sits in raw mode.
+     */
+    fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+        if (!stdoutIsTerminal()) {
+            throw CliExecutionError(
+                "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
+                statusCode = 2,
+            )
+        }
         val terminal = Terminal()
         val state = DiveState(analysis)
         val out = System.out
@@ -589,6 +603,18 @@ internal object DiveTui {
             }
         }
     }
+
+    /**
+     * Whether this process's stdout is a terminal. Asks a child `sh` that inherits stdout (`[ -t 1 ]`), so a piped
+     * stdin (e.g. `oci-archive:-`) does not count against it; falls back to [System.console] when `sh` is unavailable.
+     */
+    internal fun isStdoutTerminal(): Boolean = runCatching {
+        ProcessBuilder("sh", "-c", "[ -t 1 ]")
+            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+            .waitFor() == 0
+    }.getOrElse { System.console() != null }
 
     private fun restoreTerminal(out: PrintStream, savedStty: String?) {
         if (savedStty != null) {

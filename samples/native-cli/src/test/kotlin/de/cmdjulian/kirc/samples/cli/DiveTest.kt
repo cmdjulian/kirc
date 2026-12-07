@@ -17,6 +17,19 @@ import java.time.Duration
 
 class DiveTest {
     @Test
+    fun `interactive dive refuses to start when stdout is not a terminal`() {
+        val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", emptyList())
+        val error = shouldThrow<CliExecutionError> { DiveTui.run(analysis, stdoutIsTerminal = { false }) }
+        error.message shouldContain "stdout is not a terminal"
+        error.message shouldContain "--ci or --json"
+    }
+
+    @Test
+    fun `isStdoutTerminal is false when stdout is captured by the test runner`() {
+        DiveTui.isStdoutTerminal() shouldBe false
+    }
+
+    @Test
     fun `normalizeTarPath and formatUnixMode handle tar paths and POSIX modes`() {
         normalizeTarPath("./app/bin/run") shouldBe "app/bin/run"
         normalizeTarPath("/etc/") shouldBe "etc"
