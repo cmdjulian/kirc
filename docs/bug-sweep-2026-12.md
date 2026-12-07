@@ -138,6 +138,82 @@ starts downloading, so the test expects that `IOException` and still checks the 
 - T12 (`image/ImageOperations.kt:513`, registry-less export ignores `ExportOption.parallelism`): accurate (that path
   builds `ArchiveWriter` with parallelism 1), but verification judged it not a correctness defect.
 
+## Fourth pass (2026-12): CLI and kirc dive
+
+A fourth find round over the CLI (`samples/native-cli`), with a focus on the new `kirc dive` (#230) and the transport
+auto-detection (#231), on main at `e892183` produced 58 candidates, 38 after deduplication. 33 were confirmed and fixed
+on `fix/sweep4-cli-dive`; 5 were refuted; none were confirmed and left unfixed. Locations refer to `e892183`; `cli/` is
+`samples/native-cli/src/main/kotlin/de/cmdjulian/kirc/samples/cli/`, `auth/` is `kirc/src/main/kotlin/de/cmdjulian/kirc/auth/`.
+
+| id | severity | file:line | issue | fix |
+|---|---|---|---|---|
+| U01 | major | `cli/DiveCommand.kt:99` | Registry dive downloaded every platform of a multi-arch index, then analysed one, which could differ from the resolved one | `9cc892c` |
+| U02 | major | `cli/DiveCommand.kt:89` | `kirc dive` on a registry image leaked the full temp download in `/tmp` when interrupted (Ctrl+C, SIGTERM) | `6430118` |
+| U13 | major | `cli/DiveTui.kt:1040` | Untrusted file names, link targets, history commands and config os/arch reached the terminal unescaped (ANSI/OSC injection in the TUI and in `--ci` output) | `ab253a2` |
+| U17 | major | `cli/Transport.kt:103` | Unprefixed image references were hijacked by same-named local files or directories; as a destination, an existing directory or file was overwritten | `82c712b` |
+| U24 | major | `cli/CopyCommand.kt:408` | Archive export to stdout (`oci-archive:-`, `docker-archive:-`) ignored write errors: a truncated archive was reported as success with exit 0 | `5d25bca` |
+| U27 | major | `cli/MutateCommand.kt:147` | `kirc mutate` on a multi-platform tag replaced the index with a single-platform manifest, dropping all other platforms | `79278f8` |
+| U29 | major | `cli/LogoutCommand.kt:28` | `kirc logout --all` reported success but left every credential stored in `credsStore` / `credHelpers` | `5b0f880` |
+| U34 | major | `cli/DiveCommand.kt:136` | `kirc dive docker-daemon:...` never closed the `DaemonImageSource`, leaving a spooled tar of the whole image in `/tmp` on every run | `ead6199` |
+| U03 | minor | `cli/DiveAnalyzer.kt:559` | A file or symlink replacing a directory kept the old directory's contents | `3105ef6` |
+| U04 | minor | `cli/DiveAnalyzer.kt:596` | Per-layer cumulative snapshot trees made memory grow with layers x files; a manifest repeating one empty layer caused an OOM | `b8efbf8` |
+| U05 | minor | `cli/DiveAnalyzer.kt:510` | Whiteout and opaque-dir handling scanned all current files for every whiteout: O(whiteouts x files) hang | `ce66997` |
+| U06 | minor | `cli/DiveAnalyzer.kt:546` | Unchanged directories re-listed in a later layer were counted as MODIFIED | `89721fe` |
+| U07 | minor | `cli/DiveAnalyzer.kt:266` | `oci:` dive silently picked the first image of a multi-image layout | `806f258` |
+| U08 | minor | `cli/DiveAnalyzer.kt:418` | An explicit `--platform` the local layout or archive did not contain silently analysed a different platform | `57db1f2` |
+| U09 | minor | `cli/DiveAnalyzer.kt:284` | Local OCI and dir layouts were analysed without digest or size verification, so truncated layers gave complete-looking results | `d55fefd` |
+| U10 | minor | `cli/DiveAnalyzer.kt:227` | Backslashes in tar names were turned into path separators | `6e46e24` |
+| U11 | minor | `cli/DiveAnalyzer.kt:197` | Unbounded per-entry retention let a small crafted layer exhaust memory | `5df496a` |
+| U12 | minor | `cli/DiveTui.kt:674` | TUI crashed on wide terminals with 17 or fewer rows: `coerceIn(5, bodyHeight - 12)` got an empty range | `30db824` |
+| U15 | minor | `cli/DiveTui.kt:514` | Interactive mode did not check that stdout is a terminal: redirected output got escape codes while the tty sat in raw mode | `3d80a45` |
+| U16 | minor | `cli/DiveTui.kt:467` | The key decoder treated each byte as a char: non-ASCII input became mojibake and raw control bytes went into the filter and were echoed | `9b7e42c` |
+| U18 | minor | `cli/SyncCommand.kt:59` | `kirc sync` reused one `ProgressRenderer` for every tag: the previous tag's summary was overwritten and shared layers showed stale status | `7470bf7` |
+| U19 | minor | `cli/Transport.kt:72` | An unprefixed `.tar.bz2` destination was written as an uncompressed tar with a `.bz2` name | `b8fb7c5` |
+| U20 | minor | `cli/Transport.kt:109` | Local path auto-detection failed for Windows paths (a release target): `C:\out\a.tar` was parsed as a registry reference | `8ca546a` |
+| U21 | minor | `cli/ProgressRenderer.kt:107` | `formatBytes` rounded just-below-unit values to `1024.0 KiB` / `1024.0 MiB` | `35bf696` |
+| U25 | minor | `cli/Main.kt:25` | Ctrl+C or SIGTERM during copy/inspect left multi-GB temp files behind: the CLI had no cancel-on-signal path, so library `finally` blocks never ran | `6656eb2` |
+| U26 | minor | `cli/UpdateCommand.kt:236` | `kirc update` always failed for the new `kirc-jvm` executable (and would have replaced it with a bare JAR) | `35ce637` |
+| U28 | minor | `cli/ProgressRenderer.kt:84` | Console progress broke once a copy had more blobs than terminal rows: each redraw scrolled and duplicated the whole block | `baf8221` |
+| U30 | minor | `cli/CliTables.kt:239` | `kirc inspect --plain` wrote untrusted image metadata to the terminal unsanitized (escape-sequence injection) | `b5ed1d7` |
+| U31 | minor | `cli/MutateCommand.kt:124` | `kirc mutate --append` loaded the whole layer, and its gzip copy, into heap arrays: large layers failed with `OutOfMemoryError` | `a4bb912` |
+| U32 | minor | `auth/Authorizer.kt:273` | A bearer token with a character no HTTP header allows escaped as a raw `IllegalArgumentException` (whose message held the token), and the bad token stayed cached | `4c4642b` |
+| U36 | minor | `cli/DiveAnalyzer.kt:264` | Dive's `IllegalStateException` errors (unknown tag, empty index, no platform, missing config) ended as an uncaught stack trace | `f9be894` |
+| U37 | minor | `cli/DiveAnalyzer.kt:579` | Very deep tar paths caused quadratic path-string memory in `ensureParentDirs` and a `StackOverflowError` in the recursive tree walks | `7acf213` |
+| U38 | minor | `cli/DiveTui.kt:1023` | The UID:GID column was truncated with `take()`, which silently showed wrong ids | `71e210f` |
+
+Each fix was developed alone against `e892183`; combining them needed these adjustments:
+
+- U03, U05 and U06 changed the per-layer loop that U04 moved into `applyLayer`; they were ported there (U05's sorted
+  `TreeMap` now also backs `LayerSnapshots`).
+- U08 throws `PlatformNotFoundException` for an explicit `--platform` without match, so U01's regression test now expects
+  that instead of `IllegalStateException`.
+- U13 (dive) and U30 (inspect) each added an `internal sanitizeForTerminal` in the same package, which did not compile;
+  `3e810b1` keeps one function with `keepTabs`, `keepNewlines` and `whitespaceAsSpace` (inspect keeps tabs as before).
+- U04 added a fixed 5,000,000 entry cap that threw `IllegalStateException`, U11 the configurable `--max-entries`, and U36
+  turned dive's `IllegalStateException`s into kirc messages. `7fddb54` makes both entry checks follow `--max-entries`,
+  throw `DiveLimitExceededException` and print it as a one-line kirc error.
+- U36 vs U07: the OCI-layout root selection keeps U07's `IllegalArgumentException` (printed as `kirc: ...`, exit 2) with
+  its list of available images, plus an explicit "Empty index.json" message; a missing index entry is a `CliExecutionError`.
+- U37 vs U11: a path longer than `--max-path-length` fails the analysis (U11, configurable) instead of being skipped;
+  U37's depth cap (more than 256 components skipped with a warning) and its iterative tree walks are kept.
+- U20 was merged into U17's stricter unprefixed-path detection (Windows drive and `.\` / `..\` paths count as explicit
+  path syntax); U18 and U28 share one `onBlobEvent` entry point and `finish()` clears U28's live-area map.
+
+**Refuted:**
+
+- U14 (`cli/DiveTui.kt:551`, the TUI forks an `stty size` process every 100 ms while idle): the mechanism is real (about
+  10 `stty` processes per second while idle), but it is not a correctness defect and the claimed harms were not shown.
+- U22 (`samples/native-cli/smoke-test.sh:137`, dive tests and smoke test would pass with dive broken): a test-coverage
+  complaint that names no defect in the shipped code; part of the claim about which paths the smoke test runs was wrong.
+- U23 (`.github/workflows/release.yml:77`, JVM artifacts built without `-Pversion` may embed a version other than the
+  release tag): with two tags on one commit `git describe --tags --match 'v*'` returns the release tag, so the mismatch
+  does not happen in a realistic case.
+- U33 (`kirc/.../archive/BlobPrefetcher.kt:159`, a caller interrupt while a spooled blob is appended surfaces as
+  `ClosedByInterruptException`): `Files.newInputStream` on the default file system is not closed by an interrupt
+  (checked on JDK 21 and 25), so the reported exception does not occur.
+- U35 (`cli/DiveAnalyzer.kt:355`, `DiveImageSink` swallows digest or size mismatches): the mismatch is raised when
+  `readTarEntries` closes the stream chain, before `drainQuietly` runs, so corrupted layers do fail.
+
 ## 1. Scope and method
 
 **Scope.** `kirc` (core), `kirc-coroutines`, `kirc-reactor`; the threading parts of `kirc-kotlin`; the parts of `kirc-testing` that could make tests lie. The focus was interrupt handling, cancellation, thread and resource lifecycle, plus exception mapping, retry correctness, digest verification and memory bounds where they touch those paths.
