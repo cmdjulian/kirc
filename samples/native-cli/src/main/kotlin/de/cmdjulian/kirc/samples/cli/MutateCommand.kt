@@ -19,10 +19,9 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
 import de.cmdjulian.kirc.model.Tag
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.DigestInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -123,17 +122,14 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val layers = manifest.layers.toMutableList()
 
             for (layerPath in appendLayers) {
-                val rawBytes = Files.readAllBytes(layerPath)
-                val (tarBytes, gzBytes) = if (isGzip(rawBytes)) {
-                    GZIPInputStream(ByteArrayInputStream(rawBytes)).readAllBytes() to rawBytes
-                } else {
-                    val out = ByteArrayOutputStream()
-                    GZIPOutputStream(out).use { it.write(rawBytes) }
-                    rawBytes to out.toByteArray()
+                val prepared = prepareAppendedLayer(layerPath)
+                try {
+                    diffIds += prepared.diffId
+                    val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
+                    layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
+                } finally {
+                    if (prepared.temporary) Files.deleteIfExists(prepared.blob)
                 }
-                diffIds += Digest.of(tarBytes)
-                val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(gzBytes))
-                layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
             }
 
             val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
@@ -212,6 +208,37 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
         return map.entries.map { (k, v) -> "$k=$v" }
     }
-
-    private fun isGzip(bytes: ByteArray): Boolean = bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
 }
+
+/**
+ * A layer file ready to append: [diffId] is the digest of the uncompressed tar, [blob] the gzip file to push.
+ * When [temporary] is true, [blob] is a temp file the caller deletes after the push.
+ */
+internal class AppendedLayer(val diffId: Digest, val blob: Path, val temporary: Boolean)
+
+/**
+ * Prepares [layerPath] (a tar or tar.gz) for appending, streaming it so memory use stays bounded whatever the layer
+ * size: a gzip file is decompressed only to compute its diffID and is pushed as is; a plain tar is gzipped to a temp
+ * file while its diffID is computed.
+ */
+internal fun prepareAppendedLayer(layerPath: Path): AppendedLayer {
+    val magic = Files.newInputStream(layerPath).use { it.readNBytes(2) }
+    val isGzip = magic.size == 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
+    if (isGzip) {
+        val diffId = GZIPInputStream(Files.newInputStream(layerPath), STREAM_BUFFER).use { Digest.compute(it) }
+        return AppendedLayer(diffId, layerPath, temporary = false)
+    }
+    val tmp = Files.createTempFile("kirc-layer-", ".tar.gz")
+    try {
+        val sha = Digest.Algorithm.SHA256.newMessageDigest()
+        DigestInputStream(Files.newInputStream(layerPath), sha).use { input ->
+            GZIPOutputStream(Files.newOutputStream(tmp), STREAM_BUFFER).use { output -> input.transferTo(output) }
+        }
+        return AppendedLayer(Digest.parse("sha256:" + sha.digest().toHexString()), tmp, temporary = true)
+    } catch (e: Throwable) {
+        Files.deleteIfExists(tmp)
+        throw e
+    }
+}
+
+private const val STREAM_BUFFER = 64 * 1024

@@ -13,6 +13,8 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -21,12 +23,18 @@ import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.nio.file.Files
+import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 
 class MutateCommandTest {
     @Test
@@ -167,5 +175,41 @@ class MutateCommandTest {
         }
 
         override fun close() = server.stop(0)
+    }
+
+    @Test
+    fun `prepareAppendedLayer gzips a plain tar and digests the uncompressed content`(@TempDir dir: Path) {
+        val content = "plain layer content".repeat(1000).encodeToByteArray()
+        val layer = Files.write(dir.resolve("layer.tar"), content)
+
+        val prepared = prepareAppendedLayer(layer)
+        try {
+            prepared.diffId shouldBe Digest.of(content)
+            prepared.temporary.shouldBeTrue()
+            GZIPInputStream(Files.newInputStream(prepared.blob)).use { it.readAllBytes() } shouldBe content
+        } finally {
+            Files.deleteIfExists(prepared.blob)
+        }
+        Files.exists(layer).shouldBeTrue()
+    }
+
+    @Test
+    fun `prepareAppendedLayer streams a gzip layer larger than 2 GiB uncompressed`(@TempDir dir: Path) {
+        // 33 concatenated gzip members of 64 MiB zeros each: a few MiB on disk but 2.06 GiB uncompressed,
+        // more than a single byte array can hold.
+        val chunk = ByteArray(64 * 1024 * 1024)
+        val members = 33
+        val member = ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(chunk) } }.toByteArray()
+        val layer = dir.resolve("big.tar.gz")
+        Files.newOutputStream(layer).use { out -> repeat(members) { out.write(member) } }
+        val sha = MessageDigest.getInstance("SHA-256")
+        repeat(members) { sha.update(chunk) }
+        val expected = Digest.parse("sha256:" + sha.digest().toHexString())
+
+        val prepared = prepareAppendedLayer(layer)
+
+        prepared.diffId shouldBe expected
+        prepared.blob shouldBe layer
+        prepared.temporary.shouldBeFalse()
     }
 }
