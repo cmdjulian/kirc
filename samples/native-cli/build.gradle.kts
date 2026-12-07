@@ -99,6 +99,28 @@ tasks.register<Jar>("fatJar") {
     }
 }
 
+val fatJarTask = tasks.named<Jar>("fatJar")
+tasks.register("executableJar") {
+    group = "build"
+    description = "Builds a single-file self-executing JVM binary (shell stub + fat JAR) for Linux/macOS."
+    dependsOn(fatJarTask)
+    val inputJar = fatJarTask.flatMap { it.archiveFile }
+    val outFile = layout.buildDirectory.file("libs/kirc-$version")
+    inputs.file(inputJar)
+    outputs.file(outFile)
+    doLast {
+        val jarFile = inputJar.get().asFile
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        val stub = "#!/bin/sh\nexec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -jar \"\$0\" \"\$@\"\n"
+        target.outputStream().use { out ->
+            out.write(stub.toByteArray(Charsets.UTF_8))
+            jarFile.inputStream().use { it.copyTo(out) }
+        }
+        target.setExecutable(true, false)
+    }
+}
+
 val smokeScript = layout.projectDirectory.file("smoke-test.sh").asFile
 val registriesScript = rootProject.layout.projectDirectory.file("integration/registries.sh").asFile
 

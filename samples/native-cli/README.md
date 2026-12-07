@@ -12,7 +12,7 @@ Install the latest native binary into `/usr/local/bin/kirc`:
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
 ```
 
-Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`) or the runnable fat JAR (`kirc.jar`, Java 25+) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`).
+Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the versioned fat JAR (`kirc-<version>.jar` / `kirc.jar`, Java 25+), or the single-file executable JVM binary (`kirc-jvm` for Linux/macOS) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`).
 
 ### Build & Usage
 
@@ -20,6 +20,7 @@ Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-dar
 ./gradlew :samples:native-cli:nativeCompile          # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 25)
 ./gradlew :samples:native-cli:installDist            # JVM variant: build/install/kirc/bin/kirc
 ./gradlew :samples:native-cli:fatJar                 # standalone fat JAR: build/libs/native-cli-*-all.jar
+./gradlew :samples:native-cli:executableJar          # single-file executable JVM binary: build/libs/kirc-<version>
 
 # Inspect & list (rich terminal views by default; --json / --plain / -1 for scripts)
 kirc inspect alpine:3.21                             # Manifest Tree + Layers & Build History waterfall + config/labels/env
