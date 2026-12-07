@@ -180,12 +180,18 @@ class DiveTest {
         state.filterActive shouldBe false
         state.filterQuery shouldBe "e"
 
-        val frame = renderFrame(state, 100, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        val frame = renderFrame(state, 120, 28, Terminal(ansiLevel = AnsiLevel.NONE))
         frame shouldContain "Layers"
         frame shouldContain "Layer Details"
         frame shouldContain "Image Details"
         frame shouldContain "Current Layer Contents"
         frame shouldContain "example/app:1.0"
+
+        val narrowFrame = renderFrame(state, 90, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        narrowFrame shouldContain "Layers"
+        narrowFrame shouldContain "Details"
+        narrowFrame shouldContain "Current Layer Contents"
+        narrowFrame shouldContain "example/app:1.0"
 
         state.handleKey(DiveKey.Char('q')) shouldBe false
     }

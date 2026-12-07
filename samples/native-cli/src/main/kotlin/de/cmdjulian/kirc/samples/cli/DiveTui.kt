@@ -16,6 +16,8 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.PrintStream
 import java.util.Locale
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 internal enum class FocusPane {
     LAYERS,
@@ -468,6 +470,11 @@ private fun readEscapeSequence(input: InputStream): DiveKey {
 }
 
 internal object DiveTui {
+    private sealed interface InputEvent {
+        data class Key(val key: DiveKey) : InputEvent
+        data object Eof : InputEvent
+    }
+
     fun run(analysis: DiveAnalysis) {
         val terminal = Terminal()
         val state = DiveState(analysis)
@@ -481,29 +488,66 @@ internal object DiveTui {
         }
         Runtime.getRuntime().addShutdownHook(restoreHook)
 
+        val events = LinkedBlockingQueue<InputEvent>()
+        val readerThread = Thread.ofVirtual().name("kirc-dive-input").start {
+            try {
+                while (true) {
+                    val key = readKey(input)
+                    if (key == null) {
+                        events.put(InputEvent.Eof)
+                        break
+                    }
+                    events.put(InputEvent.Key(key))
+                }
+            } catch (_: Throwable) {
+                events.offer(InputEvent.Eof)
+            }
+        }
+
         try {
             runStty("raw", "-echo", "-ixon")
             out.print("\u001B[?1049h\u001B[?25l")
             out.flush()
 
+            var lastWidth = -1
+            var lastHeight = -1
+            var needsRender = true
+
             while (true) {
                 val (width, height) = terminalSize(terminal)
-                val bodyHeight = (height - 1).coerceAtLeast(12)
-                val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, bodyHeight - 12)
-                val filesPageSize = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
-                val layersPageSize = (layersHeight - 2).coerceAtLeast(3)
+                val resized = width != lastWidth || height != lastHeight
+                if (resized) {
+                    lastWidth = width
+                    lastHeight = height
+                    needsRender = true
+                }
 
-                state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, layersPageSize)
-                state.fileScroll = adjustScroll(state.selectedFileIndex, state.fileScroll, filesPageSize)
+                val (layersPageSize, filesPageSize) = computePageSizes(width, height)
+                if (needsRender) {
+                    state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, layersPageSize)
+                    state.fileScroll = adjustScroll(state.selectedFileIndex, state.fileScroll, filesPageSize)
 
-                val frame = renderFrame(state, width, height, terminal)
-                out.print(frame)
-                out.flush()
+                    val frame = buildString {
+                        if (resized) append("\u001B[2J")
+                        append(renderFrame(state, width, height, terminal))
+                    }
+                    out.print(frame)
+                    out.flush()
+                    needsRender = false
+                }
 
-                val key = readKey(input) ?: break
-                if (!state.handleKey(key, filesPageSize, layersPageSize)) break
+                val event = events.poll(100, TimeUnit.MILLISECONDS) ?: continue
+                when (event) {
+                    InputEvent.Eof -> break
+
+                    is InputEvent.Key -> {
+                        if (!state.handleKey(event.key, filesPageSize, layersPageSize)) break
+                        needsRender = true
+                    }
+                }
             }
         } finally {
+            readerThread.interrupt()
             runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
             restoreTerminal(out, savedStty)
             if (input !== System.`in`) {
@@ -552,14 +596,38 @@ internal object DiveTui {
     }
 }
 
+private const val STACKED_LAYOUT_THRESHOLD = 110
+
+private fun computePageSizes(width: Int, height: Int): Pair<Int, Int> {
+    val w = width.coerceAtLeast(50)
+    val h = height.coerceAtLeast(16)
+    val bodyHeight = h - 1
+    return if (w < STACKED_LAYOUT_THRESHOLD) {
+        val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
+        val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
+        val layersPage = (layersHeight - 2).coerceAtLeast(2)
+        val filesPage = (filesHeight - if (filesHeight >= 8) 4 else 2).coerceAtLeast(3)
+        layersPage to filesPage
+    } else {
+        val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
+        val layersPage = (layersHeight - 2).coerceAtLeast(3)
+        val filesPage = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
+        layersPage to filesPage
+    }
+}
+
 internal fun renderFrame(
     state: DiveState,
     width: Int,
     height: Int,
     terminal: Terminal = Terminal(ansiLevel = AnsiLevel.TRUECOLOR),
 ): String {
-    val w = width.coerceAtLeast(60)
+    val w = width.coerceAtLeast(50)
     val h = height.coerceAtLeast(16)
+    if (w < STACKED_LAYOUT_THRESHOLD) {
+        return renderStackedFrame(state, w, h, terminal)
+    }
     val autoLeftWidth = minOf(computeAutoLeftWidth(state.analysis), (w * 0.48).toInt())
     val desiredLeftWidth = state.splitPercent?.let { w * it / 100 } ?: autoLeftWidth
     val maxLeftWidth = (w - (w * 0.45).toInt().coerceAtLeast(40)).coerceAtLeast(30)
@@ -590,6 +658,54 @@ internal fun renderFrame(
     sb.append("\u001B[$h;1H")
     sb.append(renderFooter(state, w, terminal)).append("\u001B[K")
     return sb.toString()
+}
+
+private fun renderStackedFrame(state: DiveState, width: Int, height: Int, terminal: Terminal): String {
+    val bodyHeight = height - 1
+    val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+    val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
+    val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
+
+    val lines = ArrayList<String>(bodyHeight)
+    lines += renderLayersPane(state, width, layersHeight, terminal)
+    lines += renderCompactSummaryPane(state, width, detailsHeight, terminal)
+    lines += renderFilesPane(state, width, filesHeight, terminal)
+
+    val sb = StringBuilder(width * height * 2)
+    sb.append("\u001B[H")
+    for (row in 0 until bodyHeight) {
+        sb.append("\u001B[${row + 1};1H")
+        sb.append(lines.getOrElse(row) { " ".repeat(width) }).append("\u001B[K")
+    }
+    sb.append("\u001B[$height;1H")
+    sb.append(renderFooter(state, width, terminal)).append("\u001B[K")
+    return sb.toString()
+}
+
+private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+    val lines = ArrayList<String>(height)
+    lines += paneTitle("Details", false, width, terminal)
+    val a = state.analysis
+    val layer = state.currentLayer
+    val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)
+    val details = ArrayList<String>()
+    val summaryText = "${a.imageName} (${a.os}/${a.architecture}) | ${ProgressRenderer.formatBytes(a.totalSizeBytes)} | " +
+        "Eff: $effStr | Wasted: ${ProgressRenderer.formatBytes(a.wastedBytes)}"
+    details += kvLine("Image:", summaryText, width, terminal)
+    if (layer != null) {
+        details += kvLine(
+            "Layer #${layer.index}:",
+            "${ProgressRenderer.formatBytes(layer.sizeBytes)} | +${layer.addedCount} ~${layer.modifiedCount} -${layer.removedCount} | ${layer.digest}",
+            width,
+            terminal,
+        )
+        details += kvLine("Command:", layer.command, width, terminal)
+    }
+    val contentRows = (height - 1).coerceAtLeast(0)
+    for (i in 0 until contentRows) {
+        lines += details.getOrElse(i) { " ".repeat(width) }
+    }
+    return lines
 }
 
 private fun computeAutoLeftWidth(analysis: DiveAnalysis): Int {
