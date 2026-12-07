@@ -195,6 +195,17 @@ class CliTest {
     }
 
     @Test
+    fun `ProgressRenderer promotes values that round up to 1024 into the next unit`() {
+        ProgressRenderer.formatBytes(1023) shouldBe "1023 B"
+        ProgressRenderer.formatBytes(1_048_524) shouldBe "1023.9 KiB"
+        ProgressRenderer.formatBytes(1_048_575) shouldBe "1.0 MiB"
+        ProgressRenderer.formatBytes(1_073_741_823) shouldBe "1.0 GiB"
+        ProgressRenderer.formatBytes(1_048_576) shouldBe "1.0 MiB"
+        ProgressRenderer.formatSummary(1, 1, 1_048_575L, "pulled") shouldBe
+            "  1 manifests, 1 blobs, 1.0 MiB (1048575 bytes) pulled"
+    }
+
+    @Test
     fun `ProgressRenderer formats transfer summary with human-readable and raw byte counts`() {
         ProgressRenderer.formatSummary(5, 39, 0L, "pulled") shouldBe
             "  5 manifests, 39 blobs, 0 B (0 bytes) pulled"

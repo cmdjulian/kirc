@@ -122,11 +122,24 @@ internal class ProgressRenderer(
         internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
             "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
 
-        internal fun formatBytes(bytes: Long): String = when {
-            bytes >= 1L shl 30 -> "%.1f GiB".format(Locale.ROOT, bytes / (1L shl 30).toDouble())
-            bytes >= 1L shl 20 -> "%.1f MiB".format(Locale.ROOT, bytes / (1L shl 20).toDouble())
-            bytes >= 1L shl 10 -> "%.1f KiB".format(Locale.ROOT, bytes / (1L shl 10).toDouble())
-            else -> "$bytes B"
+        private val BYTE_UNITS = listOf("KiB", "MiB", "GiB")
+        private const val ROUNDED_UNIT_OVERFLOW = "1024.0"
+
+        /**
+         * Formats [bytes] with one decimal in the largest binary unit (up to GiB) that keeps the value below 1024.
+         *
+         * The unit is chosen after rounding, so values just below a unit boundary (e.g. 1048575 bytes) render as
+         * `1.0 MiB` rather than `1024.0 KiB`.
+         */
+        internal fun formatBytes(bytes: Long): String {
+            if (bytes < 1L shl 10) return "$bytes B"
+            for ((index, unit) in BYTE_UNITS.withIndex()) {
+                val value = bytes / (1L shl (10 * (index + 1))).toDouble()
+                val text = "%.1f".format(Locale.ROOT, value)
+                val isLastUnit = index == BYTE_UNITS.lastIndex
+                if (isLastUnit || (value < 1024.0 && text != ROUNDED_UNIT_OVERFLOW)) return "$text $unit"
+            }
+            error("unreachable")
         }
 
         private fun formatLine(state: BlobProgress): String {
