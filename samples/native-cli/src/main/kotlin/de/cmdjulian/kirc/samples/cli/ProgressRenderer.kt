@@ -31,11 +31,15 @@ internal class ProgressRenderer(
     private val lock = Any()
 
     fun onEvent(event: ProgressEvent) {
+        onBlobEvent(event.kind, event.descriptor.digest.hex.take(12), event.bytes, event.total)
+    }
+
+    /** Handles one blob event given by its parts; [onEvent] delegates here (separated so tests can drive it). */
+    internal fun onBlobEvent(kind: ProgressEvent.Kind, key: String, bytes: Long, total: Long) {
         if (quiet) return
-        val key = event.descriptor.digest.hex.take(12)
         if (!console) {
-            when (event.kind) {
-                ProgressEvent.Kind.COMPLETED -> out.println("  $key: done (${event.total} bytes)")
+            when (kind) {
+                ProgressEvent.Kind.COMPLETED -> out.println("  $key: done ($total bytes)")
                 ProgressEvent.Kind.EXISTED -> out.println("  $key: exists")
                 ProgressEvent.Kind.MOUNTED -> out.println("  $key: mounted")
                 else -> Unit
@@ -45,15 +49,15 @@ internal class ProgressRenderer(
         synchronized(lock) {
             val state = blobs.getOrPut(key) {
                 order += key
-                BlobProgress(key, event.total)
+                BlobProgress(key, total)
             }
-            when (event.kind) {
-                ProgressEvent.Kind.STARTED -> state.transferred = event.bytes
+            when (kind) {
+                ProgressEvent.Kind.STARTED -> state.transferred = bytes
 
-                ProgressEvent.Kind.PROGRESS -> state.transferred = event.bytes
+                ProgressEvent.Kind.PROGRESS -> state.transferred = bytes
 
                 ProgressEvent.Kind.COMPLETED -> {
-                    state.transferred = event.total
+                    state.transferred = total
                     state.status = "done"
                 }
 
@@ -70,15 +74,29 @@ internal class ProgressRenderer(
         }
     }
 
+    /**
+     * Draws the final state of the current transfer and prints its summary. Afterwards the renderer starts from a clean
+     * slate, so one instance can render several transfers in a row (e.g. one per tag in `sync`): the next transfer
+     * neither redraws over this summary nor shows blobs (or their final status) of earlier transfers.
+     */
     fun finish(action: String, result: TransferResult) {
+        finish(formatSummary(result.manifests.size, result.blobs.size, result.transferredBytes, action))
+    }
+
+    /** Like [finish] with a ready [summary] line (separated so tests can drive it). */
+    internal fun finish(summary: String) {
         if (quiet) return
         if (console) {
             synchronized(lock) {
                 redraw()
                 out.println()
+                blobs.clear()
+                order.clear()
+                drawnLines.set(0)
+                lastDrawNanos.set(0L)
             }
         }
-        out.println(formatSummary(result.manifests.size, result.blobs.size, result.transferredBytes, action))
+        out.println(summary)
     }
 
     private fun redraw() {
