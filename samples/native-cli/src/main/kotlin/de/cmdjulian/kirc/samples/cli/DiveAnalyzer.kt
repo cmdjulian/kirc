@@ -341,6 +341,7 @@ internal fun selectOciLayoutRoot(entries: List<Descriptor>, directory: Path, tag
             it.annotations[Annotations.REF_NAME] == tag || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == tag
         } ?: throw IllegalArgumentException("no image named $tag in $directory, available: ${names()}")
     }
+    if (entries.isEmpty()) throw IllegalArgumentException("Empty index.json in OCI layout $directory")
     return entries.singleOrNull()
         ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to analyse: ${names()}")
 }
@@ -501,7 +502,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
     fun buildAnalysis(imageName: String, manifestDesc: Descriptor, manifest: ImageManifest): DiveAnalysis {
         val configBytes = configs[manifest.config.digest]
-            ?: throw IllegalStateException("Missing config blob ${manifest.config.digest}")
+            ?: throw CliExecutionError("Missing config blob ${manifest.config.digest}")
         val config = ImageConfig.parse(configBytes)
         val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
         val layerInputs = manifest.layers.mapIndexed { index, layerDesc ->
@@ -558,7 +559,7 @@ private fun resolveManifest(
         val manifestDesc = when {
             best != null -> candidates.first { it.platform == best }
             selectedPlatform != null -> throw PlatformNotFoundException(selectedPlatform, available)
-            else -> candidates.firstOrNull() ?: throw IllegalStateException("No image manifest found in image index")
+            else -> candidates.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
         }
         return manifestDesc to ImageManifest.parse(readManifest(manifestDesc))
     }
