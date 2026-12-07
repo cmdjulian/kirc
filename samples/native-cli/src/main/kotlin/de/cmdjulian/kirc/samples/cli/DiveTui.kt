@@ -1030,6 +1030,12 @@ private fun summarizeLayerCommand(command: String): String {
     return s.replace(Regex("\\s+"), " ").trim()
 }
 
+/**
+ * Upper bound for the files pane's UID:GID column: two 32-bit ids (10 digits each) plus the colon.
+ * Anything longer is cut with an ellipsis so a truncated id never reads as a different, valid one.
+ */
+private const val MAX_UID_GID_WIDTH = 21
+
 private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
     val lines = ArrayList<String>(height)
     val active = state.focus == FocusPane.FILES
@@ -1043,7 +1049,7 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
     val showPerm = width >= 58
     val showUidGid = width >= 66
     val uidGidWidth = if (showUidGid) {
-        rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, 11) ?: 7
+        rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, MAX_UID_GID_WIDTH) ?: 7
     } else {
         0
     }
@@ -1081,8 +1087,8 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
             }
             val link = selected.linkName
             val linkInfo = if (selected.isSymlink && link != null) " -> ${sanitizeForTerminal(link)}" else ""
-            val sizeInfo = "(${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes)"
-            val detail = " /${sanitizeForTerminal(selected.path)}$linkInfo  $sizeInfo"
+            val sizeInfo = "${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes"
+            val detail = " /${sanitizeForTerminal(selected.path)}$linkInfo  ($sizeInfo, uid:gid ${selected.uid}:${selected.gid})"
             val maxDetail = (width - 4).coerceAtLeast(1)
             val truncated = truncatePlain(detail, maxDetail)
             val pad = (width - 3 - truncated.length).coerceAtLeast(0)
@@ -1104,7 +1110,7 @@ private fun formatFileRow(
     val sizeText = ProgressRenderer.formatBytes(node.size).padStart(9)
     val metaPlain = buildString {
         if (showPerm) append(formatUnixMode(node.mode, node.isDir, node.isSymlink)).append(' ')
-        if (uidGidWidth > 0) append("${node.uid}:${node.gid}".take(uidGidWidth).padStart(uidGidWidth)).append(' ')
+        if (uidGidWidth > 0) append(truncatePlain("${node.uid}:${node.gid}", uidGidWidth).padStart(uidGidWidth)).append(' ')
         append(sizeText).append("  ")
     }
     val treeWidth = (width - metaPlain.length).coerceAtLeast(6)

@@ -606,4 +606,30 @@ class DiveTest {
         state.handleKey(DiveKey.Backspace)
         state.filterQuery shouldBe "ü"
     }
+
+    @Test
+    fun `files pane shows long uid and gid values in full and in the selected-file footer`() {
+        val layer = LayerInput(
+            index = 0,
+            digest = "sha256:" + "3".repeat(64),
+            sizeBytes = 30L,
+            command = "COPY . /",
+            entries = listOf(
+                TarFileEntry("remap.txt", "remap.txt", isDir = false, size = 10L, mode = 0b110_100_100, uid = 100000, gid = 100000),
+                TarFileEntry("shift.txt", "shift.txt", isDir = false, size = 20L, mode = 0b110_100_100, uid = 1000680000, gid = 0),
+                TarFileEntry("zz.txt", "zz.txt", isDir = false, size = 0L, mode = 0b110_100_100, uid = Long.MAX_VALUE, gid = 10L),
+            ),
+        )
+        val state = DiveState(buildDiveAnalysis("example/ids:1.0", "sha256:root", "amd64", "linux", listOf(layer)))
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.visibleRows().first().node.name shouldBe "remap.txt"
+
+        val frame = renderFrame(state, 160, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        frame shouldContain "100000:100000"
+        frame shouldContain "1000680000:0 "
+        frame shouldContain "uid:gid 100000:100000"
+        // Ids that cannot fit even the widened column are visibly cut, never silently shortened
+        frame shouldContain "9223372036854775807:… "
+    }
 }
