@@ -10,6 +10,8 @@ import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnauthorizedException
 import kotlinx.coroutines.runBlocking
 import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.NoSuchFileException
 import kotlin.system.exitProcess
 
 internal class CliExecutionError(message: String, statusCode: Int = 1) :
@@ -48,6 +50,16 @@ fun main(args: Array<String>): Unit = runBlocking {
         exitProcess(err.statusCode)
     } catch (e: KircException) {
         val err = CliExecutionError(e.message ?: "registry error")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
+    } catch (e: NoSuchFileException) {
+        val target = e.file ?: e.message ?: "unknown path"
+        val err = CliExecutionError("file or directory not found: $target")
+        cli.echoFormattedHelp(err)
+        exitProcess(err.statusCode)
+    } catch (e: AccessDeniedException) {
+        val target = e.file ?: e.message ?: "unknown path"
+        val err = CliExecutionError("permission denied: $target")
         cli.echoFormattedHelp(err)
         exitProcess(err.statusCode)
     } catch (e: IOException) {

@@ -11,8 +11,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.nio.file.Files
 import java.nio.file.Path
 
 class CliTest {
@@ -58,6 +60,41 @@ class CliTest {
     fun `parseImageLocation rejects empty path after prefix`() {
         shouldThrow<UsageError> { parseImageLocation("oci:") }
         shouldThrow<UsageError> { parseImageLocation("oci::tag") }
+    }
+
+    @Test
+    fun `parseImageLocation auto-detects local archives and layout directories`(@TempDir dir: Path) {
+        val tar = dir.resolve("app.tar").also { Files.writeString(it, "dummy") }
+        parseImageLocation(tar.toString()).shouldBeInstanceOf<ImageLocation.OciArchive>().path shouldBe tar
+
+        val ociDir = Files.createDirectory(dir.resolve("oci-layout-dir")).also {
+            Files.writeString(it.resolve("oci-layout"), "{}")
+        }
+        parseImageLocation(ociDir.toString()).shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe ociDir
+
+        val plainDir = Files.createDirectory(dir.resolve("plain-dir")).also {
+            Files.writeString(it.resolve("manifest.json"), "{}")
+        }
+        parseImageLocation(plainDir.toString()).shouldBeInstanceOf<ImageLocation.DirLoc>().path shouldBe plainDir
+
+        val newTar = dir.resolve("new-export.tar.gz")
+        parseImageLocation(newTar.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe newTar
+
+        val newOciDir = dir.resolve("new-oci-dir")
+        parseImageLocation(newOciDir.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe newOciDir
+    }
+
+    @Test
+    fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
+        shouldThrow<UsageError> {
+            parseImageLocation("docker-archieve:backend.tar")
+        }.message shouldContain "docker-archive:"
+
+        shouldThrow<UsageError> {
+            parseImageLocation("missing-image-5.0.4.tar")
+        }.message shouldContain "local archive or path not found"
     }
 
     @Test

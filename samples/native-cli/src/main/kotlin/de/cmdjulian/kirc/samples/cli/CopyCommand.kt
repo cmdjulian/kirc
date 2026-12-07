@@ -74,7 +74,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
 
     override suspend fun run() {
         val src = parseImageLocation(sourceRaw)
-        val dest = parseImageLocation(destinationRaw)
+        val dest = parseImageLocation(destinationRaw, isDestination = true)
         val filter = platform.toFilter(all)
         val renderer = ProgressRenderer(quiet)
         val compression = resolveCompression()
