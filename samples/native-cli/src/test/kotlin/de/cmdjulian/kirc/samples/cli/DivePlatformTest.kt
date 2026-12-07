@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.samples.cli
 
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
@@ -33,7 +34,7 @@ class DivePlatformTest {
         val armV8 = layout.image("arm", "v8")
         layout.index(amd64 to "linux/amd64", armV8 to "linux/arm/v8")
 
-        val error = shouldThrow<IllegalStateException> {
+        val error = shouldThrow<PlatformNotFoundException> {
             runBlocking { analyzeOciLayout("test", dir, null, Platform.parse("linux/s390x"), 1) }
         }
         error.message shouldContain "linux/s390x"

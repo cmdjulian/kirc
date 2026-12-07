@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.samples.cli
 
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
@@ -321,11 +322,13 @@ internal suspend fun analyzeOciLayout(
     val configBytes = Files.readAllBytes(
         directory.resolve("blobs").resolve(manifest.config.digest.algorithm.value).resolve(manifest.config.digest.hex),
     )
+    val config = ImageConfig.parse(configBytes)
+    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
         manifest = manifest,
-        config = ImageConfig.parse(configBytes),
+        config = config,
         parallelism = parallelism,
     ) { layerDesc ->
         Files.newInputStream(directory.resolve("blobs").resolve(layerDesc.digest.algorithm.value).resolve(layerDesc.digest.hex))
@@ -340,11 +343,13 @@ internal suspend fun analyzeDirLayout(imageName: String, directory: Path, select
         dirSource.manifest(desc)
     }
     val configBytes = Files.readAllBytes(directory.resolve(manifest.config.digest.hex))
+    val config = ImageConfig.parse(configBytes)
+    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
         manifest = manifest,
-        config = ImageConfig.parse(configBytes),
+        config = config,
         parallelism = parallelism,
     ) { layerDesc ->
         Files.newInputStream(directory.resolve(layerDesc.digest.hex))
@@ -379,13 +384,14 @@ internal suspend fun analyzeImageSource(
     }
     val layerDigests = manifest.layers.map { it.digest }.toSet()
     val sink = DiveImageSink(manifest.config.digest, layerDigests)
-    val targetPlatform = selectedPlatform ?: Platform.current()
-    val filter = if (root.mediaType == MediaTypes.OCI_INDEX || root.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+    val filter = if (root.isIndex()) {
+        val targetPlatform = selectedPlatform ?: Platform.current()
         val index = ImageIndex.parse(rootBytes)
         val matchedDesc = index.manifests.firstOrNull { it.digest == manifestDesc.digest }
         matchedDesc?.platform?.let { PlatformFilter.single(it) } ?: PlatformFilter.single(targetPlatform)
     } else {
-        PlatformFilter.all()
+        // a single manifest is transferred whatever filter is used; a platform filter checks its config's platform
+        selectedPlatform?.let { PlatformFilter.single(it) } ?: PlatformFilter.all()
     }
     SuspendingImageOperations.copy(
         source = source,
@@ -461,11 +467,13 @@ private fun drainQuietly(input: InputStream) {
     }
 }
 
+private fun Descriptor.isIndex(): Boolean = mediaType == MediaTypes.OCI_INDEX || mediaType == MediaTypes.DOCKER_MANIFEST_LIST
+
 /**
- * The image manifest to analyze: [root] itself if it is a manifest, else the index entry chosen like
- * `docker pull --platform` ([PlatformMatcher.only] of [selectedPlatform], or [PlatformMatcher.current] without one),
- * the same rules [de.cmdjulian.kirc.image.ImageOperations.resolve] uses. Without [selectedPlatform] an index with no
- * entry for this machine falls back to its first image; an explicit [selectedPlatform] without match fails.
+ * The image manifest of [root] to analyse. From an index, the best match of [PlatformMatcher.only] for
+ * [selectedPlatform] (like `docker pull --platform` and the registry path), failing with
+ * [PlatformNotFoundException] if none matches; without a selected platform, the best match of
+ * [PlatformMatcher.current], else the first image manifest.
  */
 private fun resolveManifest(
     root: Descriptor,
@@ -473,24 +481,31 @@ private fun resolveManifest(
     selectedPlatform: Platform?,
     readManifest: (Descriptor) -> ByteArray,
 ): Pair<Descriptor, ImageManifest> {
-    if (root.mediaType == MediaTypes.OCI_INDEX || root.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+    if (root.isIndex()) {
         val index = ImageIndex.parse(rootBytes)
         val candidates = index.manifests.filterNot { desc ->
             desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
                 (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
         }
-        val matcher = selectedPlatform?.let(PlatformMatcher::only) ?: PlatformMatcher.current()
-        val preferred = matcher.select(candidates.mapNotNull { it.platform })
-        val manifestDesc = preferred?.let { platform -> candidates.first { it.platform == platform } }
-            ?: if (selectedPlatform != null) {
-                val available = candidates.mapNotNull { it.platform }.joinToString(", ")
-                throw IllegalStateException("No manifest for platform $selectedPlatform in image index (available: $available)")
-            } else {
-                candidates.firstOrNull() ?: throw IllegalStateException("No image manifest found in image index")
-            }
+        val available = candidates.mapNotNull { it.platform }
+        val matcher = selectedPlatform?.let { PlatformMatcher.only(it) } ?: PlatformMatcher.current()
+        val best = matcher.select(available)
+        val manifestDesc = when {
+            best != null -> candidates.first { it.platform == best }
+            selectedPlatform != null -> throw PlatformNotFoundException(selectedPlatform, available)
+            else -> candidates.firstOrNull() ?: throw IllegalStateException("No image manifest found in image index")
+        }
         return manifestDesc to ImageManifest.parse(readManifest(manifestDesc))
     }
     return root to ImageManifest.parse(rootBytes)
+}
+
+/** Fails with [PlatformNotFoundException] if [root] is a single image manifest whose [config] does not match [selectedPlatform]. */
+private fun checkSingleManifestPlatform(root: Descriptor, selectedPlatform: Platform?, config: ImageConfig) {
+    if (selectedPlatform == null || root.isIndex()) return
+    if (!PlatformMatcher.only(selectedPlatform).matches(config.platform)) {
+        throw PlatformNotFoundException(selectedPlatform, listOf(config.platform))
+    }
 }
 
 private suspend fun analyzeLayersFromFiles(
