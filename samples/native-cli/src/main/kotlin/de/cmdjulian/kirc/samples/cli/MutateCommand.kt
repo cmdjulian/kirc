@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -18,10 +19,9 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
 import de.cmdjulian.kirc.model.Tag
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.DigestInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
@@ -105,6 +105,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 return
             }
 
+            resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
             val oldConfig = resolved.config.parsed
             val oldContainer = oldConfig.config ?: ContainerConfig()
             val newLabels = oldContainer.labels + parseKeyValues(labels)
@@ -121,17 +122,14 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val layers = manifest.layers.toMutableList()
 
             for (layerPath in appendLayers) {
-                val rawBytes = Files.readAllBytes(layerPath)
-                val (tarBytes, gzBytes) = if (isGzip(rawBytes)) {
-                    GZIPInputStream(ByteArrayInputStream(rawBytes)).readAllBytes() to rawBytes
-                } else {
-                    val out = ByteArrayOutputStream()
-                    GZIPOutputStream(out).use { it.write(rawBytes) }
-                    rawBytes to out.toByteArray()
+                val prepared = prepareAppendedLayer(layerPath)
+                try {
+                    diffIds += prepared.diffId
+                    val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
+                    layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
+                } finally {
+                    if (prepared.temporary) Files.deleteIfExists(prepared.blob)
                 }
-                diffIds += Digest.of(tarBytes)
-                val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(gzBytes))
-                layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
             }
 
             val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
@@ -144,8 +142,54 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 annotations = newAnnotations,
             )
             val mediaType = newManifest.mediaType ?: MediaTypes.OCI_MANIFEST
-            val pushed = client.putManifest(dest, newManifest.encode(), mediaType)
-            println("$dest@${pushed.digest}")
+            val manifestBytes = newManifest.encode()
+            val index = resolved.index
+            if (index == null) {
+                val pushed = client.putManifest(dest, manifestBytes, mediaType)
+                println("$dest@${pushed.digest}")
+                return
+            }
+            // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
+            // only that platform's entry is replaced, so the other platforms stay reachable.
+            val pushedManifest =
+                client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, mediaType)
+            val newIndex = replacePlatformEntry(
+                index.parsed as ImageIndex,
+                resolved.manifestDigest,
+                Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+            )
+            val indexMediaType = newIndex.mediaType ?: index.mediaType
+            val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+        }
+    }
+
+    /**
+     * [index] with its entry for [old] pointing to [replacement] instead (platform and annotations kept). BuildKit
+     * attestation manifests of [old] are dropped, they describe the image before the mutation. Fails if [old] is not a
+     * direct entry of [index] (a nested index).
+     */
+    private fun replacePlatformEntry(index: ImageIndex, old: Digest, replacement: Descriptor): ImageIndex {
+        checkDirectEntry(index, old)
+        val entries = index.manifests
+            .filterNot { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] == old.toString() }
+            .map {
+                if (it.digest ==
+                    old
+                ) {
+                    it.copy(mediaType = replacement.mediaType, digest = replacement.digest, size = replacement.size)
+                } else {
+                    it
+                }
+            }
+        return index.copy(manifests = entries)
+    }
+
+    private fun checkDirectEntry(index: ImageIndex, manifest: Digest) {
+        if (index.manifests.none { it.digest == manifest }) {
+            throw CliExecutionError(
+                "cannot mutate $manifest: it is not a direct entry of the image index (nested indexes are not supported)",
+            )
         }
     }
 
@@ -164,6 +208,37 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
         return map.entries.map { (k, v) -> "$k=$v" }
     }
-
-    private fun isGzip(bytes: ByteArray): Boolean = bytes.size >= 2 && bytes[0] == 0x1F.toByte() && bytes[1] == 0x8B.toByte()
 }
+
+/**
+ * A layer file ready to append: [diffId] is the digest of the uncompressed tar, [blob] the gzip file to push.
+ * When [temporary] is true, [blob] is a temp file the caller deletes after the push.
+ */
+internal class AppendedLayer(val diffId: Digest, val blob: Path, val temporary: Boolean)
+
+/**
+ * Prepares [layerPath] (a tar or tar.gz) for appending, streaming it so memory use stays bounded whatever the layer
+ * size: a gzip file is decompressed only to compute its diffID and is pushed as is; a plain tar is gzipped to a temp
+ * file while its diffID is computed.
+ */
+internal fun prepareAppendedLayer(layerPath: Path): AppendedLayer {
+    val magic = Files.newInputStream(layerPath).use { it.readNBytes(2) }
+    val isGzip = magic.size == 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
+    if (isGzip) {
+        val diffId = GZIPInputStream(Files.newInputStream(layerPath), STREAM_BUFFER).use { Digest.compute(it) }
+        return AppendedLayer(diffId, layerPath, temporary = false)
+    }
+    val tmp = Files.createTempFile("kirc-layer-", ".tar.gz")
+    try {
+        val sha = Digest.Algorithm.SHA256.newMessageDigest()
+        DigestInputStream(Files.newInputStream(layerPath), sha).use { input ->
+            GZIPOutputStream(Files.newOutputStream(tmp), STREAM_BUFFER).use { output -> input.transferTo(output) }
+        }
+        return AppendedLayer(Digest.parse("sha256:" + sha.digest().toHexString()), tmp, temporary = true)
+    } catch (e: Throwable) {
+        Files.deleteIfExists(tmp)
+        throw e
+    }
+}
+
+private const val STREAM_BUFFER = 64 * 1024

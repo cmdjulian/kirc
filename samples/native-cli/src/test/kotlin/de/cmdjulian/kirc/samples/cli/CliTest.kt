@@ -87,6 +87,55 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation keeps bare names as registry references even if a same-named local entry exists`() {
+        // Gradle runs tests with the module directory as working directory: `src` is a directory without an
+        // oci-layout and `smoke-test.sh` is a regular file, both of which also parse as Docker Hub references.
+        Files.isDirectory(Path.of("src")) shouldBe true
+        Files.isRegularFile(Path.of("smoke-test.sh")) shouldBe true
+
+        parseImageLocation("src", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+        parseImageLocation("smoke-test.sh", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+        parseImageLocation("smoke-test.sh").shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+    }
+
+    @Test
+    fun `parseImageLocation refuses to clobber existing non-layout directories and non-archive files`(@TempDir dir: Path) {
+        val sourceDir = Files.createDirectory(dir.resolve("node")).also { Files.writeString(it.resolve("index.js"), "x") }
+        shouldThrow<UsageError> {
+            parseImageLocation(sourceDir.toString(), isDestination = true)
+        }.message shouldContain "oci:"
+
+        val binary = dir.resolve("app").also { Files.writeString(it, "binary") }
+        shouldThrow<UsageError> {
+            parseImageLocation(binary.toString(), isDestination = true)
+        }.message shouldContain "docker-archive:"
+
+        val emptyDir = Files.createDirectory(dir.resolve("empty"))
+        parseImageLocation(emptyDir.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe emptyDir
+    }
+
+    @Test
+    fun `parseImageLocation rejects bzip2 archive destinations instead of writing an uncompressed tar`(@TempDir dir: Path) {
+        shouldThrow<UsageError> {
+            parseImageLocation(dir.resolve("alpine.tar.bz2").toString(), isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        shouldThrow<UsageError> {
+            parseImageLocation("alpine.tbz2", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        shouldThrow<UsageError> {
+            parseImageLocation("docker-archive:${dir.resolve("alpine.tar.bz2")}", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        val existing = dir.resolve("existing.tar.bz2").also { Files.writeString(it, "dummy") }
+        shouldThrow<UsageError> {
+            parseImageLocation("oci-archive:$existing", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+    }
+
+    @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
         shouldThrow<UsageError> {
             parseImageLocation("docker-archieve:backend.tar")
@@ -95,6 +144,29 @@ class CliTest {
         shouldThrow<UsageError> {
             parseImageLocation("missing-image-5.0.4.tar")
         }.message shouldContain "local archive or path not found"
+    }
+
+    @Test
+    fun `parseImageLocation detects Windows-style local paths that do not exist yet`() {
+        val drivePath = "C:\\out\\alpine.tar"
+        parseImageLocation(drivePath, isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe Path.of(drivePath)
+        parseImageLocation("D:/out/alpine.tar.gz", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>()
+        parseImageLocation(".\\layout", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe Path.of(".\\layout")
+        parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+        parseImageLocation("C:\\out\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+
+        shouldThrow<UsageError> {
+            parseImageLocation("C:\\missing\\alpine.tar")
+        }.message shouldContain "local archive or path not found"
+        shouldThrow<UsageError> {
+            parseImageLocation(".\\missing-layout")
+        }.message shouldContain "local archive or path not found"
+
+        // Registry references with a port must still be treated as references.
+        parseImageLocation("localhost:5000/app.tar", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
     }
 
     @Test
@@ -120,6 +192,17 @@ class CliTest {
         ProgressRenderer.formatBytes(512) shouldBe "512 B"
         ProgressRenderer.formatBytes(2048) shouldBe "2.0 KiB"
         ProgressRenderer.formatBytes(5 * 1024 * 1024) shouldBe "5.0 MiB"
+    }
+
+    @Test
+    fun `ProgressRenderer promotes values that round up to 1024 into the next unit`() {
+        ProgressRenderer.formatBytes(1023) shouldBe "1023 B"
+        ProgressRenderer.formatBytes(1_048_524) shouldBe "1023.9 KiB"
+        ProgressRenderer.formatBytes(1_048_575) shouldBe "1.0 MiB"
+        ProgressRenderer.formatBytes(1_073_741_823) shouldBe "1.0 GiB"
+        ProgressRenderer.formatBytes(1_048_576) shouldBe "1.0 MiB"
+        ProgressRenderer.formatSummary(1, 1, 1_048_575L, "pulled") shouldBe
+            "  1 manifests, 1 blobs, 1.0 MiB (1048575 bytes) pulled"
     }
 
     @Test
@@ -222,5 +305,67 @@ class CliTest {
         text shouldContain "Maintainer: Alice <alice@example.com> · team@example.com"
         text shouldContain """{"spdxVersion":"SPDX-2.3"}"""
         text shouldContain "(BuildKit cache data — non-JSON blob)"
+    }
+
+    @Test
+    fun `renderInspectPlain escapes terminal control sequences from registry-supplied strings`() {
+        val esc = "\u001b"
+        val bel = "\u0007"
+        val csi = "\u009b"
+        val view = InspectViewData(
+            repository = "ghcr.io/example/app",
+            reference = "ghcr.io/example/app:1.0.0",
+            digest = "sha256:" + "a".repeat(64),
+            selectedManifestDigest = "sha256:" + "a".repeat(64),
+            isIndex = false,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026-01-01T00:00:00Z",
+            totalSizeBytes = 1,
+            layers = emptyList(),
+            history = listOf(HistoryRow(0, "2026-01-01T00:00:00Z", true, "RUN x$esc[1A$esc[2K\rDigest: forged")),
+            repoTags = emptyList(),
+            platforms = emptyList(),
+            labels = mapOf("x" to "$esc]52;c;aGk=$bel$esc[2J", "org.opencontainers.image.title" to "T${csi}2J"),
+            annotations = mapOf("a" to "line1\nDigest: forged"),
+            env = listOf("E=$esc[31mred"),
+            entrypoint = emptyList(),
+            cmd = emptyList(),
+            workingDir = null,
+            user = null,
+            exposedPorts = emptyList(),
+            attestations = listOf(
+                AttestationBlob("sbom", "application/json", null, "sha256:" + "c".repeat(64), "{\"a\":1,\n\"b\":\"$esc[2J\"}"),
+            ),
+        )
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+            CliTables.renderInspectPlain(view)
+        } finally {
+            System.setOut(prev)
+        }
+        val text = buf.toString(Charsets.UTF_8)
+        text.none { it == '\u001b' || it == '\u0007' || it == '\r' || it in '\u0080'..'\u009f' } shouldBe true
+        text shouldContain """Label: x=\x1b]52;c;aGk=\x07\x1b[2J"""
+        text shouldContain """Title: T\x9b2J"""
+        text shouldContain """Env: E=\x1b[31mred"""
+        text shouldContain """Annotation: a=line1\x0aDigest: forged"""
+        text.lines().count { it.startsWith("Digest:") } shouldBe 1
+        text shouldContain "\"a\":1,\n"
+    }
+
+    @Test
+    fun `sanitizeForTerminal keeps tabs and optionally newlines but escapes other control characters`() {
+        sanitizeForTerminal("a\tb\u001b[0m\u007f", keepTabs = true) shouldBe "a\tb\\x1b[0m\\x7f"
+        sanitizeForTerminal("a\tb") shouldBe "a\\x09b"
+        sanitizeForTerminal("a\tb\r\nc", whitespaceAsSpace = true) shouldBe "a b  c"
+        sanitizeForTerminal("a\nb", keepNewlines = true) shouldBe "a\nb"
+        sanitizeForTerminal("a\nb") shouldBe "a\\x0ab"
     }
 }

@@ -30,7 +30,10 @@ internal sealed interface RepositoryLocation {
     data class OciDirRepo(val path: Path) : RepositoryLocation
 }
 
-internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation = when {
+internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation =
+    parseImageLocationUnchecked(raw, isDestination).also { if (isDestination) rejectUnsupportedCompression(it) }
+
+private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): ImageLocation = when {
     raw.startsWith("docker://") -> ImageLocation.RegistryRefLoc(parseRef(raw.removePrefix("docker://")))
 
     raw.startsWith("docker-daemon:") -> ImageLocation.DockerDaemonLoc(parseRef(raw.removePrefix("docker-daemon:")))
@@ -69,8 +72,50 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
     "dockr" to "docker",
 )
 
-private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2")
+private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2", ".tbz2", ".tbz")
 
+private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
+
+/**
+ * kirc can only write uncompressed, gzip or zstd archives. A destination named like a bzip2 archive would otherwise be
+ * written as a plain tar under a misleading name, so it is rejected up front.
+ */
+private fun rejectUnsupportedCompression(location: ImageLocation) {
+    val path = when (location) {
+        is ImageLocation.DockerArchive -> location.path
+        is ImageLocation.OciArchive -> location.path
+        else -> return
+    }
+    val lower = path.toString().lowercase()
+    if (BZIP2_EXTENSIONS.any { lower.endsWith(it) }) {
+        throw UsageError("bzip2 is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
+    }
+}
+
+/** Windows drive prefix such as `C:\` or `D:/`; never valid in an image reference because of the separator after the colon. */
+private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:[\\\\/]")
+
+private val RELATIVE_PATH_PREFIXES = listOf("./", "../", ".\\", "..\\")
+
+/**
+ * Returns `true` when [raw] is syntactically a local filesystem path regardless of the host OS: a POSIX absolute
+ * path, a Windows drive path (`C:\out`, `C:/out`), a relative `./` / `.\` / `../` / `..\` path, or anything the
+ * current platform considers absolute (e.g. UNC paths on Windows).
+ */
+private fun looksLikeLocalPath(raw: String, candidate: Path?): Boolean = raw.startsWith("/") ||
+    WINDOWS_DRIVE_PREFIX.containsMatchIn(raw) ||
+    RELATIVE_PATH_PREFIXES.any { raw.startsWith(it) } ||
+    candidate?.isAbsolute == true
+
+/**
+ * Resolves an unprefixed location. Only arguments with explicit path syntax ([looksLikeLocalPath], e.g. `./`, `../`,
+ * `/`, `C:\`, or an archive extension such as `.tar`) are treated as local paths; every other value is a registry reference, even when a
+ * same-named file or directory exists in the working directory (e.g. `node`, `app`, `busybox`).
+ *
+ * As a destination, an existing directory is only reused when it is empty or already holds an `oci-layout`, and
+ * an existing regular file is only overwritten when it carries an archive extension; anything else is rejected
+ * so user data is never clobbered by accident.
+ */
 private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): ImageLocation {
     val colonIdx = raw.indexOf(':')
     if (colonIdx > 0) {
@@ -81,45 +126,54 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
         }
     }
 
-    val candidate = runCatching { Path.of(raw) }.getOrNull()
     val lower = raw.lowercase()
-    val hasArchiveExt = colonIdx == -1 && ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
-
-    if (candidate != null) {
-        if (Files.isRegularFile(candidate)) {
-            return if (isDestination) {
-                ImageLocation.DockerArchive(candidate, null)
-            } else {
-                ImageLocation.OciArchive(candidate, null)
-            }
-        }
-        if (Files.isDirectory(candidate)) {
-            if (Files.isRegularFile(candidate.resolve("oci-layout"))) {
-                return ImageLocation.OciDir(candidate, null)
-            }
-            if (Files.isRegularFile(candidate.resolve("manifest.json"))) {
-                return ImageLocation.DirLoc(candidate)
-            }
-            if (isDestination) {
-                return ImageLocation.OciDir(candidate, null)
-            }
-        }
+    // Ignore a Windows drive prefix so `C:\out\a.tar` is not mistaken for `host:port/...`.
+    val withoutDrive = lower.replaceFirst(WINDOWS_DRIVE_PREFIX, "")
+    val hasArchiveExt = ':' !in withoutDrive && ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
+    val parsedPath = runCatching { Path.of(raw) }.getOrNull()
+    val looksLikeDirPath = looksLikeLocalPath(raw, parsedPath)
+    if (!hasArchiveExt && !looksLikeDirPath) {
+        return ImageLocation.RegistryRefLoc(parseRef(raw))
     }
 
-    val looksLikeDirPath = colonIdx == -1 && (raw.startsWith("./") || raw.startsWith("../") || raw.startsWith("/"))
+    val candidate = parsedPath ?: throw UsageError("invalid local path: $raw")
+
+    if (Files.isRegularFile(candidate)) {
+        if (!isDestination) return ImageLocation.OciArchive(candidate, null)
+        if (hasArchiveExt) return ImageLocation.DockerArchive(candidate, null)
+        throw UsageError(
+            "refusing to overwrite existing file $raw (use docker-archive:$raw or oci-archive:$raw to replace it)",
+        )
+    }
+    if (Files.isDirectory(candidate)) {
+        if (Files.isRegularFile(candidate.resolve("oci-layout"))) {
+            return ImageLocation.OciDir(candidate, null)
+        }
+        if (Files.isRegularFile(candidate.resolve("manifest.json"))) {
+            return ImageLocation.DirLoc(candidate)
+        }
+        if (isDestination && isEmptyDirectory(candidate)) {
+            return ImageLocation.OciDir(candidate, null)
+        }
+        if (isDestination) {
+            throw UsageError(
+                "refusing to write into existing directory $raw without an oci-layout (use oci:$raw or dir:$raw explicitly)",
+            )
+        }
+        throw UsageError("$raw is neither an OCI layout nor a dir: image (use oci: or dir: explicitly)")
+    }
+
     if (isDestination) {
-        if (hasArchiveExt) {
-            return ImageLocation.DockerArchive(Path.of(raw), null)
+        return if (hasArchiveExt) {
+            ImageLocation.DockerArchive(candidate, null)
+        } else {
+            ImageLocation.OciDir(candidate, null)
         }
-        if (looksLikeDirPath) {
-            return ImageLocation.OciDir(Path.of(raw), null)
-        }
-    } else if (hasArchiveExt || looksLikeDirPath) {
-        throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
     }
-
-    return ImageLocation.RegistryRefLoc(parseRef(raw))
+    throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
 }
+
+private fun isEmptyDirectory(dir: Path): Boolean = Files.list(dir).use { !it.findAny().isPresent }
 
 internal fun parseRepositoryLocation(raw: String): RepositoryLocation = when {
     raw.startsWith("docker://") -> RepositoryLocation.RegistryRepo(parseRepo(raw.removePrefix("docker://")))

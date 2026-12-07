@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [2.0.0-RC7]
+
+### Fixed
+
+- `kirc dive`: a registry image pulls only the platform `resolve` picks; an explicit `--platform` missing from a local
+  image or archive fails instead of analysing another platform; a multi-image OCI layout needs a name; local layout blobs
+  are digest- and size-checked; the temp download (Ctrl+C, SIGTERM) and the `docker-daemon:` spool tar are deleted;
+  untrusted names, link targets, commands and platform fields are escaped in the TUI and `--ci` output; file-replaces-directory,
+  re-listed directories and tar backslashes are diffed correctly; many layers, whiteouts, entries or deep paths no
+  longer exhaust memory or hang (`--max-entries`, `--max-path-length`); short terminals, non-terminal stdout and UTF-8
+  input are handled; full UID:GID values are shown; layout and limit errors print as `kirc:` messages
+- Unprefixed locations are local only with explicit path syntax (`./`, `../`, `/` or an archive extension),
+  so a same-named file or directory no longer hijacks an image reference, and an existing non-layout directory or
+  non-archive file is never overwritten as a destination
+- Windows paths such as `C:\out\a.tar` or `.\layout` are detected as local locations instead of being parsed as registry
+  references
+- An unprefixed `.tar.bz2` / `.tbz2` destination is rejected instead of being written as an uncompressed tar
+- Archive export to stdout (`oci-archive:-`, `docker-archive:-`) fails on write errors instead of reporting a truncated
+  archive as success
+- `kirc mutate` on a multi-platform tag keeps the index and replaces only the mutated platform's manifest
+- `kirc mutate --append` streams the layer instead of loading it (and its gzip copy) into memory
+- `kirc logout --all` also erases credentials kept by `credsStore` / `credHelpers`
+- `kirc sync` renders each tag's progress fresh instead of overwriting the previous summary
+- Console progress stays within the terminal height when a copy has more blobs than rows
+- Byte sizes just below a unit boundary show as `1.0 MiB` instead of `1024.0 KiB`
+- Ctrl+C or SIGTERM cancels the running command so temp files are deleted
+- `kirc update` supports the `kirc-jvm` executable
+- `kirc inspect --plain` escapes terminal control characters in image metadata
+- A bearer token with characters no HTTP header can carry fails with `UnauthorizedException` (without the token in the
+  message) and is not cached
+
 ## [2.0.0-RC5]
 
 ### Added

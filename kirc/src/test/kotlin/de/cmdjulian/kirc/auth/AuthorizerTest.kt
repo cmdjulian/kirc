@@ -257,6 +257,37 @@ class AuthorizerTest {
     }
 
     @Test
+    fun `a token with characters not allowed in a header is rejected without leaking it and is not cached`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"secret-$n€","expires_in":600}""") }
+        val authorizer = authorizer()
+
+        for (bad in listOf("\\u20ac", "\\u0001", "\\n", " ")) {
+            mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"secret-$n$bad","expires_in":600}""") }
+            val error = shouldThrow<UnauthorizedException> { authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) }
+            error.message shouldContain "token contains characters not allowed in a header"
+            error.message shouldNotContain "secret-"
+        }
+        mock.count.get() shouldBe 4
+
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":600}""") }
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+    }
+
+    @Test
+    fun `a registry token with characters not allowed in a header is rejected without leaking it`() {
+        TokenRegistry()
+
+        for (bad in listOf("secret€", "secret\u0001", "secret\nX")) {
+            val error = shouldThrow<UnauthorizedException> {
+                authorizer(Credentials.RegistryToken(bad)).status("/v2/a/manifests/latest")
+            }
+            error.message shouldBe "registry token contains invalid characters"
+        }
+        server.requests.shouldBeEmpty()
+    }
+
+    @Test
     fun `tokens are cached per scope and reused until shortly before they expire`() {
         val mock = TokenRegistry()
         mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":600}""") }
