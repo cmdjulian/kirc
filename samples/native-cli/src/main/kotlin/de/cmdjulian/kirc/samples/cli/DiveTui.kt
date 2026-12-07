@@ -69,6 +69,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
     var filterQuery: String = ""
     var filterActive: Boolean = false
     var splitPercent: Int? = null
+    var showStackedDetails: Boolean = false
     val expandedPaths: MutableSet<String> = hashSetOf("")
 
     init {
@@ -177,6 +178,8 @@ internal class DiveState(val analysis: DiveAnalysis) {
             DiveKey.Char('e'), DiveKey.Char('E') -> expandAllDirs()
 
             DiveKey.Char('c'), DiveKey.Char('C') -> collapseAllDirs()
+
+            DiveKey.Char('d'), DiveKey.Char('D') -> showStackedDetails = !showStackedDetails
 
             DiveKey.CtrlF, DiveKey.Char('/') -> {
                 filterActive = true
@@ -662,14 +665,19 @@ internal fun renderFrame(
 
 private fun renderStackedFrame(state: DiveState, width: Int, height: Int, terminal: Terminal): String {
     val bodyHeight = height - 1
-    val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
-    val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
-    val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
-
-    val lines = ArrayList<String>(bodyHeight)
-    lines += renderLayersPane(state, width, layersHeight, terminal)
-    lines += renderCompactSummaryPane(state, width, detailsHeight, terminal)
-    lines += renderFilesPane(state, width, filesHeight, terminal)
+    val lines = if (state.showStackedDetails) {
+        val layerDetailsHeight = (bodyHeight * 0.35).toInt().coerceIn(6, 12)
+        val imageDetailsHeight = (bodyHeight - layerDetailsHeight).coerceAtLeast(8)
+        renderLayerDetailsPane(state, width, layerDetailsHeight, terminal) +
+            renderImageDetailsPane(state, width, imageDetailsHeight, terminal)
+    } else {
+        val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
+        val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
+        renderLayersPane(state, width, layersHeight, terminal) +
+            renderCompactSummaryPane(state, width, detailsHeight, terminal) +
+            renderFilesPane(state, width, filesHeight, terminal)
+    }
 
     val sb = StringBuilder(width * height * 2)
     sb.append("\u001B[H")
@@ -684,7 +692,7 @@ private fun renderStackedFrame(state: DiveState, width: Int, height: Int, termin
 
 private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
     val lines = ArrayList<String>(height)
-    lines += paneTitle("Details", false, width, terminal)
+    lines += paneTitle("Details (d: full)", false, width, terminal)
     val a = state.analysis
     val layer = state.currentLayer
     val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)

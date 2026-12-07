@@ -189,9 +189,16 @@ class DiveTest {
 
         val narrowFrame = renderFrame(state, 90, 28, Terminal(ansiLevel = AnsiLevel.NONE))
         narrowFrame shouldContain "Layers"
-        narrowFrame shouldContain "Details"
+        narrowFrame shouldContain "Details (d: full)"
         narrowFrame shouldContain "Current Layer Contents"
         narrowFrame shouldContain "example/app:1.0"
+
+        state.handleKey(DiveKey.Char('d')) shouldBe true
+        val fullDetailsNarrow = renderFrame(state, 90, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        fullDetailsNarrow shouldContain "Layer Details"
+        fullDetailsNarrow shouldContain "Image Details"
+        fullDetailsNarrow shouldContain "Layer Size Distribution:"
+        state.handleKey(DiveKey.Char('d')) shouldBe true
 
         state.handleKey(DiveKey.Char('q')) shouldBe false
     }
