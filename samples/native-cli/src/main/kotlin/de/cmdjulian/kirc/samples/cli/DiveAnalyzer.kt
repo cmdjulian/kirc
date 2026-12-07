@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.samples.cli
 
+import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.ImageSink
@@ -8,6 +9,7 @@ import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
@@ -315,13 +317,12 @@ internal suspend fun analyzeOciLayout(
     val index = ImageIndex.parse(indexBytes)
     val rootDesc = selectOciLayoutRoot(index.manifests, directory, tag)
 
-    fun readManifest(desc: Descriptor): ByteArray =
-        Files.readAllBytes(directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex))
+    fun blobPath(desc: Descriptor): Path = directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex)
+
+    fun readManifest(desc: Descriptor): ByteArray = readVerifiedBlob(blobPath(desc), desc)
 
     val (manifestDesc, manifest) = resolveManifest(rootDesc, readManifest(rootDesc), selectedPlatform, ::readManifest)
-    val configBytes = Files.readAllBytes(
-        directory.resolve("blobs").resolve(manifest.config.digest.algorithm.value).resolve(manifest.config.digest.hex),
-    )
+    val configBytes = readVerifiedBlob(blobPath(manifest.config), manifest.config)
     val config = ImageConfig.parse(configBytes)
     checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
@@ -331,7 +332,7 @@ internal suspend fun analyzeOciLayout(
         config = config,
         parallelism = parallelism,
     ) { layerDesc ->
-        Files.newInputStream(directory.resolve("blobs").resolve(layerDesc.digest.algorithm.value).resolve(layerDesc.digest.hex))
+        openVerifiedBlob(blobPath(layerDesc), layerDesc)
     }
 }
 
@@ -340,9 +341,9 @@ internal suspend fun analyzeDirLayout(imageName: String, directory: Path, select
     val dirSource = DirImageSource(directory)
     val rootDesc = dirSource.root()
     val (manifestDesc, manifest) = resolveManifest(rootDesc, rootBytes, selectedPlatform) { desc ->
-        dirSource.manifest(desc)
+        verifyBytes(dirSource.manifest(desc), desc)
     }
-    val configBytes = Files.readAllBytes(directory.resolve(manifest.config.digest.hex))
+    val configBytes = readVerifiedBlob(directory.resolve(manifest.config.digest.hex), manifest.config)
     val config = ImageConfig.parse(configBytes)
     checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
@@ -352,9 +353,22 @@ internal suspend fun analyzeDirLayout(imageName: String, directory: Path, select
         config = config,
         parallelism = parallelism,
     ) { layerDesc ->
-        Files.newInputStream(directory.resolve(layerDesc.digest.hex))
+        openVerifiedBlob(directory.resolve(layerDesc.digest.hex), layerDesc)
     }
 }
+
+/**
+ * Opens a local layout blob so that it is checked against [descriptor]: a truncated, oversized or tampered file
+ * throws [DigestMismatchException] while reading or on close (close drains the rest and verifies it,
+ * because tar readers stop at the end-of-archive marker or at a header-aligned EOF).
+ */
+private fun openVerifiedBlob(path: Path, descriptor: Descriptor): InputStream =
+    DigestingInputStream(Files.newInputStream(path), descriptor.digest, descriptor.size)
+
+private fun readVerifiedBlob(path: Path, descriptor: Descriptor): ByteArray = openVerifiedBlob(path, descriptor).use { it.readAllBytes() }
+
+private fun verifyBytes(bytes: ByteArray, descriptor: Descriptor): ByteArray =
+    DigestingInputStream(bytes.inputStream(), descriptor.digest, descriptor.size).use { it.readAllBytes() }
 
 /**
  * Analyzes an image from a [source] that owns temporary resources, such as the spooled `docker save` tar behind a
