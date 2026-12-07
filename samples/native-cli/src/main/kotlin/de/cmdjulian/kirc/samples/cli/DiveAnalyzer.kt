@@ -621,6 +621,12 @@ private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileE
         }
         val prev = currentFiles[entry.path]
         val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
+        if (prev != null && prev.isUnchangedDirectory(entry)) {
+            // Layer tars repeat every parent directory of each added file; such re-listed
+            // directories are only a change when their type or metadata differs (like dive).
+            currentFiles[entry.path] = entry
+            continue
+        }
         if (prev != null) {
             if (stats != null) {
                 if (!prev.isDir && prev.size > 0L) {
@@ -842,3 +848,10 @@ internal fun buildDiveAnalysis(
         wastedPaths = wastedPaths,
     )
 }
+
+/**
+ * Returns `true` when both this entry and [other] are directories with identical mode, uid and gid,
+ * i.e. [other] merely re-lists an existing directory without changing it.
+ */
+private fun TarFileEntry.isUnchangedDirectory(other: TarFileEntry): Boolean =
+    isDir && other.isDir && !isSymlink && !other.isSymlink && mode == other.mode && uid == other.uid && gid == other.gid

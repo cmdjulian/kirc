@@ -227,6 +227,43 @@ class DiveTest {
     }
 
     @Test
+    fun `buildDiveAnalysis does not mark re-listed unchanged parent directories as modified`() {
+        fun dir(path: String, mode: Int = 0b111_101_101, uid: Long = 0) =
+            TarFileEntry(path, path.substringAfterLast('/'), isDir = true, size = 0L, mode = mode, uid = uid, gid = 0)
+        val layer0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 10L,
+            command = "ADD base",
+            entries = listOf(dir("usr"), dir("usr/local"), dir("usr/local/bin"), dir("opt")),
+        )
+        val layer1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 20L,
+            command = "COPY app /usr/local/bin/app",
+            entries = listOf(
+                dir("usr"),
+                dir("usr/local"),
+                dir("usr/local/bin"),
+                TarFileEntry("usr/local/bin/app", "app", isDir = false, size = 5L, mode = 0b111_101_101, uid = 0, gid = 0),
+                // Ownership change on an existing directory is a real modification
+                dir("opt", uid = 1000),
+            ),
+        )
+
+        val analysis = buildDiveAnalysis("app:test", "sha256:root", "amd64", "linux", listOf(layer0, layer1))
+
+        val l1 = analysis.layers[1]
+        l1.addedCount shouldBe 1
+        l1.modifiedCount shouldBe 1
+        l1.tree.children["usr"]?.change shouldBe ChangeType.UNCHANGED
+        l1.tree.children["usr"]?.children?.get("local")?.change shouldBe ChangeType.UNCHANGED
+        l1.tree.children["opt"]?.change shouldBe ChangeType.MODIFIED
+        analysis.toJsonOutput().layers[1].modified shouldBe 1
+    }
+
+    @Test
     fun `DiveState navigates layers, expands directories, filters, and renders`() {
         val l0 = LayerInput(
             index = 0,
