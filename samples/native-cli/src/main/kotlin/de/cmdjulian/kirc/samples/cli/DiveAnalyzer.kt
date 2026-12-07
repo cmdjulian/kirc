@@ -283,14 +283,18 @@ internal const val MAX_TAR_PATH_DEPTH = 256
 internal fun readTarEntries(
     input: InputStream,
     limits: DiveLimits = DiveLimits(),
-    maxEntries: Int = MAX_DIVE_ENTRIES,
+    maxEntries: Long = limits.maxEntries,
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     var skipped = 0
     TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
-            check(entries.size < maxEntries) { "Layer has more than $maxEntries filesystem entries, more than kirc dive can analyze" }
+            if (entries.size >= maxEntries) {
+                throw DiveLimitExceededException(
+                    "Layer has more than $maxEntries filesystem entries (raise the limit with --max-entries)",
+                )
+            }
             val normalized = normalizeTarPath(entry.name) ?: continue
             limits.claimEntry(normalized)
             if (!isWithinTarPathDepth(normalized)) {
@@ -566,6 +570,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
             architecture = config.architecture,
             os = config.os,
             layers = layerInputs,
+            maxEntries = limits.maxEntries,
         )
     }
 }
@@ -661,14 +666,9 @@ private suspend fun analyzeLayersFromFiles(
         architecture = config.architecture,
         os = config.os,
         layers = layerInputs,
+        maxEntries = limits.maxEntries,
     )
 }
-
-/**
- * Upper bound on the number of tar entries `kirc dive` reads across all layers of one image. The analysis keeps every
- * entry in memory, so an image with more entries is rejected with a clear error instead of an [OutOfMemoryError].
- */
-internal const val MAX_DIVE_ENTRIES: Int = 5_000_000
 
 /** Accumulates wasted-space statistics while layers are applied in order. */
 private class WasteStats {
@@ -917,7 +917,7 @@ internal class LayerSnapshots(private val layers: List<LayerInput>) {
 
 /**
  * Diffs [layers] in order and returns the analysis. Per-layer trees are not built here; [AnalyzedLayer.tree] builds
- * them on demand. Fails with [IllegalStateException] when the layers hold more than [maxEntries] tar entries.
+ * them on demand. Fails with [DiveLimitExceededException] when the layers hold more than [maxEntries] tar entries.
  */
 internal fun buildDiveAnalysis(
     imageName: String,
@@ -925,12 +925,14 @@ internal fun buildDiveAnalysis(
     architecture: String,
     os: String,
     layers: List<LayerInput>,
-    maxEntries: Int = MAX_DIVE_ENTRIES,
+    maxEntries: Long = DiveLimits.DEFAULT_MAX_ENTRIES,
 ): DiveAnalysis {
     val totalEntries = layers.sumOf { it.entries.size.toLong() }
-    check(totalEntries <= maxEntries) {
-        "Image has $totalEntries filesystem entries across ${layers.size} layers, more than the $maxEntries " +
-            "kirc dive can analyze"
+    if (totalEntries > maxEntries) {
+        throw DiveLimitExceededException(
+            "Image has $totalEntries filesystem entries across ${layers.size} layers, more than the $maxEntries " +
+                "kirc dive can analyze (raise the limit with --max-entries)",
+        )
     }
     // Sorted so that whiteouts can drop a path and its whole subtree as one key range (O(log F + removed))
     // instead of scanning every known path per whiteout. All keys under "dir/" sort within ["dir/", "dir0"),

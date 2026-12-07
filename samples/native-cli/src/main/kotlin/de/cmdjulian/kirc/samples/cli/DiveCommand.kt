@@ -78,7 +78,11 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
 
         val selectedPlatform = platform.selectedPlatform()
-        val analysis = loadAnalysis(selectedPlatform)
+        val analysis = try {
+            loadAnalysis(selectedPlatform)
+        } catch (e: DiveLimitExceededException) {
+            throw CliExecutionError(e.message ?: "image exceeds kirc dive limits")
+        }
 
         if (jsonOutput) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))

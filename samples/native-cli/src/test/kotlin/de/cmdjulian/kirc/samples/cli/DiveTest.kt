@@ -229,7 +229,7 @@ class DiveTest {
     fun `dive rejects images with more entries than the limit`() {
         val entries = (0 until 3).map { TarFileEntry("f$it", "f$it", isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0) }
         val layers = listOf(LayerInput(0, "sha256:" + "a".repeat(64), 1L, "ADD", entries))
-        shouldThrow<IllegalStateException> {
+        shouldThrow<DiveLimitExceededException> {
             buildDiveAnalysis("x", "sha256:root", "amd64", "linux", layers, maxEntries = 2)
         }.message shouldContain "more than the 2"
 
@@ -240,10 +240,15 @@ class DiveTest {
                 tar.closeArchiveEntry()
             }
         }
-        shouldThrow<IllegalStateException> {
+        shouldThrow<DiveLimitExceededException> {
             readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 2)
         }.message shouldContain "more than 2"
         readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 3).size shouldBe 3
+        // the per-layer cap follows a raised --max-entries budget instead of a fixed constant
+        readTarEntries(ByteArrayInputStream(baos.toByteArray()), DiveLimits(maxEntries = 3)).size shouldBe 3
+        shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(baos.toByteArray()), DiveLimits(maxEntries = 2))
+        }.message shouldContain "--max-entries"
     }
 
     @Test
