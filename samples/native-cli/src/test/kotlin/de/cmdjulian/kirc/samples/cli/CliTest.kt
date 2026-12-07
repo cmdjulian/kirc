@@ -362,7 +362,9 @@ class CliTest {
 
     @Test
     fun `sanitizeForTerminal keeps tabs and optionally newlines but escapes other control characters`() {
-        sanitizeForTerminal("a\tb\u001b[0m\u007f") shouldBe "a\tb\\x1b[0m\\x7f"
+        sanitizeForTerminal("a\tb\u001b[0m\u007f", keepTabs = true) shouldBe "a\tb\\x1b[0m\\x7f"
+        sanitizeForTerminal("a\tb") shouldBe "a\\x09b"
+        sanitizeForTerminal("a\tb\r\nc", whitespaceAsSpace = true) shouldBe "a b  c"
         sanitizeForTerminal("a\nb", keepNewlines = true) shouldBe "a\nb"
         sanitizeForTerminal("a\nb") shouldBe "a\\x0ab"
     }

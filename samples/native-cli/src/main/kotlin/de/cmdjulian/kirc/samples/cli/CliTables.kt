@@ -213,7 +213,7 @@ internal object CliTables {
      * [sanitizeForTerminal] so a hostile image cannot inject escape sequences or forge extra output lines.
      */
     fun renderInspectPlain(data: InspectViewData) {
-        fun emit(line: String) = println(sanitizeForTerminal(line))
+        fun emit(line: String) = println(sanitizeForTerminal(line, keepTabs = true))
         emit("Repository: ${data.repository}")
         emit("Reference: ${data.reference}")
         emit("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
@@ -250,7 +250,7 @@ internal object CliTables {
         for (att in data.attestations) {
             emit("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
             if (att.jsonContent != null) {
-                println(sanitizeForTerminal(att.jsonContent, keepNewlines = true))
+                println(sanitizeForTerminal(att.jsonContent, keepTabs = true, keepNewlines = true))
             } else if (att.kind == "cache") {
                 emit("(BuildKit cache data — non-JSON blob)")
             }
@@ -692,7 +692,7 @@ internal object CliTables {
                 att.jsonContent != null -> {
                     val formatted = formatJsonForDisplay(att.jsonContent)
                     for (line in formatted.lineSequence()) {
-                        terminal.println("    ${sanitizeForTerminal(line)}")
+                        terminal.println("    ${sanitizeForTerminal(line, keepTabs = true)}")
                     }
                 }
 
@@ -720,23 +720,35 @@ internal fun classifyAttestation(predicateType: String?, mediaType: String?, art
 }
 
 /**
- * Makes untrusted text safe to write to a terminal by replacing C0/C1 control characters and DEL with a visible
- * `\xHH` escape, so registry-supplied metadata cannot carry ESC/CSI/OSC sequences (screen clearing, cursor moves,
- * OSC 52 clipboard writes). Tabs are kept; line feeds are kept only when [keepNewlines] is set (multi-line payloads).
+ * Makes untrusted text (registry metadata, tar entry names, symlink targets, history commands, config platform
+ * fields) safe to write to a terminal or CI log: C0/C1 control characters and DEL are replaced with a visible `\xHH`
+ * escape, so the text cannot carry ESC/CSI/OSC sequences (screen clearing, cursor moves, OSC 52 clipboard writes)
+ * or start forged output lines.
+ *
+ * [keepTabs] keeps tabs and [keepNewlines] keeps line feeds (multi-line payloads). [whitespaceAsSpace] turns tab, CR
+ * and LF into a single space instead (layer commands, e.g. BuildKit heredocs, shown on one line).
  */
-internal fun sanitizeForTerminal(text: String, keepNewlines: Boolean = false): String {
-    if (text.none { it.isTerminalControl(keepNewlines) }) return text
+internal fun sanitizeForTerminal(
+    text: String,
+    keepTabs: Boolean = false,
+    keepNewlines: Boolean = false,
+    whitespaceAsSpace: Boolean = false,
+): String {
+    fun isControl(c: Char): Boolean = when (c) {
+        '\t' -> !keepTabs
+        '\n' -> !keepNewlines
+        else -> c < ' ' || c in '\u007f'..'\u009f'
+    }
+    if (text.none(::isControl)) return text
     return buildString(text.length + 8) {
         for (c in text) {
-            if (c.isTerminalControl(keepNewlines)) append("\\x").append("%02x".format(c.code)) else append(c)
+            when {
+                !isControl(c) -> append(c)
+                whitespaceAsSpace && (c == '\t' || c == '\n' || c == '\r') -> append(' ')
+                else -> append("\\x").append("%02x".format(c.code))
+            }
         }
     }
-}
-
-private fun Char.isTerminalControl(keepNewlines: Boolean): Boolean = when {
-    this == '\t' -> false
-    this == '\n' -> !keepNewlines
-    else -> this < ' ' || this in '\u007f'..'\u009f'
 }
 
 private fun formatJsonForDisplay(raw: String): String = runCatching {

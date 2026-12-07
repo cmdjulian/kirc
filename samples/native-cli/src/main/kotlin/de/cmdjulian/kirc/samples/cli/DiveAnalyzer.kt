@@ -44,30 +44,6 @@ internal enum class ChangeType {
     REMOVED,
 }
 
-/**
- * Makes an untrusted string (tar entry names, symlink targets, history commands, config platform fields) safe to
- * print to a terminal or CI log.
- *
- * C0 controls, DEL and C1 controls are replaced with a visible `\xNN` escape so a crafted file name cannot inject
- * ANSI/OSC sequences or start new log lines. When [whitespaceAsSpace] is set (used for layer commands, e.g. BuildKit
- * heredocs), tab, CR and LF become a single space instead. The raw value stays untouched in the analysis model, so
- * diffing and `--json` output are unaffected.
- */
-internal fun sanitizeForTerminal(text: String, whitespaceAsSpace: Boolean = false): String {
-    if (text.none(::isTerminalControl)) return text
-    val sb = StringBuilder(text.length + 8)
-    for (c in text) {
-        when {
-            !isTerminalControl(c) -> sb.append(c)
-            whitespaceAsSpace && (c == '\t' || c == '\n' || c == '\r') -> sb.append(' ')
-            else -> sb.append("\\x").append(c.code.toString(16).padStart(2, '0'))
-        }
-    }
-    return sb.toString()
-}
-
-private fun isTerminalControl(c: Char): Boolean = c.code < 0x20 || c.code in 0x7F..0x9F
-
 /** Normalized metadata for a single tar entry extracted from a layer archive. */
 internal data class TarFileEntry(
     val path: String,
