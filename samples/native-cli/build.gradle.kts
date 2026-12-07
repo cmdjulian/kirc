@@ -42,6 +42,8 @@ dependencies {
     implementation(libs.clikt.markdown)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.commons.compress)
+    implementation(libs.aircompressor)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
     runtimeOnly(libs.slf4j.simple)
 }
@@ -94,6 +96,28 @@ tasks.register<Jar>("fatJar") {
         configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }.map { zipTree(it) }
     }) {
         exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+}
+
+val fatJarTask = tasks.named<Jar>("fatJar")
+tasks.register("executableJar") {
+    group = "build"
+    description = "Builds a single-file self-executing JVM binary (shell stub + fat JAR) for Linux/macOS."
+    dependsOn(fatJarTask)
+    val inputJar = fatJarTask.flatMap { it.archiveFile }
+    val outFile = layout.buildDirectory.file("libs/kirc-$version")
+    inputs.file(inputJar)
+    outputs.file(outFile)
+    doLast {
+        val jarFile = inputJar.get().asFile
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        val stub = "#!/bin/sh\nexec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -jar \"\$0\" \"\$@\"\n"
+        target.outputStream().use { out ->
+            out.write(stub.toByteArray(Charsets.UTF_8))
+            jarFile.inputStream().use { it.copyTo(out) }
+        }
+        target.setExecutable(true, false)
     }
 }
 

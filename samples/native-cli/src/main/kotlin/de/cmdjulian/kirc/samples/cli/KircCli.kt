@@ -23,6 +23,7 @@ internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
         subcommands(
             CopyCommand(),
             DeleteCommand(),
+            DiveCommand(),
             InspectCommand(),
             LsCommand(),
             TagCommand(),
@@ -39,6 +40,7 @@ internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
 
     override fun aliases(): Map<String, List<String>> = mapOf(
         "list-tags" to listOf("ls", "--json"),
+        "explore" to listOf("dive"),
     )
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
