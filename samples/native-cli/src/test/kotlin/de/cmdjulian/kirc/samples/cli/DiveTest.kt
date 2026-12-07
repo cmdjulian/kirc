@@ -236,4 +236,66 @@ class DiveTest {
         readKey(input) shouldBe DiveKey.CtrlC
         readKey(input) shouldBe null
     }
+
+    @Test
+    fun `untrusted names, link targets, commands, and platform never reach the terminal as control characters`() {
+        val evil = "x\u001b]52;c;cHduZWQ=\u0007\r\n::error::pwned\u009b2J"
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 1L,
+            command = "RUN <<EOF\necho \u001b[2J\nEOF",
+            entries = listOf(
+                TarFileEntry(evil, evil, isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry(
+                    "link",
+                    "link",
+                    isDir = false,
+                    size = 0L,
+                    mode = 0b111_111_111,
+                    uid = 0,
+                    gid = 0,
+                    isSymlink = true,
+                    linkName = "\u001b]0;title\u0007",
+                ),
+            ),
+        )
+        val l1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "2".repeat(64),
+            sizeBytes = 0L,
+            command = "RUN rm\u0007",
+            entries = listOf(TarFileEntry(".wh.$evil", ".wh.$evil", isDir = false, size = 0L, mode = 0, uid = 0, gid = 0)),
+        )
+        val analysis = buildDiveAnalysis("evil/img", "sha256:root", "amd64\n::add-mask::x", "linux\u001b[2J", listOf(l0, l1))
+        // The raw name stays the internal key, so diffing still works.
+        analysis.wastedPaths.single().path shouldBe "/$evil"
+
+        val cursorControl = Regex("\u001B\\[[0-9;]*[HK]")
+        fun assertNoControls(text: String) {
+            val bad = cursorControl.replace(text, "").filter { it.code < 0x20 || it.code in 0x7F..0x9F }
+            bad shouldBe ""
+        }
+
+        val state = DiveState(analysis)
+        for (width in listOf(140, 90)) {
+            for (layer in listOf(0, 1)) {
+                state.selectedLayerIndex = layer
+                state.focus = FocusPane.FILES
+                for (file in 0..1) {
+                    state.selectedFileIndex = file
+                    assertNoControls(renderFrame(state, width, 30, Terminal(ansiLevel = AnsiLevel.NONE)))
+                    state.handleKey(DiveKey.Char('d'))
+                    assertNoControls(renderFrame(state, width, 30, Terminal(ansiLevel = AnsiLevel.NONE)))
+                    state.handleKey(DiveKey.Char('d'))
+                }
+            }
+        }
+        state.selectedLayerIndex = 0
+        renderFrame(state, 140, 30, Terminal(ansiLevel = AnsiLevel.NONE)) shouldContain "x\\x1b]52;c;cHduZWQ=\\x07"
+
+        val ci = ciSummaryLines(analysis)
+        ci.forEach { assertNoControls(it) }
+        ci.joinToString("\n") shouldContain "linux\\x1b[2J/amd64\\x0a::add-mask::x"
+    }
 }

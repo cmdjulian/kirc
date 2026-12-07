@@ -159,17 +159,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
 
     private fun printCiSummary(analysis: DiveAnalysis): Boolean {
         val wastedPct = (100.0 - analysis.efficiencyPercent).coerceAtLeast(0.0)
-        println("Image: ${analysis.imageName} (${analysis.os}/${analysis.architecture})")
-        println("Digest: ${analysis.digest}")
-        println("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
-        println("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")
-        println("Image Efficiency: ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%")
-        if (analysis.wastedPaths.isNotEmpty()) {
-            println("Top Wasted Paths:")
-            for (wp in analysis.wastedPaths.take(10)) {
-                println("  ${wp.count}x  ${ProgressRenderer.formatBytes(wp.wastedBytes)}  ${wp.path}")
-            }
-        }
+        ciSummaryLines(analysis).forEach(::println)
 
         val failures = ArrayList<String>()
         if (lowestEfficiency != null && analysis.efficiencyPercent < lowestEfficiency!!) {
@@ -235,6 +225,21 @@ internal suspend fun <T> withDiveTempDirectory(
             hooks.remove(cleanup)
         } catch (_: IllegalStateException) {
             // the JVM is already shutting down, the hook runs anyway
+        }
+    }
+}
+
+/** Human-readable `--ci` summary lines for [analysis]; untrusted image strings are passed through [sanitizeForTerminal]. */
+internal fun ciSummaryLines(analysis: DiveAnalysis): List<String> = buildList {
+    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${analysis.os}/${analysis.architecture})")}")
+    add("Digest: ${analysis.digest}")
+    add("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
+    add("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")
+    add("Image Efficiency: ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%")
+    if (analysis.wastedPaths.isNotEmpty()) {
+        add("Top Wasted Paths:")
+        for (wp in analysis.wastedPaths.take(10)) {
+            add("  ${wp.count}x  ${ProgressRenderer.formatBytes(wp.wastedBytes)}  ${sanitizeForTerminal(wp.path)}")
         }
     }
 }

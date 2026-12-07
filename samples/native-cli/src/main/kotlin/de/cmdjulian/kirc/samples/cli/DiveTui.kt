@@ -738,7 +738,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
     val layer = state.currentLayer
     val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)
     val details = ArrayList<String>()
-    val summaryText = "${a.imageName} (${a.os}/${a.architecture}) | ${ProgressRenderer.formatBytes(a.totalSizeBytes)} | " +
+    val summaryText = "${sanitizeForTerminal(a.imageName)} (${platformText(a)}) | ${ProgressRenderer.formatBytes(a.totalSizeBytes)} | " +
         "Eff: $effStr | Wasted: ${ProgressRenderer.formatBytes(a.wastedBytes)}"
     details += kvLine("Image:", summaryText, width, terminal)
     if (layer != null) {
@@ -748,7 +748,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
             width,
             terminal,
         )
-        details += kvLine("Command:", layer.command, width, terminal)
+        details += kvLine("Command:", commandText(layer), width, terminal)
     }
     val contentRows = (height - 1).coerceAtLeast(0)
     for (i in 0 until contentRows) {
@@ -758,7 +758,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
 }
 
 private fun computeAutoLeftWidth(analysis: DiveAnalysis): Int {
-    val maxLayerRow = analysis.layers.maxOfOrNull { 17 + it.command.length } ?: 48
+    val maxLayerRow = analysis.layers.maxOfOrNull { 17 + commandText(it).length } ?: 48
     val maxDigestRow = 8 + analysis.digest.length
     val maxImageRow = 7 + analysis.imageName.length
     return maxOf(maxLayerRow, maxDigestRow, maxImageRow, 52) + 2
@@ -789,7 +789,7 @@ private fun renderLayersPane(state: DiveState, width: Int, height: Int, terminal
         val idxText = "#${layer.index}".padStart(3)
         val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes).padStart(8)
         val cmdWidth = (width - 17).coerceAtLeast(4)
-        val cmdText = truncatePlain(layer.command, cmdWidth).padEnd(cmdWidth)
+        val cmdText = truncatePlain(commandText(layer), cmdWidth).padEnd(cmdWidth)
         val rowText = "$idxText $sizeText  $cmdText"
         val styledRow = if (isSelected) {
             style(terminal, rowText) { inverse(it) }
@@ -830,7 +830,7 @@ private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, te
         )
         val cmdPrefix = "Command: "
         val firstMax = (width - cmdPrefix.length).coerceAtLeast(1)
-        val cmd = layer.command
+        val cmd = commandText(layer)
         if (cmd.length <= firstMax) {
             val pad = (width - cmdPrefix.length - cmd.length).coerceAtLeast(0)
             list += "${style(gray, cmdPrefix, terminal)}$cmd${" ".repeat(pad)}"
@@ -862,8 +862,8 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
     }
 
     val details = ArrayList<String>()
-    details += kvLine("Image:", a.imageName, width, terminal)
-    details += kvLine("Platform:", "${a.os}/${a.architecture}", width, terminal)
+    details += kvLine("Image:", sanitizeForTerminal(a.imageName), width, terminal)
+    details += kvLine("Platform:", platformText(a), width, terminal)
     details += kvLine("Total Size:", "${ProgressRenderer.formatBytes(a.totalSizeBytes)} (${a.totalSizeBytes} bytes)", width, terminal)
     details += kvLine("Wasted:", "${ProgressRenderer.formatBytes(a.wastedBytes)} (${a.wastedBytes} bytes)", width, terminal)
     val effLabel = style(gray, "Efficiency: ", terminal)
@@ -882,7 +882,7 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
             val c = wp.count.toString().padStart(5)
             val s = ProgressRenderer.formatBytes(wp.wastedBytes).padStart(11)
             val pWidth = (width - 20).coerceAtLeast(4)
-            details += "$c  $s  ${truncatePlain(wp.path, pWidth).padEnd(pWidth)}"
+            details += "$c  $s  ${truncatePlain(sanitizeForTerminal(wp.path), pWidth).padEnd(pWidth)}"
         }
     }
 
@@ -918,7 +918,7 @@ private fun renderLayerDistributionBar(layers: List<AnalyzedLayer>, width: Int, 
     val legendLines = ArrayList<String>()
     for ((idx, layer) in top.withIndex()) {
         val pct = (layer.sizeBytes * 100.0 / total).toInt()
-        val shortCmd = summarizeLayerCommand(layer.command)
+        val shortCmd = summarizeLayerCommand(commandText(layer))
         val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes)
         val label = " #${layer.index} $sizeText ($pct%) $shortCmd"
         val maxLabel = (width - 1).coerceAtLeast(1)
@@ -997,8 +997,10 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
                 ChangeType.REMOVED -> style(red, "[-]", terminal)
                 ChangeType.UNCHANGED -> style(gray, "[ ]", terminal)
             }
-            val linkInfo = if (selected.isSymlink && selected.linkName != null) " -> ${selected.linkName}" else ""
-            val detail = " /${selected.path}$linkInfo  (${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes)"
+            val link = selected.linkName
+            val linkInfo = if (selected.isSymlink && link != null) " -> ${sanitizeForTerminal(link)}" else ""
+            val sizeInfo = "(${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes)"
+            val detail = " /${sanitizeForTerminal(selected.path)}$linkInfo  $sizeInfo"
             val maxDetail = (width - 4).coerceAtLeast(1)
             val truncated = truncatePlain(detail, maxDetail)
             val pad = (width - 3 - truncated.length).coerceAtLeast(0)
@@ -1036,8 +1038,9 @@ private fun formatFileRow(
         row.isExpanded -> "▾ "
         else -> "▸ "
     }
-    val suffix = if (node.isSymlink && node.linkName != null) " -> ${node.linkName}" else ""
-    val namePart = "$expandGlyph${node.name}$suffix"
+    val link = node.linkName
+    val suffix = if (node.isSymlink && link != null) " -> ${sanitizeForTerminal(link)}" else ""
+    val namePart = "$expandGlyph${sanitizeForTerminal(node.name)}$suffix"
     val availableName = (treeWidth - row.treePrefix.length - 2).coerceAtLeast(1)
     val truncatedName = truncatePlain(namePart, availableName)
     val padRight = (treeWidth - row.treePrefix.length - 2 - truncatedName.length).coerceAtLeast(0)
@@ -1201,6 +1204,10 @@ private fun style(terminal: Terminal, text: String, textStyle: (String) -> Strin
 
 private fun style(textStyle: TextStyle, text: String, terminal: Terminal): String =
     if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
+
+private fun commandText(layer: AnalyzedLayer): String = sanitizeForTerminal(layer.command, whitespaceAsSpace = true)
+
+private fun platformText(analysis: DiveAnalysis): String = sanitizeForTerminal("${analysis.os}/${analysis.architecture}")
 
 private fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
 
