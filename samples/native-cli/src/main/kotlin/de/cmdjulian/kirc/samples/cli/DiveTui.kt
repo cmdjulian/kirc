@@ -1063,34 +1063,34 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
         return style(cyan, padTruncate(prompt, safeWidth), terminal)
     }
     val layerPos = if (state.analysis.layers.isNotEmpty()) {
-        "L${state.selectedLayerIndex + 1}/${state.analysis.layers.size}"
+        "Layer ${state.selectedLayerIndex + 1}/${state.analysis.layers.size}"
     } else {
-        "L0/0"
+        "Layer 0/0"
     }
     val rowCount = state.visibleRows().size
-    val filePos = if (rowCount > 0) "F${state.selectedFileIndex + 1}/$rowCount" else "F0/0"
+    val filePos = if (rowCount > 0) "File ${state.selectedFileIndex + 1}/$rowCount" else "File 0/0"
     val stacked = width < STACKED_LAYOUT_THRESHOLD
-    val core = if (safeWidth >= 70) {
+    val core = if (safeWidth >= 78) {
         listOf(
-            " $layerPos $filePos",
-            "Tab: Pane",
+            " $layerPos  $filePos",
+            "Tab: Switch Pane",
             "/: Filter",
-            "?: Help",
+            "?: All Keys",
             "q: Quit",
         )
     } else {
         listOf(
-            " $layerPos $filePos",
-            "Tab",
-            "/",
-            "?:Help",
+            " L${state.selectedLayerIndex + 1}/${state.analysis.layers.size} F${if (rowCount > 0) state.selectedFileIndex + 1 else 0}/$rowCount",
+            "Tab:Pane",
+            "/:Filter",
+            "?:Keys",
             "q:Quit",
         )
     }
     val extras = if (stacked) {
-        listOf("d: Details", "a: Diff", "e/c: All", "u: Unchanged", "s: Sort")
+        listOf("d: Details", "a: Layer Diff", "e/c: Expand/Collapse", "u: Toggle Unchanged", "s: Sort")
     } else {
-        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort", "[/]: Split <->")
+        listOf("a: Layer Diff", "e/c: Expand/Collapse", "u: Toggle Unchanged", "s: Sort", "[/]: Move Split")
     }
     val items = core.toMutableList()
     val insertIdx = items.size - 2
