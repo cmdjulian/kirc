@@ -329,6 +329,20 @@ internal suspend fun analyzeDirLayout(imageName: String, directory: Path, select
     }
 }
 
+/**
+ * Analyzes an image from a [source] that owns temporary resources, such as the spooled `docker save` tar behind a
+ * `DaemonImageSource`, and closes [source] afterwards, whether the analysis succeeds or fails.
+ */
+internal suspend fun <S> analyzeOwnedImageSource(
+    imageName: String,
+    source: S,
+    reference: ImageReference?,
+    selectedPlatform: Platform?,
+    parallelism: Int,
+): DiveAnalysis where S : ImageSource, S : AutoCloseable = source.use {
+    analyzeImageSource(imageName, it, reference, selectedPlatform, parallelism)
+}
+
 internal suspend fun analyzeImageSource(
     imageName: String,
     source: ImageSource,

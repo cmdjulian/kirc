@@ -132,7 +132,13 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                 .use { virtualDispatcher ->
                     withContext(virtualDispatcher) {
                         DockerDaemon.connect().use { daemon ->
-                            analyzeImageSource(targetRaw, daemon.source(target.reference), target.reference, selectedPlatform, parallelism)
+                            analyzeOwnedImageSource(
+                                targetRaw,
+                                daemon.source(target.reference),
+                                target.reference,
+                                selectedPlatform,
+                                parallelism,
+                            )
                         }
                     }
                 }
