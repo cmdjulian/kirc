@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.PlatformMatcher
 import io.airlift.compress.v3.zstd.ZstdJavaInputStream
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -400,6 +401,12 @@ private fun drainQuietly(input: InputStream) {
     }
 }
 
+/**
+ * The image manifest to analyze: [root] itself if it is a manifest, else the index entry chosen like
+ * `docker pull --platform` ([PlatformMatcher.only] of [selectedPlatform], or [PlatformMatcher.current] without one),
+ * the same rules [de.cmdjulian.kirc.image.ImageOperations.resolve] uses. Without [selectedPlatform] an index with no
+ * entry for this machine falls back to its first image; an explicit [selectedPlatform] without match fails.
+ */
 private fun resolveManifest(
     root: Descriptor,
     rootBytes: ByteArray,
@@ -412,11 +419,15 @@ private fun resolveManifest(
             desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
                 (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
         }
-        val target = selectedPlatform ?: Platform.current()
-        val manifestDesc = candidates.firstOrNull { it.platform == target }
-            ?: candidates.firstOrNull { it.platform?.os == target.os && it.platform?.architecture == target.architecture }
-            ?: candidates.firstOrNull()
-            ?: throw IllegalStateException("No matching platform manifest found in image index")
+        val matcher = selectedPlatform?.let(PlatformMatcher::only) ?: PlatformMatcher.current()
+        val preferred = matcher.select(candidates.mapNotNull { it.platform })
+        val manifestDesc = preferred?.let { platform -> candidates.first { it.platform == platform } }
+            ?: if (selectedPlatform != null) {
+                val available = candidates.mapNotNull { it.platform }.joinToString(", ")
+                throw IllegalStateException("No manifest for platform $selectedPlatform in image index (available: $available)")
+            } else {
+                candidates.firstOrNull() ?: throw IllegalStateException("No image manifest found in image index")
+            }
         return manifestDesc to ImageManifest.parse(readManifest(manifestDesc))
     }
     return root to ImageManifest.parse(rootBytes)

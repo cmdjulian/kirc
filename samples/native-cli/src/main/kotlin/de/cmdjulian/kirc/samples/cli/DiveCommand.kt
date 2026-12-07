@@ -95,7 +95,9 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                     } else {
                         client.images().resolve(target.reference)
                     }
-                    val digestRef = target.reference.repositoryRef.withDigest(resolved.digest)
+                    // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
+                    // the image resolve() chose and no other platform's layers are downloaded
+                    val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
                     val result = client.images().pull(
                         digestRef,
                         tempDir,
