@@ -1,26 +1,26 @@
 package de.cmdjulian.kirc.kotlin
 
+import de.cmdjulian.kirc.ApiMethods.declaredMethods
+import de.cmdjulian.kirc.ApiMethods.signature
 import de.cmdjulian.kirc.client.RegistryClient
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledInNativeImage
-import java.lang.reflect.Modifier
 
 /**
  * Every public method of [RegistryClient.Builder] has a counterpart in [RegistryClientDsl]: a new builder setting fails
  * this test until the DSL covers it and it is added to [COVERED].
  *
- * JVM only: it inspects the builder with `java.lang.reflect`, which a native image only supports for registered
- * classes (kirc registers none).
+ * JVM only: it reads the builder's class file (see [de.cmdjulian.kirc.ApiMethods]), which a native image does not have.
  */
 @DisabledInNativeImage
 class DslCoverageTest {
     @Test
     fun `every builder method has a DSL counterpart`() {
-        val methods = RegistryClient.Builder::class.java.declaredMethods
-            .filter { Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name }
-            .map { "${it.name}(${it.parameterTypes.joinToString { type -> type.simpleName }})" }
+        val methods = declaredMethods(RegistryClient.Builder::class.java)
+            .filter { it.isPublic && !it.isSynthetic && '$' !in it.name }
+            .map(::signature)
             .toSet()
 
         withClue("builder methods without DSL counterpart: cover them in RegistryClientDsl and list them here") {

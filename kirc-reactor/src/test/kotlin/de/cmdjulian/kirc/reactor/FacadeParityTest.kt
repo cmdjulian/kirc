@@ -1,5 +1,10 @@
 package de.cmdjulian.kirc.reactor
 
+import de.cmdjulian.kirc.ApiMethods.ApiMethod
+import de.cmdjulian.kirc.ApiMethods.allMethods
+import de.cmdjulian.kirc.ApiMethods.declaredMethods
+import de.cmdjulian.kirc.ApiMethods.desc
+import de.cmdjulian.kirc.ApiMethods.method
 import de.cmdjulian.kirc.ApiMethods.publicMethods
 import de.cmdjulian.kirc.ApiMethods.signature
 import de.cmdjulian.kirc.archive.ImageArchive
@@ -17,8 +22,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledInNativeImage
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 
 /**
  * Every public method of the blocking API has a twin with the same name and parameter types in the Reactor facade,
@@ -30,8 +33,7 @@ import java.lang.reflect.Modifier
  * The `metadata` overloads of `ImageArchive.ArchiveImage` have their twins in `ReactiveImageArchive.metadata(image,
  * …)`.
  *
- * JVM only: it inspects the classes with `java.lang.reflect`, which a native image only supports for registered
- * classes (kirc registers none).
+ * JVM only: it reads the classes' class files (see [de.cmdjulian.kirc.ApiMethods]), which a native image does not have.
  */
 @DisabledInNativeImage
 class FacadeParityTest {
@@ -65,9 +67,9 @@ class FacadeParityTest {
         val metadata = publicMethods(ImageArchive.ArchiveImage::class.java, static = false).filter { it.name == "metadata" }
         metadata shouldHaveSize 3
         val missing = metadata.filter { method ->
-            ReactiveImageArchive::class.java.methods.none { twin ->
-                twin.name == "metadata" && twin.returnType == Mono::class.java &&
-                    twin.parameterTypes.toList() == listOf(ImageArchive.ArchiveImage::class.java) + method.parameterTypes
+            allMethods(ReactiveImageArchive::class.java).none { twin ->
+                twin.name == "metadata" && twin.returnType == desc(Mono::class.java) &&
+                    twin.parameterTypes == listOf(desc(ImageArchive.ArchiveImage::class.java)) + method.parameterTypes
             }
         }
         withClue("ArchiveImage methods without Mono twin") { missing.map(::signature).shouldBeEmpty() }
@@ -82,20 +84,19 @@ class FacadeParityTest {
         )
         for ([facade, plain] in facades) {
             val methods =
-                facade.declaredMethods.filter {
-                    Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
+                declaredMethods(facade).filter {
+                    it.isPublic && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
                 }
             withClue(facade.simpleName) { methods.shouldNotBeEmpty() }
             withClue("${facade.simpleName}: blocking methods") {
                 methods.filter { it.name !in plain && !reactive(it) }.map(::signature).shouldBeEmpty()
             }
             withClue("${facade.simpleName}: plain methods") {
-                methods.filter { it.name in plain && it.returnType == Mono::class.java }.map(::signature).shouldBeEmpty()
+                methods.filter { it.name in plain && it.returnType == desc(Mono::class.java) }.map(::signature).shouldBeEmpty()
             }
         }
-        val tagPages =
-            ReactiveRegistryClient::class.java.getMethod("tagPages", RepositoryRef::class.java, Int::class.java)
-        tagPages.returnType shouldBe Flux::class.java
+        val tagPages = method(ReactiveRegistryClient::class.java, "tagPages", RepositoryRef::class.java, Int::class.java)
+        tagPages.returnType shouldBe desc(Flux::class.java)
     }
 
     @Test
@@ -112,7 +113,7 @@ class FacadeParityTest {
     }
 
     /** Static methods (`open`) return a `Mono` too. */
-    private fun reactive(method: Method) = method.returnType == Mono::class.java
+    private fun reactive(method: ApiMethod) = method.returnType == desc(Mono::class.java)
 
     /**
      * Every public method of [blocking] not [excluded] has a twin with the same parameters in [facade], returning a
@@ -127,10 +128,10 @@ class FacadeParityTest {
     ) {
         val methods = publicMethods(blocking, static)
         val missing = methods.filter { method ->
-            signature(method) !in excluded && facade.methods.none { twin ->
-                twin.name == method.name && twin.parameterTypes.toList() == method.parameterTypes.toList() &&
-                    (method.name in plain || twin.returnType == Mono::class.java) &&
-                    Modifier.isStatic(twin.modifiers) == static
+            signature(method) !in excluded && allMethods(facade).none { twin ->
+                twin.name == method.name && twin.parameterTypes == method.parameterTypes &&
+                    (method.name in plain || twin.returnType == desc(Mono::class.java)) &&
+                    twin.isStatic == static
             }
         }
         withClue("methods of ${blocking.simpleName} without twin in ${facade.simpleName}") { missing.map(::signature).shouldBeEmpty() }
