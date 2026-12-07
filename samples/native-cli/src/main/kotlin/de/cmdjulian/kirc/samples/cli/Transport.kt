@@ -30,7 +30,10 @@ internal sealed interface RepositoryLocation {
     data class OciDirRepo(val path: Path) : RepositoryLocation
 }
 
-internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation = when {
+internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation =
+    parseImageLocationUnchecked(raw, isDestination).also { if (isDestination) rejectUnsupportedCompression(it) }
+
+private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): ImageLocation = when {
     raw.startsWith("docker://") -> ImageLocation.RegistryRefLoc(parseRef(raw.removePrefix("docker://")))
 
     raw.startsWith("docker-daemon:") -> ImageLocation.DockerDaemonLoc(parseRef(raw.removePrefix("docker-daemon:")))
@@ -69,7 +72,25 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
     "dockr" to "docker",
 )
 
-private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2")
+private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2", ".tbz2", ".tbz")
+
+private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
+
+/**
+ * kirc can only write uncompressed, gzip or zstd archives. A destination named like a bzip2 archive would otherwise be
+ * written as a plain tar under a misleading name, so it is rejected up front.
+ */
+private fun rejectUnsupportedCompression(location: ImageLocation) {
+    val path = when (location) {
+        is ImageLocation.DockerArchive -> location.path
+        is ImageLocation.OciArchive -> location.path
+        else -> return
+    }
+    val lower = path.toString().lowercase()
+    if (BZIP2_EXTENSIONS.any { lower.endsWith(it) }) {
+        throw UsageError("bzip2 is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
+    }
+}
 
 /**
  * Resolves an unprefixed location. Only arguments with explicit path syntax (`./`, `../`, `/` or an archive

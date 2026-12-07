@@ -116,6 +116,26 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation rejects bzip2 archive destinations instead of writing an uncompressed tar`(@TempDir dir: Path) {
+        shouldThrow<UsageError> {
+            parseImageLocation(dir.resolve("alpine.tar.bz2").toString(), isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        shouldThrow<UsageError> {
+            parseImageLocation("alpine.tbz2", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        shouldThrow<UsageError> {
+            parseImageLocation("docker-archive:${dir.resolve("alpine.tar.bz2")}", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+
+        val existing = dir.resolve("existing.tar.bz2").also { Files.writeString(it, "dummy") }
+        shouldThrow<UsageError> {
+            parseImageLocation("oci-archive:$existing", isDestination = true)
+        }.message shouldContain "bzip2 is not supported"
+    }
+
+    @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
         shouldThrow<UsageError> {
             parseImageLocation("docker-archieve:backend.tar")
