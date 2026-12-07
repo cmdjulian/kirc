@@ -1055,12 +1055,10 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
     val rowCount = state.visibleRows().size
     val filePos = if (rowCount > 0) "F${state.selectedFileIndex + 1}/$rowCount" else "F0/0"
     val stacked = width < STACKED_LAYOUT_THRESHOLD
-    val core = if (safeWidth >= 90) {
+    val core = if (safeWidth >= 70) {
         listOf(
             " $layerPos $filePos",
             "Tab: Pane",
-            "↑↓: Move",
-            "Enter: Expand",
             "/: Filter",
             "?: Help",
             "q: Quit",
@@ -1069,17 +1067,15 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
         listOf(
             " $layerPos $filePos",
             "Tab",
-            "↑↓",
-            "↵",
             "/",
             "?:Help",
             "q:Quit",
         )
     }
     val extras = if (stacked) {
-        listOf("d: Details", "a: Diff", "e/c: All")
+        listOf("d: Details", "a: Diff", "e/c: All", "u: Unchanged", "s: Sort")
     } else {
-        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort")
+        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort", "[/]: Resize")
     }
     val items = core.toMutableList()
     val insertIdx = items.size - 2
