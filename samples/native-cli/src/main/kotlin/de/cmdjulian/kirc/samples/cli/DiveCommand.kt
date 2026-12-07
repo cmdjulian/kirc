@@ -45,6 +45,14 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         "--parallelism",
         help = "Concurrent layer downloads / analyses",
     ).int().default(DEFAULT_PARALLELISM)
+    private val maxEntries: Long by option(
+        "--max-entries",
+        help = "Abort if the image has more layer entries than this in total (guards memory against crafted layers)",
+    ).long().default(DiveLimits.DEFAULT_MAX_ENTRIES)
+    private val maxPathLength: Int by option(
+        "--max-path-length",
+        help = "Abort if a layer entry path or symlink target is longer than this many characters",
+    ).int().default(DiveLimits.DEFAULT_MAX_PATH_LENGTH)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress download progress output").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to explore")
 
@@ -66,9 +74,15 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
     override suspend fun run() {
         if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
         if (ci && jsonOutput) throw UsageError("--ci and --json exclude each other")
+        if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
+        if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
 
         val selectedPlatform = platform.selectedPlatform()
-        val analysis = loadAnalysis(selectedPlatform)
+        val analysis = try {
+            loadAnalysis(selectedPlatform)
+        } catch (e: DiveLimitExceededException) {
+            throw CliExecutionError(e.message ?: "image exceeds kirc dive limits")
+        }
 
         if (jsonOutput) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))
@@ -84,10 +98,11 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         DiveTui.run(analysis)
     }
 
+    private val limits: DiveLimits by lazy { DiveLimits(maxEntries, maxPathLength) }
+
     private suspend fun loadAnalysis(selectedPlatform: Platform?): DiveAnalysis = when (val target = parseImageLocation(targetRaw)) {
         is ImageLocation.RegistryRefLoc -> {
-            val tempDir = Files.createTempDirectory("kirc-dive-")
-            try {
+            withDiveTempDirectory { tempDir ->
                 val renderer = ProgressRenderer(quiet || jsonOutput)
                 createClient(auth, tls.verifyTls).use { client ->
                     val resolved = if (selectedPlatform != null) {
@@ -95,7 +110,9 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                     } else {
                         client.images().resolve(target.reference)
                     }
-                    val digestRef = target.reference.repositoryRef.withDigest(resolved.digest)
+                    // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
+                    // the image resolve() chose and no other platform's layers are downloaded
+                    val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
                     val result = client.images().pull(
                         digestRef,
                         tempDir,
@@ -105,18 +122,16 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                     )
                     renderer.finish("pulled", result)
                 }
-                analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism)
-            } finally {
-                deleteRecursively(tempDir)
+                analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
             }
         }
 
         is ImageLocation.OciDir -> {
-            analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism)
+            analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
         }
 
         is ImageLocation.DirLoc -> {
-            analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism)
+            analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
         }
 
         is ImageLocation.OciArchive -> {
@@ -133,7 +148,14 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                 .use { virtualDispatcher ->
                     withContext(virtualDispatcher) {
                         DockerDaemon.connect().use { daemon ->
-                            analyzeImageSource(targetRaw, daemon.source(target.reference), target.reference, selectedPlatform, parallelism)
+                            analyzeOwnedImageSource(
+                                targetRaw,
+                                daemon.source(target.reference),
+                                target.reference,
+                                selectedPlatform,
+                                parallelism,
+                                limits,
+                            )
                         }
                     }
                 }
@@ -154,23 +176,13 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             }
         return archive.use {
             val img = if (tag != null) it.image(tag) else it.image()
-            analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism)
+            analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism, limits)
         }
     }
 
     private fun printCiSummary(analysis: DiveAnalysis): Boolean {
         val wastedPct = (100.0 - analysis.efficiencyPercent).coerceAtLeast(0.0)
-        println("Image: ${analysis.imageName} (${analysis.os}/${analysis.architecture})")
-        println("Digest: ${analysis.digest}")
-        println("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
-        println("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")
-        println("Image Efficiency: ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%")
-        if (analysis.wastedPaths.isNotEmpty()) {
-            println("Top Wasted Paths:")
-            for (wp in analysis.wastedPaths.take(10)) {
-                println("  ${wp.count}x  ${ProgressRenderer.formatBytes(wp.wastedBytes)}  ${wp.path}")
-            }
-        }
+        ciSummaryLines(analysis).forEach(::println)
 
         val failures = ArrayList<String>()
         if (lowestEfficiency != null && analysis.efficiencyPercent < lowestEfficiency!!) {
@@ -186,6 +198,72 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             System.err.println("FAIL: $f")
         }
         return failures.isEmpty()
+    }
+}
+
+/** Registers and removes JVM shutdown hooks; replaceable in tests. */
+internal interface ShutdownHooks {
+    fun add(hook: Thread)
+
+    fun remove(hook: Thread)
+}
+
+private object RuntimeShutdownHooks : ShutdownHooks {
+    override fun add(hook: Thread) = Runtime.getRuntime().addShutdownHook(hook)
+
+    override fun remove(hook: Thread) {
+        Runtime.getRuntime().removeShutdownHook(hook)
+    }
+}
+
+/**
+ * Runs [block] with a fresh temp directory and deletes it afterwards, also when the process is interrupted.
+ *
+ * `finally` does not run when the process is terminated (Ctrl+C, SIGTERM), but shutdown hooks do (the JVM and native
+ * executables both run them on these signals), so a shutdown hook deleting the directory is registered via [hooks]
+ * while [block] runs. A failure of [deleter] never masks an exception thrown by [block]; it is added as suppressed,
+ * and after a successful [block] it is ignored (cleanup is best effort).
+ */
+internal suspend fun <T> withDiveTempDirectory(
+    hooks: ShutdownHooks = RuntimeShutdownHooks,
+    deleter: (Path) -> Unit = ::deleteRecursively,
+    block: suspend (Path) -> T,
+): T {
+    val tempDir = Files.createTempDirectory("kirc-dive-")
+    val cleanup = Thread { runCatching { deleter(tempDir) } }
+    hooks.add(cleanup)
+    var primary: Throwable? = null
+    try {
+        return block(tempDir)
+    } catch (e: Throwable) {
+        primary = e
+        throw e
+    } finally {
+        try {
+            deleter(tempDir)
+        } catch (e: Exception) {
+            primary?.addSuppressed(e)
+        }
+        try {
+            hooks.remove(cleanup)
+        } catch (_: IllegalStateException) {
+            // the JVM is already shutting down, the hook runs anyway
+        }
+    }
+}
+
+/** Human-readable `--ci` summary lines for [analysis]; untrusted image strings are passed through [sanitizeForTerminal]. */
+internal fun ciSummaryLines(analysis: DiveAnalysis): List<String> = buildList {
+    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${analysis.os}/${analysis.architecture})")}")
+    add("Digest: ${analysis.digest}")
+    add("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
+    add("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")
+    add("Image Efficiency: ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%")
+    if (analysis.wastedPaths.isNotEmpty()) {
+        add("Top Wasted Paths:")
+        for (wp in analysis.wastedPaths.take(10)) {
+            add("  ${wp.count}x  ${ProgressRenderer.formatBytes(wp.wastedBytes)}  ${sanitizeForTerminal(wp.path)}")
+        }
     }
 }
 

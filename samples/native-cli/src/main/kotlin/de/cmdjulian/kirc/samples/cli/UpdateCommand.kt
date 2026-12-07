@@ -61,11 +61,21 @@ internal data class UpdateOutput(
     val target: String,
 )
 
-internal data class SelfUpdateTarget(val isNative: Boolean, val assetName: String, val targetPath: Path)
+/**
+ * What `kirc update` replaces: [assetName] is the GitHub release asset downloaded into [targetPath]. [executable] marks
+ * a file run directly (native binary or the `kirc-jvm` shell stub with the fat JAR appended), which keeps its execute
+ * permission and is re-run as `sudo <path> update` rather than `sudo java -jar <path> update`.
+ */
+internal data class SelfUpdateTarget(
+    val isNative: Boolean,
+    val assetName: String,
+    val targetPath: Path,
+    val executable: Boolean = isNative,
+)
 
 /**
- * Self-updates the `kirc` CLI binary (native executable for the current OS/architecture or standalone fat JAR)
- * in place from GitHub Releases.
+ * Self-updates the `kirc` CLI binary (native executable for the current OS/architecture, standalone fat JAR or the
+ * `kirc-jvm` executable JVM binary) in place from GitHub Releases.
  */
 internal class UpdateCommand(
     private val githubApiBase: String = DEFAULT_GITHUB_API_BASE,
@@ -86,7 +96,8 @@ internal class UpdateCommand(
         .choice("text", "json")
         .default("text")
 
-    override fun help(context: Context): String = "Update the kirc CLI (native binary or fat JAR) in place from GitHub Releases."
+    override fun help(context: Context): String =
+        "Update the kirc CLI (native binary, fat JAR or kirc-jvm executable) in place from GitHub Releases."
 
     override suspend fun run() {
         val currentVersion = currentVersionProvider()
@@ -200,15 +211,36 @@ internal fun resolveReleaseAssetName(
     return if (normalizedOs == "windows") "$asset.exe" else asset
 }
 
-internal fun resolveSelfUpdateTarget(): SelfUpdateTarget {
-    val isNative = isNativeImageRuntime()
-    val assetName = resolveReleaseAssetName(isNative)
-    val path = if (isNative) {
-        resolveNativeExecutablePath()
-    } else {
-        resolveRunningJarPath()
+internal fun resolveSelfUpdateTarget(): SelfUpdateTarget = if (isNativeImageRuntime()) {
+    SelfUpdateTarget(isNative = true, assetName = resolveReleaseAssetName(isNative = true), targetPath = resolveNativeExecutablePath())
+} else {
+    resolveJvmSelfUpdateTarget(resolveRunningJarPath())
+}
+
+/** Release asset of the single-file executable JVM binary (`#!/bin/sh` stub with the fat JAR appended). */
+internal const val JVM_EXECUTABLE_ASSET = "kirc-jvm"
+
+/**
+ * Maps the running JVM distribution file to the release asset replacing it: the `kirc-jvm` / `kirc-<version>-jvm`
+ * executable stub is updated from `kirc-jvm` (keeping it executable), a `kirc.jar` / `kirc-<version>.jar` from `kirc.jar`.
+ */
+internal fun resolveJvmSelfUpdateTarget(path: Path): SelfUpdateTarget = if (isJvmExecutableStub(path)) {
+    SelfUpdateTarget(isNative = false, assetName = JVM_EXECUTABLE_ASSET, targetPath = path, executable = true)
+} else {
+    SelfUpdateTarget(isNative = false, assetName = resolveReleaseAssetName(isNative = false), targetPath = path)
+}
+
+/** Whether [path] is the executable JVM binary: not named `*.jar` and starting with a `#!` shell stub. */
+internal fun isJvmExecutableStub(path: Path): Boolean {
+    if (path.fileName.toString().endsWith(".jar", ignoreCase = true) || !Files.isRegularFile(path)) return false
+    return try {
+        Files.newInputStream(path).use { input ->
+            val header = input.readNBytes(2)
+            header.size == 2 && header[0] == '#'.code.toByte() && header[1] == '!'.code.toByte()
+        }
+    } catch (_: IOException) {
+        false
     }
-    return SelfUpdateTarget(isNative = isNative, assetName = assetName, targetPath = path)
 }
 
 private fun resolveNativeExecutablePath(): Path {
@@ -233,7 +265,8 @@ internal fun resolveRunningJarPath(
     val location = cliLocation ?: throw CliExecutionError("cannot determine running JAR location")
     val path = runCatching { Path.of(location.toURI()) }.getOrNull()
         ?: throw CliExecutionError("cannot resolve running JAR path from $location")
-    if (!Files.isRegularFile(path) || !path.fileName.toString().endsWith(".jar", ignoreCase = true)) {
+    val isJar = Files.isRegularFile(path) && path.fileName.toString().endsWith(".jar", ignoreCase = true)
+    if (!isJar && !isJvmExecutableStub(path)) {
         throw CliExecutionError("self-update requires running from a standalone fat JAR or native binary (found: $path)")
     }
     if (coreLocation != null && location != coreLocation) {
@@ -394,7 +427,7 @@ internal fun isTargetWritable(target: SelfUpdateTarget): Boolean {
 }
 
 internal fun sudoPromptMessage(target: SelfUpdateTarget): String {
-    val sudoCmd = if (target.isNative) {
+    val sudoCmd = if (target.executable) {
         "sudo ${target.targetPath} update"
     } else {
         "sudo java -jar ${target.targetPath} update"
@@ -492,12 +525,12 @@ private fun computeSha256(file: Path): String {
 private fun applyPermissions(tempFile: Path, target: SelfUpdateTarget) {
     runCatching {
         val existing = Files.getPosixFilePermissions(target.targetPath).toMutableSet()
-        if (target.isNative) {
+        if (target.executable) {
             existing.add(PosixFilePermission.OWNER_EXECUTE)
         }
         Files.setPosixFilePermissions(tempFile, existing)
     }.onFailure {
-        if (target.isNative) {
+        if (target.executable) {
             try {
                 Files.setPosixFilePermissions(
                     tempFile,

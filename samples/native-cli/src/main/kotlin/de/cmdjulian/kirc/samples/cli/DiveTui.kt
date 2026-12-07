@@ -53,6 +53,9 @@ internal sealed interface DiveKey {
     data object CtrlU : DiveKey
     data object CtrlF : DiveKey
     data class Char(val ch: kotlin.Char) : DiveKey
+
+    /** A printable code point outside the BMP (encoded as a surrogate pair), e.g. an emoji. */
+    data class Text(val text: String) : DiveKey
 }
 
 internal data class VisibleTreeRow(val node: TreeNode, val treePrefix: String, val isExpanded: Boolean)
@@ -135,7 +138,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
                 DiveKey.Backspace -> {
                     if (filterQuery.isNotEmpty()) {
-                        filterQuery = filterQuery.dropLast(1)
+                        filterQuery = filterQuery.dropLast(if (filterQuery.length >= 2 && filterQuery.last().isLowSurrogate()) 2 else 1)
                         selectedFileIndex = 0
                         fileScroll = 0
                     }
@@ -148,9 +151,19 @@ internal class DiveState(val analysis: DiveAnalysis) {
                 }
 
                 is DiveKey.Char -> {
-                    filterQuery += key.ch
-                    selectedFileIndex = 0
-                    fileScroll = 0
+                    if (!key.ch.isISOControl()) {
+                        filterQuery += key.ch
+                        selectedFileIndex = 0
+                        fileScroll = 0
+                    }
+                }
+
+                is DiveKey.Text -> {
+                    if (key.text.none { it.isISOControl() }) {
+                        filterQuery += key.text
+                        selectedFileIndex = 0
+                        fileScroll = 0
+                    }
                 }
 
                 else -> Unit
@@ -451,10 +464,17 @@ private fun collectIncludedPaths(root: TreeNode, viewMode: TreeViewMode, showUnm
     return included
 }
 
-internal fun readKey(input: InputStream): DiveKey? {
+/**
+ * Reads the next key from [input], returning `null` on end of stream.
+ *
+ * Multi-byte UTF-8 sequences are decoded into a single [DiveKey.Char] (or [DiveKey.Text] for code points
+ * outside the BMP). Unmapped control bytes and malformed UTF-8 are skipped so they never reach the filter
+ * query or the terminal.
+ */
+internal tailrec fun readKey(input: InputStream): DiveKey? {
     val b = input.read()
     if (b == -1) return null
-    return when (b) {
+    val key = when (b) {
         3 -> DiveKey.CtrlC
         1 -> DiveKey.CtrlA
         21 -> DiveKey.CtrlU
@@ -464,7 +484,37 @@ internal fun readKey(input: InputStream): DiveKey? {
         32 -> DiveKey.Space
         127, 8 -> DiveKey.Backspace
         27 -> readEscapeSequence(input)
-        else -> DiveKey.Char(b.toChar())
+        in 0x20..0x7E -> DiveKey.Char(b.toChar())
+        in 0xC2..0xF4 -> decodeUtf8(b, input)
+        else -> null // unmapped control byte, stray continuation byte or invalid lead byte
+    }
+    return key ?: readKey(input)
+}
+
+/** Decodes the UTF-8 sequence started by [lead]; returns `null` for malformed or non-printable code points. */
+private fun decodeUtf8(lead: Int, input: InputStream): DiveKey? {
+    val (continuationCount, initial) = when {
+        lead < 0xE0 -> 1 to (lead and 0x1F)
+        lead < 0xF0 -> 2 to (lead and 0x0F)
+        else -> 3 to (lead and 0x07)
+    }
+    var codePoint = initial
+    repeat(continuationCount) {
+        val next = input.read()
+        if (next == -1 || next and 0xC0 != 0x80) return null
+        codePoint = (codePoint shl 6) or (next and 0x3F)
+    }
+    val minimum = when (continuationCount) {
+        1 -> 0x80
+        2 -> 0x800
+        else -> 0x10000
+    }
+    val valid = codePoint >= minimum && codePoint <= Character.MAX_CODE_POINT && codePoint !in 0xD800..0xDFFF
+    if (!valid || Character.isISOControl(codePoint)) return null
+    return if (Character.isBmpCodePoint(codePoint)) {
+        DiveKey.Char(codePoint.toChar())
+    } else {
+        DiveKey.Text(String(Character.toChars(codePoint)))
     }
 }
 
@@ -505,7 +555,21 @@ internal object DiveTui {
         data object Eof : InputEvent
     }
 
-    fun run(analysis: DiveAnalysis) {
+    /**
+     * Runs the interactive explorer for [analysis] until the user quits.
+     *
+     * Frames are written to stdout while keys are read from the controlling TTY, so stdout must be a terminal:
+     * when [stdoutIsTerminal] reports otherwise (e.g. `kirc dive img > out.txt` or `kirc dive img | head`) this
+     * fails with a [CliExecutionError] before the TTY is switched to raw mode, instead of writing escape sequences
+     * into the file or pipe while the terminal sits in raw mode.
+     */
+    fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+        if (!stdoutIsTerminal()) {
+            throw CliExecutionError(
+                "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
+                statusCode = 2,
+            )
+        }
         val terminal = Terminal()
         val state = DiveState(analysis)
         val out = System.out
@@ -590,6 +654,18 @@ internal object DiveTui {
         }
     }
 
+    /**
+     * Whether this process's stdout is a terminal. Asks a child `sh` that inherits stdout (`[ -t 1 ]`), so a piped
+     * stdin (e.g. `oci-archive:-`) does not count against it; falls back to [System.console] when `sh` is unavailable.
+     */
+    internal fun isStdoutTerminal(): Boolean = runCatching {
+        ProcessBuilder("sh", "-c", "[ -t 1 ]")
+            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+            .waitFor() == 0
+    }.getOrElse { System.console() != null }
+
     private fun restoreTerminal(out: PrintStream, savedStty: String?) {
         if (savedStty != null) {
             runStty(savedStty)
@@ -644,12 +720,18 @@ private fun computePageSizes(width: Int, height: Int): Pair<Int, Int> {
         val filesPage = (filesHeight - if (filesHeight >= 8) 4 else 2).coerceAtLeast(3)
         layersPage to filesPage
     } else {
-        val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
+        val layersHeight = sideBySideLayersHeight(bodyHeight)
         val layersPage = (layersHeight - 2).coerceAtLeast(3)
         val filesPage = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
         layersPage to filesPage
     }
 }
+
+/**
+ * Height of the layers pane in the side-by-side layout. The upper bound is clamped so the range never
+ * becomes empty on short terminals (body height below 17 rows).
+ */
+private fun sideBySideLayersHeight(bodyHeight: Int): Int = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
 
 internal fun renderFrame(
     state: DiveState,
@@ -671,7 +753,7 @@ internal fun renderFrame(
     val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
     val bodyHeight = h - 1
 
-    val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, bodyHeight - 12)
+    val layersHeight = sideBySideLayersHeight(bodyHeight)
     val layerDetailsHeight = (bodyHeight * 0.22).toInt().coerceIn(5, 10)
     val imageDetailsHeight = (bodyHeight - layersHeight - layerDetailsHeight).coerceAtLeast(6)
 
@@ -738,7 +820,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
     val layer = state.currentLayer
     val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)
     val details = ArrayList<String>()
-    val summaryText = "${a.imageName} (${a.os}/${a.architecture}) | ${ProgressRenderer.formatBytes(a.totalSizeBytes)} | " +
+    val summaryText = "${sanitizeForTerminal(a.imageName)} (${platformText(a)}) | ${ProgressRenderer.formatBytes(a.totalSizeBytes)} | " +
         "Eff: $effStr | Wasted: ${ProgressRenderer.formatBytes(a.wastedBytes)}"
     details += kvLine("Image:", summaryText, width, terminal)
     if (layer != null) {
@@ -748,7 +830,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
             width,
             terminal,
         )
-        details += kvLine("Command:", layer.command, width, terminal)
+        details += kvLine("Command:", commandText(layer), width, terminal)
     }
     val contentRows = (height - 1).coerceAtLeast(0)
     for (i in 0 until contentRows) {
@@ -758,7 +840,7 @@ private fun renderCompactSummaryPane(state: DiveState, width: Int, height: Int, 
 }
 
 private fun computeAutoLeftWidth(analysis: DiveAnalysis): Int {
-    val maxLayerRow = analysis.layers.maxOfOrNull { 17 + it.command.length } ?: 48
+    val maxLayerRow = analysis.layers.maxOfOrNull { 17 + commandText(it).length } ?: 48
     val maxDigestRow = 8 + analysis.digest.length
     val maxImageRow = 7 + analysis.imageName.length
     return maxOf(maxLayerRow, maxDigestRow, maxImageRow, 52) + 2
@@ -789,7 +871,7 @@ private fun renderLayersPane(state: DiveState, width: Int, height: Int, terminal
         val idxText = "#${layer.index}".padStart(3)
         val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes).padStart(8)
         val cmdWidth = (width - 17).coerceAtLeast(4)
-        val cmdText = truncatePlain(layer.command, cmdWidth).padEnd(cmdWidth)
+        val cmdText = truncatePlain(commandText(layer), cmdWidth).padEnd(cmdWidth)
         val rowText = "$idxText $sizeText  $cmdText"
         val styledRow = if (isSelected) {
             style(terminal, rowText) { inverse(it) }
@@ -830,7 +912,7 @@ private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, te
         )
         val cmdPrefix = "Command: "
         val firstMax = (width - cmdPrefix.length).coerceAtLeast(1)
-        val cmd = layer.command
+        val cmd = commandText(layer)
         if (cmd.length <= firstMax) {
             val pad = (width - cmdPrefix.length - cmd.length).coerceAtLeast(0)
             list += "${style(gray, cmdPrefix, terminal)}$cmd${" ".repeat(pad)}"
@@ -862,8 +944,8 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
     }
 
     val details = ArrayList<String>()
-    details += kvLine("Image:", a.imageName, width, terminal)
-    details += kvLine("Platform:", "${a.os}/${a.architecture}", width, terminal)
+    details += kvLine("Image:", sanitizeForTerminal(a.imageName), width, terminal)
+    details += kvLine("Platform:", platformText(a), width, terminal)
     details += kvLine("Total Size:", "${ProgressRenderer.formatBytes(a.totalSizeBytes)} (${a.totalSizeBytes} bytes)", width, terminal)
     details += kvLine("Wasted:", "${ProgressRenderer.formatBytes(a.wastedBytes)} (${a.wastedBytes} bytes)", width, terminal)
     val effLabel = style(gray, "Efficiency: ", terminal)
@@ -882,7 +964,7 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
             val c = wp.count.toString().padStart(5)
             val s = ProgressRenderer.formatBytes(wp.wastedBytes).padStart(11)
             val pWidth = (width - 20).coerceAtLeast(4)
-            details += "$c  $s  ${truncatePlain(wp.path, pWidth).padEnd(pWidth)}"
+            details += "$c  $s  ${truncatePlain(sanitizeForTerminal(wp.path), pWidth).padEnd(pWidth)}"
         }
     }
 
@@ -918,7 +1000,7 @@ private fun renderLayerDistributionBar(layers: List<AnalyzedLayer>, width: Int, 
     val legendLines = ArrayList<String>()
     for ((idx, layer) in top.withIndex()) {
         val pct = (layer.sizeBytes * 100.0 / total).toInt()
-        val shortCmd = summarizeLayerCommand(layer.command)
+        val shortCmd = summarizeLayerCommand(commandText(layer))
         val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes)
         val label = " #${layer.index} $sizeText ($pct%) $shortCmd"
         val maxLabel = (width - 1).coerceAtLeast(1)
@@ -948,6 +1030,12 @@ private fun summarizeLayerCommand(command: String): String {
     return s.replace(Regex("\\s+"), " ").trim()
 }
 
+/**
+ * Upper bound for the files pane's UID:GID column: two 32-bit ids (10 digits each) plus the colon.
+ * Anything longer is cut with an ellipsis so a truncated id never reads as a different, valid one.
+ */
+private const val MAX_UID_GID_WIDTH = 21
+
 private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
     val lines = ArrayList<String>(height)
     val active = state.focus == FocusPane.FILES
@@ -961,7 +1049,7 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
     val showPerm = width >= 58
     val showUidGid = width >= 66
     val uidGidWidth = if (showUidGid) {
-        rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, 11) ?: 7
+        rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, MAX_UID_GID_WIDTH) ?: 7
     } else {
         0
     }
@@ -997,8 +1085,10 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
                 ChangeType.REMOVED -> style(red, "[-]", terminal)
                 ChangeType.UNCHANGED -> style(gray, "[ ]", terminal)
             }
-            val linkInfo = if (selected.isSymlink && selected.linkName != null) " -> ${selected.linkName}" else ""
-            val detail = " /${selected.path}$linkInfo  (${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes)"
+            val link = selected.linkName
+            val linkInfo = if (selected.isSymlink && link != null) " -> ${sanitizeForTerminal(link)}" else ""
+            val sizeInfo = "${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes"
+            val detail = " /${sanitizeForTerminal(selected.path)}$linkInfo  ($sizeInfo, uid:gid ${selected.uid}:${selected.gid})"
             val maxDetail = (width - 4).coerceAtLeast(1)
             val truncated = truncatePlain(detail, maxDetail)
             val pad = (width - 3 - truncated.length).coerceAtLeast(0)
@@ -1020,7 +1110,7 @@ private fun formatFileRow(
     val sizeText = ProgressRenderer.formatBytes(node.size).padStart(9)
     val metaPlain = buildString {
         if (showPerm) append(formatUnixMode(node.mode, node.isDir, node.isSymlink)).append(' ')
-        if (uidGidWidth > 0) append("${node.uid}:${node.gid}".take(uidGidWidth).padStart(uidGidWidth)).append(' ')
+        if (uidGidWidth > 0) append(truncatePlain("${node.uid}:${node.gid}", uidGidWidth).padStart(uidGidWidth)).append(' ')
         append(sizeText).append("  ")
     }
     val treeWidth = (width - metaPlain.length).coerceAtLeast(6)
@@ -1036,8 +1126,9 @@ private fun formatFileRow(
         row.isExpanded -> "▾ "
         else -> "▸ "
     }
-    val suffix = if (node.isSymlink && node.linkName != null) " -> ${node.linkName}" else ""
-    val namePart = "$expandGlyph${node.name}$suffix"
+    val link = node.linkName
+    val suffix = if (node.isSymlink && link != null) " -> ${sanitizeForTerminal(link)}" else ""
+    val namePart = "$expandGlyph${sanitizeForTerminal(node.name)}$suffix"
     val availableName = (treeWidth - row.treePrefix.length - 2).coerceAtLeast(1)
     val truncatedName = truncatePlain(namePart, availableName)
     val padRight = (treeWidth - row.treePrefix.length - 2 - truncatedName.length).coerceAtLeast(0)
@@ -1201,6 +1292,10 @@ private fun style(terminal: Terminal, text: String, textStyle: (String) -> Strin
 
 private fun style(textStyle: TextStyle, text: String, terminal: Terminal): String =
     if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
+
+private fun commandText(layer: AnalyzedLayer): String = sanitizeForTerminal(layer.command, whitespaceAsSpace = true)
+
+private fun platformText(analysis: DiveAnalysis): String = sanitizeForTerminal("${analysis.os}/${analysis.architecture}")
 
 private fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
 

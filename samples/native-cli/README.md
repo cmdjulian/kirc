@@ -12,7 +12,7 @@ Install the latest native binary into `/usr/local/bin/kirc`:
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
 ```
 
-Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the versioned fat JAR (`kirc-<version>.jar` / `kirc.jar`, Java 25+), or the single-file executable JVM binary (`kirc-jvm` for Linux/macOS) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`).
+Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the versioned fat JAR (`kirc-<version>.jar` / `kirc.jar`, Java 25+), or the single-file executable JVM binary (`kirc-jvm` for Linux/macOS) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`; `kirc-jvm` updates itself from the `kirc-jvm` asset and stays executable).
 
 ### Build & Usage
 
@@ -39,11 +39,13 @@ kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
 kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
 kirc login registry.example.com
-kirc update --check                                  # check / self-update native binary or fat JAR from GitHub Releases
+kirc update --check                                  # check / self-update native binary, fat JAR or kirc-jvm from GitHub Releases
 kirc completion zsh
 ```
 
 Default blob parallelism is `-j 8` (benchmarked against local registries on an 8 x 16 MiB multi-layer image: `0.62s` at `-j 1` down to `0.32s` at `-j 8`, plateauing at `0.31s` for `-j 12..16`). Note that `docker-archive:` / `oci-archive:` tar exports write a single sequential tar stream.
+
+`kirc mutate` on a multi-platform tag mutates one platform (this machine's, or `--platform`) and pushes a new index to the destination in which only that platform's entry is replaced; the other platforms are kept, and BuildKit attestations of the replaced image are dropped.
 
 ### Piping via stdout / stdin (`-`)
 

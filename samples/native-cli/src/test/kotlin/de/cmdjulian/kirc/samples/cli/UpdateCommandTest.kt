@@ -18,6 +18,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
@@ -221,6 +222,60 @@ class UpdateCommandTest {
         val fatJar = dir.resolve("kirc.jar").also { Files.writeString(it, "fat") }
         val fatUrl = fatJar.toUri().toURL()
         resolveRunningJarPath(cliLocation = fatUrl, coreLocation = fatUrl) shouldBe fatJar.toRealPath()
+    }
+
+    @Test
+    fun `self-update accepts the kirc-jvm executable stub and maps it to the kirc-jvm asset`(@TempDir dir: Path) {
+        val stub = dir.resolve("kirc-jvm")
+        Files.write(stub, "#!/bin/sh\nexec java -jar \"\$0\" \"\$@\"\n".encodeToByteArray() + byteArrayOf(0x50, 0x4b, 0x03, 0x04))
+        val stubUrl = stub.toUri().toURL()
+
+        resolveRunningJarPath(cliLocation = stubUrl, coreLocation = stubUrl) shouldBe stub.toRealPath()
+        resolveJvmSelfUpdateTarget(stub) shouldBe
+            SelfUpdateTarget(isNative = false, assetName = "kirc-jvm", targetPath = stub, executable = true)
+        val versioned = dir.resolve("kirc-2.0.0-jvm").also { Files.copy(stub, it) }
+        resolveJvmSelfUpdateTarget(versioned).assetName shouldBe "kirc-jvm"
+
+        val fatJar = dir.resolve("kirc-2.0.0.jar").also { Files.writeString(it, "#!fake") }
+        resolveJvmSelfUpdateTarget(fatJar) shouldBe SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = fatJar)
+
+        val notAStub = dir.resolve("kirc-other").also { Files.writeString(it, "PK") }
+        val notAStubUrl = notAStub.toUri().toURL()
+        shouldThrow<CliExecutionError> {
+            resolveRunningJarPath(cliLocation = notAStubUrl, coreLocation = notAStubUrl)
+        }.message shouldContain "standalone fat JAR or native binary"
+    }
+
+    @Test
+    fun `update replaces the kirc-jvm executable from the kirc-jvm asset and keeps it executable`(@TempDir dir: Path): Unit = runBlocking {
+        val stub = dir.resolve("kirc-jvm")
+        Files.writeString(stub, "#!/bin/sh\nold")
+        Files.setPosixFilePermissions(stub, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val newBytes = "#!/bin/sh\nnew-v2.0.0".encodeToByteArray()
+
+        withMockGitHub(
+            assetName = "kirc-jvm",
+            assetBytes = newBytes,
+            checksumBody = "${sha256Hex(newBytes)}  kirc-jvm\n",
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            val notWritable = UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "1.7.0" },
+                targetResolver = { resolveJvmSelfUpdateTarget(stub) },
+                writableChecker = { false },
+            )
+            shouldThrow<CliExecutionError> { notWritable.parse(emptyList()) }.message shouldContain "sudo $stub update"
+
+            UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "1.7.0" },
+                targetResolver = { resolveJvmSelfUpdateTarget(stub) },
+            ).parse(emptyList())
+        }
+
+        Files.readAllBytes(stub) shouldBe newBytes
+        Files.isExecutable(stub).shouldBeTrue()
     }
 
     @Test

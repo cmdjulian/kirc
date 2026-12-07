@@ -2,16 +2,33 @@ package de.cmdjulian.kirc.samples.cli
 
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.terminal.Terminal
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.doubles.shouldBeBetween
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.time.Duration
 
 class DiveTest {
+    @Test
+    fun `interactive dive refuses to start when stdout is not a terminal`() {
+        val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", emptyList())
+        val error = shouldThrow<CliExecutionError> { DiveTui.run(analysis, stdoutIsTerminal = { false }) }
+        error.message shouldContain "stdout is not a terminal"
+        error.message shouldContain "--ci or --json"
+    }
+
+    @Test
+    fun `isStdoutTerminal is false when stdout is captured by the test runner`() {
+        DiveTui.isStdoutTerminal() shouldBe false
+    }
+
     @Test
     fun `normalizeTarPath and formatUnixMode handle tar paths and POSIX modes`() {
         normalizeTarPath("./app/bin/run") shouldBe "app/bin/run"
@@ -22,6 +39,13 @@ class DiveTest {
         formatUnixMode(0b111_101_101, isDir = true, isSymlink = false) shouldBe "drwxr-xr-x"
         formatUnixMode(0b110_100_100, isDir = false, isSymlink = false) shouldBe "-rw-r--r--"
         formatUnixMode(0b111_111_111, isDir = false, isSymlink = true) shouldBe "lrwxrwxrwx"
+    }
+
+    @Test
+    fun `normalizeTarPath keeps backslashes as ordinary filename characters`() {
+        normalizeTarPath("lib/systemd/system/system-systemd\\x2dcryptsetup.slice") shouldBe
+            "lib/systemd/system/system-systemd\\x2dcryptsetup.slice"
+        normalizeTarPath("./etc/.wh.a\\x2db.mount") shouldBe "etc/.wh.a\\x2db.mount"
     }
 
     @Test
@@ -114,6 +138,154 @@ class DiveTest {
         l1.tree.children["var"]?.children?.get("a.txt")?.change shouldBe ChangeType.REMOVED
         l1.tree.children["var"]?.children?.get("b.txt")?.change shouldBe ChangeType.ADDED
         l1.tree.size shouldBe 200L
+    }
+
+    @Test
+    fun `buildDiveAnalysis drops lower directory tree replaced by a symlink or file without whiteouts`() {
+        val dirMode = 0b111_101_101
+        val fileMode = 0b110_100_100
+        val layer0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "c".repeat(64),
+            sizeBytes = 600L,
+            command = "ADD app",
+            entries = listOf(
+                TarFileEntry("opt", "opt", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app", "app", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app/lib", "lib", isDir = true, size = 0L, mode = dirMode, uid = 0, gid = 0),
+                TarFileEntry("opt/app/lib/big.jar", "big.jar", isDir = false, size = 500L, mode = fileMode, uid = 0, gid = 0),
+                TarFileEntry("foo", "foo", isDir = false, size = 100L, mode = fileMode, uid = 0, gid = 0),
+            ),
+        )
+        val layer1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "d".repeat(64),
+            sizeBytes = 10L,
+            command = "RUN rm -rf /opt/app && ln -s /srv/app /opt/app && rm foo && mkdir foo && touch foo/bar",
+            entries = listOf(
+                // overlay2 emits only the symlink, no whiteouts for opt/app/**
+                TarFileEntry(
+                    "opt/app",
+                    "app",
+                    isDir = false,
+                    size = 0L,
+                    mode = 0b111_111_111,
+                    uid = 0,
+                    gid = 0,
+                    isSymlink = true,
+                    linkName = "/srv/app",
+                ),
+                // implicit parent: foo/bar with no foo/ entry replaces the regular file foo
+                TarFileEntry("foo/bar", "bar", isDir = false, size = 10L, mode = fileMode, uid = 0, gid = 0),
+            ),
+        )
+
+        val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", listOf(layer0, layer1))
+
+        analysis.totalLayerBytes shouldBe 610L
+        analysis.totalSizeBytes shouldBe 10L
+        analysis.wastedBytes shouldBe 600L
+
+        val l1 = analysis.layers[1]
+        val app = l1.tree.children["opt"]?.children?.get("app")
+        app?.isSymlink shouldBe true
+        app?.children?.values?.filter { it.change != ChangeType.REMOVED } shouldBe emptyList()
+        l1.removedCount shouldBe 3
+        l1.tree.children["foo"]?.isDir shouldBe true
+        l1.tree.children["foo"]?.children?.get("bar")?.change shouldBe ChangeType.ADDED
+        l1.tree.size shouldBe 10L
+    }
+
+    @Test
+    @Timeout(value = 60, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `buildDiveAnalysis does not materialize a full snapshot tree per repeated empty layer`() {
+        // One layer with 100k files followed by 1,000 repeats of the empty layer, as in old Docker or
+        // schema-1-converted images. Building one cumulative tree per layer up front would need ~10^8 tree
+        // nodes and run out of memory long before finishing.
+        val fileCount = 100_000
+        val emptyLayers = 1_000
+        val files = ArrayList<TarFileEntry>(fileCount)
+        for (i in 0 until fileCount) {
+            files += TarFileEntry("d${i / 1_000}/f$i", "f$i", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val emptyDigest = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+        val layers = listOf(LayerInput(0, "sha256:" + "f".repeat(64), 1L, "ADD files", files)) +
+            (1..emptyLayers).map { LayerInput(it, emptyDigest, 32L, "(empty)", emptyList()) }
+
+        val analysis = buildDiveAnalysis("big:test", "sha256:root", "amd64", "linux", layers)
+
+        analysis.layers.size shouldBe emptyLayers + 1
+        analysis.layers[0].addedCount shouldBe fileCount
+        analysis.layers.last().addedCount shouldBe 0
+        val last = analysis.layers.last().tree
+        last.children.size shouldBe fileCount / 1_000
+        last.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.UNCHANGED
+        analysis.layers[0].tree.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.ADDED
+        // Going back and forth again yields the same per-layer view
+        analysis.layers.last().tree.children["d7"]?.children?.get("f7000")?.change shouldBe ChangeType.UNCHANGED
+    }
+
+    @Test
+    fun `dive rejects images with more entries than the limit`() {
+        val entries = (0 until 3).map { TarFileEntry("f$it", "f$it", isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0) }
+        val layers = listOf(LayerInput(0, "sha256:" + "a".repeat(64), 1L, "ADD", entries))
+        shouldThrow<DiveLimitExceededException> {
+            buildDiveAnalysis("x", "sha256:root", "amd64", "linux", layers, maxEntries = 2)
+        }.message shouldContain "more than the 2"
+
+        val baos = ByteArrayOutputStream()
+        TarArchiveOutputStream(baos).use { tar ->
+            for (i in 0 until 3) {
+                tar.putArchiveEntry(TarArchiveEntry("f$i"))
+                tar.closeArchiveEntry()
+            }
+        }
+        shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 2)
+        }.message shouldContain "more than 2"
+        readTarEntries(ByteArrayInputStream(baos.toByteArray()), maxEntries = 3).size shouldBe 3
+        // the per-layer cap follows a raised --max-entries budget instead of a fixed constant
+        readTarEntries(ByteArrayInputStream(baos.toByteArray()), DiveLimits(maxEntries = 3)).size shouldBe 3
+        shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(baos.toByteArray()), DiveLimits(maxEntries = 2))
+        }.message shouldContain "--max-entries"
+    }
+
+    @Test
+    fun `buildDiveAnalysis does not mark re-listed unchanged parent directories as modified`() {
+        fun dir(path: String, mode: Int = 0b111_101_101, uid: Long = 0) =
+            TarFileEntry(path, path.substringAfterLast('/'), isDir = true, size = 0L, mode = mode, uid = uid, gid = 0)
+        val layer0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 10L,
+            command = "ADD base",
+            entries = listOf(dir("usr"), dir("usr/local"), dir("usr/local/bin"), dir("opt")),
+        )
+        val layer1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 20L,
+            command = "COPY app /usr/local/bin/app",
+            entries = listOf(
+                dir("usr"),
+                dir("usr/local"),
+                dir("usr/local/bin"),
+                TarFileEntry("usr/local/bin/app", "app", isDir = false, size = 5L, mode = 0b111_101_101, uid = 0, gid = 0),
+                // Ownership change on an existing directory is a real modification
+                dir("opt", uid = 1000),
+            ),
+        )
+
+        val analysis = buildDiveAnalysis("app:test", "sha256:root", "amd64", "linux", listOf(layer0, layer1))
+
+        val l1 = analysis.layers[1]
+        l1.addedCount shouldBe 1
+        l1.modifiedCount shouldBe 1
+        l1.tree.children["usr"]?.change shouldBe ChangeType.UNCHANGED
+        l1.tree.children["usr"]?.children?.get("local")?.change shouldBe ChangeType.UNCHANGED
+        l1.tree.children["opt"]?.change shouldBe ChangeType.MODIFIED
+        analysis.toJsonOutput().layers[1].modified shouldBe 1
     }
 
     @Test
@@ -218,6 +390,29 @@ class DiveTest {
     }
 
     @Test
+    fun `renderFrame does not crash on wide terminals with few rows`() {
+        val layer = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 20L,
+            command = "FROM scratch",
+            entries = listOf(
+                TarFileEntry("etc", "etc", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("etc/hosts", "hosts", isDir = false, size = 20L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:cfg", "amd64", "linux", listOf(layer)))
+        val terminal = Terminal(ansiLevel = AnsiLevel.NONE)
+        for (width in 110..200 step 10) {
+            for (height in 1..20) {
+                val frame = renderFrame(state, width, height, terminal)
+                frame shouldContain "Layers"
+                frame shouldContain "Current Layer Contents"
+            }
+        }
+    }
+
+    @Test
     fun `readKey parses ANSI escape sequences and control characters`() {
         val bytes = byteArrayOf(
             27, '['.code.toByte(), 'A'.code.toByte(),
@@ -235,5 +430,211 @@ class DiveTest {
         readKey(input) shouldBe DiveKey.Enter
         readKey(input) shouldBe DiveKey.CtrlC
         readKey(input) shouldBe null
+    }
+
+    @Test
+    fun `untrusted names, link targets, commands, and platform never reach the terminal as control characters`() {
+        val evil = "x\u001b]52;c;cHduZWQ=\u0007\r\n::error::pwned\u009b2J"
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 1L,
+            command = "RUN <<EOF\necho \u001b[2J\nEOF",
+            entries = listOf(
+                TarFileEntry(evil, evil, isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry(
+                    "link",
+                    "link",
+                    isDir = false,
+                    size = 0L,
+                    mode = 0b111_111_111,
+                    uid = 0,
+                    gid = 0,
+                    isSymlink = true,
+                    linkName = "\u001b]0;title\u0007",
+                ),
+            ),
+        )
+        val l1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "2".repeat(64),
+            sizeBytes = 0L,
+            command = "RUN rm\u0007",
+            entries = listOf(TarFileEntry(".wh.$evil", ".wh.$evil", isDir = false, size = 0L, mode = 0, uid = 0, gid = 0)),
+        )
+        val analysis = buildDiveAnalysis("evil/img", "sha256:root", "amd64\n::add-mask::x", "linux\u001b[2J", listOf(l0, l1))
+        // The raw name stays the internal key, so diffing still works.
+        analysis.wastedPaths.single().path shouldBe "/$evil"
+
+        val cursorControl = Regex("\u001B\\[[0-9;]*[HK]")
+        fun assertNoControls(text: String) {
+            val bad = cursorControl.replace(text, "").filter { it.code < 0x20 || it.code in 0x7F..0x9F }
+            bad shouldBe ""
+        }
+
+        val state = DiveState(analysis)
+        for (width in listOf(140, 90)) {
+            for (layer in listOf(0, 1)) {
+                state.selectedLayerIndex = layer
+                state.focus = FocusPane.FILES
+                for (file in 0..1) {
+                    state.selectedFileIndex = file
+                    assertNoControls(renderFrame(state, width, 30, Terminal(ansiLevel = AnsiLevel.NONE)))
+                    state.handleKey(DiveKey.Char('d'))
+                    assertNoControls(renderFrame(state, width, 30, Terminal(ansiLevel = AnsiLevel.NONE)))
+                    state.handleKey(DiveKey.Char('d'))
+                }
+            }
+        }
+        state.selectedLayerIndex = 0
+        renderFrame(state, 140, 30, Terminal(ansiLevel = AnsiLevel.NONE)) shouldContain "x\\x1b]52;c;cHduZWQ=\\x07"
+
+        val ci = ciSummaryLines(analysis)
+        ci.forEach { assertNoControls(it) }
+        ci.joinToString("\n") shouldContain "linux\\x1b[2J/amd64\\x0a::add-mask::x"
+    }
+
+    @Test
+    fun `buildDiveAnalysis handles many whiteouts over many files without quadratic scans`() {
+        val fileCount = 60_000
+        val dirs = (0 until 60).map { d -> TarFileEntry("d$d", "d$d", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0) }
+        val files = (0 until fileCount).map { i ->
+            TarFileEntry("d${i % 60}/f$i", "f$i", isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val base = LayerInput(index = 0, digest = "sha256:" + "a".repeat(64), sizeBytes = 1L, command = "ADD base", entries = dirs + files)
+        // Whiteout every file individually, plus opaque markers on half of the directories.
+        val whiteouts = (0 until fileCount).map { i ->
+            TarFileEntry("d${i % 60}/.wh.f$i", ".wh.f$i", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val opaque = (0 until 30).map { d ->
+            TarFileEntry("d$d/.wh..wh..opq", ".wh..wh..opq", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val purge =
+            LayerInput(index = 1, digest = "sha256:" + "b".repeat(64), sizeBytes = 1L, command = "RUN rm", entries = opaque + whiteouts)
+
+        val analysis = assertTimeoutPreemptively<DiveAnalysis>(Duration.ofSeconds(10)) {
+            buildDiveAnalysis("big:test", "sha256:root", "amd64", "linux", listOf(base, purge))
+        }
+
+        analysis.layers[1].removedCount shouldBe fileCount
+        analysis.totalSizeBytes shouldBe 0L
+        analysis.wastedBytes shouldBe fileCount.toLong()
+        analysis.layers[1].tree.children["d0"]?.children?.get("f0")?.change shouldBe ChangeType.REMOVED
+        analysis.layers[1].tree.children["d59"]?.change shouldBe ChangeType.UNCHANGED
+    }
+
+    @Test
+    fun `buildDiveAnalysis whiteout removes only the exact path and its subtree`() {
+        fun dir(p: String) = TarFileEntry(p, p.substringAfterLast('/'), isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0)
+        fun file(p: String) = TarFileEntry(p, p.substringAfterLast('/'), isDir = false, size = 10L, mode = 0b110_100_100, uid = 0, gid = 0)
+        val base = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 1L,
+            command = "ADD base",
+            entries = listOf(dir("a"), file("a/x"), dir("a/sub"), file("a/sub/y"), file("a-b"), dir("a0"), file("a0/z"), file("ab")),
+        )
+        val rm = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 1L,
+            command = "RUN rm -r a",
+            entries = listOf(file(".wh.a")),
+        )
+
+        val analysis = buildDiveAnalysis("t", "sha256:root", "amd64", "linux", listOf(base, rm))
+
+        analysis.layers[1].removedCount shouldBe 4
+        analysis.totalSizeBytes shouldBe 30L
+        val root = analysis.layers[1].tree
+        root.children["a"]?.change shouldBe ChangeType.REMOVED
+        root.children["a-b"]?.change shouldBe ChangeType.UNCHANGED
+        root.children["a0"]?.children?.get("z")?.change shouldBe ChangeType.UNCHANGED
+        root.children["ab"]?.change shouldBe ChangeType.UNCHANGED
+    }
+
+    @Test
+    fun `readTarEntries enforces a shared entry budget and a path length cap`() {
+        fun tarOf(vararg names: String): ByteArray {
+            val baos = ByteArrayOutputStream()
+            TarArchiveOutputStream(baos).use { tar ->
+                tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                for (name in names) {
+                    tar.putArchiveEntry(TarArchiveEntry(name))
+                    tar.closeArchiveEntry()
+                }
+            }
+            return baos.toByteArray()
+        }
+
+        val limits = DiveLimits(maxEntries = 3, maxPathLength = 64)
+        readTarEntries(ByteArrayInputStream(tarOf("a", "b")), limits).size shouldBe 2
+        val tooMany = shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(tarOf("c", "d")), limits)
+        }
+        tooMany.message shouldContain "--max-entries"
+
+        val tooLong = shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(tarOf("x/".repeat(40) + "f")), DiveLimits(maxEntries = 10, maxPathLength = 64))
+        }
+        tooLong.message shouldContain "--max-path-length"
+    }
+
+    @Test
+    fun `readKey decodes UTF-8 and skips unmapped control bytes`() {
+        val bytes =
+            byteArrayOf(2, 26, 28) + "ü€".toByteArray(Charsets.UTF_8) + "\uD83D\uDE00".toByteArray(Charsets.UTF_8) +
+                byteArrayOf('a'.code.toByte())
+        val input = ByteArrayInputStream(bytes)
+        readKey(input) shouldBe DiveKey.Char('ü')
+        readKey(input) shouldBe DiveKey.Char('€')
+        readKey(input) shouldBe DiveKey.Text("\uD83D\uDE00")
+        readKey(input) shouldBe DiveKey.Char('a')
+        readKey(input) shouldBe null
+    }
+
+    @Test
+    fun `filter only accepts printable characters and backspace removes whole code points`() {
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 10L,
+            command = "FROM scratch",
+            entries = listOf(TarFileEntry("a", "a", isDir = false, size = 10L, mode = 0b110_100_100, uid = 0, gid = 0)),
+        )
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", listOf(l0)))
+        state.handleKey(DiveKey.Char('/'))
+        state.handleKey(DiveKey.Char('\u001A'))
+        state.handleKey(DiveKey.Char('ü'))
+        state.handleKey(DiveKey.Text("\uD83D\uDE00"))
+        state.filterQuery shouldBe "ü\uD83D\uDE00"
+        state.handleKey(DiveKey.Backspace)
+        state.filterQuery shouldBe "ü"
+    }
+
+    @Test
+    fun `files pane shows long uid and gid values in full and in the selected-file footer`() {
+        val layer = LayerInput(
+            index = 0,
+            digest = "sha256:" + "3".repeat(64),
+            sizeBytes = 30L,
+            command = "COPY . /",
+            entries = listOf(
+                TarFileEntry("remap.txt", "remap.txt", isDir = false, size = 10L, mode = 0b110_100_100, uid = 100000, gid = 100000),
+                TarFileEntry("shift.txt", "shift.txt", isDir = false, size = 20L, mode = 0b110_100_100, uid = 1000680000, gid = 0),
+                TarFileEntry("zz.txt", "zz.txt", isDir = false, size = 0L, mode = 0b110_100_100, uid = Long.MAX_VALUE, gid = 10L),
+            ),
+        )
+        val state = DiveState(buildDiveAnalysis("example/ids:1.0", "sha256:root", "amd64", "linux", listOf(layer)))
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.visibleRows().first().node.name shouldBe "remap.txt"
+
+        val frame = renderFrame(state, 160, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        frame shouldContain "100000:100000"
+        frame shouldContain "1000680000:0 "
+        frame shouldContain "uid:gid 100000:100000"
+        // Ids that cannot fit even the widened column are visibly cut, never silently shortened
+        frame shouldContain "9223372036854775807:… "
     }
 }

@@ -1,17 +1,22 @@
 package de.cmdjulian.kirc.samples.cli
 
+import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.PlatformMatcher
 import io.airlift.compress.v3.zstd.ZstdJavaInputStream
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -25,8 +30,10 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 /** Diff classification of a filesystem entry in a given layer. */
@@ -64,18 +71,36 @@ internal class TreeNode(
     var change: ChangeType = ChangeType.UNCHANGED,
     val children: MutableMap<String, TreeNode> = linkedMapOf(),
 ) {
-    /** Recomputes directory sizes as the sum of their non-removed children. */
+    /**
+     * Recomputes directory sizes as the sum of their non-removed children.
+     *
+     * Walks the tree iteratively with an explicit stack, so arbitrarily deep trees cannot overflow the thread stack.
+     */
     fun recomputeDirSizes(): Long {
-        if (!isDir) {
-            return if (change == ChangeType.REMOVED) 0L else size
+        if (!isDir) return ownSize()
+        val dirs = ArrayList<TreeNode>()
+        val pending = ArrayDeque<TreeNode>()
+        pending.addLast(this)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeLast()
+            dirs += node
+            for (child in node.children.values) {
+                if (child.isDir) pending.addLast(child)
+            }
         }
-        var sum = 0L
-        for (child in children.values) {
-            sum += child.recomputeDirSizes()
+        // Every directory precedes its descendants in [dirs], so iterating backwards sizes children first.
+        for (i in dirs.indices.reversed()) {
+            val dir = dirs[i]
+            var sum = 0L
+            for (child in dir.children.values) {
+                sum += if (child.isDir) child.size else child.ownSize()
+            }
+            dir.size = sum
         }
-        size = sum
-        return sum
+        return size
     }
+
+    private fun ownSize(): Long = if (change == ChangeType.REMOVED) 0L else size
 }
 
 /** Input layer metadata and parsed tar entries before diffing. */
@@ -87,18 +112,26 @@ internal data class LayerInput(
     val entries: List<TarFileEntry>,
 )
 
-/** Analyzed layer with its cumulative filesystem tree snapshot and change counts. */
-internal data class AnalyzedLayer(
+/**
+ * Analyzed layer with its change counts. [tree] is the layer's cumulative filesystem snapshot; it is built on demand
+ * by [snapshots] and not retained per layer, so many layers over many files do not multiply memory use.
+ */
+internal class AnalyzedLayer(
     val index: Int,
     val digest: String,
     val shortId: String,
     val sizeBytes: Long,
     val command: String,
-    val tree: TreeNode,
     val addedCount: Int,
     val modifiedCount: Int,
     val removedCount: Int,
-)
+    private val position: Int,
+    private val snapshots: LayerSnapshots,
+) {
+    /** The cumulative filesystem tree up to and including this layer, with this layer's changes marked. */
+    val tree: TreeNode
+        get() = snapshots.treeAt(position)
+}
 
 /** Path that contributed to wasted space (overwritten or deleted in a later layer). */
 @Serializable
@@ -194,12 +227,87 @@ internal fun formatUnixMode(mode: Int, isDir: Boolean, isSymlink: Boolean): Stri
     return String(chars)
 }
 
-internal fun readTarEntries(input: InputStream): List<TarFileEntry> {
+/** Thrown when a layer exceeds one of the [DiveLimits] guarding memory use during analysis. */
+internal class DiveLimitExceededException(message: String) : IllegalStateException(message)
+
+/**
+ * Memory guards for `kirc dive`, shared by all layers of one analysis.
+ *
+ * Every tar header of every layer is retained until the analysis is built, and tar headers compress extremely well,
+ * so an untrusted image could otherwise expand a tiny layer into tens of millions of entries or very long PAX paths.
+ * [maxEntries] caps the total number of entries across all layers and [maxPathLength] caps the length of a single
+ * entry path; exceeding either fails the analysis with a [DiveLimitExceededException]. Thread-safe.
+ */
+internal class DiveLimits(val maxEntries: Long = DEFAULT_MAX_ENTRIES, val maxPathLength: Int = DEFAULT_MAX_PATH_LENGTH) {
+    private val entries = AtomicLong()
+
+    init {
+        require(maxEntries >= 1) { "maxEntries must be at least 1" }
+        require(maxPathLength >= 1) { "maxPathLength must be at least 1" }
+    }
+
+    /** Checks [path] against [maxPathLength] and reserves one entry from the shared [maxEntries] budget. */
+    fun claimEntry(path: String) {
+        if (path.length > maxPathLength) {
+            throw DiveLimitExceededException(
+                "Layer entry path is ${path.length} characters long, exceeding the limit of $maxPathLength " +
+                    "(raise it with --max-path-length)",
+            )
+        }
+        if (entries.incrementAndGet() > maxEntries) {
+            throw DiveLimitExceededException(
+                "Image has more than $maxEntries layer entries in total (raise the limit with --max-entries)",
+            )
+        }
+    }
+
+    companion object {
+        /** Default total entry cap across all layers of an image. */
+        const val DEFAULT_MAX_ENTRIES: Long = 5_000_000L
+
+        /** Default cap on a single entry path length (PATH_MAX is 4096 on Linux). */
+        const val DEFAULT_MAX_PATH_LENGTH: Int = 4096
+    }
+}
+
+/** Deepest normalized tar path (in components) that `kirc dive` accepts. */
+internal const val MAX_TAR_PATH_DEPTH = 256
+
+/**
+ * Reads all entries of an uncompressed layer tar, charging each one against the shared [limits].
+ *
+ * Entries whose normalized path has more than [MAX_TAR_PATH_DEPTH] components are skipped with a warning on stderr:
+ * such paths cannot exist on a real Linux filesystem, and keeping them would make the per-layer trees grow
+ * quadratically in memory. Paths longer than [DiveLimits.maxPathLength] fail the analysis.
+ */
+internal fun readTarEntries(
+    input: InputStream,
+    limits: DiveLimits = DiveLimits(),
+    maxEntries: Long = limits.maxEntries,
+): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
+    var skipped = 0
     TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
+            if (entries.size >= maxEntries) {
+                throw DiveLimitExceededException(
+                    "Layer has more than $maxEntries filesystem entries (raise the limit with --max-entries)",
+                )
+            }
             val normalized = normalizeTarPath(entry.name) ?: continue
+            limits.claimEntry(normalized)
+            if (!isWithinTarPathDepth(normalized)) {
+                skipped++
+                continue
+            }
+            val linkName = entry.linkName?.takeIf { it.isNotEmpty() }
+            if (linkName != null && linkName.length > limits.maxPathLength) {
+                throw DiveLimitExceededException(
+                    "Symlink target of '$normalized' is ${linkName.length} characters long, exceeding the limit of " +
+                        "${limits.maxPathLength} (raise it with --max-path-length)",
+                )
+            }
             val slash = normalized.lastIndexOf('/')
             val name = if (slash >= 0) normalized.substring(slash + 1) else normalized
             val isDir = entry.isDirectory
@@ -216,15 +324,35 @@ internal fun readTarEntries(input: InputStream): List<TarFileEntry> {
                 uid = entry.longUserId,
                 gid = entry.longGroupId,
                 isSymlink = isSymlink,
-                linkName = entry.linkName?.takeIf { it.isNotEmpty() },
+                linkName = linkName,
             )
         }
+    }
+    if (skipped > 0) {
+        System.err.println(
+            "warning: skipped $skipped tar ${if (skipped == 1) "entry" else "entries"} with a path deeper than " +
+                "$MAX_TAR_PATH_DEPTH levels",
+        )
     }
     return entries
 }
 
+private fun isWithinTarPathDepth(path: String): Boolean {
+    var depth = 1
+    for (c in path) {
+        if (c == '/' && ++depth > MAX_TAR_PATH_DEPTH) return false
+    }
+    return true
+}
+
+/**
+ * Normalizes a tar entry name to a relative path by stripping leading `./` and `/` and trailing `/`.
+ * Backslashes are kept verbatim: in POSIX tar names they are ordinary filename characters
+ * (e.g. systemd escaped unit names such as `system-systemd\\x2dcryptsetup.slice`).
+ * Returns `null` for the archive root.
+ */
 internal fun normalizeTarPath(raw: String): String? {
-    var path = raw.replace('\\', '/')
+    var path = raw
     while (path.startsWith("./")) path = path.removePrefix("./")
     while (path.startsWith("/")) path = path.removePrefix("/")
     while (path.endsWith("/")) path = path.dropLast(1)
@@ -248,60 +376,112 @@ internal fun decompressLayerStream(raw: InputStream): InputStream {
     }
 }
 
+/**
+ * Picks the image of an OCI layout `index.json` to analyse, mirroring the root selection every other `oci:` command uses:
+ * the entry named [tag] (by `org.opencontainers.image.ref.name` or `io.containerd.image.name`), or, without a tag, the
+ * only entry. A layout holding several images without a tag is rejected with the available names instead of silently
+ * analysing an arbitrary one.
+ */
+internal fun selectOciLayoutRoot(entries: List<Descriptor>, directory: Path, tag: String?): Descriptor {
+    fun names() = entries.joinToString { entry ->
+        entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] ?: entry.annotations[Annotations.REF_NAME] ?: entry.digest.toString()
+    }
+    if (tag != null) {
+        return entries.firstOrNull {
+            it.annotations[Annotations.REF_NAME] == tag || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == tag
+        } ?: throw IllegalArgumentException("no image named $tag in $directory, available: ${names()}")
+    }
+    if (entries.isEmpty()) throw IllegalArgumentException("Empty index.json in OCI layout $directory")
+    return entries.singleOrNull()
+        ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to analyse: ${names()}")
+}
+
 internal suspend fun analyzeOciLayout(
     imageName: String,
     directory: Path,
     tag: String?,
     selectedPlatform: Platform?,
     parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
     val indexBytes = Files.readAllBytes(directory.resolve("index.json"))
     val index = ImageIndex.parse(indexBytes)
-    val rootDesc = if (tag != null) {
-        index.manifests.firstOrNull {
-            it.annotations["org.opencontainers.image.ref.name"] == tag ||
-                it.annotations["io.containerd.image.name"] == tag
-        } ?: throw IllegalStateException("Tag '$tag' not found in OCI layout $directory")
-    } else {
-        index.manifests.firstOrNull()
-            ?: throw IllegalStateException("Empty index.json in OCI layout $directory")
-    }
+    val rootDesc = selectOciLayoutRoot(index.manifests, directory, tag)
 
-    fun readManifest(desc: Descriptor): ByteArray =
-        Files.readAllBytes(directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex))
+    fun blobPath(desc: Descriptor): Path = directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex)
+
+    fun readManifest(desc: Descriptor): ByteArray = readVerifiedBlob(blobPath(desc), desc)
 
     val (manifestDesc, manifest) = resolveManifest(rootDesc, readManifest(rootDesc), selectedPlatform, ::readManifest)
-    val configBytes = Files.readAllBytes(
-        directory.resolve("blobs").resolve(manifest.config.digest.algorithm.value).resolve(manifest.config.digest.hex),
-    )
+    val configBytes = readVerifiedBlob(blobPath(manifest.config), manifest.config)
+    val config = ImageConfig.parse(configBytes)
+    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
         manifest = manifest,
-        config = ImageConfig.parse(configBytes),
+        config = config,
         parallelism = parallelism,
+        limits = limits,
     ) { layerDesc ->
-        Files.newInputStream(directory.resolve("blobs").resolve(layerDesc.digest.algorithm.value).resolve(layerDesc.digest.hex))
+        openVerifiedBlob(blobPath(layerDesc), layerDesc)
     }
 }
 
-internal suspend fun analyzeDirLayout(imageName: String, directory: Path, selectedPlatform: Platform?, parallelism: Int): DiveAnalysis {
+internal suspend fun analyzeDirLayout(
+    imageName: String,
+    directory: Path,
+    selectedPlatform: Platform?,
+    parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
+): DiveAnalysis {
     val rootBytes = Files.readAllBytes(directory.resolve("manifest.json"))
     val dirSource = DirImageSource(directory)
     val rootDesc = dirSource.root()
     val (manifestDesc, manifest) = resolveManifest(rootDesc, rootBytes, selectedPlatform) { desc ->
-        dirSource.manifest(desc)
+        verifyBytes(dirSource.manifest(desc), desc)
     }
-    val configBytes = Files.readAllBytes(directory.resolve(manifest.config.digest.hex))
+    val configBytes = readVerifiedBlob(directory.resolve(manifest.config.digest.hex), manifest.config)
+    val config = ImageConfig.parse(configBytes)
+    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
         manifest = manifest,
-        config = ImageConfig.parse(configBytes),
+        config = config,
         parallelism = parallelism,
+        limits = limits,
     ) { layerDesc ->
-        Files.newInputStream(directory.resolve(layerDesc.digest.hex))
+        openVerifiedBlob(directory.resolve(layerDesc.digest.hex), layerDesc)
     }
+}
+
+/**
+ * Opens a local layout blob so that it is checked against [descriptor]: a truncated, oversized or tampered file
+ * throws [DigestMismatchException] while reading or on close (close drains the rest and verifies it,
+ * because tar readers stop at the end-of-archive marker or at a header-aligned EOF).
+ */
+private fun openVerifiedBlob(path: Path, descriptor: Descriptor): InputStream =
+    DigestingInputStream(Files.newInputStream(path), descriptor.digest, descriptor.size)
+
+private fun readVerifiedBlob(path: Path, descriptor: Descriptor): ByteArray = openVerifiedBlob(path, descriptor).use { it.readAllBytes() }
+
+private fun verifyBytes(bytes: ByteArray, descriptor: Descriptor): ByteArray =
+    DigestingInputStream(bytes.inputStream(), descriptor.digest, descriptor.size).use { it.readAllBytes() }
+
+/**
+ * Analyzes an image from a [source] that owns temporary resources, such as the spooled `docker save` tar behind a
+ * `DaemonImageSource`, and closes [source] afterwards, whether the analysis succeeds or fails.
+ */
+internal suspend fun <S> analyzeOwnedImageSource(
+    imageName: String,
+    source: S,
+    reference: ImageReference?,
+    selectedPlatform: Platform?,
+    parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
+): DiveAnalysis where S : ImageSource, S : AutoCloseable = source.use {
+    analyzeImageSource(imageName, it, reference, selectedPlatform, parallelism, limits)
 }
 
 internal suspend fun analyzeImageSource(
@@ -310,6 +490,7 @@ internal suspend fun analyzeImageSource(
     reference: ImageReference?,
     selectedPlatform: Platform?,
     parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
     val root = source.root()
     val rootBytes = source.manifest(root)
@@ -317,14 +498,15 @@ internal suspend fun analyzeImageSource(
         source.manifest(desc)
     }
     val layerDigests = manifest.layers.map { it.digest }.toSet()
-    val sink = DiveImageSink(manifest.config.digest, layerDigests)
-    val targetPlatform = selectedPlatform ?: Platform.current()
-    val filter = if (root.mediaType == MediaTypes.OCI_INDEX || root.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+    val sink = DiveImageSink(manifest.config.digest, layerDigests, limits)
+    val filter = if (root.isIndex()) {
+        val targetPlatform = selectedPlatform ?: Platform.current()
         val index = ImageIndex.parse(rootBytes)
         val matchedDesc = index.manifests.firstOrNull { it.digest == manifestDesc.digest }
         matchedDesc?.platform?.let { PlatformFilter.single(it) } ?: PlatformFilter.single(targetPlatform)
     } else {
-        PlatformFilter.all()
+        // a single manifest is transferred whatever filter is used; a platform filter checks its config's platform
+        selectedPlatform?.let { PlatformFilter.single(it) } ?: PlatformFilter.all()
     }
     SuspendingImageOperations.copy(
         source = source,
@@ -336,7 +518,8 @@ internal suspend fun analyzeImageSource(
     return sink.buildAnalysis(imageName, manifestDesc, manifest)
 }
 
-private class DiveImageSink(private val configDigest: Digest, private val layerDigests: Set<Digest>) : ImageSink {
+private class DiveImageSink(private val configDigest: Digest, private val layerDigests: Set<Digest>, private val limits: DiveLimits) :
+    ImageSink {
     private val configs = ConcurrentHashMap<Digest, ByteArray>()
     private val layerEntries = ConcurrentHashMap<Digest, List<TarFileEntry>>()
 
@@ -351,7 +534,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
             in layerDigests -> {
                 decompressLayerStream(content).use { decompressed ->
-                    layerEntries[descriptor.digest] = readTarEntries(decompressed)
+                    layerEntries[descriptor.digest] = readTarEntries(decompressed, limits)
                     drainQuietly(decompressed)
                 }
                 drainQuietly(content)
@@ -369,7 +552,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
     fun buildAnalysis(imageName: String, manifestDesc: Descriptor, manifest: ImageManifest): DiveAnalysis {
         val configBytes = configs[manifest.config.digest]
-            ?: throw IllegalStateException("Missing config blob ${manifest.config.digest}")
+            ?: throw CliExecutionError("Missing config blob ${manifest.config.digest}")
         val config = ImageConfig.parse(configBytes)
         val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
         val layerInputs = manifest.layers.mapIndexed { index, layerDesc ->
@@ -387,6 +570,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
             architecture = config.architecture,
             os = config.os,
             layers = layerInputs,
+            maxEntries = limits.maxEntries,
         )
     }
 }
@@ -400,26 +584,45 @@ private fun drainQuietly(input: InputStream) {
     }
 }
 
+private fun Descriptor.isIndex(): Boolean = mediaType == MediaTypes.OCI_INDEX || mediaType == MediaTypes.DOCKER_MANIFEST_LIST
+
+/**
+ * The image manifest of [root] to analyse. From an index, the best match of [PlatformMatcher.only] for
+ * [selectedPlatform] (like `docker pull --platform` and the registry path), failing with
+ * [PlatformNotFoundException] if none matches; without a selected platform, the best match of
+ * [PlatformMatcher.current], else the first image manifest.
+ */
 private fun resolveManifest(
     root: Descriptor,
     rootBytes: ByteArray,
     selectedPlatform: Platform?,
     readManifest: (Descriptor) -> ByteArray,
 ): Pair<Descriptor, ImageManifest> {
-    if (root.mediaType == MediaTypes.OCI_INDEX || root.mediaType == MediaTypes.DOCKER_MANIFEST_LIST) {
+    if (root.isIndex()) {
         val index = ImageIndex.parse(rootBytes)
         val candidates = index.manifests.filterNot { desc ->
             desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
                 (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
         }
-        val target = selectedPlatform ?: Platform.current()
-        val manifestDesc = candidates.firstOrNull { it.platform == target }
-            ?: candidates.firstOrNull { it.platform?.os == target.os && it.platform?.architecture == target.architecture }
-            ?: candidates.firstOrNull()
-            ?: throw IllegalStateException("No matching platform manifest found in image index")
+        val available = candidates.mapNotNull { it.platform }
+        val matcher = selectedPlatform?.let { PlatformMatcher.only(it) } ?: PlatformMatcher.current()
+        val best = matcher.select(available)
+        val manifestDesc = when {
+            best != null -> candidates.first { it.platform == best }
+            selectedPlatform != null -> throw PlatformNotFoundException(selectedPlatform, available)
+            else -> candidates.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
+        }
         return manifestDesc to ImageManifest.parse(readManifest(manifestDesc))
     }
     return root to ImageManifest.parse(rootBytes)
+}
+
+/** Fails with [PlatformNotFoundException] if [root] is a single image manifest whose [config] does not match [selectedPlatform]. */
+private fun checkSingleManifestPlatform(root: Descriptor, selectedPlatform: Platform?, config: ImageConfig) {
+    if (selectedPlatform == null || root.isIndex()) return
+    if (!PlatformMatcher.only(selectedPlatform).matches(config.platform)) {
+        throw PlatformNotFoundException(selectedPlatform, listOf(config.platform))
+    }
 }
 
 private suspend fun analyzeLayersFromFiles(
@@ -428,6 +631,7 @@ private suspend fun analyzeLayersFromFiles(
     manifest: ImageManifest,
     config: ImageConfig,
     parallelism: Int,
+    limits: DiveLimits,
     openLayer: (Descriptor) -> InputStream,
 ): DiveAnalysis = coroutineScope {
     val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
@@ -440,7 +644,7 @@ private suspend fun analyzeLayersFromFiles(
                     gate.withPermit {
                         val entries = openLayer(layerDesc).use { raw ->
                             decompressLayerStream(raw).use { decompressed ->
-                                readTarEntries(decompressed)
+                                readTarEntries(decompressed, limits)
                             }
                         }
                         val command = nonEmptyCommands.getOrNull(index) ?: "(layer $index)"
@@ -462,198 +666,300 @@ private suspend fun analyzeLayersFromFiles(
         architecture = config.architecture,
         os = config.os,
         layers = layerInputs,
+        maxEntries = limits.maxEntries,
     )
 }
 
+/** Accumulates wasted-space statistics while layers are applied in order. */
+private class WasteStats {
+    val wastedByPath = HashMap<String, Long>()
+    val countByPath = HashMap<String, Int>()
+    var totalLayerBytes = 0L
+}
+
+/** The changes one layer made to the cumulative filesystem: change type per path and the entries it removed. */
+private class LayerDelta(val changes: Map<String, ChangeType>, val removedEntries: Map<String, TarFileEntry>)
+
+/**
+ * Applies [layer] on top of [currentFiles] (the cumulative filesystem of all earlier layers) and returns what changed.
+ * When [stats] is given, wasted space and layer bytes are recorded in it.
+ */
+private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
+    val changesInLayer = LinkedHashMap<String, ChangeType>()
+    val removedEntries = LinkedHashMap<String, TarFileEntry>()
+
+    // Process opaque whiteouts first, then regular whiteouts, then normal entries
+    val opaqueDirs = ArrayList<String>()
+    val whiteouts = ArrayList<String>()
+    val regularEntries = ArrayList<TarFileEntry>()
+
+    for (entry in layer.entries) {
+        when {
+            entry.name == ".wh..wh..opq" -> {
+                val parent = entry.path.substringBeforeLast('/', "")
+                opaqueDirs += parent
+            }
+
+            entry.name.startsWith(".wh.") -> {
+                val targetName = entry.name.removePrefix(".wh.")
+                val parent = entry.path.substringBeforeLast('/', "")
+                val targetPath = if (parent.isEmpty()) targetName else "$parent/$targetName"
+                whiteouts += targetPath
+            }
+
+            else -> regularEntries += entry
+        }
+    }
+
+    fun removeEntry(path: String, prev: TarFileEntry) {
+        if (stats != null) {
+            if (!prev.isDir && prev.size > 0L) {
+                stats.wastedByPath[path] = (stats.wastedByPath[path] ?: 0L) + prev.size
+            }
+            stats.countByPath[path] = (stats.countByPath[path] ?: 1) + 1
+        }
+        removedEntries[path] = prev
+        changesInLayer[path] = ChangeType.REMOVED
+    }
+
+    fun removeSubtree(dir: String) {
+        val subtree = if (dir.isEmpty()) currentFiles else currentFiles.subMap("$dir/", "${dir}0")
+        for ((path, prev) in subtree) {
+            removeEntry(path, prev)
+        }
+        subtree.clear()
+    }
+
+    fun markRemoved(targetPath: String, includeSelf: Boolean = true) {
+        if (includeSelf) currentFiles.remove(targetPath)?.let { removeEntry(targetPath, it) }
+        // A bare ".wh." at the root yields an empty target; it must not wipe the whole filesystem.
+        if (targetPath.isNotEmpty()) removeSubtree(targetPath)
+    }
+
+    for (dir in opaqueDirs) {
+        removeSubtree(dir)
+    }
+
+    for (targetPath in whiteouts) {
+        markRemoved(targetPath)
+    }
+
+    for (entry in regularEntries) {
+        if (stats != null && !entry.isDir && !entry.isSymlink) {
+            stats.totalLayerBytes += entry.size
+        }
+        // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
+        // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
+        if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
+            markRemoved(entry.path, includeSelf = false)
+        }
+        var ancestor = entry.path.substringBeforeLast('/', "")
+        while (ancestor.isNotEmpty()) {
+            val existing = currentFiles[ancestor]
+            if (existing != null && !existing.isDir) markRemoved(ancestor)
+            ancestor = ancestor.substringBeforeLast('/', "")
+        }
+        val prev = currentFiles[entry.path]
+        val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
+        if (prev != null && prev.isUnchangedDirectory(entry)) {
+            // Layer tars repeat every parent directory of each added file; such re-listed
+            // directories are only a change when their type or metadata differs (like dive).
+            currentFiles[entry.path] = entry
+            continue
+        }
+        if (prev != null) {
+            if (stats != null) {
+                if (!prev.isDir && prev.size > 0L) {
+                    stats.wastedByPath[entry.path] = (stats.wastedByPath[entry.path] ?: 0L) + prev.size
+                }
+                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 1) + 1
+            }
+            changesInLayer[entry.path] = ChangeType.MODIFIED
+        } else if (wasRemovedInSameLayer) {
+            removedEntries.remove(entry.path)
+            changesInLayer[entry.path] = ChangeType.MODIFIED
+        } else {
+            if (stats != null) {
+                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 0) + 1
+            }
+            changesInLayer[entry.path] = ChangeType.ADDED
+        }
+        currentFiles[entry.path] = entry
+    }
+    return LayerDelta(changesInLayer, removedEntries)
+}
+
+/** Builds the tree of the cumulative filesystem [currentFiles], marking the changes of [delta]. */
+private fun buildLayerTree(currentFiles: Map<String, TarFileEntry>, delta: LayerDelta): TreeNode {
+    val root = TreeNode(
+        name = "/",
+        path = "",
+        isDir = true,
+        size = 0L,
+        mode = 0b111_101_101,
+        uid = 0L,
+        gid = 0L,
+        change = ChangeType.UNCHANGED,
+    )
+
+    fun ensureParentDirs(path: String): TreeNode {
+        var node = root
+        var start = 0
+        while (true) {
+            val end = path.indexOf('/', start)
+            if (end < 0) break
+            val part = path.substring(start, end)
+            start = end + 1
+            // The directory's full path is only materialized when its node is actually created.
+            node = node.children.getOrPut(part) {
+                TreeNode(
+                    name = part,
+                    path = path.substring(0, end),
+                    isDir = true,
+                    size = 0L,
+                    mode = 0b111_101_101,
+                    uid = 0L,
+                    gid = 0L,
+                    change = ChangeType.UNCHANGED,
+                )
+            }
+        }
+        return node
+    }
+
+    for ((path, entry) in currentFiles) {
+        val parent = ensureParentDirs(path)
+        val change = delta.changes[path] ?: ChangeType.UNCHANGED
+        val existing = parent.children[entry.name]
+        if (existing != null) {
+            existing.isDir = entry.isDir
+            existing.size = entry.size
+            existing.mode = entry.mode
+            existing.uid = entry.uid
+            existing.gid = entry.gid
+            existing.isSymlink = entry.isSymlink
+            existing.linkName = entry.linkName
+            existing.change = change
+        } else {
+            parent.children[entry.name] = TreeNode(
+                name = entry.name,
+                path = entry.path,
+                isDir = entry.isDir,
+                size = entry.size,
+                mode = entry.mode,
+                uid = entry.uid,
+                gid = entry.gid,
+                isSymlink = entry.isSymlink,
+                linkName = entry.linkName,
+                change = change,
+            )
+        }
+    }
+
+    for ((path, entry) in delta.removedEntries) {
+        val parent = ensureParentDirs(path)
+        if (entry.name !in parent.children) {
+            parent.children[entry.name] = TreeNode(
+                name = entry.name,
+                path = entry.path,
+                isDir = entry.isDir,
+                size = entry.size,
+                mode = entry.mode,
+                uid = entry.uid,
+                gid = entry.gid,
+                isSymlink = entry.isSymlink,
+                linkName = entry.linkName,
+                change = ChangeType.REMOVED,
+            )
+        }
+    }
+
+    root.recomputeDirSizes()
+    return root
+}
+
+/**
+ * Builds per-layer snapshot trees on demand. Only each layer's own tar entries are kept; the cumulative tree of a
+ * layer is rebuilt by replaying the layers up to it, and only the few most recently used trees are retained, so
+ * memory stays proportional to the number of entries instead of layers x files.
+ */
+internal class LayerSnapshots(private val layers: List<LayerInput>) {
+    private var replayedUpTo = -1
+    private var replayedFiles = TreeMap<String, TarFileEntry>()
+    private val cache = object : LinkedHashMap<Int, TreeNode>(CACHE_SIZE + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, TreeNode>): Boolean = size > CACHE_SIZE
+    }
+
+    /** Returns the cumulative filesystem tree of the layer at [position], building it if it is not cached. */
+    @Synchronized
+    fun treeAt(position: Int): TreeNode {
+        cache[position]?.let { return it }
+        require(position in layers.indices) { "No layer at position $position" }
+        if (position <= replayedUpTo) {
+            replayedFiles = TreeMap()
+            replayedUpTo = -1
+        }
+        while (replayedUpTo < position - 1) {
+            replayedUpTo++
+            applyLayer(layers[replayedUpTo], replayedFiles, stats = null)
+        }
+        val delta = applyLayer(layers[position], replayedFiles, stats = null)
+        replayedUpTo = position
+        val tree = buildLayerTree(replayedFiles, delta)
+        cache[position] = tree
+        return tree
+    }
+
+    private companion object {
+        const val CACHE_SIZE = 2
+    }
+}
+
+/**
+ * Diffs [layers] in order and returns the analysis. Per-layer trees are not built here; [AnalyzedLayer.tree] builds
+ * them on demand. Fails with [DiveLimitExceededException] when the layers hold more than [maxEntries] tar entries.
+ */
 internal fun buildDiveAnalysis(
     imageName: String,
     digest: String,
     architecture: String,
     os: String,
     layers: List<LayerInput>,
+    maxEntries: Long = DiveLimits.DEFAULT_MAX_ENTRIES,
 ): DiveAnalysis {
-    val currentFiles = LinkedHashMap<String, TarFileEntry>()
-    val wastedByPath = HashMap<String, Long>()
-    val countByPath = HashMap<String, Int>()
-    var totalLayerBytes = 0L
+    val totalEntries = layers.sumOf { it.entries.size.toLong() }
+    if (totalEntries > maxEntries) {
+        throw DiveLimitExceededException(
+            "Image has $totalEntries filesystem entries across ${layers.size} layers, more than the $maxEntries " +
+                "kirc dive can analyze (raise the limit with --max-entries)",
+        )
+    }
+    // Sorted so that whiteouts can drop a path and its whole subtree as one key range (O(log F + removed))
+    // instead of scanning every known path per whiteout. All keys under "dir/" sort within ["dir/", "dir0"),
+    // because '0' is the character right after '/'.
+    val currentFiles = TreeMap<String, TarFileEntry>()
+    val stats = WasteStats()
+    val wastedByPath = stats.wastedByPath
+    val countByPath = stats.countByPath
+    val snapshots = LayerSnapshots(layers)
     val analyzedLayers = ArrayList<AnalyzedLayer>(layers.size)
 
-    for (layer in layers) {
-        val changesInLayer = LinkedHashMap<String, ChangeType>()
-        val removedEntries = LinkedHashMap<String, TarFileEntry>()
-
-        // Process opaque whiteouts first, then regular whiteouts, then normal entries
-        val opaqueDirs = ArrayList<String>()
-        val whiteouts = ArrayList<String>()
-        val regularEntries = ArrayList<TarFileEntry>()
-
-        for (entry in layer.entries) {
-            when {
-                entry.name == ".wh..wh..opq" -> {
-                    val parent = entry.path.substringBeforeLast('/', "")
-                    opaqueDirs += parent
-                }
-
-                entry.name.startsWith(".wh.") -> {
-                    val targetName = entry.name.removePrefix(".wh.")
-                    val parent = entry.path.substringBeforeLast('/', "")
-                    val targetPath = if (parent.isEmpty()) targetName else "$parent/$targetName"
-                    whiteouts += targetPath
-                }
-
-                else -> regularEntries += entry
-            }
-        }
-
-        fun markRemoved(targetPath: String) {
-            val prefix = "$targetPath/"
-            val toRemove = currentFiles.keys.filter { it == targetPath || it.startsWith(prefix) }
-            for (path in toRemove) {
-                val prev = currentFiles.remove(path) ?: continue
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[path] = (wastedByPath[path] ?: 0L) + prev.size
-                }
-                countByPath[path] = (countByPath[path] ?: 1) + 1
-                removedEntries[path] = prev
-                changesInLayer[path] = ChangeType.REMOVED
-            }
-        }
-
-        for (dir in opaqueDirs) {
-            val prefix = if (dir.isEmpty()) "" else "$dir/"
-            val toRemove = currentFiles.keys.filter { it.startsWith(prefix) }
-            for (path in toRemove) {
-                val prev = currentFiles.remove(path) ?: continue
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[path] = (wastedByPath[path] ?: 0L) + prev.size
-                }
-                countByPath[path] = (countByPath[path] ?: 1) + 1
-                removedEntries[path] = prev
-                changesInLayer[path] = ChangeType.REMOVED
-            }
-        }
-
-        for (targetPath in whiteouts) {
-            markRemoved(targetPath)
-        }
-
-        for (entry in regularEntries) {
-            if (!entry.isDir && !entry.isSymlink) {
-                totalLayerBytes += entry.size
-            }
-            val prev = currentFiles[entry.path]
-            val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
-            if (prev != null) {
-                if (!prev.isDir && prev.size > 0L) {
-                    wastedByPath[entry.path] = (wastedByPath[entry.path] ?: 0L) + prev.size
-                }
-                countByPath[entry.path] = (countByPath[entry.path] ?: 1) + 1
-                changesInLayer[entry.path] = ChangeType.MODIFIED
-            } else if (wasRemovedInSameLayer) {
-                removedEntries.remove(entry.path)
-                changesInLayer[entry.path] = ChangeType.MODIFIED
-            } else {
-                countByPath[entry.path] = (countByPath[entry.path] ?: 0) + 1
-                changesInLayer[entry.path] = ChangeType.ADDED
-            }
-            currentFiles[entry.path] = entry
-        }
-
-        val root = TreeNode(
-            name = "/",
-            path = "",
-            isDir = true,
-            size = 0L,
-            mode = 0b111_101_101,
-            uid = 0L,
-            gid = 0L,
-            change = ChangeType.UNCHANGED,
-        )
-
-        fun ensureParentDirs(path: String): TreeNode {
-            val parts = path.split('/')
-            var node = root
-            var acc = ""
-            for (i in 0 until parts.size - 1) {
-                val part = parts[i]
-                acc = if (acc.isEmpty()) part else "$acc/$part"
-                node = node.children.getOrPut(part) {
-                    TreeNode(
-                        name = part,
-                        path = acc,
-                        isDir = true,
-                        size = 0L,
-                        mode = 0b111_101_101,
-                        uid = 0L,
-                        gid = 0L,
-                        change = ChangeType.UNCHANGED,
-                    )
-                }
-            }
-            return node
-        }
-
-        for ((path, entry) in currentFiles) {
-            val parent = ensureParentDirs(path)
-            val change = changesInLayer[path] ?: ChangeType.UNCHANGED
-            val existing = parent.children[entry.name]
-            if (existing != null) {
-                existing.isDir = entry.isDir
-                existing.size = entry.size
-                existing.mode = entry.mode
-                existing.uid = entry.uid
-                existing.gid = entry.gid
-                existing.isSymlink = entry.isSymlink
-                existing.linkName = entry.linkName
-                existing.change = change
-            } else {
-                parent.children[entry.name] = TreeNode(
-                    name = entry.name,
-                    path = entry.path,
-                    isDir = entry.isDir,
-                    size = entry.size,
-                    mode = entry.mode,
-                    uid = entry.uid,
-                    gid = entry.gid,
-                    isSymlink = entry.isSymlink,
-                    linkName = entry.linkName,
-                    change = change,
-                )
-            }
-        }
-
-        for ((path, entry) in removedEntries) {
-            val parent = ensureParentDirs(path)
-            if (entry.name !in parent.children) {
-                parent.children[entry.name] = TreeNode(
-                    name = entry.name,
-                    path = entry.path,
-                    isDir = entry.isDir,
-                    size = entry.size,
-                    mode = entry.mode,
-                    uid = entry.uid,
-                    gid = entry.gid,
-                    isSymlink = entry.isSymlink,
-                    linkName = entry.linkName,
-                    change = ChangeType.REMOVED,
-                )
-            }
-        }
-
-        root.recomputeDirSizes()
-
+    for ((position, layer) in layers.withIndex()) {
+        val changes = applyLayer(layer, currentFiles, stats).changes.values
         analyzedLayers += AnalyzedLayer(
             index = layer.index,
             digest = layer.digest,
             shortId = layer.digest.removePrefix("sha256:").take(12),
             sizeBytes = layer.sizeBytes,
             command = layer.command,
-            tree = root,
-            addedCount = changesInLayer.values.count { it == ChangeType.ADDED },
-            modifiedCount = changesInLayer.values.count { it == ChangeType.MODIFIED },
-            removedCount = changesInLayer.values.count { it == ChangeType.REMOVED },
+            addedCount = changes.count { it == ChangeType.ADDED },
+            modifiedCount = changes.count { it == ChangeType.MODIFIED },
+            removedCount = changes.count { it == ChangeType.REMOVED },
+            position = position,
+            snapshots = snapshots,
         )
     }
+    val totalLayerBytes = stats.totalLayerBytes
 
     val totalImageSize = currentFiles.values.filter { !it.isDir && !it.isSymlink }.sumOf { it.size }
     val wastedBytes = wastedByPath.values.sum()
@@ -686,3 +992,10 @@ internal fun buildDiveAnalysis(
         wastedPaths = wastedPaths,
     )
 }
+
+/**
+ * Returns `true` when both this entry and [other] are directories with identical mode, uid and gid,
+ * i.e. [other] merely re-lists an existing directory without changing it.
+ */
+private fun TarFileEntry.isUnchangedDirectory(other: TarFileEntry): Boolean =
+    isDir && other.isDir && !isSymlink && !other.isSymlink && mode == other.mode && uid == other.uid && gid == other.gid
