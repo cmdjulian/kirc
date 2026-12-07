@@ -45,6 +45,14 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         "--parallelism",
         help = "Concurrent layer downloads / analyses",
     ).int().default(DEFAULT_PARALLELISM)
+    private val maxEntries: Long by option(
+        "--max-entries",
+        help = "Abort if the image has more layer entries than this in total (guards memory against crafted layers)",
+    ).long().default(DiveLimits.DEFAULT_MAX_ENTRIES)
+    private val maxPathLength: Int by option(
+        "--max-path-length",
+        help = "Abort if a layer entry path or symlink target is longer than this many characters",
+    ).int().default(DiveLimits.DEFAULT_MAX_PATH_LENGTH)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress download progress output").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to explore")
 
@@ -66,6 +74,8 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
     override suspend fun run() {
         if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
         if (ci && jsonOutput) throw UsageError("--ci and --json exclude each other")
+        if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
+        if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
 
         val selectedPlatform = platform.selectedPlatform()
         val analysis = loadAnalysis(selectedPlatform)
@@ -83,6 +93,8 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
 
         DiveTui.run(analysis)
     }
+
+    private val limits: DiveLimits by lazy { DiveLimits(maxEntries, maxPathLength) }
 
     private suspend fun loadAnalysis(selectedPlatform: Platform?): DiveAnalysis = when (val target = parseImageLocation(targetRaw)) {
         is ImageLocation.RegistryRefLoc -> {
@@ -106,16 +118,16 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                     )
                     renderer.finish("pulled", result)
                 }
-                analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism)
+                analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
             }
         }
 
         is ImageLocation.OciDir -> {
-            analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism)
+            analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
         }
 
         is ImageLocation.DirLoc -> {
-            analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism)
+            analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
         }
 
         is ImageLocation.OciArchive -> {
@@ -138,6 +150,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                                 target.reference,
                                 selectedPlatform,
                                 parallelism,
+                                limits,
                             )
                         }
                     }
@@ -159,7 +172,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             }
         return archive.use {
             val img = if (tag != null) it.image(tag) else it.image()
-            analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism)
+            analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism, limits)
         }
     }
 

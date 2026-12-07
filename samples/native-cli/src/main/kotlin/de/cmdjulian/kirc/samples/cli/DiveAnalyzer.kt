@@ -33,6 +33,7 @@ import java.nio.file.Path
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
 /** Diff classification of a filesystem entry in a given layer. */
@@ -232,13 +233,69 @@ internal fun formatUnixMode(mode: Int, isDir: Boolean, isSymlink: Boolean): Stri
     return String(chars)
 }
 
-internal fun readTarEntries(input: InputStream, maxEntries: Int = MAX_DIVE_ENTRIES): List<TarFileEntry> {
+/** Thrown when a layer exceeds one of the [DiveLimits] guarding memory use during analysis. */
+internal class DiveLimitExceededException(message: String) : IllegalStateException(message)
+
+/**
+ * Memory guards for `kirc dive`, shared by all layers of one analysis.
+ *
+ * Every tar header of every layer is retained until the analysis is built, and tar headers compress extremely well,
+ * so an untrusted image could otherwise expand a tiny layer into tens of millions of entries or very long PAX paths.
+ * [maxEntries] caps the total number of entries across all layers and [maxPathLength] caps the length of a single
+ * entry path; exceeding either fails the analysis with a [DiveLimitExceededException]. Thread-safe.
+ */
+internal class DiveLimits(val maxEntries: Long = DEFAULT_MAX_ENTRIES, val maxPathLength: Int = DEFAULT_MAX_PATH_LENGTH) {
+    private val entries = AtomicLong()
+
+    init {
+        require(maxEntries >= 1) { "maxEntries must be at least 1" }
+        require(maxPathLength >= 1) { "maxPathLength must be at least 1" }
+    }
+
+    /** Checks [path] against [maxPathLength] and reserves one entry from the shared [maxEntries] budget. */
+    fun claimEntry(path: String) {
+        if (path.length > maxPathLength) {
+            throw DiveLimitExceededException(
+                "Layer entry path is ${path.length} characters long, exceeding the limit of $maxPathLength " +
+                    "(raise it with --max-path-length)",
+            )
+        }
+        if (entries.incrementAndGet() > maxEntries) {
+            throw DiveLimitExceededException(
+                "Image has more than $maxEntries layer entries in total (raise the limit with --max-entries)",
+            )
+        }
+    }
+
+    companion object {
+        /** Default total entry cap across all layers of an image. */
+        const val DEFAULT_MAX_ENTRIES: Long = 5_000_000L
+
+        /** Default cap on a single entry path length (PATH_MAX is 4096 on Linux). */
+        const val DEFAULT_MAX_PATH_LENGTH: Int = 4096
+    }
+}
+
+/** Reads all entries of an uncompressed layer tar, charging each one against the shared [limits]. */
+internal fun readTarEntries(
+    input: InputStream,
+    limits: DiveLimits = DiveLimits(),
+    maxEntries: Int = MAX_DIVE_ENTRIES,
+): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
             check(entries.size < maxEntries) { "Layer has more than $maxEntries filesystem entries, more than kirc dive can analyze" }
             val normalized = normalizeTarPath(entry.name) ?: continue
+            limits.claimEntry(normalized)
+            val linkName = entry.linkName?.takeIf { it.isNotEmpty() }
+            if (linkName != null && linkName.length > limits.maxPathLength) {
+                throw DiveLimitExceededException(
+                    "Symlink target of '$normalized' is ${linkName.length} characters long, exceeding the limit of " +
+                        "${limits.maxPathLength} (raise it with --max-path-length)",
+                )
+            }
             val slash = normalized.lastIndexOf('/')
             val name = if (slash >= 0) normalized.substring(slash + 1) else normalized
             val isDir = entry.isDirectory
@@ -255,7 +312,7 @@ internal fun readTarEntries(input: InputStream, maxEntries: Int = MAX_DIVE_ENTRI
                 uid = entry.longUserId,
                 gid = entry.longGroupId,
                 isSymlink = isSymlink,
-                linkName = entry.linkName?.takeIf { it.isNotEmpty() },
+                linkName = linkName,
             )
         }
     }
@@ -318,6 +375,7 @@ internal suspend fun analyzeOciLayout(
     tag: String?,
     selectedPlatform: Platform?,
     parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
     val indexBytes = Files.readAllBytes(directory.resolve("index.json"))
     val index = ImageIndex.parse(indexBytes)
@@ -337,12 +395,19 @@ internal suspend fun analyzeOciLayout(
         manifest = manifest,
         config = config,
         parallelism = parallelism,
+        limits = limits,
     ) { layerDesc ->
         openVerifiedBlob(blobPath(layerDesc), layerDesc)
     }
 }
 
-internal suspend fun analyzeDirLayout(imageName: String, directory: Path, selectedPlatform: Platform?, parallelism: Int): DiveAnalysis {
+internal suspend fun analyzeDirLayout(
+    imageName: String,
+    directory: Path,
+    selectedPlatform: Platform?,
+    parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
+): DiveAnalysis {
     val rootBytes = Files.readAllBytes(directory.resolve("manifest.json"))
     val dirSource = DirImageSource(directory)
     val rootDesc = dirSource.root()
@@ -358,6 +423,7 @@ internal suspend fun analyzeDirLayout(imageName: String, directory: Path, select
         manifest = manifest,
         config = config,
         parallelism = parallelism,
+        limits = limits,
     ) { layerDesc ->
         openVerifiedBlob(directory.resolve(layerDesc.digest.hex), layerDesc)
     }
@@ -386,8 +452,9 @@ internal suspend fun <S> analyzeOwnedImageSource(
     reference: ImageReference?,
     selectedPlatform: Platform?,
     parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis where S : ImageSource, S : AutoCloseable = source.use {
-    analyzeImageSource(imageName, it, reference, selectedPlatform, parallelism)
+    analyzeImageSource(imageName, it, reference, selectedPlatform, parallelism, limits)
 }
 
 internal suspend fun analyzeImageSource(
@@ -396,6 +463,7 @@ internal suspend fun analyzeImageSource(
     reference: ImageReference?,
     selectedPlatform: Platform?,
     parallelism: Int,
+    limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
     val root = source.root()
     val rootBytes = source.manifest(root)
@@ -403,7 +471,7 @@ internal suspend fun analyzeImageSource(
         source.manifest(desc)
     }
     val layerDigests = manifest.layers.map { it.digest }.toSet()
-    val sink = DiveImageSink(manifest.config.digest, layerDigests)
+    val sink = DiveImageSink(manifest.config.digest, layerDigests, limits)
     val filter = if (root.isIndex()) {
         val targetPlatform = selectedPlatform ?: Platform.current()
         val index = ImageIndex.parse(rootBytes)
@@ -423,7 +491,8 @@ internal suspend fun analyzeImageSource(
     return sink.buildAnalysis(imageName, manifestDesc, manifest)
 }
 
-private class DiveImageSink(private val configDigest: Digest, private val layerDigests: Set<Digest>) : ImageSink {
+private class DiveImageSink(private val configDigest: Digest, private val layerDigests: Set<Digest>, private val limits: DiveLimits) :
+    ImageSink {
     private val configs = ConcurrentHashMap<Digest, ByteArray>()
     private val layerEntries = ConcurrentHashMap<Digest, List<TarFileEntry>>()
 
@@ -438,7 +507,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
             in layerDigests -> {
                 decompressLayerStream(content).use { decompressed ->
-                    layerEntries[descriptor.digest] = readTarEntries(decompressed)
+                    layerEntries[descriptor.digest] = readTarEntries(decompressed, limits)
                     drainQuietly(decompressed)
                 }
                 drainQuietly(content)
@@ -534,6 +603,7 @@ private suspend fun analyzeLayersFromFiles(
     manifest: ImageManifest,
     config: ImageConfig,
     parallelism: Int,
+    limits: DiveLimits,
     openLayer: (Descriptor) -> InputStream,
 ): DiveAnalysis = coroutineScope {
     val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
@@ -546,7 +616,7 @@ private suspend fun analyzeLayersFromFiles(
                     gate.withPermit {
                         val entries = openLayer(layerDesc).use { raw ->
                             decompressLayerStream(raw).use { decompressed ->
-                                readTarEntries(decompressed)
+                                readTarEntries(decompressed, limits)
                             }
                         }
                         val command = nonEmptyCommands.getOrNull(index) ?: "(layer $index)"

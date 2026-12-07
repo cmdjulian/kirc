@@ -511,4 +511,31 @@ class DiveTest {
         root.children["a0"]?.children?.get("z")?.change shouldBe ChangeType.UNCHANGED
         root.children["ab"]?.change shouldBe ChangeType.UNCHANGED
     }
+
+    @Test
+    fun `readTarEntries enforces a shared entry budget and a path length cap`() {
+        fun tarOf(vararg names: String): ByteArray {
+            val baos = ByteArrayOutputStream()
+            TarArchiveOutputStream(baos).use { tar ->
+                tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
+                for (name in names) {
+                    tar.putArchiveEntry(TarArchiveEntry(name))
+                    tar.closeArchiveEntry()
+                }
+            }
+            return baos.toByteArray()
+        }
+
+        val limits = DiveLimits(maxEntries = 3, maxPathLength = 64)
+        readTarEntries(ByteArrayInputStream(tarOf("a", "b")), limits).size shouldBe 2
+        val tooMany = shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(tarOf("c", "d")), limits)
+        }
+        tooMany.message shouldContain "--max-entries"
+
+        val tooLong = shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(tarOf("x/".repeat(40) + "f")), DiveLimits(maxEntries = 10, maxPathLength = 64))
+        }
+        tooLong.message shouldContain "--max-path-length"
+    }
 }
