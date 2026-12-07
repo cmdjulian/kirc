@@ -78,7 +78,7 @@ internal class ProgressRenderer(
                 out.println()
             }
         }
-        out.println("  ${result.manifests.size} manifests, ${result.blobs.size} blobs, ${result.transferredBytes} bytes $action")
+        out.println(formatSummary(result.manifests.size, result.blobs.size, result.transferredBytes, action))
     }
 
     private fun redraw() {
@@ -100,6 +100,9 @@ internal class ProgressRenderer(
     companion object {
         private const val REDRAW_INTERVAL_NANOS = 100_000_000L
         private const val BAR_WIDTH = 20
+
+        internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
+            "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
 
         internal fun formatBytes(bytes: Long): String = when {
             bytes >= 1L shl 30 -> "%.1f GiB".format(Locale.ROOT, bytes / (1L shl 30).toDouble())

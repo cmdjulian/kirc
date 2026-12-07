@@ -79,9 +79,18 @@ class CliTest {
 
     @Test
     fun `ProgressRenderer formats byte sizes cleanly`() {
+        ProgressRenderer.formatBytes(0) shouldBe "0 B"
         ProgressRenderer.formatBytes(512) shouldBe "512 B"
         ProgressRenderer.formatBytes(2048) shouldBe "2.0 KiB"
         ProgressRenderer.formatBytes(5 * 1024 * 1024) shouldBe "5.0 MiB"
+    }
+
+    @Test
+    fun `ProgressRenderer formats transfer summary with human-readable and raw byte counts`() {
+        ProgressRenderer.formatSummary(5, 39, 0L, "pulled") shouldBe
+            "  5 manifests, 39 blobs, 0 B (0 bytes) pulled"
+        ProgressRenderer.formatSummary(1, 3, 1_572_864L, "copied") shouldBe
+            "  1 manifests, 3 blobs, 1.5 MiB (1572864 bytes) copied"
     }
 
     @Test
