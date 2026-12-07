@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
+import java.nio.file.Files
 import java.nio.file.Path
 
 /** Target location parsed from a Skopeo-style transport string (`docker://`, `oci:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`, or unprefixed registry reference). */
@@ -55,7 +56,58 @@ internal fun parseImageLocation(raw: String): ImageLocation = when {
         ImageLocation.DockerArchive(Path.of(path), tag)
     }
 
-    else -> ImageLocation.RegistryRefLoc(parseRef(raw))
+    else -> detectUnprefixedLocation(raw)
+}
+
+private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
+    "docker-archieve" to "docker-archive",
+    "docker-archiv" to "docker-archive",
+    "oci-archieve" to "oci-archive",
+    "oci-archiv" to "oci-archive",
+    "docker-deamon" to "docker-daemon",
+    "docker-daemond" to "docker-daemon",
+    "dockr" to "docker",
+)
+
+private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2")
+
+private fun detectUnprefixedLocation(raw: String): ImageLocation {
+    val colonIdx = raw.indexOf(':')
+    if (colonIdx > 0) {
+        val scheme = raw.substring(0, colonIdx)
+        val suggestion = TRANSPORT_TYPOS[scheme]
+        if (suggestion != null) {
+            throw UsageError("unknown transport '$scheme:' (did you mean '$suggestion:'?)")
+        }
+    }
+
+    val candidate = runCatching { Path.of(raw) }.getOrNull()
+    if (candidate != null) {
+        if (Files.isRegularFile(candidate)) {
+            return ImageLocation.OciArchive(candidate, null)
+        }
+        if (Files.isDirectory(candidate)) {
+            if (Files.isRegularFile(candidate.resolve("oci-layout"))) {
+                return ImageLocation.OciDir(candidate, null)
+            }
+            if (Files.isRegularFile(candidate.resolve("manifest.json"))) {
+                return ImageLocation.DirLoc(candidate)
+            }
+        }
+    }
+
+    val lower = raw.lowercase()
+    val looksLikeLocalPath = colonIdx == -1 && (
+        raw.startsWith("./") ||
+            raw.startsWith("../") ||
+            raw.startsWith("/") ||
+            ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
+        )
+    if (looksLikeLocalPath) {
+        throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
+    }
+
+    return ImageLocation.RegistryRefLoc(parseRef(raw))
 }
 
 internal fun parseRepositoryLocation(raw: String): RepositoryLocation = when {
