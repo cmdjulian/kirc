@@ -87,6 +87,35 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation keeps bare names as registry references even if a same-named local entry exists`() {
+        // Gradle runs tests with the module directory as working directory: `src` is a directory without an
+        // oci-layout and `smoke-test.sh` is a regular file, both of which also parse as Docker Hub references.
+        Files.isDirectory(Path.of("src")) shouldBe true
+        Files.isRegularFile(Path.of("smoke-test.sh")) shouldBe true
+
+        parseImageLocation("src", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+        parseImageLocation("smoke-test.sh", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+        parseImageLocation("smoke-test.sh").shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+    }
+
+    @Test
+    fun `parseImageLocation refuses to clobber existing non-layout directories and non-archive files`(@TempDir dir: Path) {
+        val sourceDir = Files.createDirectory(dir.resolve("node")).also { Files.writeString(it.resolve("index.js"), "x") }
+        shouldThrow<UsageError> {
+            parseImageLocation(sourceDir.toString(), isDestination = true)
+        }.message shouldContain "oci:"
+
+        val binary = dir.resolve("app").also { Files.writeString(it, "binary") }
+        shouldThrow<UsageError> {
+            parseImageLocation(binary.toString(), isDestination = true)
+        }.message shouldContain "docker-archive:"
+
+        val emptyDir = Files.createDirectory(dir.resolve("empty"))
+        parseImageLocation(emptyDir.toString(), isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe emptyDir
+    }
+
+    @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
         shouldThrow<UsageError> {
             parseImageLocation("docker-archieve:backend.tar")
