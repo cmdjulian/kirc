@@ -30,7 +30,17 @@ val jitpack = System.getenv("JITPACK") == "true"
 // ktlint (code style and rules: .editorconfig) runs as its CLI: ktlintCheck reports violations, ktlintFormat fixes what
 // it can. The Gradle plugins (org.jlleitschuh.gradle.ktlint 14.2, Spotless 8.12) only support ktlint 1.x, whose parser
 // (Kotlin 2.2 PSI) fails on the Kotlin 2.5 destructuring syntax used here; ktlint 2.0 (alpha) parses it.
+// Derive version from the latest git tag (e.g. v2.0.0-RC4 -> 2.0.0-RC4, or 2.0.0-RC4-16-g<sha> when ahead)
+// unless explicitly overridden with -Pversion=...
+val explicitVersion = gradle.startParameter.projectProperties["version"]
+val gitDescribedVersion = providers.exec {
+    commandLine("git", "describe", "--tags", "--match", "v*")
+    isIgnoreExitValue = true
+}.standardOutput.asText.map { it.trim().removePrefix("v").removePrefix("V") }.getOrElse("")
+val resolvedVersion = explicitVersion ?: gitDescribedVersion.ifEmpty { version.toString() }
+
 allprojects {
+    version = resolvedVersion
     val ktlint = configurations.create("ktlint") {
         isCanBeConsumed = false
         attributes {

@@ -73,15 +73,35 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: Build fat JAR
-        run: ./gradlew :samples:native-cli:fatJar
-      - name: Package asset and checksum
+      - name: Build fat JAR and executable JVM binary
+        run: ./gradlew :samples:native-cli:fatJar :samples:native-cli:executableJar
+      - name: Package assets and checksums
         shell: bash
         run: |
-          cp samples/native-cli/build/libs/native-cli-*-all.jar kirc.jar
-          sha256sum kirc.jar > kirc.jar.sha256
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ]; then
+            VERSION="$(git describe --tags --match 'v*' | sed 's/^v//')"
+          fi
+          JAR_SRC=$(ls samples/native-cli/build/libs/native-cli-*-all.jar | head -n 1)
+          EXEC_SRC=$(ls samples/native-cli/build/libs/kirc-* | grep -v '\.jar$' | head -n 1)
+          cp "$JAR_SRC" "kirc-${VERSION}.jar"
+          cp "$JAR_SRC" "kirc.jar"
+          cp "$EXEC_SRC" "kirc-${VERSION}-jvm"
+          cp "$EXEC_SRC" "kirc-jvm"
+          chmod +x "kirc-${VERSION}-jvm" "kirc-jvm"
+          sha256sum "kirc-${VERSION}.jar" > "kirc-${VERSION}.jar.sha256"
+          sha256sum "kirc.jar" > "kirc.jar.sha256"
+          sha256sum "kirc-${VERSION}-jvm" > "kirc-${VERSION}-jvm.sha256"
+          sha256sum "kirc-jvm" > "kirc-jvm.sha256"
       - name: Upload to release
         if: ${{ github.event_name == 'release' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" kirc.jar kirc.jar.sha256 --clobber
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release upload "${{ github.event.release.tag_name }}" \
+            "kirc-${VERSION}.jar" "kirc-${VERSION}.jar.sha256" \
+            kirc.jar kirc.jar.sha256 \
+            "kirc-${VERSION}-jvm" "kirc-${VERSION}-jvm.sha256" \
+            kirc-jvm kirc-jvm.sha256 \
+            --clobber
