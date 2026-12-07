@@ -71,18 +71,36 @@ internal class TreeNode(
     var change: ChangeType = ChangeType.UNCHANGED,
     val children: MutableMap<String, TreeNode> = linkedMapOf(),
 ) {
-    /** Recomputes directory sizes as the sum of their non-removed children. */
+    /**
+     * Recomputes directory sizes as the sum of their non-removed children.
+     *
+     * Walks the tree iteratively with an explicit stack, so arbitrarily deep trees cannot overflow the thread stack.
+     */
     fun recomputeDirSizes(): Long {
-        if (!isDir) {
-            return if (change == ChangeType.REMOVED) 0L else size
+        if (!isDir) return ownSize()
+        val dirs = ArrayList<TreeNode>()
+        val pending = ArrayDeque<TreeNode>()
+        pending.addLast(this)
+        while (pending.isNotEmpty()) {
+            val node = pending.removeLast()
+            dirs += node
+            for (child in node.children.values) {
+                if (child.isDir) pending.addLast(child)
+            }
         }
-        var sum = 0L
-        for (child in children.values) {
-            sum += child.recomputeDirSizes()
+        // Every directory precedes its descendants in [dirs], so iterating backwards sizes children first.
+        for (i in dirs.indices.reversed()) {
+            val dir = dirs[i]
+            var sum = 0L
+            for (child in dir.children.values) {
+                sum += if (child.isDir) child.size else child.ownSize()
+            }
+            dir.size = sum
         }
-        size = sum
-        return sum
+        return size
     }
+
+    private fun ownSize(): Long = if (change == ChangeType.REMOVED) 0L else size
 }
 
 /** Input layer metadata and parsed tar entries before diffing. */
@@ -252,19 +270,33 @@ internal class DiveLimits(val maxEntries: Long = DEFAULT_MAX_ENTRIES, val maxPat
     }
 }
 
-/** Reads all entries of an uncompressed layer tar, charging each one against the shared [limits]. */
+/** Deepest normalized tar path (in components) that `kirc dive` accepts. */
+internal const val MAX_TAR_PATH_DEPTH = 256
+
+/**
+ * Reads all entries of an uncompressed layer tar, charging each one against the shared [limits].
+ *
+ * Entries whose normalized path has more than [MAX_TAR_PATH_DEPTH] components are skipped with a warning on stderr:
+ * such paths cannot exist on a real Linux filesystem, and keeping them would make the per-layer trees grow
+ * quadratically in memory. Paths longer than [DiveLimits.maxPathLength] fail the analysis.
+ */
 internal fun readTarEntries(
     input: InputStream,
     limits: DiveLimits = DiveLimits(),
     maxEntries: Int = MAX_DIVE_ENTRIES,
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
+    var skipped = 0
     TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
             check(entries.size < maxEntries) { "Layer has more than $maxEntries filesystem entries, more than kirc dive can analyze" }
             val normalized = normalizeTarPath(entry.name) ?: continue
             limits.claimEntry(normalized)
+            if (!isWithinTarPathDepth(normalized)) {
+                skipped++
+                continue
+            }
             val linkName = entry.linkName?.takeIf { it.isNotEmpty() }
             if (linkName != null && linkName.length > limits.maxPathLength) {
                 throw DiveLimitExceededException(
@@ -292,7 +324,21 @@ internal fun readTarEntries(
             )
         }
     }
+    if (skipped > 0) {
+        System.err.println(
+            "warning: skipped $skipped tar ${if (skipped == 1) "entry" else "entries"} with a path deeper than " +
+                "$MAX_TAR_PATH_DEPTH levels",
+        )
+    }
     return entries
+}
+
+private fun isWithinTarPathDepth(path: String): Boolean {
+    var depth = 1
+    for (c in path) {
+        if (c == '/' && ++depth > MAX_TAR_PATH_DEPTH) return false
+    }
+    return true
 }
 
 /**
@@ -757,16 +803,18 @@ private fun buildLayerTree(currentFiles: Map<String, TarFileEntry>, delta: Layer
     )
 
     fun ensureParentDirs(path: String): TreeNode {
-        val parts = path.split('/')
         var node = root
-        var acc = ""
-        for (i in 0 until parts.size - 1) {
-            val part = parts[i]
-            acc = if (acc.isEmpty()) part else "$acc/$part"
+        var start = 0
+        while (true) {
+            val end = path.indexOf('/', start)
+            if (end < 0) break
+            val part = path.substring(start, end)
+            start = end + 1
+            // The directory's full path is only materialized when its node is actually created.
             node = node.children.getOrPut(part) {
                 TreeNode(
                     name = part,
-                    path = acc,
+                    path = path.substring(0, end),
                     isDir = true,
                     size = 0L,
                     mode = 0b111_101_101,
