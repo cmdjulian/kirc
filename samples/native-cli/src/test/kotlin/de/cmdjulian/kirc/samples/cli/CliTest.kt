@@ -147,6 +147,29 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation detects Windows-style local paths that do not exist yet`() {
+        val drivePath = "C:\\out\\alpine.tar"
+        parseImageLocation(drivePath, isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe Path.of(drivePath)
+        parseImageLocation("D:/out/alpine.tar.gz", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.DockerArchive>()
+        parseImageLocation(".\\layout", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe Path.of(".\\layout")
+        parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+        parseImageLocation("C:\\out\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+
+        shouldThrow<UsageError> {
+            parseImageLocation("C:\\missing\\alpine.tar")
+        }.message shouldContain "local archive or path not found"
+        shouldThrow<UsageError> {
+            parseImageLocation(".\\missing-layout")
+        }.message shouldContain "local archive or path not found"
+
+        // Registry references with a port must still be treated as references.
+        parseImageLocation("localhost:5000/app.tar", isDestination = true).shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
+    }
+
+    @Test
     fun `buildInspectOutput produces Skopeo JSON fields`() {
         val digest = Digest.parse("sha256:" + "a".repeat(64))
         val layerDigest = Digest.parse("sha256:" + "b".repeat(64))

@@ -92,9 +92,24 @@ private fun rejectUnsupportedCompression(location: ImageLocation) {
     }
 }
 
+/** Windows drive prefix such as `C:\` or `D:/`; never valid in an image reference because of the separator after the colon. */
+private val WINDOWS_DRIVE_PREFIX = Regex("^[A-Za-z]:[\\\\/]")
+
+private val RELATIVE_PATH_PREFIXES = listOf("./", "../", ".\\", "..\\")
+
 /**
- * Resolves an unprefixed location. Only arguments with explicit path syntax (`./`, `../`, `/` or an archive
- * extension such as `.tar`) are treated as local paths; every other value is a registry reference, even when a
+ * Returns `true` when [raw] is syntactically a local filesystem path regardless of the host OS: a POSIX absolute
+ * path, a Windows drive path (`C:\out`, `C:/out`), a relative `./` / `.\` / `../` / `..\` path, or anything the
+ * current platform considers absolute (e.g. UNC paths on Windows).
+ */
+private fun looksLikeLocalPath(raw: String, candidate: Path?): Boolean = raw.startsWith("/") ||
+    WINDOWS_DRIVE_PREFIX.containsMatchIn(raw) ||
+    RELATIVE_PATH_PREFIXES.any { raw.startsWith(it) } ||
+    candidate?.isAbsolute == true
+
+/**
+ * Resolves an unprefixed location. Only arguments with explicit path syntax ([looksLikeLocalPath], e.g. `./`, `../`,
+ * `/`, `C:\`, or an archive extension such as `.tar`) are treated as local paths; every other value is a registry reference, even when a
  * same-named file or directory exists in the working directory (e.g. `node`, `app`, `busybox`).
  *
  * As a destination, an existing directory is only reused when it is empty or already holds an `oci-layout`, and
@@ -112,14 +127,16 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
     }
 
     val lower = raw.lowercase()
-    val hasArchiveExt = colonIdx == -1 && ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
-    val looksLikeDirPath = colonIdx == -1 && (raw.startsWith("./") || raw.startsWith("../") || raw.startsWith("/"))
+    // Ignore a Windows drive prefix so `C:\out\a.tar` is not mistaken for `host:port/...`.
+    val withoutDrive = lower.replaceFirst(WINDOWS_DRIVE_PREFIX, "")
+    val hasArchiveExt = ':' !in withoutDrive && ARCHIVE_EXTENSIONS.any { lower.endsWith(it) }
+    val parsedPath = runCatching { Path.of(raw) }.getOrNull()
+    val looksLikeDirPath = looksLikeLocalPath(raw, parsedPath)
     if (!hasArchiveExt && !looksLikeDirPath) {
         return ImageLocation.RegistryRefLoc(parseRef(raw))
     }
 
-    val candidate = runCatching { Path.of(raw) }.getOrNull()
-        ?: throw UsageError("invalid local path: $raw")
+    val candidate = parsedPath ?: throw UsageError("invalid local path: $raw")
 
     if (Files.isRegularFile(candidate)) {
         if (!isDestination) return ImageLocation.OciArchive(candidate, null)
