@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.transport
 
+import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.RequestTimeoutException
 import de.cmdjulian.kirc.auth.Authorizer
@@ -106,6 +107,22 @@ class RegistryHostsTest {
         shouldThrow<IllegalArgumentException> {
             RegistryHosts.builder().endpoint("ghcr.io", URI(uri))
         }.message shouldNotContain "pw"
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["foo.123:5000", "300.1.1.1", "host:99999999999"])
+    fun `a registry name java net URI cannot address is rejected with a KircException`(name: String) {
+        val registry = Registry(name)
+        shouldThrow<InvalidReferenceException> { RegistryHosts.DEFAULT.endpoints(registry) }.reference shouldBe name
+
+        val transport = JdkHttpTransport.builder().connectTimeout(Duration.ofSeconds(2)).build().closeLater()
+        shouldThrow<InvalidReferenceException> { registryHttp(transport, RegistryHosts.DEFAULT).endpoint(registry) }
+    }
+
+    @Test
+    fun `an origin of a URI without host is rejected with a descriptive message`() {
+        shouldThrow<IllegalArgumentException> { HttpExecutor.Origin.of(URI("https://foo.123:5000")) }
+            .message shouldBe "URI has no server-based host: https://foo.123:5000"
     }
 
     private fun registryHttp(transport: HttpTransport, hosts: RegistryHosts): RegistryHttp {

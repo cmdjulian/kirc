@@ -37,7 +37,10 @@ import org.junit.jupiter.params.provider.EnumSource
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -272,6 +275,65 @@ class ExportPrefetchTest {
     }
 
     @Test
+    fun `prefetch failure recorded before the direct download starts aborts it without streaming the blob`() {
+        val big = sizedLayer("big", 32 * 1024)
+        val failing = sizedLayer("failing", 16 * 1024)
+        val sibling = sizedLayer("sibling", 8 * 1024)
+        val image = ImageBuilder.image(amd64, layers = listOf(big, failing, sibling))
+        registry.put("app", image, "v1")
+
+        val siblingStarted = CountDownLatch(1)
+        val siblingInterrupted = CountDownLatch(1)
+        val bigDownloads = AtomicInteger(0)
+
+        registry.client().use { client ->
+            val ref = registry.reference("app:v1")
+            val root = client.manifest(ref)
+            val resolver = Resolver(RegistryReader(client, ref.repositoryRef)).also { it.remember(root) }
+            val descriptor = Descriptor(root.mediaType, root.digest, root.size.toLong())
+            val exportImage = ExportImage(ref, resolver.graph(descriptor, root, PlatformFilter.current()), resolver)
+            val tasks = listOf(big, failing, sibling).map { BlobTask("blobs/${it.descriptor.digest.hex}", 0, it.descriptor, exportImage) }
+
+            val prefetcher = BlobPrefetcher(tasks, 3, ProgressListener.NONE, { img, desc, consumer ->
+                when (desc.digest) {
+                    failing.descriptor.digest -> {
+                        siblingStarted.await(10, TimeUnit.SECONDS)
+                        throw IOException("boom from prefetch")
+                    }
+
+                    sibling.descriptor.digest -> {
+                        siblingStarted.countDown()
+                        try {
+                            CountDownLatch(1).await()
+                        } catch (e: InterruptedException) {
+                            // the failure is recorded before the other prefetches are interrupted
+                            siblingInterrupted.countDown()
+                            throw e
+                        }
+                    }
+
+                    else -> {
+                        bigDownloads.incrementAndGet()
+                        client.blob(img.reference.repositoryRef, desc.digest, consumer)
+                    }
+                }
+            })
+
+            val thrown = shouldThrow<IOException> {
+                prefetcher.run(LongArray(1)) { _, body ->
+                    // the writer is still busy writing the tar header (e.g. blocked on a slow pipe) when the
+                    // prefetch failure is recorded, so it is not downloading yet and cannot be interrupted
+                    siblingInterrupted.await(10, TimeUnit.SECONDS) shouldBe true
+                    body(ByteArrayOutputStream())
+                }
+            }
+            thrown.message shouldBe "boom from prefetch"
+        }
+
+        withClue("the direct blob must not be downloaded after a recorded failure") { bigDownloads.get() shouldBe 0 }
+    }
+
+    @Test
     fun `caller interrupt stops all downloads and leaves no spool files`(@TempDir dir: Path) {
         val layers = (1..3).map { sizedLayer("l$it", 16 * 1024 + it * 1024) }
         val image = ImageBuilder.image(amd64, layers = layers)
@@ -420,7 +482,40 @@ class ExportPrefetchTest {
         return ImageBuilder.layer(mapOf("$name.txt" to "a".repeat(size)), mediaType, Compression.NONE)
     }
 
-    private fun totalSpoolBytes(dir: Path): Long = Files.walk(dir).use { stream ->
-        stream.filter { Files.isRegularFile(it) }.mapToLong { it.fileSize() }.sum()
+    @Test
+    fun `spool size probe tolerates a spool deleted between listing and sizing`(@TempDir dir: Path) {
+        val owned = Files.createDirectory(dir.resolve("kirc-export-1"))
+        val kept = Files.write(owned.resolve("kept.blob"), ByteArray(7))
+        val appended = Files.write(owned.resolve("appended.blob"), ByteArray(5))
+
+        // simulates the writer appending and deleting a spool right after the probe listed it
+        totalSpoolBytes(dir) { if (it == appended) Files.delete(appended) } shouldBe kept.fileSize()
+    }
+
+    /**
+     * Sums the sizes of the regular files under [dir]. Runs on prefetch threads while the writer appends and deletes
+     * completed spools, so an entry that vanishes between the directory listing and its attribute read counts as 0
+     * instead of failing the download (`Files.walk` would throw there). [beforeSizing] runs right before each entry's
+     * attributes are read (test seam for that window).
+     */
+    private fun totalSpoolBytes(dir: Path, beforeSizing: (Path) -> Unit = {}): Long = try {
+        Files.newDirectoryStream(dir).use { entries ->
+            entries.sumOf { entry ->
+                beforeSizing(entry)
+                val attributes = try {
+                    Files.readAttributes(entry, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                } catch (_: NoSuchFileException) {
+                    null
+                }
+                when {
+                    attributes == null -> 0L
+                    attributes.isDirectory -> totalSpoolBytes(entry, beforeSizing)
+                    attributes.isRegularFile -> attributes.size()
+                    else -> 0L
+                }
+            }
+        }
+    } catch (_: NoSuchFileException) {
+        0L
     }
 }

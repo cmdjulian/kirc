@@ -1,5 +1,9 @@
 package de.cmdjulian.kirc.coroutines
 
+import de.cmdjulian.kirc.ApiMethods.ApiMethod
+import de.cmdjulian.kirc.ApiMethods.allMethods
+import de.cmdjulian.kirc.ApiMethods.declaredMethods
+import de.cmdjulian.kirc.ApiMethods.desc
 import de.cmdjulian.kirc.ApiMethods.publicMethods
 import de.cmdjulian.kirc.ApiMethods.signature
 import de.cmdjulian.kirc.archive.ImageArchive
@@ -13,8 +17,6 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotBeEmpty
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledInNativeImage
-import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import kotlin.coroutines.Continuation
 
 /**
@@ -29,8 +31,7 @@ import kotlin.coroutines.Continuation
  * The `metadata` overloads of `ImageArchive.ArchiveImage` have their twins in `SuspendingImageArchive.metadata(image,
  * …)`.
  *
- * JVM only: it inspects the classes with `java.lang.reflect`, which a native image only supports for registered
- * classes (kirc registers none).
+ * JVM only: it reads the classes' class files (see [de.cmdjulian.kirc.ApiMethods]), which a native image does not have.
  */
 @DisabledInNativeImage
 class FacadeParityTest {
@@ -64,10 +65,10 @@ class FacadeParityTest {
         val metadata = publicMethods(ImageArchive.ArchiveImage::class.java, static = false).filter { it.name == "metadata" }
         metadata shouldHaveSize 3
         val missing = metadata.filter { method ->
-            SuspendingImageArchive::class.java.methods.none { twin ->
+            allMethods(SuspendingImageArchive::class.java).none { twin ->
                 twin.name == "metadata" &&
-                    twin.parameterTypes.toList() ==
-                    listOf(ImageArchive.ArchiveImage::class.java) + method.parameterTypes + Continuation::class.java
+                    twin.parameterTypes ==
+                    listOf(desc(ImageArchive.ArchiveImage::class.java)) + method.parameterTypes + desc(Continuation::class.java)
             }
         }
         withClue("ArchiveImage methods without suspend twin") { missing.map(::signature).shouldBeEmpty() }
@@ -83,8 +84,8 @@ class FacadeParityTest {
         )
         for ([facade, plain] in facades) {
             val methods =
-                facade.declaredMethods.filter {
-                    Modifier.isPublic(it.modifiers) && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
+                declaredMethods(facade).filter {
+                    it.isPublic && !it.isSynthetic && '$' !in it.name && it.name !in setOf("toString", "close")
                 }
             withClue(facade.simpleName) { methods.shouldNotBeEmpty() }
             withClue("${facade.simpleName}: blocking methods") {
@@ -109,7 +110,7 @@ class FacadeParityTest {
         publicMethods(ImageOperations::class.java, static = false) shouldHaveAtLeastSize 20
     }
 
-    private fun suspends(method: Method) = method.parameterTypes.lastOrNull() == Continuation::class.java
+    private fun suspends(method: ApiMethod) = method.parameterTypes.lastOrNull() == desc(Continuation::class.java)
 
     /**
      * Every public method of [blocking] not [excluded] has a twin in [facade]: plain with the same parameters if its
@@ -126,13 +127,13 @@ class FacadeParityTest {
     ) {
         val methods = publicMethods(blocking, static)
         val missing = methods.filter { method ->
-            val parameters = method.parameterTypes.toList()
-            val twins = facade.methods.filter { it.name == method.name }.map { it.parameterTypes.toList() }
+            val parameters = method.parameterTypes
+            val twins = allMethods(facade).filter { it.name == method.name }.map { it.parameterTypes }
             val found = if (namedOptions && method.isVarArgs) {
                 val leading = parameters.dropLast(1)
-                twins.any { it.size >= leading.size + 1 && it.take(leading.size) == leading && it.last() == Continuation::class.java }
+                twins.any { it.size >= leading.size + 1 && it.take(leading.size) == leading && it.last() == desc(Continuation::class.java) }
             } else {
-                twins.any { it == if (method.name in plain) parameters else parameters + Continuation::class.java }
+                twins.any { it == if (method.name in plain) parameters else parameters + desc(Continuation::class.java) }
             }
             signature(method) !in excluded && !found
         }

@@ -69,7 +69,7 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         results[registry]?.takeIf { now < it.until }?.let { return it.value }
         val found = lookup(configs(), registry)
         results.compute(registry) { _, existing ->
-            if (generation.get() == gen) Expiring(found, now.plus(cacheTtl)) else existing
+            if (generation.get() == gen) Expiring(found, expiry(now, cacheTtl)) else existing
         }
         return found
     }
@@ -87,7 +87,7 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         val read = read()
         beforeCachingConfigs()
         // fails if reload() ran since `current` was taken, so the stale read is not cached
-        configs.compareAndSet(current, Expiring(read, now.plus(cacheTtl)))
+        configs.compareAndSet(current, Expiring(read, expiry(now, cacheTtl)))
         return read
     }
 
@@ -97,6 +97,9 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         configs.set(expiredConfigs())
         results.clear()
     }
+
+    /** [now] plus [ttl], saturated at [Instant.MAX] so a huge TTL (like `ChronoUnit.FOREVER`) caches for good. */
+    private fun expiry(now: Instant, ttl: Duration): Instant = if (ttl >= Duration.between(now, Instant.MAX)) Instant.MAX else now.plus(ttl)
 
     private fun expiredConfigs(): Expiring<List<DockerConfig>> = Expiring(emptyList(), Instant.MIN)
 
@@ -192,7 +195,10 @@ public class DockerConfigCredentialProvider private constructor(builder: Builder
         /** Throw a [CredentialsException] if a credential helper is missing or fails, instead of ignoring it like Docker. */
         public fun failOnHelperError(fail: Boolean): Builder = apply { failOnHelperError = fail }
 
-        /** Reuses configuration and results for [ttl]; `null` (the default) reads everything on every lookup. */
+        /**
+         * Reuses configuration and results for [ttl]; `null` (the default) reads everything on every lookup. A TTL too
+         * large to add to the current time (like `ChronoUnit.FOREVER.duration`) caches until [reload].
+         */
         public fun cacheTtl(ttl: Duration?): Builder = apply {
             require(ttl == null || !ttl.isNegative) { "ttl must not be negative: $ttl" }
             cacheTtl = ttl

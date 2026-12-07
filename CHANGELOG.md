@@ -72,6 +72,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Return an empty stream for zero-length `RegistryClient.blobRange` without sending an invalid `Range` header (G20)
 - Map zstd `MalformedInputException`, lazy manifest/config `InvalidManifestException`, malformed Docker status/chunk headers, `ClosedByInterruptException`, and non-interrupt `InterruptedIOException` timeouts to their documented exception types (G21)
 - Copy compressed archives in one archive-ordered pass, clean up and real-path-key `OciLayoutSink` locks, abort running calls and reject new ones on `RegistryClient.close()`, clamp `TransferOption.parallelism` to `maxParallelTransfers`, track `RequestBody.Bytes` upload progress for `responseTimeout`, and honor umask / preserve existing file permissions on atomic writes (G22)
+- Parallel `export`: a prefetch failure recorded while the writer is still writing an entry header now stops the export before the writer downloads the next direct blob, instead of after streaming it whole
+- Parallel `export` keeps a caller's interrupt status on its failure and success exits instead of clearing it while joining the prefetch threads
+- A registry name that is valid but has a host `java.net.URI` cannot parse (`foo.123:5000`, `300.1.1.1`) fails with `InvalidReferenceException` instead of a raw `NullPointerException`
+- Resuming a blob download from a registry that ignores `Range` skips the already-read prefix buffer by buffer, so the idle timeout no longer aborts the resume while data is still arriving
+- An explicit `export` parallelism is capped at `maxParallelTransfers`, like pull and `copy`
+- A very large `DockerConfigCredentialProvider` `cacheTtl` (such as `ChronoUnit.FOREVER.duration`) caches for good instead of making every credential lookup throw `ArithmeticException` / `DateTimeException`
 
 ## [2.0.0-RC1]
 

@@ -101,6 +101,43 @@ S21's source recording), `RegistryClient.verifyingBlob` (S02 with S12) and `Dock
 - S14 (`image/ImageOperations.kt:370`, copy clamps parallelism by the source client only): accurate, but verification
   judged it not a defect.
 
+## Third pass (2026-12)
+
+A third find round over the branch after the parallel export prefetch (#225, head `6c4be17`) produced 23 candidates,
+14 after deduplication. 8 were confirmed and fixed in this PR (two of them, T05 and T06, in tests only); 6 were refuted.
+Locations refer to `6c4be17`.
+
+| id | severity | file:line | issue | fix |
+|---|---|---|---|---|
+| T02 | minor | `archive/BlobPrefetcher.kt:122` | After a prefetch failure the writer could still stream a whole direct blob (possibly larger than 512 MiB) before noticing: check-then-act gap before `writerDownloading` was set | `886c026` |
+| T03 | minor | `archive/BlobPrefetcher.kt:101` | `BlobPrefetcher` cleared a pending or arriving caller interrupt on its failure and success exits (`joinUninterruptibly` swallowed it, `streamDirect` cleared it) | `1e8a05d` |
+| T05 | test | `coroutines/SuspendingRegistryClientTest.kt:424` | The parallel-export cancel/dispose facade tests passed with no cancellation at all: the 64 KiB dribble finished by itself in about 3.2 s | `13ed117` |
+| T06 | test | `archive/ExportPrefetchTest.kt:423` | The `Files.walk` spool-size probe raced with the writer deleting appended spool files (flaky `NoSuchFileException`) | `9b1484d` |
+| T10 | minor | `transport/HttpExecutor.kt:454` | A valid registry name whose host `java.net.URI` cannot parse made endpoint resolution throw a raw `NullPointerException` | `55580b4` |
+| T11 | minor | `client/BlobInputStream.kt:59` | Resuming a blob from a registry that ignores `Range` skipped the already-read prefix in one `skip()` call, which the idle timeout aborted while data was still arriving | `f07eb8e` |
+| T13 | minor | `image/ImageOperations.kt:312` | Registry export with an explicit parallelism was not capped by `maxParallelTransfers` (F60's clamp was missing on the new export path) | `acf12f5` |
+| T14 | minor | `docker/DockerConfigCredentialProvider.kt:72` | A very large `cacheTtl` (such as `ChronoUnit.FOREVER.duration`) made every credential lookup throw a raw `ArithmeticException` / `DateTimeException` | `712c0c6` |
+
+Combining T02 with T03 changed one T03 regression test: the writer now rethrows a prefetch failure recorded before it
+starts downloading, so the test expects that `IOException` and still checks the caller's interrupt stays set
+(`a795c1d`).
+
+**Refuted:**
+
+- T01 (`archive/BlobPrefetcher.kt:203`, an unwritable or full `java.io.tmpdir` fails the export instead of falling back
+  to direct streaming): the code path is real, but verification judged failing loudly the intended behaviour, not a
+  defect.
+- T04 (`archive/BlobPrefetcher.kt:289`, spool directory left in `java.io.tmpdir` when the JVM exits mid-export):
+  cleanup sits in the `finally` blocks; a JVM exit that skips them is not a `BlobPrefetcher` defect.
+- T07 (`ExportPrefetchTest.kt:99`, "downloads overlap up to parallelism" never checks the upper bound): a test coverage
+  gap; the product enforces `maxPrefetch = parallelism - 1` plus the one direct blob.
+- T08 (`ExportPrefetchTest.kt:405`, "progress events never after return" cannot fail): weak in principle, but the
+  scenario cannot happen, since `progress.finished` runs under the lock before the spool is published.
+- T09 (`docker/DockerDaemon.kt:190`, `streamLoad` `use` closes the pipe before `early` is captured): the mechanism is
+  real in principle, but the race cannot be won in practice.
+- T12 (`image/ImageOperations.kt:513`, registry-less export ignores `ExportOption.parallelism`): accurate (that path
+  builds `ArchiveWriter` with parallelism 1), but verification judged it not a correctness defect.
+
 ## 1. Scope and method
 
 **Scope.** `kirc` (core), `kirc-coroutines`, `kirc-reactor`; the threading parts of `kirc-kotlin`; the parts of `kirc-testing` that could make tests lie. The focus was interrupt handling, cancellation, thread and resource lifecycle, plus exception mapping, retry correctness, digest verification and memory bounds where they touch those paths.
