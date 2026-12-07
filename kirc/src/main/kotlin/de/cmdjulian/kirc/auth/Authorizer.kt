@@ -42,7 +42,8 @@ import java.util.concurrent.ExecutionException
  *   exchanged with an OAuth2 `POST` (`grant_type=refresh_token`), falling back to `GET` if the realm does not support
  *   it (400, 401, 404 or 405, exactly like containerd: GCR answers 404, Artifactory 401, ACR 400). A `refresh_token`
  *   in the answer replaces the identity token for later exchanges with that realm until the registry rejects a
- *   request. A 400 from the token service (e.g. `invalid_grant`) is an [UnauthorizedException].
+ *   request. A 400 from the token service (e.g. `invalid_grant`) is an [UnauthorizedException], and so is a token
+ *   (or a configured registry token) with a character other than visible ASCII, which no header could carry.
  * - tokens are cached per (registry, realm, service, scopes) and refreshed shortly before they expire; concurrent
  *   fetches of the same token are coalesced
  * - a 401 invalidates the token and credentials, merges the scope of the new challenge (`insufficient_scope`) and lets
@@ -94,7 +95,11 @@ internal class Authorizer(
         val path = request.uri.rawPath.orEmpty()
         if (path != "/v2" && !path.startsWith("/v2/")) return request
         val credentials = credentialsFor(registry)
-        if (credentials is Credentials.RegistryToken) return request.withAuthorization("Bearer ${credentials.token}")
+        if (credentials is Credentials.RegistryToken) {
+            // never put the value into the message: it is a secret
+            if (!isHeaderToken(credentials.token)) throw UnauthorizedException("registry token contains invalid characters")
+            return request.withAuthorization("Bearer ${credentials.token}")
+        }
         val challenge = select(challenges(request.uri)) ?: return request
         return when (challenge.scheme) {
             BEARER -> request.withAuthorization("Bearer ${token(registry, challenge, scopes, credentials)}")
@@ -273,6 +278,8 @@ internal class Authorizer(
         val value = field("access_token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: field("token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: throw invalid("no token")
+        // The token service is untrusted; a value no header can carry would fail every request while cached.
+        if (!isHeaderToken(value)) throw invalid("token contains characters not allowed in a header")
         val expiresIn = (field("expires_in")?.longOrNull ?: 0).coerceAtLeast(MIN_TOKEN_LIFETIME.seconds)
         val now = clock.instant()
         val issuedAt = field("issued_at")?.contentOrNull?.let {
@@ -351,6 +358,9 @@ internal class Authorizer(
         fun formEncode(fields: List<FormField>): String = fields.joinToString("&") { (name, value) ->
             URLEncoder.encode(name, Charsets.UTF_8) + "=" + URLEncoder.encode(value, Charsets.UTF_8)
         }
+
+        /** Whether [token] can be sent in an `Authorization` header: non-empty, visible ASCII only (RFC 7235 token68 and more). */
+        fun isHeaderToken(token: String): Boolean = token.isNotEmpty() && token.all { it in '\u0021'..'\u007e' }
 
         fun hostForUri(host: String): String = if (':' in host && !host.startsWith("[")) "[$host]" else host
     }
