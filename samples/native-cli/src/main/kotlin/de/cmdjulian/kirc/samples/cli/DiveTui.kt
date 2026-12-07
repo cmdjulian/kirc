@@ -1,0 +1,936 @@
+package de.cmdjulian.kirc.samples.cli
+
+import com.github.ajalt.mordant.rendering.AnsiLevel
+import com.github.ajalt.mordant.rendering.TextColors.cyan
+import com.github.ajalt.mordant.rendering.TextColors.gray
+import com.github.ajalt.mordant.rendering.TextColors.green
+import com.github.ajalt.mordant.rendering.TextColors.magenta
+import com.github.ajalt.mordant.rendering.TextColors.red
+import com.github.ajalt.mordant.rendering.TextColors.yellow
+import com.github.ajalt.mordant.rendering.TextStyle
+import com.github.ajalt.mordant.rendering.TextStyles.bold
+import com.github.ajalt.mordant.rendering.TextStyles.inverse
+import com.github.ajalt.mordant.terminal.Terminal
+import java.io.File
+import java.io.FileInputStream
+import java.io.InputStream
+import java.io.PrintStream
+import java.util.Locale
+
+internal enum class FocusPane {
+    LAYERS,
+    FILES,
+}
+
+internal enum class TreeViewMode {
+    AGGREGATED,
+    LAYER_CHANGES,
+}
+
+internal enum class SortMode {
+    NAME,
+    SIZE_DESC,
+}
+
+internal sealed interface DiveKey {
+    data object Up : DiveKey
+    data object Down : DiveKey
+    data object Left : DiveKey
+    data object Right : DiveKey
+    data object PageUp : DiveKey
+    data object PageDown : DiveKey
+    data object Home : DiveKey
+    data object End : DiveKey
+    data object Tab : DiveKey
+    data object Enter : DiveKey
+    data object Space : DiveKey
+    data object Backspace : DiveKey
+    data object Escape : DiveKey
+    data object CtrlC : DiveKey
+    data object CtrlA : DiveKey
+    data object CtrlU : DiveKey
+    data object CtrlF : DiveKey
+    data class Char(val ch: kotlin.Char) : DiveKey
+}
+
+internal data class VisibleTreeRow(val node: TreeNode, val treePrefix: String, val isExpanded: Boolean)
+
+internal class DiveState(val analysis: DiveAnalysis) {
+    var focus: FocusPane = FocusPane.LAYERS
+    var selectedLayerIndex: Int = (analysis.layers.size - 1).coerceAtLeast(0)
+    var layerScroll: Int = 0
+    var selectedFileIndex: Int = 0
+    var fileScroll: Int = 0
+    var viewMode: TreeViewMode = TreeViewMode.AGGREGATED
+    var showUnmodified: Boolean = true
+    var sortMode: SortMode = SortMode.NAME
+    var filterQuery: String = ""
+    var filterActive: Boolean = false
+    var splitPercent: Int? = null
+    val expandedPaths: MutableSet<String> = hashSetOf("")
+
+    init {
+        autoExpandCurrentLayer()
+    }
+
+    private var cachedKey: Any? = null
+    private var cachedRows: List<VisibleTreeRow> = emptyList()
+
+    val currentLayer: AnalyzedLayer?
+        get() = analysis.layers.getOrNull(selectedLayerIndex)
+
+    fun visibleRows(): List<VisibleTreeRow> {
+        val layer = currentLayer ?: return emptyList()
+        val key = listOf(layer.index, viewMode, showUnmodified, sortMode, filterQuery, expandedPaths.toSet())
+        if (key == cachedKey) return cachedRows
+        val rows = flattenVisibleTree(
+            root = layer.tree,
+            expandedPaths = expandedPaths,
+            viewMode = viewMode,
+            showUnmodified = showUnmodified,
+            sortMode = sortMode,
+            filterQuery = filterQuery,
+        )
+        cachedKey = key
+        cachedRows = rows
+        if (selectedFileIndex >= rows.size) {
+            selectedFileIndex = (rows.size - 1).coerceAtLeast(0)
+        }
+        return rows
+    }
+
+    /** Processes [key] and returns `false` if the user requested to quit. */
+    fun handleKey(key: DiveKey, filePageSize: Int = 20, layerPageSize: Int = 10): Boolean {
+        if (filterActive) {
+            when (key) {
+                DiveKey.CtrlC -> return false
+
+                DiveKey.Enter -> filterActive = false
+
+                DiveKey.Escape -> {
+                    filterQuery = ""
+                    filterActive = false
+                    selectedFileIndex = 0
+                    fileScroll = 0
+                }
+
+                DiveKey.Backspace -> {
+                    if (filterQuery.isNotEmpty()) {
+                        filterQuery = filterQuery.dropLast(1)
+                        selectedFileIndex = 0
+                        fileScroll = 0
+                    }
+                }
+
+                DiveKey.Space -> {
+                    filterQuery += ' '
+                    selectedFileIndex = 0
+                    fileScroll = 0
+                }
+
+                is DiveKey.Char -> {
+                    filterQuery += key.ch
+                    selectedFileIndex = 0
+                    fileScroll = 0
+                }
+
+                else -> Unit
+            }
+            return true
+        }
+
+        when (key) {
+            DiveKey.CtrlC, DiveKey.Char('q'), DiveKey.Char('Q') -> return false
+
+            DiveKey.Tab -> {
+                focus = if (focus == FocusPane.LAYERS) FocusPane.FILES else FocusPane.LAYERS
+            }
+
+            DiveKey.CtrlA, DiveKey.Char('a'), DiveKey.Char('A') -> {
+                viewMode = if (viewMode == TreeViewMode.AGGREGATED) {
+                    TreeViewMode.LAYER_CHANGES
+                } else {
+                    TreeViewMode.AGGREGATED
+                }
+                selectedFileIndex = 0
+                fileScroll = 0
+            }
+
+            DiveKey.CtrlU, DiveKey.Char('u'), DiveKey.Char('U') -> {
+                showUnmodified = !showUnmodified
+                selectedFileIndex = 0
+                fileScroll = 0
+            }
+
+            DiveKey.Char('s'), DiveKey.Char('S') -> {
+                sortMode = if (sortMode == SortMode.NAME) SortMode.SIZE_DESC else SortMode.NAME
+                selectedFileIndex = 0
+                fileScroll = 0
+            }
+
+            DiveKey.Char('[') -> splitPercent = ((splitPercent ?: 45) - 3).coerceIn(20, 65)
+
+            DiveKey.Char(']') -> splitPercent = ((splitPercent ?: 45) + 3).coerceIn(20, 65)
+
+            DiveKey.Char('e'), DiveKey.Char('E') -> expandAllDirs()
+
+            DiveKey.Char('c'), DiveKey.Char('C') -> collapseAllDirs()
+
+            DiveKey.CtrlF, DiveKey.Char('/') -> {
+                filterActive = true
+                focus = FocusPane.FILES
+            }
+
+            DiveKey.Up, DiveKey.Char('k') -> moveSelection(-1, filePageSize, layerPageSize)
+
+            DiveKey.Down, DiveKey.Char('j') -> moveSelection(1, filePageSize, layerPageSize)
+
+            DiveKey.PageUp -> moveSelection(-(if (focus == FocusPane.FILES) filePageSize else layerPageSize), filePageSize, layerPageSize)
+
+            DiveKey.PageDown -> moveSelection(if (focus == FocusPane.FILES) filePageSize else layerPageSize, filePageSize, layerPageSize)
+
+            DiveKey.Home -> moveSelection(Int.MIN_VALUE / 2, filePageSize, layerPageSize)
+
+            DiveKey.End -> moveSelection(Int.MAX_VALUE / 2, filePageSize, layerPageSize)
+
+            DiveKey.Enter, DiveKey.Space -> {
+                if (focus == FocusPane.FILES) {
+                    toggleSelectedDir()
+                } else {
+                    focus = FocusPane.FILES
+                }
+            }
+
+            DiveKey.Right, DiveKey.Char('l') -> {
+                if (focus == FocusPane.FILES) {
+                    expandSelectedDir()
+                }
+            }
+
+            DiveKey.Left, DiveKey.Char('h') -> {
+                if (focus == FocusPane.FILES) {
+                    collapseSelectedOrParent(filePageSize)
+                }
+            }
+
+            DiveKey.Escape -> {
+                if (filterQuery.isNotEmpty()) {
+                    filterQuery = ""
+                    selectedFileIndex = 0
+                    fileScroll = 0
+                }
+            }
+
+            else -> Unit
+        }
+        return true
+    }
+
+    private fun moveSelection(delta: Int, filePageSize: Int, layerPageSize: Int) {
+        if (focus == FocusPane.LAYERS) {
+            val count = analysis.layers.size
+            if (count == 0) return
+            val next = (selectedLayerIndex + delta).coerceIn(0, count - 1)
+            if (next != selectedLayerIndex) {
+                selectedLayerIndex = next
+                autoExpandCurrentLayer()
+            }
+            layerScroll = adjustScroll(selectedLayerIndex, layerScroll, layerPageSize)
+            selectedFileIndex = 0
+            fileScroll = 0
+        } else {
+            val rows = visibleRows()
+            if (rows.isEmpty()) return
+            selectedFileIndex = (selectedFileIndex + delta).coerceIn(0, rows.size - 1)
+            fileScroll = adjustScroll(selectedFileIndex, fileScroll, filePageSize)
+        }
+    }
+
+    private fun expandAllDirs() {
+        val layer = currentLayer ?: return
+        expandedPaths.clear()
+        expandedPaths.add("")
+        fun collect(node: TreeNode) {
+            for (child in node.children.values) {
+                if (child.isDir) {
+                    expandedPaths.add(child.path)
+                    collect(child)
+                }
+            }
+        }
+        collect(layer.tree)
+    }
+
+    private fun collapseAllDirs() {
+        expandedPaths.clear()
+        expandedPaths.add("")
+        selectedFileIndex = 0
+        fileScroll = 0
+    }
+
+    private fun autoExpandCurrentLayer() {
+        expandedPaths.clear()
+        expandedPaths.add("")
+        val layer = currentLayer ?: return
+        val changedDirs = LinkedHashSet<String>()
+        fun collect(node: TreeNode) {
+            for (child in node.children.values) {
+                if (child.isDir) {
+                    val hasDirectChange = child.children.values.any { it.change != ChangeType.UNCHANGED }
+                    if (hasDirectChange || child.change != ChangeType.UNCHANGED) {
+                        var p = child.path
+                        while (p.isNotEmpty()) {
+                            changedDirs.add(p)
+                            p = p.substringBeforeLast('/', "")
+                        }
+                    }
+                    collect(child)
+                }
+            }
+        }
+        collect(layer.tree)
+        if (changedDirs.isNotEmpty()) {
+            expandedPaths.addAll(changedDirs.take(60))
+        } else {
+            // Fallback: expand top-level directories that have few children
+            for (child in layer.tree.children.values) {
+                if (child.isDir && child.children.size in 1..25) {
+                    expandedPaths.add(child.path)
+                }
+            }
+        }
+    }
+
+    private fun toggleSelectedDir() {
+        val row = visibleRows().getOrNull(selectedFileIndex) ?: return
+        if (!row.node.isDir) return
+        if (row.node.path in expandedPaths) {
+            expandedPaths.remove(row.node.path)
+        } else {
+            expandedPaths.add(row.node.path)
+        }
+    }
+
+    private fun expandSelectedDir() {
+        val row = visibleRows().getOrNull(selectedFileIndex) ?: return
+        if (row.node.isDir) {
+            expandedPaths.add(row.node.path)
+        }
+    }
+
+    private fun collapseSelectedOrParent(filePageSize: Int) {
+        val rows = visibleRows()
+        val row = rows.getOrNull(selectedFileIndex) ?: return
+        if (row.node.isDir && row.node.path in expandedPaths) {
+            expandedPaths.remove(row.node.path)
+            return
+        }
+        val parentPath = row.node.path.substringBeforeLast('/', "")
+        if (parentPath.isEmpty()) return
+        val parentIdx = rows.indexOfFirst { it.node.path == parentPath }
+        if (parentIdx >= 0) {
+            selectedFileIndex = parentIdx
+            fileScroll = adjustScroll(selectedFileIndex, fileScroll, filePageSize)
+        }
+    }
+}
+
+private fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int): Int {
+    val size = pageSize.coerceAtLeast(1)
+    return when {
+        selected < currentScroll -> selected
+        selected >= currentScroll + size -> selected - size + 1
+        else -> currentScroll
+    }
+}
+
+internal fun flattenVisibleTree(
+    root: TreeNode,
+    expandedPaths: Set<String>,
+    viewMode: TreeViewMode,
+    showUnmodified: Boolean,
+    sortMode: SortMode,
+    filterQuery: String,
+): List<VisibleTreeRow> {
+    val query = filterQuery.trim().lowercase(Locale.ROOT)
+    val matchingPaths = if (query.isNotEmpty() || viewMode == TreeViewMode.LAYER_CHANGES || !showUnmodified) {
+        collectIncludedPaths(root, viewMode, showUnmodified, query)
+    } else {
+        null
+    }
+
+    val result = ArrayList<VisibleTreeRow>()
+
+    fun sortNodes(nodes: Collection<TreeNode>): List<TreeNode> = when (sortMode) {
+        SortMode.NAME -> nodes.sortedWith(compareBy<TreeNode> { !it.isDir }.thenBy { it.name.lowercase(Locale.ROOT) })
+        SortMode.SIZE_DESC -> nodes.sortedWith(compareByDescending<TreeNode> { it.size }.thenBy { it.name.lowercase(Locale.ROOT) })
+    }
+
+    fun visitChildren(parent: TreeNode, prefix: String) {
+        val children = sortNodes(parent.children.values).filter { child ->
+            matchingPaths == null || child.path in matchingPaths
+        }
+        for ((idx, child) in children.withIndex()) {
+            val isLast = idx == children.lastIndex
+            val branch = if (isLast) "└─ " else "├─ "
+            val forceExpand = query.isNotEmpty()
+            val isExpanded = child.isDir && (forceExpand || child.path in expandedPaths)
+            result += VisibleTreeRow(
+                node = child,
+                treePrefix = "$prefix$branch",
+                isExpanded = isExpanded,
+            )
+            if (isExpanded) {
+                val childPrefix = prefix + if (isLast) "   " else "│  "
+                visitChildren(child, childPrefix)
+            }
+        }
+    }
+
+    visitChildren(root, "")
+    return result
+}
+
+private fun collectIncludedPaths(root: TreeNode, viewMode: TreeViewMode, showUnmodified: Boolean, query: String): Set<String> {
+    val included = HashSet<String>()
+
+    fun dfs(node: TreeNode): Boolean {
+        val selfMatchesMode = when {
+            viewMode == TreeViewMode.LAYER_CHANGES && node.change == ChangeType.UNCHANGED -> false
+            !showUnmodified && node.change == ChangeType.UNCHANGED -> false
+            else -> true
+        }
+        val selfMatchesQuery = query.isEmpty() || node.path.lowercase(Locale.ROOT).contains(query)
+
+        var anyChildIncluded = false
+        for (child in node.children.values) {
+            if (dfs(child)) {
+                anyChildIncluded = true
+            }
+        }
+        val include = (selfMatchesMode && selfMatchesQuery) || anyChildIncluded
+        if (include && node.path.isNotEmpty()) {
+            included += node.path
+        }
+        return include
+    }
+
+    dfs(root)
+    return included
+}
+
+internal fun readKey(input: InputStream): DiveKey? {
+    val b = input.read()
+    if (b == -1) return null
+    return when (b) {
+        3 -> DiveKey.CtrlC
+        1 -> DiveKey.CtrlA
+        21 -> DiveKey.CtrlU
+        6 -> DiveKey.CtrlF
+        9 -> DiveKey.Tab
+        10, 13 -> DiveKey.Enter
+        32 -> DiveKey.Space
+        127, 8 -> DiveKey.Backspace
+        27 -> readEscapeSequence(input)
+        else -> DiveKey.Char(b.toChar())
+    }
+}
+
+private fun readEscapeSequence(input: InputStream): DiveKey {
+    if (input.available() == 0) {
+        // Brief check for trailing escape sequence bytes
+        Thread.sleep(15)
+        if (input.available() == 0) return DiveKey.Escape
+    }
+    val next = input.read()
+    if (next == -1) return DiveKey.Escape
+    if (next != '['.code && next != 'O'.code) return DiveKey.Escape
+    val seq = StringBuilder()
+    while (true) {
+        val c = input.read()
+        if (c == -1) break
+        val ch = c.toChar()
+        seq.append(ch)
+        if (ch.isLetter() || ch == '~') break
+        if (seq.length > 8) break
+    }
+    return when (seq.toString()) {
+        "A" -> DiveKey.Up
+        "B" -> DiveKey.Down
+        "C" -> DiveKey.Right
+        "D" -> DiveKey.Left
+        "H", "1~" -> DiveKey.Home
+        "F", "4~" -> DiveKey.End
+        "5~" -> DiveKey.PageUp
+        "6~" -> DiveKey.PageDown
+        else -> DiveKey.Escape
+    }
+}
+
+internal object DiveTui {
+    fun run(analysis: DiveAnalysis) {
+        val terminal = Terminal()
+        val state = DiveState(analysis)
+        val out = System.out
+
+        val tty = File("/dev/tty")
+        val input: InputStream = if (tty.exists() && tty.canRead()) FileInputStream(tty) else System.`in`
+        val savedStty = runStty("-g")
+        val restoreHook = Thread {
+            restoreTerminal(out, savedStty)
+        }
+        Runtime.getRuntime().addShutdownHook(restoreHook)
+
+        try {
+            runStty("raw", "-echo", "-ixon")
+            out.print("\u001B[?1049h\u001B[?25l")
+            out.flush()
+
+            while (true) {
+                val (width, height) = terminalSize(terminal)
+                val bodyHeight = (height - 1).coerceAtLeast(12)
+                val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, bodyHeight - 12)
+                val filesPageSize = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
+                val layersPageSize = (layersHeight - 2).coerceAtLeast(3)
+
+                state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, layersPageSize)
+                state.fileScroll = adjustScroll(state.selectedFileIndex, state.fileScroll, filesPageSize)
+
+                val frame = renderFrame(state, width, height, terminal)
+                out.print(frame)
+                out.flush()
+
+                val key = readKey(input) ?: break
+                if (!state.handleKey(key, filesPageSize, layersPageSize)) break
+            }
+        } finally {
+            runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
+            restoreTerminal(out, savedStty)
+            if (input !== System.`in`) {
+                runCatching { input.close() }
+            }
+        }
+    }
+
+    private fun restoreTerminal(out: PrintStream, savedStty: String?) {
+        if (savedStty != null) {
+            runStty(savedStty)
+        } else {
+            runStty("sane")
+        }
+        out.print("\u001B[?25h\u001B[?1049l")
+        out.flush()
+    }
+
+    private fun runStty(vararg args: String): String? = runCatching {
+        val tty = File("/dev/tty")
+        val pb = ProcessBuilder(listOf("stty") + args)
+        if (tty.exists()) {
+            pb.redirectInput(tty)
+        } else {
+            pb.redirectInput(ProcessBuilder.Redirect.INHERIT)
+        }
+        val proc = pb.start()
+        val output = proc.inputStream.bufferedReader().readText().trim()
+        val exit = proc.waitFor()
+        if (exit == 0) output.ifEmpty { null } else null
+    }.getOrNull()
+
+    private fun terminalSize(terminal: Terminal): Pair<Int, Int> {
+        val sttySize = runStty("size")
+        if (sttySize != null) {
+            val parts = sttySize.split(' ')
+            if (parts.size == 2) {
+                val rows = parts[0].toIntOrNull()
+                val cols = parts[1].toIntOrNull()
+                if (rows != null && cols != null && rows > 0 && cols > 0) {
+                    return cols to rows
+                }
+            }
+        }
+        return terminal.size.width.coerceAtLeast(80) to terminal.size.height.coerceAtLeast(24)
+    }
+}
+
+internal fun renderFrame(
+    state: DiveState,
+    width: Int,
+    height: Int,
+    terminal: Terminal = Terminal(ansiLevel = AnsiLevel.TRUECOLOR),
+): String {
+    val w = width.coerceAtLeast(60)
+    val h = height.coerceAtLeast(16)
+    val autoLeftWidth = computeAutoLeftWidth(state.analysis)
+    val desiredLeftWidth = state.splitPercent?.let { w * it / 100 } ?: autoLeftWidth
+    val leftWidth = desiredLeftWidth.coerceIn(32, (w - 36).coerceAtLeast(32))
+    val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
+    val bodyHeight = h - 1
+
+    val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, bodyHeight - 12)
+    val layerDetailsHeight = (bodyHeight * 0.22).toInt().coerceIn(5, 10)
+    val imageDetailsHeight = (bodyHeight - layersHeight - layerDetailsHeight).coerceAtLeast(6)
+
+    val leftLines = ArrayList<String>(bodyHeight)
+    leftLines += renderLayersPane(state, leftWidth, layersHeight, terminal)
+    leftLines += renderLayerDetailsPane(state, leftWidth, layerDetailsHeight, terminal)
+    leftLines += renderImageDetailsPane(state, leftWidth, imageDetailsHeight, terminal)
+
+    val rightLines = renderFilesPane(state, rightWidth, bodyHeight, terminal)
+
+    val sb = StringBuilder(w * h * 2)
+    sb.append("\u001B[H")
+    val sep = style(gray, "│", terminal)
+    for (row in 0 until bodyHeight) {
+        val left = leftLines.getOrElse(row) { " ".repeat(leftWidth) }
+        val right = rightLines.getOrElse(row) { " ".repeat(rightWidth) }
+        sb.append("\u001B[${row + 1};1H").append(left)
+        sb.append("\u001B[${row + 1};${leftWidth + 1}H").append(sep).append(right).append("\u001B[K")
+    }
+    sb.append("\u001B[$h;1H")
+    sb.append(renderFooter(state, w, terminal)).append("\u001B[K")
+    return sb.toString()
+}
+
+private fun computeAutoLeftWidth(analysis: DiveAnalysis): Int {
+    val maxLayerRow = analysis.layers.maxOfOrNull { 17 + it.command.length } ?: 48
+    val maxDigestRow = 8 + analysis.digest.length
+    val maxImageRow = 7 + analysis.imageName.length
+    return maxOf(maxLayerRow, maxDigestRow, maxImageRow, 52) + 2
+}
+
+private fun renderLayersPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+    val lines = ArrayList<String>(height)
+    val active = state.focus == FocusPane.LAYERS
+    lines += paneTitle("Layers", active, width, terminal)
+    if (height < 2) return lines
+
+    val headerText = padTruncate("  #  Size      Command", width)
+    lines += style(terminal, headerText) { bold(it) }
+
+    val contentRows = (height - 2).coerceAtLeast(0)
+    val layers = state.analysis.layers
+    val maxLayerBytes = layers.maxOfOrNull { it.sizeBytes }?.coerceAtLeast(1L) ?: 1L
+
+    for (i in 0 until contentRows) {
+        val layerIdx = state.layerScroll + i
+        val layer = layers.getOrNull(layerIdx)
+        if (layer == null) {
+            lines += " ".repeat(width)
+            continue
+        }
+        val isSelected = layerIdx == state.selectedLayerIndex
+        val bar = layerBar(layer.sizeBytes, maxLayerBytes, terminal, isSelected)
+        val idxText = "#${layer.index}".padStart(3)
+        val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes).padStart(8)
+        val cmdWidth = (width - 17).coerceAtLeast(4)
+        val cmdText = truncatePlain(layer.command, cmdWidth).padEnd(cmdWidth)
+        val rowText = "$idxText $sizeText  $cmdText"
+        val styledRow = if (isSelected) {
+            style(terminal, rowText) { inverse(it) }
+        } else {
+            rowText
+        }
+        lines += "$bar$styledRow"
+    }
+    return lines
+}
+
+private fun layerBar(sizeBytes: Long, maxBytes: Long, terminal: Terminal, selected: Boolean): String {
+    val ratio = sizeBytes.toDouble() / maxBytes.toDouble()
+    val color = when {
+        ratio >= 0.6 -> magenta
+        ratio >= 0.2 -> yellow
+        else -> green
+    }
+    val ch = if (selected) "█" else "▌"
+    return style(color, " $ch ", terminal)
+}
+
+private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+    val lines = ArrayList<String>(height)
+    lines += paneTitle("Layer Details", false, width, terminal)
+    val layer = state.currentLayer
+    val details = if (layer == null) {
+        listOf("(no layers)")
+    } else {
+        val list = ArrayList<String>()
+        list += kvLine("Digest:", layer.digest, width, terminal)
+        list += kvLine("Size:", "${ProgressRenderer.formatBytes(layer.sizeBytes)} (${layer.sizeBytes} bytes)", width, terminal)
+        list += kvLine(
+            "Changes:",
+            "+${layer.addedCount} added, ~${layer.modifiedCount} modified, -${layer.removedCount} removed",
+            width,
+            terminal,
+        )
+        list += style(gray, padTruncate("Command:", width), terminal)
+        for (chunk in wrapText(layer.command, width)) {
+            list += padTruncate(chunk, width)
+        }
+        list
+    }
+
+    val contentRows = (height - 1).coerceAtLeast(0)
+    for (i in 0 until contentRows) {
+        lines += details.getOrElse(i) { " ".repeat(width) }
+    }
+    return lines
+}
+
+private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+    val lines = ArrayList<String>(height)
+    lines += paneTitle("Image Details", false, width, terminal)
+    val a = state.analysis
+    val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)
+    val effColor = when {
+        a.efficiencyPercent >= 95.0 -> green
+        a.efficiencyPercent >= 80.0 -> yellow
+        else -> red
+    }
+
+    val details = ArrayList<String>()
+    details += kvLine("Image:", a.imageName, width, terminal)
+    details += kvLine("Platform:", "${a.os}/${a.architecture}", width, terminal)
+    details += kvLine("Total Size:", "${ProgressRenderer.formatBytes(a.totalSizeBytes)} (${a.totalSizeBytes} bytes)", width, terminal)
+    details += kvLine("Wasted:", "${ProgressRenderer.formatBytes(a.wastedBytes)} (${a.wastedBytes} bytes)", width, terminal)
+    val effLabel = style(gray, "Efficiency: ", terminal)
+    val effVal = style(effColor, effStr, terminal)
+    details += padAnsi("$effLabel$effVal", 12 + effStr.length, width)
+
+    if (a.layers.isNotEmpty()) {
+        details += " ".repeat(width)
+        details += renderLayerDistributionBar(a.layers, width, terminal)
+    }
+
+    if (a.wastedPaths.isNotEmpty()) {
+        details += " ".repeat(width)
+        details += style(terminal, padTruncate("Count  Total Space  Path", width)) { bold(it) }
+        for (wp in a.wastedPaths) {
+            val c = wp.count.toString().padStart(5)
+            val s = ProgressRenderer.formatBytes(wp.wastedBytes).padStart(11)
+            val pWidth = (width - 20).coerceAtLeast(4)
+            details += "$c  $s  ${truncatePlain(wp.path, pWidth).padEnd(pWidth)}"
+        }
+    }
+
+    val contentRows = (height - 1).coerceAtLeast(0)
+    for (i in 0 until contentRows) {
+        lines += details.getOrElse(i) { " ".repeat(width) }
+    }
+    return lines
+}
+
+private fun renderLayerDistributionBar(layers: List<AnalyzedLayer>, width: Int, terminal: Terminal): List<String> {
+    val total = layers.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+    val palette = listOf(magenta, cyan, yellow, green)
+    val sorted = layers.filter { it.sizeBytes > 0L }.sortedByDescending { it.sizeBytes }
+    val top = sorted.take(3)
+    val otherBytes = sorted.drop(3).sumOf { it.sizeBytes }
+
+    val barWidth = (width - 2).coerceAtLeast(10)
+    val barSb = StringBuilder()
+    var usedCells = 0
+    for ((idx, layer) in top.withIndex()) {
+        val cells = ((layer.sizeBytes.toDouble() / total.toDouble()) * barWidth).toInt().coerceAtLeast(1)
+            .coerceAtMost(barWidth - usedCells)
+        if (cells > 0) {
+            barSb.append(style(palette[idx % palette.size], "█".repeat(cells), terminal))
+            usedCells += cells
+        }
+    }
+    if (usedCells < barWidth) {
+        barSb.append(style(gray, "░".repeat(barWidth - usedCells), terminal))
+    }
+
+    val legendLines = ArrayList<String>()
+    for ((idx, layer) in top.withIndex()) {
+        val pct = (layer.sizeBytes * 100.0 / total).toInt()
+        val shortCmd = summarizeLayerCommand(layer.command)
+        val sizeText = ProgressRenderer.formatBytes(layer.sizeBytes)
+        val label = " #${layer.index} $sizeText ($pct%) $shortCmd"
+        val maxLabel = (width - 1).coerceAtLeast(1)
+        val truncated = truncatePlain(label, maxLabel)
+        val pad = (width - 1 - truncated.length).coerceAtLeast(0)
+        legendLines += "${style(palette[idx % palette.size], "■", terminal)}$truncated${" ".repeat(pad)}"
+    }
+    if (otherBytes > 0L) {
+        val pct = (otherBytes * 100.0 / total).toInt()
+        val sizeText = ProgressRenderer.formatBytes(otherBytes)
+        val label = " other $sizeText ($pct%)"
+        val maxLabel = (width - 1).coerceAtLeast(1)
+        val truncated = truncatePlain(label, maxLabel)
+        val pad = (width - 1 - truncated.length).coerceAtLeast(0)
+        legendLines += "${style(gray, "■", terminal)}$truncated${" ".repeat(pad)}"
+    }
+
+    return listOf(
+        style(terminal, padTruncate("Layer Size Distribution:", width)) { bold(it) },
+        "$barSb${" ".repeat((width - barWidth).coerceAtLeast(0))}",
+    ) + legendLines
+}
+
+private fun summarizeLayerCommand(command: String): String {
+    var s = command.removeSuffix("# buildkit").trim()
+    s = s.replace(Regex("--(?:chown|chmod|from|link)=\\S+\\s*"), "")
+    return s.replace(Regex("\\s+"), " ").trim()
+}
+
+private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+    val lines = ArrayList<String>(height)
+    val active = state.focus == FocusPane.FILES
+    val modeLabel = if (state.viewMode == TreeViewMode.AGGREGATED) "Aggregated" else "Layer Changes"
+    val sortLabel = if (state.sortMode == SortMode.NAME) "Name" else "Size"
+    val filterBadge = if (state.filterQuery.isNotEmpty()) " | /${state.filterQuery}" else ""
+    lines += paneTitle("Current Layer Contents [$modeLabel | $sortLabel$filterBadge]", active, width, terminal)
+    if (height < 2) return lines
+
+    val rows = state.visibleRows()
+    val uidGidWidth = rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, 11) ?: 7
+    val header = padTruncate("Permission ${"UID:GID".padStart(uidGidWidth)} ${"Size".padStart(9)}  Filetree", width)
+    lines += style(terminal, header) { bold(it) }
+
+    val hasSelectedFooter = height >= 8
+    val contentRows = (height - 2 - if (hasSelectedFooter) 2 else 0).coerceAtLeast(0)
+    for (i in 0 until contentRows) {
+        val rowIdx = state.fileScroll + i
+        val row = rows.getOrNull(rowIdx)
+        if (row == null) {
+            lines += " ".repeat(width)
+            continue
+        }
+        val isSelected = active && rowIdx == state.selectedFileIndex
+        lines += formatFileRow(row, width, uidGidWidth, isSelected, terminal)
+    }
+    if (hasSelectedFooter) {
+        lines += style(gray, "─".repeat(width), terminal)
+        val selected = rows.getOrNull(state.selectedFileIndex)?.node
+        lines += if (selected == null) {
+            " ".repeat(width)
+        } else {
+            val changeBadge = when (selected.change) {
+                ChangeType.ADDED -> style(green, "[+]", terminal)
+                ChangeType.MODIFIED -> style(yellow, "[M]", terminal)
+                ChangeType.REMOVED -> style(red, "[-]", terminal)
+                ChangeType.UNCHANGED -> style(gray, "[ ]", terminal)
+            }
+            val linkInfo = if (selected.isSymlink && selected.linkName != null) " -> ${selected.linkName}" else ""
+            val detail = " /${selected.path}$linkInfo  (${ProgressRenderer.formatBytes(selected.size)}, ${selected.size} bytes)"
+            val maxDetail = (width - 4).coerceAtLeast(1)
+            val truncated = truncatePlain(detail, maxDetail)
+            val pad = (width - 3 - truncated.length).coerceAtLeast(0)
+            "$changeBadge$truncated${" ".repeat(pad)}"
+        }
+    }
+    return lines
+}
+
+private fun formatFileRow(row: VisibleTreeRow, width: Int, uidGidWidth: Int, isSelected: Boolean, terminal: Terminal): String {
+    val node = row.node
+    val perm = formatUnixMode(node.mode, node.isDir, node.isSymlink)
+    val uidGid = "${node.uid}:${node.gid}".take(uidGidWidth).padStart(uidGidWidth)
+    val sizeText = ProgressRenderer.formatBytes(node.size).padStart(9)
+    val metaPlain = "$perm $uidGid $sizeText  "
+    val treeWidth = (width - metaPlain.length).coerceAtLeast(6)
+
+    val marker = when (node.change) {
+        ChangeType.ADDED -> "+"
+        ChangeType.MODIFIED -> "M"
+        ChangeType.REMOVED -> "-"
+        ChangeType.UNCHANGED -> " "
+    }
+    val expandGlyph = when {
+        !node.isDir -> ""
+        row.isExpanded -> "▾ "
+        else -> "▸ "
+    }
+    val suffix = if (node.isSymlink && node.linkName != null) " -> ${node.linkName}" else ""
+    val namePart = "$expandGlyph${node.name}$suffix"
+    val availableName = (treeWidth - row.treePrefix.length - 2).coerceAtLeast(1)
+    val truncatedName = truncatePlain(namePart, availableName)
+    val padRight = (treeWidth - row.treePrefix.length - 2 - truncatedName.length).coerceAtLeast(0)
+
+    if (isSelected) {
+        val plain = "$metaPlain${row.treePrefix}$marker $truncatedName${" ".repeat(padRight)}"
+        return style(terminal, plain.take(width).padEnd(width)) { inverse(it) }
+    }
+
+    val nameColor: TextStyle? = when (node.change) {
+        ChangeType.ADDED -> green
+        ChangeType.MODIFIED -> yellow
+        ChangeType.REMOVED -> red
+        ChangeType.UNCHANGED -> if (node.isDir) cyan else null
+    }
+    val styledMeta = style(gray, metaPlain, terminal)
+    val styledPrefix = style(gray, row.treePrefix, terminal)
+    val styledMarker = when (node.change) {
+        ChangeType.ADDED -> style(green, "+", terminal)
+        ChangeType.MODIFIED -> style(yellow, "M", terminal)
+        ChangeType.REMOVED -> style(red, "-", terminal)
+        ChangeType.UNCHANGED -> " "
+    }
+    val styledName = if (nameColor != null) style(nameColor, truncatedName, terminal) else truncatedName
+    return "$styledMeta$styledPrefix$styledMarker $styledName${" ".repeat(padRight)}"
+}
+
+private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): String {
+    if (state.filterActive) {
+        val prompt = " Filter: ${state.filterQuery}_   (Enter: apply | Esc: clear)"
+        return style(cyan, padTruncate(prompt, width), terminal)
+    }
+    val layerPos = if (state.analysis.layers.isNotEmpty()) {
+        "L${state.selectedLayerIndex + 1}/${state.analysis.layers.size}"
+    } else {
+        "L0/0"
+    }
+    val rowCount = state.visibleRows().size
+    val filePos = if (rowCount > 0) "F${state.selectedFileIndex + 1}/$rowCount" else "F0/0"
+    val help = " $layerPos $filePos │ Tab: Pane │ ↑↓/jk: Move │ Enter: Expand │ e/c: Exp/Col All │ [/]: Resize │ " +
+        "a: Agg/Layer │ u: Unchanged │ s: Sort │ /: Filter │ q: Quit"
+    return style(gray, padTruncate(help, width), terminal)
+}
+
+private fun paneTitle(title: String, active: Boolean, width: Int, terminal: Terminal): String {
+    val dot = if (active) "● " else "  "
+    val label = "$dot$title "
+    val truncated = if (label.length >= width - 2) label.take((width - 2).coerceAtLeast(0)) else label
+    val dashCount = (width - truncated.length - 2).coerceAtLeast(0)
+    val bar = "┃$truncated┣${"━".repeat(dashCount)}"
+    return if (active) style(cyan + bold, bar, terminal) else style(gray, bar, terminal)
+}
+
+private fun kvLine(key: String, value: String, width: Int, terminal: Terminal): String {
+    val k = "$key "
+    val vWidth = (width - k.length).coerceAtLeast(1)
+    val v = truncatePlain(value, vWidth)
+    val pad = (width - k.length - v.length).coerceAtLeast(0)
+    return "${style(gray, k, terminal)}$v${" ".repeat(pad)}"
+}
+
+private fun style(terminal: Terminal, text: String, textStyle: (String) -> String): String =
+    if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
+
+private fun style(textStyle: TextStyle, text: String, terminal: Terminal): String =
+    if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
+
+private fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
+
+private fun padAnsi(styledText: String, visibleLen: Int, width: Int): String =
+    if (visibleLen >= width) styledText else styledText + " ".repeat(width - visibleLen)
+
+private fun truncatePlain(text: String, maxWidth: Int): String {
+    if (maxWidth <= 0) return ""
+    if (text.length <= maxWidth) return text
+    return if (maxWidth <= 1) text.take(maxWidth) else text.take(maxWidth - 1) + "…"
+}
+
+private fun wrapText(text: String, width: Int): List<String> {
+    if (width <= 0) return listOf(text)
+    if (text.length <= width) return listOf(text)
+    val result = ArrayList<String>()
+    var idx = 0
+    while (idx < text.length) {
+        val end = (idx + width).coerceAtMost(text.length)
+        result += text.substring(idx, end)
+        idx = end
+    }
+    return result
+}

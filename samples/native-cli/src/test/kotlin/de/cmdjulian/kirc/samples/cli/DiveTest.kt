@@ -1,0 +1,212 @@
+package de.cmdjulian.kirc.samples.cli
+
+import com.github.ajalt.mordant.rendering.AnsiLevel
+import com.github.ajalt.mordant.terminal.Terminal
+import io.kotest.matchers.doubles.shouldBeBetween
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+class DiveTest {
+    @Test
+    fun `normalizeTarPath and formatUnixMode handle tar paths and POSIX modes`() {
+        normalizeTarPath("./app/bin/run") shouldBe "app/bin/run"
+        normalizeTarPath("/etc/") shouldBe "etc"
+        normalizeTarPath(".") shouldBe null
+        normalizeTarPath("") shouldBe null
+
+        formatUnixMode(0b111_101_101, isDir = true, isSymlink = false) shouldBe "drwxr-xr-x"
+        formatUnixMode(0b110_100_100, isDir = false, isSymlink = false) shouldBe "-rw-r--r--"
+        formatUnixMode(0b111_111_111, isDir = false, isSymlink = true) shouldBe "lrwxrwxrwx"
+    }
+
+    @Test
+    fun `readTarEntries parses files, directories, and symlinks`() {
+        val baos = ByteArrayOutputStream()
+        TarArchiveOutputStream(baos).use { tar ->
+            val dir = TarArchiveEntry("app/")
+            dir.mode = 0b111_101_101
+            tar.putArchiveEntry(dir)
+            tar.closeArchiveEntry()
+
+            val payload = "hello".encodeToByteArray()
+            val file = TarArchiveEntry("./app/hello.txt")
+            file.size = payload.size.toLong()
+            file.mode = 0b110_100_100
+            file.userId = 1000
+            file.groupId = 1000
+            tar.putArchiveEntry(file)
+            tar.write(payload)
+            tar.closeArchiveEntry()
+
+            val link = TarArchiveEntry("app/current", TarArchiveEntry.LF_SYMLINK)
+            link.linkName = "hello.txt"
+            tar.putArchiveEntry(link)
+            tar.closeArchiveEntry()
+        }
+
+        val entries = readTarEntries(ByteArrayInputStream(baos.toByteArray()))
+        entries.size shouldBe 3
+        entries[0].path shouldBe "app"
+        entries[0].isDir shouldBe true
+        entries[1].path shouldBe "app/hello.txt"
+        entries[1].size shouldBe 5L
+        entries[1].uid shouldBe 1000L
+        entries[2].isSymlink shouldBe true
+        entries[2].linkName shouldBe "hello.txt"
+    }
+
+    @Test
+    fun `buildDiveAnalysis tracks diffs, whiteouts, opaque whiteouts, and wasted space`() {
+        val layer0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 100L,
+            command = "ADD base",
+            entries = listOf(
+                TarFileEntry("etc", "etc", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("etc/conf", "conf", isDir = false, size = 100L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry("tmp", "tmp", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("tmp/cache.bin", "cache.bin", isDir = false, size = 300L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry("var", "var", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("var/a.txt", "a.txt", isDir = false, size = 50L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+        val layer1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 200L,
+            command = "RUN update",
+            entries = listOf(
+                // Overwrite etc/conf (100 bytes wasted)
+                TarFileEntry("etc/conf", "conf", isDir = false, size = 120L, mode = 0b110_100_100, uid = 0, gid = 0),
+                // Whiteout tmp/cache.bin (300 bytes wasted)
+                TarFileEntry("tmp/.wh.cache.bin", ".wh.cache.bin", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0),
+                // Opaque whiteout in var (50 bytes wasted)
+                TarFileEntry("var/.wh..wh..opq", ".wh..wh..opq", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry("var/b.txt", "b.txt", isDir = false, size = 80L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+
+        val analysis = buildDiveAnalysis("alpine:test", "sha256:root", "amd64", "linux", listOf(layer0, layer1))
+
+        // totalLayerBytes = 100 + 300 + 50 + 120 + 80 = 650
+        // wastedBytes = 100 + 300 + 50 = 450
+        // final totalSizeBytes = 120 + 80 = 200
+        analysis.totalLayerBytes shouldBe 650L
+        analysis.wastedBytes shouldBe 450L
+        analysis.totalSizeBytes shouldBe 200L
+        analysis.efficiencyPercent.shouldBeBetween(30.7, 30.8, 0.01)
+
+        analysis.wastedPaths.first().path shouldBe "/tmp/cache.bin"
+        analysis.wastedPaths.first().wastedBytes shouldBe 300L
+
+        val l1 = analysis.layers[1]
+        l1.addedCount shouldBe 1
+        l1.modifiedCount shouldBe 1
+        l1.removedCount shouldBe 2
+        l1.tree.children["etc"]?.children?.get("conf")?.change shouldBe ChangeType.MODIFIED
+        l1.tree.children["tmp"]?.children?.get("cache.bin")?.change shouldBe ChangeType.REMOVED
+        l1.tree.children["var"]?.children?.get("a.txt")?.change shouldBe ChangeType.REMOVED
+        l1.tree.children["var"]?.children?.get("b.txt")?.change shouldBe ChangeType.ADDED
+        l1.tree.size shouldBe 200L
+    }
+
+    @Test
+    fun `DiveState navigates layers, expands directories, filters, and renders`() {
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 100L,
+            command = "FROM scratch",
+            entries = listOf(
+                TarFileEntry("app", "app", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("app/app.jar", "app.jar", isDir = false, size = 100L, mode = 0b110_100_100, uid = 0, gid = 0),
+                TarFileEntry("etc", "etc", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("etc/hosts", "hosts", isDir = false, size = 20L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+        val l1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "2".repeat(64),
+            sizeBytes = 50L,
+            command = "COPY extra.txt /app/",
+            entries = listOf(
+                TarFileEntry("app/extra.txt", "extra.txt", isDir = false, size = 50L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+        val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", listOf(l0, l1))
+        val state = DiveState(analysis)
+
+        state.selectedLayerIndex shouldBe 1
+        state.focus shouldBe FocusPane.LAYERS
+        state.handleKey(DiveKey.Up) shouldBe true
+        state.selectedLayerIndex shouldBe 0
+        state.handleKey(DiveKey.Down) shouldBe true
+        state.selectedLayerIndex shouldBe 1
+
+        // Switch to FILES: "app" is auto-expanded because extra.txt was added in layer 1
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "app.jar", "extra.txt", "etc")
+        // Collapse "app" with Enter, then expand again
+        state.handleKey(DiveKey.Enter) shouldBe true
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "etc")
+        state.handleKey(DiveKey.Enter) shouldBe true
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "app.jar", "extra.txt", "etc")
+
+        // Collapse all ('c') and expand all ('e')
+        state.handleKey(DiveKey.Char('c')) shouldBe true
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "etc")
+        state.handleKey(DiveKey.Char('e')) shouldBe true
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "app.jar", "extra.txt", "etc", "hosts")
+
+        // Toggle Layer Changes view (only app and extra.txt remain)
+        state.handleKey(DiveKey.Char('a')) shouldBe true
+        state.viewMode shouldBe TreeViewMode.LAYER_CHANGES
+        state.visibleRows().map { it.node.name } shouldBe listOf("app", "extra.txt")
+
+        // Filter
+        state.handleKey(DiveKey.Char('/')) shouldBe true
+        state.filterActive shouldBe true
+        state.handleKey(DiveKey.Char('x')) shouldBe true
+        state.handleKey(DiveKey.Backspace) shouldBe true
+        state.handleKey(DiveKey.Char('e')) shouldBe true
+        state.handleKey(DiveKey.Enter) shouldBe true
+        state.filterActive shouldBe false
+        state.filterQuery shouldBe "e"
+
+        val frame = renderFrame(state, 100, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        frame shouldContain "Layers"
+        frame shouldContain "Layer Details"
+        frame shouldContain "Image Details"
+        frame shouldContain "Current Layer Contents"
+        frame shouldContain "example/app:1.0"
+
+        state.handleKey(DiveKey.Char('q')) shouldBe false
+    }
+
+    @Test
+    fun `readKey parses ANSI escape sequences and control characters`() {
+        val bytes = byteArrayOf(
+            27, '['.code.toByte(), 'A'.code.toByte(),
+            27, '['.code.toByte(), 'B'.code.toByte(),
+            27, '['.code.toByte(), '5'.code.toByte(), '~'.code.toByte(),
+            9,
+            13,
+            3,
+        )
+        val input = ByteArrayInputStream(bytes)
+        readKey(input) shouldBe DiveKey.Up
+        readKey(input) shouldBe DiveKey.Down
+        readKey(input) shouldBe DiveKey.PageUp
+        readKey(input) shouldBe DiveKey.Tab
+        readKey(input) shouldBe DiveKey.Enter
+        readKey(input) shouldBe DiveKey.CtrlC
+        readKey(input) shouldBe null
+    }
+}

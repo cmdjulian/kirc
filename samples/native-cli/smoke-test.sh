@@ -133,6 +133,12 @@ expect "1 manifests, 2 blobs" "$work/copy.txt"
 
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
+
+step "dive (--ci, --json, registry & oci layout)"
+"$kirc" dive --ci --quiet "$R2/smoke/app:1" > "$work/dive-ci.txt"
+expect "Image Efficiency:" "$work/dive-ci.txt"
+"$kirc" dive --json "oci:$work/pulled" > "$work/dive.json"
+expect '"efficiencyPercent":' "$work/dive.json"
 expect "1 manifests, 2 blobs" "$work/pull.txt"
 [ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
 
