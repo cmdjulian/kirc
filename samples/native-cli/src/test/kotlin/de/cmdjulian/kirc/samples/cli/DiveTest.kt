@@ -204,9 +204,15 @@ class DiveTest {
         state.showHelpPopup shouldBe true
         val helpFrame = renderFrame(state, 120, 28, Terminal(ansiLevel = AnsiLevel.NONE))
         helpFrame shouldContain "Keybindings"
-        helpFrame shouldContain "Resize split left / right"
+        helpFrame shouldContain "Move split divider left / right"
         state.handleKey(DiveKey.Escape) shouldBe true
         state.showHelpPopup shouldBe false
+
+        // Pressing ']' repeatedly locks at the max split so a single '[' immediately shrinks it
+        repeat(10) { state.handleKey(DiveKey.Char(']')) shouldBe true }
+        val atMax = state.splitPercent!!
+        state.handleKey(DiveKey.Char('[')) shouldBe true
+        (state.splitPercent!! < atMax) shouldBe true
 
         state.handleKey(DiveKey.Char('q')) shouldBe false
     }

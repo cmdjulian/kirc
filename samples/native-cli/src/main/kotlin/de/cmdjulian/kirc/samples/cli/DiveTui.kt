@@ -69,6 +69,8 @@ internal class DiveState(val analysis: DiveAnalysis) {
     var filterQuery: String = ""
     var filterActive: Boolean = false
     var splitPercent: Int? = null
+    var lastRenderWidth: Int = 120
+    var lastLeftWidth: Int = 54
     var showStackedDetails: Boolean = false
     var showHelpPopup: Boolean = false
     val expandedPaths: MutableSet<String> = hashSetOf("")
@@ -185,9 +187,9 @@ internal class DiveState(val analysis: DiveAnalysis) {
                 fileScroll = 0
             }
 
-            DiveKey.Char('[') -> splitPercent = ((splitPercent ?: 45) - 3).coerceIn(20, 65)
+            DiveKey.Char('[') -> adjustSplit(-3)
 
-            DiveKey.Char(']') -> splitPercent = ((splitPercent ?: 45) + 3).coerceIn(20, 65)
+            DiveKey.Char(']') -> adjustSplit(3)
 
             DiveKey.Char('e'), DiveKey.Char('E') -> expandAllDirs()
 
@@ -265,6 +267,15 @@ internal class DiveState(val analysis: DiveAnalysis) {
             selectedFileIndex = (selectedFileIndex + delta).coerceIn(0, rows.size - 1)
             fileScroll = adjustScroll(selectedFileIndex, fileScroll, filePageSize)
         }
+    }
+
+    private fun adjustSplit(deltaPct: Int) {
+        val w = lastRenderWidth.coerceAtLeast(STACKED_LAYOUT_THRESHOLD)
+        val maxLeftWidth = maxLeftPaneWidth(w)
+        val minPct = ((30 * 100 + w - 1) / w).coerceIn(20, 55)
+        val maxPct = (maxLeftWidth * 100 / w).coerceIn(minPct, 55)
+        val currentPct = splitPercent ?: (lastLeftWidth * 100 / w).coerceIn(minPct, maxPct)
+        splitPercent = (currentPct + deltaPct).coerceIn(minPct, maxPct)
     }
 
     private fun expandAllDirs() {
@@ -649,8 +660,10 @@ internal fun renderFrame(
     }
     val autoLeftWidth = minOf(computeAutoLeftWidth(state.analysis), (w * 0.48).toInt())
     val desiredLeftWidth = state.splitPercent?.let { w * it / 100 } ?: autoLeftWidth
-    val maxLeftWidth = (w - (w * 0.45).toInt().coerceAtLeast(40)).coerceAtLeast(30)
+    val maxLeftWidth = maxLeftPaneWidth(w)
     val leftWidth = desiredLeftWidth.coerceIn(30, maxLeftWidth)
+    state.lastRenderWidth = w
+    state.lastLeftWidth = leftWidth
     val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
     val bodyHeight = h - 1
 
@@ -681,6 +694,8 @@ internal fun renderFrame(
     }
     return sb.toString()
 }
+
+private fun maxLeftPaneWidth(totalWidth: Int): Int = (totalWidth - (totalWidth * 0.45).toInt().coerceAtLeast(40)).coerceAtLeast(30)
 
 private fun renderStackedFrame(state: DiveState, width: Int, height: Int, terminal: Terminal): String {
     val bodyHeight = height - 1
@@ -1075,7 +1090,7 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
     val extras = if (stacked) {
         listOf("d: Details", "a: Diff", "e/c: All", "u: Unchanged", "s: Sort")
     } else {
-        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort", "[/]: Resize")
+        listOf("a: Agg/Layer", "e/c: Exp/Col All", "u: Unchanged", "s: Sort", "[/]: Split <->")
     }
     val items = core.toMutableList()
     val insertIdx = items.size - 2
@@ -1103,7 +1118,7 @@ private fun renderHelpPopup(width: Int, height: Int, terminal: Terminal): String
         "u" to "Toggle unchanged files",
         "s" to "Toggle sort (Name / Size)",
         "/  |  Esc" to "Filter paths  |  Clear filter",
-        "[ / ]" to "Resize split left / right",
+        "[ / ]" to "Move split divider left / right",
         "d" to "Toggle full Details (narrow mode)",
         "?  |  q / Ctrl+C" to "Toggle help  |  Quit",
     )
