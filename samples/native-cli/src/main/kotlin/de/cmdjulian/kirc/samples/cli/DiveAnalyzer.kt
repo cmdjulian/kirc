@@ -26,6 +26,7 @@ import java.io.BufferedInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
@@ -543,7 +544,7 @@ private class LayerDelta(val changes: Map<String, ChangeType>, val removedEntrie
  * Applies [layer] on top of [currentFiles] (the cumulative filesystem of all earlier layers) and returns what changed.
  * When [stats] is given, wasted space and layer bytes are recorded in it.
  */
-private fun applyLayer(layer: LayerInput, currentFiles: LinkedHashMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
+private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
     val changesInLayer = LinkedHashMap<String, ChangeType>()
     val removedEntries = LinkedHashMap<String, TarFileEntry>()
 
@@ -570,28 +571,33 @@ private fun applyLayer(layer: LayerInput, currentFiles: LinkedHashMap<String, Ta
         }
     }
 
-    fun remove(paths: List<String>) {
-        for (path in paths) {
-            val prev = currentFiles.remove(path) ?: continue
-            if (stats != null) {
-                if (!prev.isDir && prev.size > 0L) {
-                    stats.wastedByPath[path] = (stats.wastedByPath[path] ?: 0L) + prev.size
-                }
-                stats.countByPath[path] = (stats.countByPath[path] ?: 1) + 1
+    fun removeEntry(path: String, prev: TarFileEntry) {
+        if (stats != null) {
+            if (!prev.isDir && prev.size > 0L) {
+                stats.wastedByPath[path] = (stats.wastedByPath[path] ?: 0L) + prev.size
             }
-            removedEntries[path] = prev
-            changesInLayer[path] = ChangeType.REMOVED
+            stats.countByPath[path] = (stats.countByPath[path] ?: 1) + 1
         }
+        removedEntries[path] = prev
+        changesInLayer[path] = ChangeType.REMOVED
     }
 
-    for (dir in opaqueDirs) {
-        val prefix = if (dir.isEmpty()) "" else "$dir/"
-        remove(currentFiles.keys.filter { it.startsWith(prefix) })
+    fun removeSubtree(dir: String) {
+        val subtree = if (dir.isEmpty()) currentFiles else currentFiles.subMap("$dir/", "${dir}0")
+        for ((path, prev) in subtree) {
+            removeEntry(path, prev)
+        }
+        subtree.clear()
     }
 
     fun markRemoved(targetPath: String, includeSelf: Boolean = true) {
-        val prefix = "$targetPath/"
-        remove(currentFiles.keys.filter { (includeSelf && it == targetPath) || it.startsWith(prefix) })
+        if (includeSelf) currentFiles.remove(targetPath)?.let { removeEntry(targetPath, it) }
+        // A bare ".wh." at the root yields an empty target; it must not wipe the whole filesystem.
+        if (targetPath.isNotEmpty()) removeSubtree(targetPath)
+    }
+
+    for (dir in opaqueDirs) {
+        removeSubtree(dir)
     }
 
     for (targetPath in whiteouts) {
@@ -731,7 +737,7 @@ private fun buildLayerTree(currentFiles: Map<String, TarFileEntry>, delta: Layer
  */
 internal class LayerSnapshots(private val layers: List<LayerInput>) {
     private var replayedUpTo = -1
-    private var replayedFiles = LinkedHashMap<String, TarFileEntry>()
+    private var replayedFiles = TreeMap<String, TarFileEntry>()
     private val cache = object : LinkedHashMap<Int, TreeNode>(CACHE_SIZE + 1, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, TreeNode>): Boolean = size > CACHE_SIZE
     }
@@ -742,7 +748,7 @@ internal class LayerSnapshots(private val layers: List<LayerInput>) {
         cache[position]?.let { return it }
         require(position in layers.indices) { "No layer at position $position" }
         if (position <= replayedUpTo) {
-            replayedFiles = LinkedHashMap()
+            replayedFiles = TreeMap()
             replayedUpTo = -1
         }
         while (replayedUpTo < position - 1) {
@@ -778,7 +784,10 @@ internal fun buildDiveAnalysis(
         "Image has $totalEntries filesystem entries across ${layers.size} layers, more than the $maxEntries " +
             "kirc dive can analyze"
     }
-    val currentFiles = LinkedHashMap<String, TarFileEntry>()
+    // Sorted so that whiteouts can drop a path and its whole subtree as one key range (O(log F + removed))
+    // instead of scanning every known path per whiteout. All keys under "dir/" sort within ["dir/", "dir0"),
+    // because '0' is the character right after '/'.
+    val currentFiles = TreeMap<String, TarFileEntry>()
     val stats = WasteStats()
     val wastedByPath = stats.wastedByPath
     val countByPath = stats.countByPath

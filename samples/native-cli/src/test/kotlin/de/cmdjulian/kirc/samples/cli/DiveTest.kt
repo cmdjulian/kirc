@@ -8,10 +8,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.time.Duration
 
 class DiveTest {
     @Test
@@ -405,5 +407,64 @@ class DiveTest {
         val ci = ciSummaryLines(analysis)
         ci.forEach { assertNoControls(it) }
         ci.joinToString("\n") shouldContain "linux\\x1b[2J/amd64\\x0a::add-mask::x"
+    }
+
+    @Test
+    fun `buildDiveAnalysis handles many whiteouts over many files without quadratic scans`() {
+        val fileCount = 60_000
+        val dirs = (0 until 60).map { d -> TarFileEntry("d$d", "d$d", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0) }
+        val files = (0 until fileCount).map { i ->
+            TarFileEntry("d${i % 60}/f$i", "f$i", isDir = false, size = 1L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val base = LayerInput(index = 0, digest = "sha256:" + "a".repeat(64), sizeBytes = 1L, command = "ADD base", entries = dirs + files)
+        // Whiteout every file individually, plus opaque markers on half of the directories.
+        val whiteouts = (0 until fileCount).map { i ->
+            TarFileEntry("d${i % 60}/.wh.f$i", ".wh.f$i", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val opaque = (0 until 30).map { d ->
+            TarFileEntry("d$d/.wh..wh..opq", ".wh..wh..opq", isDir = false, size = 0L, mode = 0b110_100_100, uid = 0, gid = 0)
+        }
+        val purge =
+            LayerInput(index = 1, digest = "sha256:" + "b".repeat(64), sizeBytes = 1L, command = "RUN rm", entries = opaque + whiteouts)
+
+        val analysis = assertTimeoutPreemptively<DiveAnalysis>(Duration.ofSeconds(10)) {
+            buildDiveAnalysis("big:test", "sha256:root", "amd64", "linux", listOf(base, purge))
+        }
+
+        analysis.layers[1].removedCount shouldBe fileCount
+        analysis.totalSizeBytes shouldBe 0L
+        analysis.wastedBytes shouldBe fileCount.toLong()
+        analysis.layers[1].tree.children["d0"]?.children?.get("f0")?.change shouldBe ChangeType.REMOVED
+        analysis.layers[1].tree.children["d59"]?.change shouldBe ChangeType.UNCHANGED
+    }
+
+    @Test
+    fun `buildDiveAnalysis whiteout removes only the exact path and its subtree`() {
+        fun dir(p: String) = TarFileEntry(p, p.substringAfterLast('/'), isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0)
+        fun file(p: String) = TarFileEntry(p, p.substringAfterLast('/'), isDir = false, size = 10L, mode = 0b110_100_100, uid = 0, gid = 0)
+        val base = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 1L,
+            command = "ADD base",
+            entries = listOf(dir("a"), file("a/x"), dir("a/sub"), file("a/sub/y"), file("a-b"), dir("a0"), file("a0/z"), file("ab")),
+        )
+        val rm = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 1L,
+            command = "RUN rm -r a",
+            entries = listOf(file(".wh.a")),
+        )
+
+        val analysis = buildDiveAnalysis("t", "sha256:root", "amd64", "linux", listOf(base, rm))
+
+        analysis.layers[1].removedCount shouldBe 4
+        analysis.totalSizeBytes shouldBe 30L
+        val root = analysis.layers[1].tree
+        root.children["a"]?.change shouldBe ChangeType.REMOVED
+        root.children["a-b"]?.change shouldBe ChangeType.UNCHANGED
+        root.children["a0"]?.children?.get("z")?.change shouldBe ChangeType.UNCHANGED
+        root.children["ab"]?.change shouldBe ChangeType.UNCHANGED
     }
 }
