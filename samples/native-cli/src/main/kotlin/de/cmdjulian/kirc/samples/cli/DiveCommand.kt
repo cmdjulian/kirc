@@ -86,8 +86,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
 
     private suspend fun loadAnalysis(selectedPlatform: Platform?): DiveAnalysis = when (val target = parseImageLocation(targetRaw)) {
         is ImageLocation.RegistryRefLoc -> {
-            val tempDir = Files.createTempDirectory("kirc-dive-")
-            try {
+            withDiveTempDirectory { tempDir ->
                 val renderer = ProgressRenderer(quiet || jsonOutput)
                 createClient(auth, tls.verifyTls).use { client ->
                     val resolved = if (selectedPlatform != null) {
@@ -108,8 +107,6 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
                     renderer.finish("pulled", result)
                 }
                 analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism)
-            } finally {
-                deleteRecursively(tempDir)
             }
         }
 
@@ -188,6 +185,57 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             System.err.println("FAIL: $f")
         }
         return failures.isEmpty()
+    }
+}
+
+/** Registers and removes JVM shutdown hooks; replaceable in tests. */
+internal interface ShutdownHooks {
+    fun add(hook: Thread)
+
+    fun remove(hook: Thread)
+}
+
+private object RuntimeShutdownHooks : ShutdownHooks {
+    override fun add(hook: Thread) = Runtime.getRuntime().addShutdownHook(hook)
+
+    override fun remove(hook: Thread) {
+        Runtime.getRuntime().removeShutdownHook(hook)
+    }
+}
+
+/**
+ * Runs [block] with a fresh temp directory and deletes it afterwards, also when the process is interrupted.
+ *
+ * `finally` does not run when the process is terminated (Ctrl+C, SIGTERM), but shutdown hooks do (the JVM and native
+ * executables both run them on these signals), so a shutdown hook deleting the directory is registered via [hooks]
+ * while [block] runs. A failure of [deleter] never masks an exception thrown by [block]; it is added as suppressed,
+ * and after a successful [block] it is ignored (cleanup is best effort).
+ */
+internal suspend fun <T> withDiveTempDirectory(
+    hooks: ShutdownHooks = RuntimeShutdownHooks,
+    deleter: (Path) -> Unit = ::deleteRecursively,
+    block: suspend (Path) -> T,
+): T {
+    val tempDir = Files.createTempDirectory("kirc-dive-")
+    val cleanup = Thread { runCatching { deleter(tempDir) } }
+    hooks.add(cleanup)
+    var primary: Throwable? = null
+    try {
+        return block(tempDir)
+    } catch (e: Throwable) {
+        primary = e
+        throw e
+    } finally {
+        try {
+            deleter(tempDir)
+        } catch (e: Exception) {
+            primary?.addSuppressed(e)
+        }
+        try {
+            hooks.remove(cleanup)
+        } catch (_: IllegalStateException) {
+            // the JVM is already shutting down, the hook runs anyway
+        }
     }
 }
 
