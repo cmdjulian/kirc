@@ -10,6 +10,7 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -105,6 +106,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 return
             }
 
+            resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
             val oldConfig = resolved.config.parsed
             val oldContainer = oldConfig.config ?: ContainerConfig()
             val newLabels = oldContainer.labels + parseKeyValues(labels)
@@ -144,8 +146,54 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 annotations = newAnnotations,
             )
             val mediaType = newManifest.mediaType ?: MediaTypes.OCI_MANIFEST
-            val pushed = client.putManifest(dest, newManifest.encode(), mediaType)
-            println("$dest@${pushed.digest}")
+            val manifestBytes = newManifest.encode()
+            val index = resolved.index
+            if (index == null) {
+                val pushed = client.putManifest(dest, manifestBytes, mediaType)
+                println("$dest@${pushed.digest}")
+                return
+            }
+            // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
+            // only that platform's entry is replaced, so the other platforms stay reachable.
+            val pushedManifest =
+                client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, mediaType)
+            val newIndex = replacePlatformEntry(
+                index.parsed as ImageIndex,
+                resolved.manifestDigest,
+                Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+            )
+            val indexMediaType = newIndex.mediaType ?: index.mediaType
+            val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+        }
+    }
+
+    /**
+     * [index] with its entry for [old] pointing to [replacement] instead (platform and annotations kept). BuildKit
+     * attestation manifests of [old] are dropped, they describe the image before the mutation. Fails if [old] is not a
+     * direct entry of [index] (a nested index).
+     */
+    private fun replacePlatformEntry(index: ImageIndex, old: Digest, replacement: Descriptor): ImageIndex {
+        checkDirectEntry(index, old)
+        val entries = index.manifests
+            .filterNot { it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] == old.toString() }
+            .map {
+                if (it.digest ==
+                    old
+                ) {
+                    it.copy(mediaType = replacement.mediaType, digest = replacement.digest, size = replacement.size)
+                } else {
+                    it
+                }
+            }
+        return index.copy(manifests = entries)
+    }
+
+    private fun checkDirectEntry(index: ImageIndex, manifest: Digest) {
+        if (index.manifests.none { it.digest == manifest }) {
+            throw CliExecutionError(
+                "cannot mutate $manifest: it is not a direct entry of the image index (nested indexes are not supported)",
+            )
         }
     }
 

@@ -45,6 +45,8 @@ kirc completion zsh
 
 Default blob parallelism is `-j 8` (benchmarked against local registries on an 8 x 16 MiB multi-layer image: `0.62s` at `-j 1` down to `0.32s` at `-j 8`, plateauing at `0.31s` for `-j 12..16`). Note that `docker-archive:` / `oci-archive:` tar exports write a single sequential tar stream.
 
+`kirc mutate` on a multi-platform tag mutates one platform (this machine's, or `--platform`) and pushes a new index to the destination in which only that platform's entry is replaced; the other platforms are kept, and BuildKit attestations of the replaced image are dropped.
+
 ### Piping via stdout / stdin (`-`)
 
 Streamable archive transports (`oci-archive:-` and `docker-archive:-`) write binary archive bytes to `stdout` and keep
