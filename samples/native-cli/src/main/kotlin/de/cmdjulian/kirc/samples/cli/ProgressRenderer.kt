@@ -4,19 +4,24 @@ import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
 import java.io.PrintStream
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Renders [ProgressEvent]s to [out]. On an interactive TTY (`console = true`), draws a throttled ANSI progress bar
- * per active blob; when redirected (`console = false`), prints one line per completed/existing/mounted blob.
+ * per in-flight blob (at most [maxLiveLines] lines, the rest summed up in one line) and prints a finished blob once
+ * above them; when redirected (`console = false`), prints one line per completed/existing/mounted blob.
  */
 internal class ProgressRenderer(
     private val quiet: Boolean,
     private val console: Boolean = System.console() != null,
     private val out: PrintStream = System.err,
+    private val maxLiveLines: Int = DEFAULT_MAX_LIVE_LINES,
 ) {
+    init {
+        require(maxLiveLines >= 1) { "maxLiveLines must be at least 1" }
+    }
+
     private data class BlobProgress(
         val digest: String,
         val total: Long,
@@ -24,8 +29,8 @@ internal class ProgressRenderer(
         @Volatile var status: String? = null,
     )
 
-    private val blobs = ConcurrentHashMap<String, BlobProgress>()
-    private val order = ArrayList<String>()
+    /** Blobs not printed as finished yet, in the order they were first seen; guarded by [lock]. */
+    private val active = LinkedHashMap<String, BlobProgress>()
     private val lastDrawNanos = AtomicLong(0L)
     private val drawnLines = AtomicInteger(0)
     private val lock = Any()
@@ -47,10 +52,7 @@ internal class ProgressRenderer(
             return
         }
         synchronized(lock) {
-            val state = blobs.getOrPut(key) {
-                order += key
-                BlobProgress(key, total)
-            }
+            val state = active.getOrPut(key) { BlobProgress(key, total) }
             when (kind) {
                 ProgressEvent.Kind.STARTED -> state.transferred = bytes
 
@@ -90,8 +92,7 @@ internal class ProgressRenderer(
             synchronized(lock) {
                 redraw()
                 out.println()
-                blobs.clear()
-                order.clear()
+                active.clear()
                 drawnLines.set(0)
                 lastDrawNanos.set(0L)
             }
@@ -99,16 +100,31 @@ internal class ProgressRenderer(
         out.println(summary)
     }
 
+    /**
+     * Moves the cursor back to the start of the live area and clears it, prints the blobs that finished since the
+     * last redraw once (they scroll away like normal output), then redraws the in-flight blobs. The live area never
+     * has more than [maxLiveLines] lines, so the cursor can always get back to its first line.
+     */
     private fun redraw() {
         val prev = drawnLines.get()
         if (prev > 0) {
             out.print("\u001B[${prev}A")
         }
-        var lines = 0
-        for (key in order) {
-            val state = blobs[key] ?: continue
-            out.print("\r\u001B[K")
+        out.print("\r\u001B[J")
+        val finished = active.values.filter { it.status != null }
+        for (state in finished) {
             out.println(formatLine(state))
+            active.remove(state.digest)
+        }
+        val inFlight = active.values
+        val shown = if (inFlight.size <= maxLiveLines) inFlight.size else maxLiveLines - 1
+        var lines = 0
+        for (state in inFlight.take(shown)) {
+            out.println(formatLine(state))
+            lines++
+        }
+        if (shown < inFlight.size) {
+            out.println("  ... ${inFlight.size - shown} more in progress")
             lines++
         }
         out.flush()
@@ -116,6 +132,8 @@ internal class ProgressRenderer(
     }
 
     companion object {
+        /** Default upper bound of the redrawn area: fits even small terminals. */
+        internal const val DEFAULT_MAX_LIVE_LINES = 10
         private const val REDRAW_INTERVAL_NANOS = 100_000_000L
         private const val BAR_WIDTH = 20
 
