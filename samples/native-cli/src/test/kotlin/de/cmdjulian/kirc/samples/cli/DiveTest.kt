@@ -29,6 +29,13 @@ class DiveTest {
     }
 
     @Test
+    fun `normalizeTarPath keeps backslashes as ordinary filename characters`() {
+        normalizeTarPath("lib/systemd/system/system-systemd\\x2dcryptsetup.slice") shouldBe
+            "lib/systemd/system/system-systemd\\x2dcryptsetup.slice"
+        normalizeTarPath("./etc/.wh.a\\x2db.mount") shouldBe "etc/.wh.a\\x2db.mount"
+    }
+
+    @Test
     fun `readTarEntries parses files, directories, and symlinks`() {
         val baos = ByteArrayOutputStream()
         TarArchiveOutputStream(baos).use { tar ->

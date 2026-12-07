@@ -262,8 +262,14 @@ internal fun readTarEntries(input: InputStream, maxEntries: Int = MAX_DIVE_ENTRI
     return entries
 }
 
+/**
+ * Normalizes a tar entry name to a relative path by stripping leading `./` and `/` and trailing `/`.
+ * Backslashes are kept verbatim: in POSIX tar names they are ordinary filename characters
+ * (e.g. systemd escaped unit names such as `system-systemd\\x2dcryptsetup.slice`).
+ * Returns `null` for the archive root.
+ */
 internal fun normalizeTarPath(raw: String): String? {
-    var path = raw.replace('\\', '/')
+    var path = raw
     while (path.startsWith("./")) path = path.removePrefix("./")
     while (path.startsWith("/")) path = path.removePrefix("/")
     while (path.endsWith("/")) path = path.dropLast(1)
