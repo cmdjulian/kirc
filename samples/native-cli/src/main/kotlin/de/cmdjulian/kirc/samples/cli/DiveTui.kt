@@ -509,7 +509,7 @@ internal object DiveTui {
 
         try {
             runStty("raw", "-echo", "-ixon")
-            out.print("\u001B[?1049h\u001B[?25l")
+            out.print("\u001B[?1049h\u001B[?25l\u001B[?7l")
             out.flush()
 
             var lastWidth = -1
@@ -565,7 +565,7 @@ internal object DiveTui {
         } else {
             runStty("sane")
         }
-        out.print("\u001B[?25h\u001B[?1049l")
+        out.print("\u001B[?7h\u001B[?25h\u001B[?1049l")
         out.flush()
     }
 
@@ -1017,9 +1017,10 @@ private fun formatFileRow(
 }
 
 private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): String {
+    val safeWidth = (width - 1).coerceAtLeast(1)
     if (state.filterActive) {
         val prompt = " Filter: ${state.filterQuery}_   (Enter: apply | Esc: clear)"
-        return style(cyan, padTruncate(prompt, width), terminal)
+        return style(cyan, padTruncate(prompt, safeWidth), terminal)
     }
     val layerPos = if (state.analysis.layers.isNotEmpty()) {
         "L${state.selectedLayerIndex + 1}/${state.analysis.layers.size}"
@@ -1028,9 +1029,23 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
     }
     val rowCount = state.visibleRows().size
     val filePos = if (rowCount > 0) "F${state.selectedFileIndex + 1}/$rowCount" else "F0/0"
-    val help = " $layerPos $filePos │ Tab: Pane │ ↑↓/jk: Move │ Enter: Expand │ e/c: Exp/Col All │ [/]: Resize │ " +
-        "a: Agg/Layer │ u: Unchanged │ s: Sort │ /: Filter │ q: Quit"
-    return style(gray, padTruncate(help, width), terminal)
+    val stacked = width < STACKED_LAYOUT_THRESHOLD
+    val help = when {
+        safeWidth >= 135 ->
+            " $layerPos $filePos │ Tab: Pane │ ↑↓/jk: Move │ Enter: Expand │ e/c: Exp/Col All │ [/]: Resize │ " +
+                "a: Agg/Layer │ u: Unchanged │ s: Sort │ /: Filter │ q: Quit"
+
+        safeWidth >= 92 ->
+            if (stacked) {
+                " $layerPos $filePos │ Tab:Pane ↑↓:Nav ↵:Exp e/c:All d:Info a:Diff u:Unch s:Sort /:Find q:Quit"
+            } else {
+                " $layerPos $filePos │ Tab:Pane ↑↓:Nav ↵:Exp e/c:All [/]:Size a:Diff u:Unch s:Sort /:Find q:Quit"
+            }
+
+        else ->
+            " $layerPos $filePos │ Tab ↑↓ ↵ e/c ${if (stacked) "d " else ""}a u s / q"
+    }
+    return style(gray, padTruncate(help, safeWidth), terminal)
 }
 
 private fun paneTitle(title: String, active: Boolean, width: Int, terminal: Terminal): String {
