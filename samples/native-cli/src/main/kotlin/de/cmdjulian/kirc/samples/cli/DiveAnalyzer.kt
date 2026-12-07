@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -283,6 +284,25 @@ internal fun decompressLayerStream(raw: InputStream): InputStream {
     }
 }
 
+/**
+ * Picks the image of an OCI layout `index.json` to analyse, mirroring the root selection every other `oci:` command uses:
+ * the entry named [tag] (by `org.opencontainers.image.ref.name` or `io.containerd.image.name`), or, without a tag, the
+ * only entry. A layout holding several images without a tag is rejected with the available names instead of silently
+ * analysing an arbitrary one.
+ */
+internal fun selectOciLayoutRoot(entries: List<Descriptor>, directory: Path, tag: String?): Descriptor {
+    fun names() = entries.joinToString { entry ->
+        entry.annotations[Annotations.CONTAINERD_IMAGE_NAME] ?: entry.annotations[Annotations.REF_NAME] ?: entry.digest.toString()
+    }
+    if (tag != null) {
+        return entries.firstOrNull {
+            it.annotations[Annotations.REF_NAME] == tag || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == tag
+        } ?: throw IllegalArgumentException("no image named $tag in $directory, available: ${names()}")
+    }
+    return entries.singleOrNull()
+        ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to analyse: ${names()}")
+}
+
 internal suspend fun analyzeOciLayout(
     imageName: String,
     directory: Path,
@@ -292,15 +312,7 @@ internal suspend fun analyzeOciLayout(
 ): DiveAnalysis {
     val indexBytes = Files.readAllBytes(directory.resolve("index.json"))
     val index = ImageIndex.parse(indexBytes)
-    val rootDesc = if (tag != null) {
-        index.manifests.firstOrNull {
-            it.annotations["org.opencontainers.image.ref.name"] == tag ||
-                it.annotations["io.containerd.image.name"] == tag
-        } ?: throw IllegalStateException("Tag '$tag' not found in OCI layout $directory")
-    } else {
-        index.manifests.firstOrNull()
-            ?: throw IllegalStateException("Empty index.json in OCI layout $directory")
-    }
+    val rootDesc = selectOciLayoutRoot(index.manifests, directory, tag)
 
     fun readManifest(desc: Descriptor): ByteArray =
         Files.readAllBytes(directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex))
