@@ -560,9 +560,10 @@ internal fun renderFrame(
 ): String {
     val w = width.coerceAtLeast(60)
     val h = height.coerceAtLeast(16)
-    val autoLeftWidth = computeAutoLeftWidth(state.analysis)
+    val autoLeftWidth = minOf(computeAutoLeftWidth(state.analysis), (w * 0.48).toInt())
     val desiredLeftWidth = state.splitPercent?.let { w * it / 100 } ?: autoLeftWidth
-    val leftWidth = desiredLeftWidth.coerceIn(32, (w - 36).coerceAtLeast(32))
+    val maxLeftWidth = (w - (w * 0.45).toInt().coerceAtLeast(40)).coerceAtLeast(30)
+    val leftWidth = desiredLeftWidth.coerceIn(30, maxLeftWidth)
     val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
     val bodyHeight = h - 1
 
@@ -784,8 +785,19 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
     if (height < 2) return lines
 
     val rows = state.visibleRows()
-    val uidGidWidth = rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, 11) ?: 7
-    val header = padTruncate("Permission ${"UID:GID".padStart(uidGidWidth)} ${"Size".padStart(9)}  Filetree", width)
+    val showPerm = width >= 58
+    val showUidGid = width >= 66
+    val uidGidWidth = if (showUidGid) {
+        rows.maxOfOrNull { "${it.node.uid}:${it.node.gid}".length }?.coerceIn(7, 11) ?: 7
+    } else {
+        0
+    }
+    val metaHeader = buildString {
+        if (showPerm) append("Permission ")
+        if (showUidGid) append("${"UID:GID".padStart(uidGidWidth)} ")
+        append("${"Size".padStart(9)}  Filetree")
+    }
+    val header = padTruncate(metaHeader, width)
     lines += style(terminal, header) { bold(it) }
 
     val hasSelectedFooter = height >= 8
@@ -798,7 +810,7 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
             continue
         }
         val isSelected = active && rowIdx == state.selectedFileIndex
-        lines += formatFileRow(row, width, uidGidWidth, isSelected, terminal)
+        lines += formatFileRow(row, width, showPerm, uidGidWidth, isSelected, terminal)
     }
     if (hasSelectedFooter) {
         lines += style(gray, "─".repeat(width), terminal)
@@ -823,12 +835,21 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
     return lines
 }
 
-private fun formatFileRow(row: VisibleTreeRow, width: Int, uidGidWidth: Int, isSelected: Boolean, terminal: Terminal): String {
+private fun formatFileRow(
+    row: VisibleTreeRow,
+    width: Int,
+    showPerm: Boolean,
+    uidGidWidth: Int,
+    isSelected: Boolean,
+    terminal: Terminal,
+): String {
     val node = row.node
-    val perm = formatUnixMode(node.mode, node.isDir, node.isSymlink)
-    val uidGid = "${node.uid}:${node.gid}".take(uidGidWidth).padStart(uidGidWidth)
     val sizeText = ProgressRenderer.formatBytes(node.size).padStart(9)
-    val metaPlain = "$perm $uidGid $sizeText  "
+    val metaPlain = buildString {
+        if (showPerm) append(formatUnixMode(node.mode, node.isDir, node.isSymlink)).append(' ')
+        if (uidGidWidth > 0) append("${node.uid}:${node.gid}".take(uidGidWidth).padStart(uidGidWidth)).append(' ')
+        append(sizeText).append("  ")
+    }
     val treeWidth = (width - metaPlain.length).coerceAtLeast(6)
 
     val marker = when (node.change) {
