@@ -12,7 +12,7 @@ Install the latest native binary into `/usr/local/bin/kirc`:
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
 ```
 
-Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the versioned fat JAR (`kirc-<version>.jar` / `kirc.jar`, Java 25+), or the single-file executable JVM binary (`kirc-jvm` for Linux/macOS) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`).
+Or download prebuilt binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the versioned fat JAR (`kirc-<version>.jar` / `kirc.jar`, Java 25+), or the single-file executable JVM binary (`kirc-jvm` for Linux/macOS) directly from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases). Update anytime with `sudo kirc update` (or `kirc update`; `kirc-jvm` updates itself from the `kirc-jvm` asset and stays executable).
 
 ### Build & Usage
 
@@ -39,7 +39,7 @@ kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
 kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
 kirc login registry.example.com
-kirc update --check                                  # check / self-update native binary or fat JAR from GitHub Releases
+kirc update --check                                  # check / self-update native binary, fat JAR or kirc-jvm from GitHub Releases
 kirc completion zsh
 ```
 
