@@ -372,15 +372,16 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         filter: PlatformFilter?,
         renderer: ProgressRenderer,
     ) = if (target == STDIN_STDOUT_PATH) {
+        val stdout = stdoutArchiveSink()
         SuspendingImageOperations.export(
             source,
             ref,
-            System.out,
+            stdout,
             format = archiveFormat,
             compression = resolveCompression(target),
             platforms = filter,
             progress = renderer::onEvent,
-        ).also { System.out.flush() }
+        ).also { stdout.flush() }
     } else {
         SuspendingImageOperations.export(
             source,
@@ -403,15 +404,16 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     ) {
         createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
             val result = if (target == STDIN_STDOUT_PATH) {
+                val stdout = stdoutArchiveSink()
                 client.images().export(
                     reference,
-                    System.out,
+                    stdout,
                     format = archiveFormat,
                     compression = compression,
                     platforms = filter,
                     parallelism = parallelism,
                     progress = renderer::onEvent,
-                ).also { System.out.flush() }
+                ).also { stdout.flush() }
             } else {
                 client.images().export(
                     reference,
