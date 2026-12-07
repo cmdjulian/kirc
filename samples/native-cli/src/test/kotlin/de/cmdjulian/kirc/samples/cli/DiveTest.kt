@@ -574,4 +574,36 @@ class DiveTest {
         }
         tooLong.message shouldContain "--max-path-length"
     }
+
+    @Test
+    fun `readKey decodes UTF-8 and skips unmapped control bytes`() {
+        val bytes =
+            byteArrayOf(2, 26, 28) + "ü€".toByteArray(Charsets.UTF_8) + "\uD83D\uDE00".toByteArray(Charsets.UTF_8) +
+                byteArrayOf('a'.code.toByte())
+        val input = ByteArrayInputStream(bytes)
+        readKey(input) shouldBe DiveKey.Char('ü')
+        readKey(input) shouldBe DiveKey.Char('€')
+        readKey(input) shouldBe DiveKey.Text("\uD83D\uDE00")
+        readKey(input) shouldBe DiveKey.Char('a')
+        readKey(input) shouldBe null
+    }
+
+    @Test
+    fun `filter only accepts printable characters and backspace removes whole code points`() {
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 10L,
+            command = "FROM scratch",
+            entries = listOf(TarFileEntry("a", "a", isDir = false, size = 10L, mode = 0b110_100_100, uid = 0, gid = 0)),
+        )
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", listOf(l0)))
+        state.handleKey(DiveKey.Char('/'))
+        state.handleKey(DiveKey.Char('\u001A'))
+        state.handleKey(DiveKey.Char('ü'))
+        state.handleKey(DiveKey.Text("\uD83D\uDE00"))
+        state.filterQuery shouldBe "ü\uD83D\uDE00"
+        state.handleKey(DiveKey.Backspace)
+        state.filterQuery shouldBe "ü"
+    }
 }

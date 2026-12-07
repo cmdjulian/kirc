@@ -53,6 +53,9 @@ internal sealed interface DiveKey {
     data object CtrlU : DiveKey
     data object CtrlF : DiveKey
     data class Char(val ch: kotlin.Char) : DiveKey
+
+    /** A printable code point outside the BMP (encoded as a surrogate pair), e.g. an emoji. */
+    data class Text(val text: String) : DiveKey
 }
 
 internal data class VisibleTreeRow(val node: TreeNode, val treePrefix: String, val isExpanded: Boolean)
@@ -135,7 +138,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
                 DiveKey.Backspace -> {
                     if (filterQuery.isNotEmpty()) {
-                        filterQuery = filterQuery.dropLast(1)
+                        filterQuery = filterQuery.dropLast(if (filterQuery.length >= 2 && filterQuery.last().isLowSurrogate()) 2 else 1)
                         selectedFileIndex = 0
                         fileScroll = 0
                     }
@@ -148,9 +151,19 @@ internal class DiveState(val analysis: DiveAnalysis) {
                 }
 
                 is DiveKey.Char -> {
-                    filterQuery += key.ch
-                    selectedFileIndex = 0
-                    fileScroll = 0
+                    if (!key.ch.isISOControl()) {
+                        filterQuery += key.ch
+                        selectedFileIndex = 0
+                        fileScroll = 0
+                    }
+                }
+
+                is DiveKey.Text -> {
+                    if (key.text.none { it.isISOControl() }) {
+                        filterQuery += key.text
+                        selectedFileIndex = 0
+                        fileScroll = 0
+                    }
                 }
 
                 else -> Unit
@@ -451,10 +464,17 @@ private fun collectIncludedPaths(root: TreeNode, viewMode: TreeViewMode, showUnm
     return included
 }
 
-internal fun readKey(input: InputStream): DiveKey? {
+/**
+ * Reads the next key from [input], returning `null` on end of stream.
+ *
+ * Multi-byte UTF-8 sequences are decoded into a single [DiveKey.Char] (or [DiveKey.Text] for code points
+ * outside the BMP). Unmapped control bytes and malformed UTF-8 are skipped so they never reach the filter
+ * query or the terminal.
+ */
+internal tailrec fun readKey(input: InputStream): DiveKey? {
     val b = input.read()
     if (b == -1) return null
-    return when (b) {
+    val key = when (b) {
         3 -> DiveKey.CtrlC
         1 -> DiveKey.CtrlA
         21 -> DiveKey.CtrlU
@@ -464,7 +484,37 @@ internal fun readKey(input: InputStream): DiveKey? {
         32 -> DiveKey.Space
         127, 8 -> DiveKey.Backspace
         27 -> readEscapeSequence(input)
-        else -> DiveKey.Char(b.toChar())
+        in 0x20..0x7E -> DiveKey.Char(b.toChar())
+        in 0xC2..0xF4 -> decodeUtf8(b, input)
+        else -> null // unmapped control byte, stray continuation byte or invalid lead byte
+    }
+    return key ?: readKey(input)
+}
+
+/** Decodes the UTF-8 sequence started by [lead]; returns `null` for malformed or non-printable code points. */
+private fun decodeUtf8(lead: Int, input: InputStream): DiveKey? {
+    val (continuationCount, initial) = when {
+        lead < 0xE0 -> 1 to (lead and 0x1F)
+        lead < 0xF0 -> 2 to (lead and 0x0F)
+        else -> 3 to (lead and 0x07)
+    }
+    var codePoint = initial
+    repeat(continuationCount) {
+        val next = input.read()
+        if (next == -1 || next and 0xC0 != 0x80) return null
+        codePoint = (codePoint shl 6) or (next and 0x3F)
+    }
+    val minimum = when (continuationCount) {
+        1 -> 0x80
+        2 -> 0x800
+        else -> 0x10000
+    }
+    val valid = codePoint >= minimum && codePoint <= Character.MAX_CODE_POINT && codePoint !in 0xD800..0xDFFF
+    if (!valid || Character.isISOControl(codePoint)) return null
+    return if (Character.isBmpCodePoint(codePoint)) {
+        DiveKey.Char(codePoint.toChar())
+    } else {
+        DiveKey.Text(String(Character.toChars(codePoint)))
     }
 }
 
