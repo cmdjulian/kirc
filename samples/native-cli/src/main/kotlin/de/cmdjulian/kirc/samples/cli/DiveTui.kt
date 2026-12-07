@@ -511,8 +511,12 @@ internal object DiveTui {
         val out = System.out
 
         val tty = File("/dev/tty")
-        val input: InputStream = if (tty.exists() && tty.canRead()) FileInputStream(tty) else System.`in`
         val savedStty = runStty("-g")
+            ?: throw CliExecutionError(
+                "interactive 'kirc dive' requires a POSIX TTY with 'stty' (use --ci or --json, or run in WSL / Git Bash)",
+                statusCode = 2,
+            )
+        val input: InputStream = if (tty.exists() && tty.canRead()) FileInputStream(tty) else System.`in`
         val restoreHook = Thread {
             restoreTerminal(out, savedStty)
         }
