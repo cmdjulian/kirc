@@ -644,12 +644,18 @@ private fun computePageSizes(width: Int, height: Int): Pair<Int, Int> {
         val filesPage = (filesHeight - if (filesHeight >= 8) 4 else 2).coerceAtLeast(3)
         layersPage to filesPage
     } else {
-        val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
+        val layersHeight = sideBySideLayersHeight(bodyHeight)
         val layersPage = (layersHeight - 2).coerceAtLeast(3)
         val filesPage = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
         layersPage to filesPage
     }
 }
+
+/**
+ * Height of the layers pane in the side-by-side layout. The upper bound is clamped so the range never
+ * becomes empty on short terminals (body height below 17 rows).
+ */
+private fun sideBySideLayersHeight(bodyHeight: Int): Int = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
 
 internal fun renderFrame(
     state: DiveState,
@@ -671,7 +677,7 @@ internal fun renderFrame(
     val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
     val bodyHeight = h - 1
 
-    val layersHeight = (bodyHeight * 0.42).toInt().coerceIn(5, bodyHeight - 12)
+    val layersHeight = sideBySideLayersHeight(bodyHeight)
     val layerDetailsHeight = (bodyHeight * 0.22).toInt().coerceIn(5, 10)
     val imageDetailsHeight = (bodyHeight - layersHeight - layerDetailsHeight).coerceAtLeast(6)
 

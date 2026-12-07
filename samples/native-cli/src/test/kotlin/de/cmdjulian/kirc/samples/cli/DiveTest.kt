@@ -372,6 +372,29 @@ class DiveTest {
     }
 
     @Test
+    fun `renderFrame does not crash on wide terminals with few rows`() {
+        val layer = LayerInput(
+            index = 0,
+            digest = "sha256:" + "1".repeat(64),
+            sizeBytes = 20L,
+            command = "FROM scratch",
+            entries = listOf(
+                TarFileEntry("etc", "etc", isDir = true, size = 0L, mode = 0b111_101_101, uid = 0, gid = 0),
+                TarFileEntry("etc/hosts", "hosts", isDir = false, size = 20L, mode = 0b110_100_100, uid = 0, gid = 0),
+            ),
+        )
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:cfg", "amd64", "linux", listOf(layer)))
+        val terminal = Terminal(ansiLevel = AnsiLevel.NONE)
+        for (width in 110..200 step 10) {
+            for (height in 1..20) {
+                val frame = renderFrame(state, width, height, terminal)
+                frame shouldContain "Layers"
+                frame shouldContain "Current Layer Contents"
+            }
+        }
+    }
+
+    @Test
     fun `readKey parses ANSI escape sequences and control characters`() {
         val bytes = byteArrayOf(
             27, '['.code.toByte(), 'A'.code.toByte(),
