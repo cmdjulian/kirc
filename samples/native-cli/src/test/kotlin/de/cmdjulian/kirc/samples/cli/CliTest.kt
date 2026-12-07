@@ -306,4 +306,64 @@ class CliTest {
         text shouldContain """{"spdxVersion":"SPDX-2.3"}"""
         text shouldContain "(BuildKit cache data — non-JSON blob)"
     }
+
+    @Test
+    fun `renderInspectPlain escapes terminal control sequences from registry-supplied strings`() {
+        val esc = "\u001b"
+        val bel = "\u0007"
+        val csi = "\u009b"
+        val view = InspectViewData(
+            repository = "ghcr.io/example/app",
+            reference = "ghcr.io/example/app:1.0.0",
+            digest = "sha256:" + "a".repeat(64),
+            selectedManifestDigest = "sha256:" + "a".repeat(64),
+            isIndex = false,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026-01-01T00:00:00Z",
+            totalSizeBytes = 1,
+            layers = emptyList(),
+            history = listOf(HistoryRow(0, "2026-01-01T00:00:00Z", true, "RUN x$esc[1A$esc[2K\rDigest: forged")),
+            repoTags = emptyList(),
+            platforms = emptyList(),
+            labels = mapOf("x" to "$esc]52;c;aGk=$bel$esc[2J", "org.opencontainers.image.title" to "T${csi}2J"),
+            annotations = mapOf("a" to "line1\nDigest: forged"),
+            env = listOf("E=$esc[31mred"),
+            entrypoint = emptyList(),
+            cmd = emptyList(),
+            workingDir = null,
+            user = null,
+            exposedPorts = emptyList(),
+            attestations = listOf(
+                AttestationBlob("sbom", "application/json", null, "sha256:" + "c".repeat(64), "{\"a\":1,\n\"b\":\"$esc[2J\"}"),
+            ),
+        )
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+            CliTables.renderInspectPlain(view)
+        } finally {
+            System.setOut(prev)
+        }
+        val text = buf.toString(Charsets.UTF_8)
+        text.none { it == '\u001b' || it == '\u0007' || it == '\r' || it in '\u0080'..'\u009f' } shouldBe true
+        text shouldContain """Label: x=\x1b]52;c;aGk=\x07\x1b[2J"""
+        text shouldContain """Title: T\x9b2J"""
+        text shouldContain """Env: E=\x1b[31mred"""
+        text shouldContain """Annotation: a=line1\x0aDigest: forged"""
+        text.lines().count { it.startsWith("Digest:") } shouldBe 1
+        text shouldContain "\"a\":1,\n"
+    }
+
+    @Test
+    fun `sanitizeForTerminal keeps tabs and optionally newlines but escapes other control characters`() {
+        sanitizeForTerminal("a\tb\u001b[0m\u007f") shouldBe "a\tb\\x1b[0m\\x7f"
+        sanitizeForTerminal("a\nb", keepNewlines = true) shouldBe "a\nb"
+        sanitizeForTerminal("a\nb") shouldBe "a\\x0ab"
+    }
 }

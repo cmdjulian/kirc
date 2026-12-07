@@ -206,46 +206,53 @@ internal object CliTables {
         terminal.println()
     }
 
+    /**
+     * Line-oriented plain rendering for `inspect --plain`.
+     *
+     * Every registry-supplied string (labels, annotations, env, history, attestation payloads, ...) is passed through
+     * [sanitizeForTerminal] so a hostile image cannot inject escape sequences or forge extra output lines.
+     */
     fun renderInspectPlain(data: InspectViewData) {
-        println("Repository: ${data.repository}")
-        println("Reference: ${data.reference}")
-        println("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
-        println("Digest: ${data.digest}")
-        println("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
-        data.ociMeta("org.opencontainers.image.title")?.let { println("Title: $it") }
-        data.ociMeta("org.opencontainers.image.description")?.let { println("Description: $it") }
-        data.ociMeta("org.opencontainers.image.version")?.let { println("Version: $it") }
-        data.ociMeta("org.opencontainers.image.revision")?.let { println("Revision: $it") }
-        data.ociMeta("org.opencontainers.image.source")?.let { println("Source: $it") }
-        data.ociMeta("org.opencontainers.image.url")?.let { println("URL: $it") }
-        data.ociMeta("org.opencontainers.image.documentation")?.let { println("Docs: $it") }
-        data.ociMeta("org.opencontainers.image.licenses")?.let { println("Licenses: $it") }
-        data.ociMeta("org.opencontainers.image.vendor")?.let { println("Vendor: $it") }
+        fun emit(line: String) = println(sanitizeForTerminal(line))
+        emit("Repository: ${data.repository}")
+        emit("Reference: ${data.reference}")
+        emit("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
+        emit("Digest: ${data.digest}")
+        emit("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
+        data.ociMeta("org.opencontainers.image.title")?.let { emit("Title: $it") }
+        data.ociMeta("org.opencontainers.image.description")?.let { emit("Description: $it") }
+        data.ociMeta("org.opencontainers.image.version")?.let { emit("Version: $it") }
+        data.ociMeta("org.opencontainers.image.revision")?.let { emit("Revision: $it") }
+        data.ociMeta("org.opencontainers.image.source")?.let { emit("Source: $it") }
+        data.ociMeta("org.opencontainers.image.url")?.let { emit("URL: $it") }
+        data.ociMeta("org.opencontainers.image.documentation")?.let { emit("Docs: $it") }
+        data.ociMeta("org.opencontainers.image.licenses")?.let { emit("Licenses: $it") }
+        data.ociMeta("org.opencontainers.image.vendor")?.let { emit("Vendor: $it") }
         val maintainer = listOfNotNull(
             data.author?.takeIf { it.isNotBlank() },
             data.ociMeta("org.opencontainers.image.authors")?.takeIf { it.isNotBlank() },
         ).distinct().joinToString(" · ")
-        if (maintainer.isNotEmpty()) println("Maintainer: $maintainer")
-        println("Created: ${data.created}")
-        println("Size: ${data.totalSizeBytes}")
-        println("Layers: ${data.layers.size}")
+        if (maintainer.isNotEmpty()) emit("Maintainer: $maintainer")
+        emit("Created: ${data.created}")
+        emit("Size: ${data.totalSizeBytes}")
+        emit("Layers: ${data.layers.size}")
         if (!data.isAttestationOnly) {
             for (layer in data.layers) {
-                println("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
+                emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
             }
             for (h in data.history) {
-                println("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
+                emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
             }
-            for ((k, v) in data.labels) println("Label: $k=$v")
-            for ((k, v) in data.annotations) println("Annotation: $k=$v")
-            for (e in data.env) println("Env: $e")
+            for ((k, v) in data.labels) emit("Label: $k=$v")
+            for ((k, v) in data.annotations) emit("Annotation: $k=$v")
+            for (e in data.env) emit("Env: $e")
         }
         for (att in data.attestations) {
-            println("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
+            emit("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
             if (att.jsonContent != null) {
-                println(att.jsonContent)
+                println(sanitizeForTerminal(att.jsonContent, keepNewlines = true))
             } else if (att.kind == "cache") {
-                println("(BuildKit cache data — non-JSON blob)")
+                emit("(BuildKit cache data — non-JSON blob)")
             }
         }
     }
@@ -685,7 +692,7 @@ internal object CliTables {
                 att.jsonContent != null -> {
                     val formatted = formatJsonForDisplay(att.jsonContent)
                     for (line in formatted.lineSequence()) {
-                        terminal.println("    $line")
+                        terminal.println("    ${sanitizeForTerminal(line)}")
                     }
                 }
 
@@ -710,6 +717,26 @@ internal fun classifyAttestation(predicateType: String?, mediaType: String?, art
         !predicateType.isNullOrBlank() -> predicateType.substringAfterLast('/').substringBefore('#').ifEmpty { "attestation" }
         else -> "attestation"
     }
+}
+
+/**
+ * Makes untrusted text safe to write to a terminal by replacing C0/C1 control characters and DEL with a visible
+ * `\xHH` escape, so registry-supplied metadata cannot carry ESC/CSI/OSC sequences (screen clearing, cursor moves,
+ * OSC 52 clipboard writes). Tabs are kept; line feeds are kept only when [keepNewlines] is set (multi-line payloads).
+ */
+internal fun sanitizeForTerminal(text: String, keepNewlines: Boolean = false): String {
+    if (text.none { it.isTerminalControl(keepNewlines) }) return text
+    return buildString(text.length + 8) {
+        for (c in text) {
+            if (c.isTerminalControl(keepNewlines)) append("\\x").append("%02x".format(c.code)) else append(c)
+        }
+    }
+}
+
+private fun Char.isTerminalControl(keepNewlines: Boolean): Boolean = when {
+    this == '\t' -> false
+    this == '\n' -> !keepNewlines
+    else -> this < ' ' || this in '\u007f'..'\u009f'
 }
 
 private fun formatJsonForDisplay(raw: String): String = runCatching {
