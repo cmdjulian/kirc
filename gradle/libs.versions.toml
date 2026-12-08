@@ -22,7 +22,7 @@ ktlint = "2.0.0-ALPHA-5"
 clikt = "5.2.1"
 owasp-dependencycheck = "13.0.0"
 test-logger = "4.0.0"
-git-properties = "4.0.1"
+git-properties = "4.0.2"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
