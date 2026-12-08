@@ -22,6 +22,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.CoroutineContext
 
@@ -32,6 +33,11 @@ class SuspendingDockerDaemonTest {
     fun `a cancellation that discards the opened source deletes its spool file`() {
         val image = ImageBuilder.image(Platform("linux", "amd64"), docker = true)
         val tar = ArchiveBuilder.tar(ArchiveBuilder.legacy(Saved(image, "app:v1")))
+        // The caller's coroutine runs on this single thread. A task on it runs only once the coroutine has suspended in
+        // withContext; the fake daemon answers only after such a task, so the blocking call can never complete before the
+        // caller suspended (which would return the result without a dispatch, and the cancel below would never land).
+        val callerThread = Executors.newSingleThreadExecutor()
+        val base = callerThread.asCoroutineDispatcher()
         val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val serverThread = Thread.ofPlatform().daemon().start {
             try {
@@ -42,6 +48,7 @@ class SuspendingDockerDaemonTest {
                         val line = input.readLine() ?: break
                         if (line.isEmpty()) break
                     }
+                    callerThread.submit {}.get(10, TimeUnit.SECONDS)
                     sock.outputStream.apply {
                         write(
                             "HTTP/1.1 200 OK\r\nContent-Type: application/x-tar\r\nContent-Length: ${tar.size}\r\n\r\n".encodeToByteArray(),
@@ -55,7 +62,6 @@ class SuspendingDockerDaemonTest {
             }
         }
         val spooled = spoolFiles()
-        val base = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         val cancelled = AtomicBoolean()
         lateinit var job: Job
         // The caller's dispatcher: the resumption after the blocking call returned is dispatched from the facade's
