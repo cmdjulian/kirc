@@ -23,9 +23,11 @@ import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.URI
 import java.net.URISyntaxException
+import java.net.UnknownHostException
 import java.net.http.HttpConnectTimeoutException
 import java.net.http.HttpTimeoutException
 import java.nio.channels.ClosedByInterruptException
+import java.nio.channels.UnresolvedAddressException
 import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
@@ -377,7 +379,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
 
     private fun networkError(request: HttpRequest, e: IOException): KircException = when (e) {
         is HttpTimeoutException -> RequestTimeoutException("$request: ${e.message}", e)
-        else -> NetworkException("$request failed: ${e.message ?: e.javaClass.simpleName}", e)
+        else -> NetworkException("$request failed: ${describeNetworkFailure(request.uri, e)}", e)
     }
 
     private fun redirectOf(request: HttpRequest, response: HttpResponse, original: HttpRequest): HttpRequest? {
@@ -499,5 +501,20 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 null
             }
         }
+    }
+}
+
+/**
+ * A readable reason for a failed request: the JDK client reports an unknown host or a refused connection as a
+ * `ConnectException` without a message, the actual reason sits in its causes.
+ */
+internal fun describeNetworkFailure(uri: URI, e: IOException): String {
+    val chain = generateSequence<Throwable>(e) { it.cause }.take(16).toList()
+    val endpoint = if (uri.port == -1) uri.host else "${uri.host}:${uri.port}"
+    val reason = chain.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }
+    return when {
+        chain.any { it is UnresolvedAddressException || it is UnknownHostException } -> "unknown host ${uri.host}"
+        chain.any { it is ConnectException } -> "cannot connect to $endpoint" + (reason?.let { ": $it" } ?: "")
+        else -> reason ?: e.javaClass.simpleName
     }
 }

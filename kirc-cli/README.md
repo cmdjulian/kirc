@@ -51,7 +51,8 @@ kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
 kirc delete registry.example.com/team/app:old
 
 # Housekeeping
-kirc login registry.example.com
+kirc login registry.example.com          # reuses stored credentials, prompts if needed
+echo "$TOKEN" | kirc login -u ci registry.example.com
 kirc update --check
 kirc completion zsh
 ```
@@ -71,7 +72,7 @@ Run `kirc --help` or `kirc <command> --help` for every option.
 | `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers |
 | `index create` | Builds a multi-platform OCI index from single-platform images |
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon |
-| `login` / `logout` | Stores credentials in the Docker config (respects credential helpers) |
+| `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; stores credentials in the Docker config (respects credential helpers) |
 | `update` | Self-update from GitHub Releases (`--check` only checks) |
 | `version`, `completion` | Version info and shell completion (bash, zsh, fish) |
 

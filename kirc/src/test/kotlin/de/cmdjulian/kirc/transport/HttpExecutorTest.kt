@@ -294,7 +294,7 @@ class HttpExecutorTest {
 
         shouldThrow<NetworkException> {
             http.execute(HttpRequest("GET", URI("http://127.0.0.1:$port/v2/")))
-        }.message shouldContain "127.0.0.1:$port"
+        }.message shouldContain "cannot connect to 127.0.0.1:$port"
 
         // two backoffs passed between the three attempts
         Duration.ofNanos(System.nanoTime() - started) shouldBeGreaterThanOrEqualTo FAST.initialBackoff

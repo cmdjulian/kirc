@@ -173,14 +173,16 @@ expect '"1"' "$work/synced-tags.json"
 step "login and logout with authfile"
 authfile=$work/auth.json
 echo '{}' > "$authfile"
-"$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$BASIC" | grep -q 'Login Succeeded!' || fail "basic login"
+printf 'kirc-secret\n' | "$kirc" login --username kirc --authfile "$authfile" "$BASIC" | grep -q 'Login Succeeded' || fail "basic login (password from stdin)"
+"$kirc" login --authfile "$authfile" "$BASIC" < /dev/null > "$work/relogin.txt" || fail "login with stored credentials"
+expect "Authenticating with existing credentials" "$work/relogin.txt"
 "$kirc" login --get-login --authfile "$authfile" "$BASIC" | grep -q '^kirc$' || fail "get-login"
 "$kirc" copy --dest-authfile "$authfile" "$R2/smoke/app:1" "$BASIC/smoke/auth:1" > /dev/null
 "$kirc" list-tags --authfile "$authfile" "$BASIC/smoke/auth" > "$work/basic-tags.json"
 expect '"1"' "$work/basic-tags.json"
 "$kirc" logout --authfile "$authfile" "$BASIC" > /dev/null
 
-"$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$TOKEN" | grep -q 'Login Succeeded!' || fail "token login"
+"$kirc" login --username kirc --password kirc-secret --authfile "$authfile" "$TOKEN" | grep -q 'Login Succeeded' || fail "token login"
 "$kirc" copy --dest-authfile "$authfile" "$R2/smoke/app:1" "$TOKEN/smoke/auth:1" > /dev/null
 "$kirc" logout --all --authfile "$authfile" > /dev/null
 
