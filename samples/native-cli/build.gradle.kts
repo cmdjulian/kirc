@@ -79,9 +79,19 @@ graalvmNative {
     }
 }
 
+val gitDescribe = providers.exec {
+    commandLine("git", "describe", "--tags", "--always")
+    isIgnoreExitValue = true
+}
+val fatJarVersion = gitDescribe.result.zip(gitDescribe.standardOutput.asText) { result, out ->
+    val tag = out.trim().removePrefix("v").removePrefix("V")
+    if (result.exitValue == 0 && tag.isNotEmpty()) tag else project.version.toString()
+}
+
 tasks.register<Jar>("fatJar") {
     group = "build"
     description = "Builds a standalone runnable fat JAR."
+    archiveVersion.set(fatJarVersion)
     archiveClassifier = "all"
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
     manifest {
@@ -105,7 +115,7 @@ tasks.register("executableJar") {
     description = "Builds a single-file self-executing JVM binary (shell stub + fat JAR) for Linux/macOS."
     dependsOn(fatJarTask)
     val inputJar = fatJarTask.flatMap { it.archiveFile }
-    val outFile = layout.buildDirectory.file("libs/kirc-$version")
+    val outFile = layout.buildDirectory.file(fatJarVersion.map { "libs/kirc-$it" })
     inputs.file(inputJar)
     outputs.file(outFile)
     doLast {

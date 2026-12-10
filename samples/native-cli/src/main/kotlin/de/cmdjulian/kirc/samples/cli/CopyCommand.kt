@@ -84,9 +84,25 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         val src = parseImageLocation(sourceRaw)
         val dest = parseImageLocation(destinationRaw, isDestination = true)
         val filter = platform.toFilter(all)
-        val renderer = ProgressRenderer(quiet)
+        val finalizingLabel = when (dest) {
+            is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> "finalizing archive..."
+            is ImageLocation.DockerDaemonLoc -> "loading into daemon..."
+            is ImageLocation.RegistryRefLoc -> "writing manifest..."
+            is ImageLocation.OciDir, is ImageLocation.DirLoc -> "writing layout..."
+        }
         val compression = resolveCompression()
+        ProgressRenderer(quiet, finalizingLabel = finalizingLabel).use { renderer ->
+            copyWithRenderer(src, dest, filter, compression, renderer)
+        }
+    }
 
+    private suspend fun copyWithRenderer(
+        src: ImageLocation,
+        dest: ImageLocation,
+        filter: PlatformFilter?,
+        compression: Compression?,
+        renderer: ProgressRenderer,
+    ) {
         when {
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.RegistryRefLoc -> {
                 createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->

@@ -3,8 +3,9 @@ package de.cmdjulian.kirc.image
 import de.cmdjulian.kirc.model.Descriptor
 
 /**
- * The progress of one blob. Every blob gets exactly one final event ([Kind.COMPLETED], [Kind.EXISTED] or
- * [Kind.MOUNTED]) unless the transfer fails; [Kind.STARTED] and [Kind.PROGRESS] only come when bytes are transferred.
+ * The progress of one blob. Every blob gets [Kind.QUEUED] when planned (optional for custom/legacy callers), followed
+ * by [Kind.STARTED] and [Kind.PROGRESS] when bytes are transferred, and exactly one final event ([Kind.COMPLETED],
+ * [Kind.EXISTED] or [Kind.MOUNTED]) unless the transfer fails.
  *
  * @property kind what happened
  * @property descriptor the blob. For a layer of an image archive that is compressed while it is pushed (see
@@ -13,12 +14,21 @@ import de.cmdjulian.kirc.model.Descriptor
  * @property bytes the bytes transferred so far: the highest position reached (an upload sent again, e.g. after a
  *   401, is not reported until it gets beyond that), [total] for [Kind.COMPLETED], 0 for the other final kinds
  * @property total the size of the blob, `descriptor.size`
+ * @property totalBlobs total number of blobs in the transfer when known upfront, or `null`
  */
-public class ProgressEvent internal constructor(public val kind: Kind, public val descriptor: Descriptor, public val bytes: Long) {
+public class ProgressEvent internal constructor(
+    public val kind: Kind,
+    public val descriptor: Descriptor,
+    public val bytes: Long,
+    public val totalBlobs: Int? = null,
+) {
     public val total: Long get() = descriptor.size
 
     /** What happened to a blob. */
     public enum class Kind {
+        /** The blob is queued for transfer. */
+        QUEUED,
+
         /** The first bytes are being transferred. */
         STARTED,
 

@@ -143,7 +143,7 @@ class ArchiveTransferTest {
         for (diffId in diffIds) {
             val layerEvents = events.filter { it.descriptor.digest == diffId }
             val kinds = layerEvents.map { it.kind }
-            kinds shouldStartWith ProgressEvent.Kind.STARTED
+            kinds shouldStartWith ProgressEvent.Kind.QUEUED
             kinds shouldEndWith ProgressEvent.Kind.COMPLETED
             layerEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.maxOf { it.bytes } shouldBe layerEvents.last().total
             layerEvents.last().bytes shouldBe layerEvents.last().total

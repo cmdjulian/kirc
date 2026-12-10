@@ -123,11 +123,11 @@ class TransferTest {
         )
         Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
 
-        // every blob: STARTED, PROGRESS…, COMPLETED with all bytes
+        // every blob: QUEUED, STARTED, PROGRESS…, COMPLETED with all bytes
         val byBlob = events.groupBy { it.descriptor.digest }
         byBlob.keys shouldContainExactlyInAnyOrder image.blobs.keys
         byBlob.forEach { [digest, blobEvents] ->
-            blobEvents.first().kind shouldBe ProgressEvent.Kind.STARTED
+            blobEvents.first().kind shouldBe ProgressEvent.Kind.QUEUED
             blobEvents.last().kind shouldBe ProgressEvent.Kind.COMPLETED
             blobEvents.last().bytes shouldBe image.blobs.getValue(digest).size.toLong()
             blobEvents.last { it.kind == ProgressEvent.Kind.PROGRESS }.bytes shouldBe blobEvents.last().total
@@ -137,7 +137,7 @@ class TransferTest {
         events.clear()
         val again = images.pull(registry.reference("app:v1"), dir, PlatformFilter.all(), TransferOption.progress(listener))
         again.transferredBytes.shouldBeZero()
-        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.EXISTED)
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.QUEUED, ProgressEvent.Kind.EXISTED)
         layoutIndex(dir).manifests shouldHaveSize 1
     }
 
@@ -300,7 +300,7 @@ class TransferTest {
 
         registry.blob("chunked", Digest.of(random)) shouldBe random
         val layerEvents = events.filter { it.descriptor.digest == Digest.of(random) }
-        layerEvents.first().kind shouldBe ProgressEvent.Kind.STARTED
+        layerEvents.first().kind shouldBe ProgressEvent.Kind.QUEUED
         layerEvents.last().kind shouldBe ProgressEvent.Kind.COMPLETED
         val progress = layerEvents.filter { it.kind == ProgressEvent.Kind.PROGRESS }.map { it.bytes }
         progress.shouldBeSorted().shouldHaveAtLeastSize(4).last() shouldBe random.size.toLong()
@@ -491,7 +491,7 @@ class TransferTest {
 
         events.clear()
         images.push(registry.reference("pushed:v2"), ImageSource.ociLayout(layout, "v1"), TransferOption.progress(listener))
-        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.EXISTED)
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.QUEUED, ProgressEvent.Kind.EXISTED)
 
         events.clear()
         val mounted = images.push(
@@ -500,7 +500,7 @@ class TransferTest {
             TransferOption.progress(listener),
             PushOption.mountFrom(registry.repository("pushed")),
         )
-        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.QUEUED, ProgressEvent.Kind.MOUNTED)
         mounted.transferredBytes.shouldBeZero()
         registry.manifest("mounted", "v1")!!.bytes shouldBe image.manifestBytes()
     }
@@ -735,7 +735,7 @@ class TransferTest {
 
         images.copy(registry.reference("src:v1"), registry.reference("dst:v1"), TransferOption.progress(listener))
 
-        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.MOUNTED)
+        events.map { it.kind }.toSet().shouldContainExactly(ProgressEvent.Kind.QUEUED, ProgressEvent.Kind.MOUNTED)
         withClue("only configs are read, for the platforms") {
             registry.server.requests.filter { it.method == "GET" && "/blobs/" in it.path }.map { it.path.substringAfterLast('/') }
                 .forAll { Digest.parse(it) shouldBeIn image.blobs.keys }
@@ -848,7 +848,9 @@ class TransferTest {
 
             val finals =
                 events.filter {
-                    it.kind != ProgressEvent.Kind.STARTED && it.kind != ProgressEvent.Kind.PROGRESS
+                    it.kind != ProgressEvent.Kind.QUEUED &&
+                        it.kind != ProgressEvent.Kind.STARTED &&
+                        it.kind != ProgressEvent.Kind.PROGRESS
                 }.associate { it.descriptor.digest to it.kind }
             finals.shouldHaveSize(image.blobs.size).shouldContain(present, ProgressEvent.Kind.EXISTED)
             finals.filterKeys { it != present }.values.shouldContainOnly(ProgressEvent.Kind.COMPLETED)

@@ -34,38 +34,22 @@ class ProgressRendererTest {
         // blobs of earlier transfers are not reprinted
         second shouldNotContain "tag100000000"
         // the shared layer is shown as in progress, not with a stale final status
-        val lines = second.split('\n').map { it.replace(Regex("\r\u001B\\[[JK]"), "") }.filter { it.isNotBlank() }
-        lines shouldHaveSize 1
-        lines.single() shouldNotContain "done"
-        lines.single() shouldStartWith "  base00000000 ["
+        val lines = second
+            .replace(Regex("\u001B\\[\\?\\d+[hl]"), "")
+            .split('\n')
+            .map { it.replace(Regex("\r?\u001B\\[[JK]"), "") }
+            .filter { it.isNotBlank() }
+        lines shouldHaveSize 2
+        lines[0] shouldNotContain "Download complete"
+        lines[0] shouldStartWith "  base00000000: Downloading ["
+        lines[1] shouldContain "0 blobs (10 B) · transferring..."
         buffer.toString(Charsets.UTF_8).lines().filter { it == "SUMMARY-1.0" } shouldContainExactly listOf("SUMMARY-1.0")
     }
 
     private val cursorUp = Regex("\u001B\\[(\\d+)A")
 
     @Test
-    fun `console progress prints finished blobs once and redraws only the in-flight ones`() {
-        val buffer = ByteArrayOutputStream()
-        val renderer = ProgressRenderer(quiet = false, console = true, out = PrintStream(buffer, true, Charsets.UTF_8))
-
-        // more blobs than a terminal has rows, at most two in flight at a time
-        val keys = (0 until 60).map { "blob%08d".format(it) }
-        renderer.onBlobEvent(ProgressEvent.Kind.STARTED, keys[0], 0, 1024)
-        for (i in 1 until keys.size) {
-            renderer.onBlobEvent(ProgressEvent.Kind.STARTED, keys[i], 0, 1024)
-            renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, keys[i - 1], 1024, 1024)
-        }
-        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, keys.last(), 1024, 1024)
-
-        val output = buffer.toString(Charsets.UTF_8)
-        // the cursor never moves up further than the in-flight blobs, so the block always fits on the screen
-        cursorUp.findAll(output).map { it.groupValues[1].toInt() }.forEach { it shouldBeLessThanOrEqual 2 }
-        // every finished blob is printed exactly once instead of on every redraw
-        keys.filter { key -> Regex("$key: done").findAll(output).count() != 1 }.shouldBeEmpty()
-    }
-
-    @Test
-    fun `console progress caps the live area when more blobs are in flight than it may show`() {
+    fun `console progress keeps blobs in fixed rows and caps the live area`() {
         val buffer = ByteArrayOutputStream()
         val renderer = ProgressRenderer(
             quiet = false,
@@ -79,6 +63,83 @@ class ProgressRendererTest {
 
         val output = buffer.toString(Charsets.UTF_8)
         cursorUp.findAll(output).map { it.groupValues[1].toInt() }.forEach { it shouldBeLessThanOrEqual 5 }
-        output.substringAfterLast("blob00000000: done") shouldContain "... 25 more in progress"
+        output.substringAfterLast("blob00000000: Download complete") shouldContain "... 28 more"
+    }
+
+    @Test
+    fun `console footer shows fixed blob total and switches to finalizing phase`() {
+        val buffer = ByteArrayOutputStream()
+        val renderer = ProgressRenderer(
+            quiet = false,
+            console = true,
+            out = PrintStream(buffer, true, Charsets.UTF_8),
+            finalizingLabel = "finalizing archive...",
+            spinnerIntervalMs = 20L,
+        )
+        renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "aaaaaaaaaaaa", 0L, 1024L * 1024L, totalBlobs = 2)
+        renderer.onBlobEvent(ProgressEvent.Kind.PROGRESS, "aaaaaaaaaaaa", 512L * 1024L, 1024L * 1024L, totalBlobs = 2)
+        Thread.sleep(50L)
+        buffer.toString(Charsets.UTF_8) shouldContain "0/2 blobs (512.0 KiB) · transferring..."
+
+        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024L * 1024L, 1024L * 1024L, totalBlobs = 2)
+        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "bbbbbbbbbbbb", 1024L * 1024L, 1024L * 1024L, totalBlobs = 2)
+        Thread.sleep(50L)
+        buffer.toString(Charsets.UTF_8) shouldContain "2/2 blobs (2.0 MiB) · finalizing archive..."
+
+        val summary = ProgressRenderer.formatSummary(1, 2, 2L * 1024L * 1024L, "exported")
+        renderer.finish(summary)
+        buffer.toString(Charsets.UTF_8) shouldContain "1 manifests, 2 blobs, 2.0 MiB (2097152 bytes) exported"
+    }
+
+    @Test
+    fun `non-TTY output formats completed bytes as human-readable with raw bytes`() {
+        val buffer = ByteArrayOutputStream()
+        val renderer = ProgressRenderer(quiet = false, console = false, out = PrintStream(buffer, true, Charsets.UTF_8))
+        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 2048L, 2048L)
+        renderer.finish(ProgressRenderer.formatSummary(1, 1, 2048L, "exported"))
+
+        val text = buffer.toString(Charsets.UTF_8)
+        text shouldContain "  aaaaaaaaaaaa: done (2.0 KiB) (2048 bytes)"
+        text shouldContain "  1 manifests, 1 blobs, 2.0 KiB (2048 bytes) exported"
+    }
+
+    @Test
+    fun `console renders QUEUED blobs as Waiting in fixed rows without jumping`() {
+        val buffer = ByteArrayOutputStream()
+        val renderer = ProgressRenderer(
+            quiet = false,
+            console = true,
+            out = PrintStream(buffer, true, Charsets.UTF_8),
+        )
+        renderer.onBlobEvent(ProgressEvent.Kind.QUEUED, "aaaaaaaaaaaa", 0L, 1024L, totalBlobs = 3)
+        renderer.onBlobEvent(ProgressEvent.Kind.QUEUED, "bbbbbbbbbbbb", 0L, 2048L, totalBlobs = 3)
+        renderer.onBlobEvent(ProgressEvent.Kind.QUEUED, "cccccccccccc", 0L, 4096L, totalBlobs = 3)
+        val queuedText = buffer.toString(Charsets.UTF_8)
+        queuedText shouldContain "  aaaaaaaaaaaa: Waiting"
+        queuedText shouldContain "  bbbbbbbbbbbb: Waiting"
+        queuedText shouldContain "  cccccccccccc: Waiting"
+        queuedText shouldContain "0/3 blobs (0 B) · transferring..."
+
+        renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "bbbbbbbbbbbb", 0L, 2048L, totalBlobs = 3)
+        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024L, 1024L, totalBlobs = 3)
+        renderer.finish(ProgressRenderer.formatSummary(1, 3, 1024L, "exported"))
+
+        val lastFrame = buffer.toString(Charsets.UTF_8).substringAfterLast("\u001B[?2026h")
+        val aIdx = lastFrame.indexOf("aaaaaaaaaaaa: Download complete")
+        val bIdx = lastFrame.indexOf("bbbbbbbbbbbb: Downloading")
+        val cIdx = lastFrame.indexOf("cccccccccccc: Waiting")
+        (aIdx in 0 until bIdx) shouldBe true
+        (bIdx < cIdx) shouldBe true
+    }
+
+    @Test
+    fun `close restores terminal cursor when interrupted before finish`() {
+        val buffer = ByteArrayOutputStream()
+        val renderer = ProgressRenderer(quiet = false, console = true, out = PrintStream(buffer, true, Charsets.UTF_8))
+        renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "aaaaaaaaaaaa", 0L, 1024L, totalBlobs = 1)
+        buffer.toString(Charsets.UTF_8) shouldContain "\u001B[?25l"
+
+        renderer.close()
+        buffer.toString(Charsets.UTF_8) shouldContain "\u001B[?25h"
     }
 }

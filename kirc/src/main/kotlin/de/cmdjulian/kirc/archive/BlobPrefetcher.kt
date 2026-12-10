@@ -33,6 +33,7 @@ internal class BlobPrefetcher(
     private val downloader: BlobDownloader,
     private val spoolDirectory: Path? = null,
     private val spoolBudgetBytes: Long = DEFAULT_SPOOL_BUDGET_BYTES,
+    private val totalBlobs: Int? = null,
 ) {
     private class CompletedSpool(val task: BlobTask, val file: Path)
 
@@ -125,7 +126,7 @@ internal class BlobPrefetcher(
 
     private fun streamDirect(task: BlobTask, transferred: LongArray, writeEntry: (BlobTask, (OutputStream) -> Unit) -> Unit) {
         if (Thread.interrupted()) throw InterruptedException()
-        val progress = BlobProgress(progressListener, task.descriptor)
+        val progress = BlobProgress(progressListener, task.descriptor, totalBlobs)
         writeEntry(task) { out ->
             // A prefetch may have failed while the entry header was being written (possibly blocked on a slow sink).
             // It could not interrupt the writer then, so check under the lock before downloading the blob at all.
@@ -233,7 +234,7 @@ internal class BlobPrefetcher(
     private fun runPrefetch(task: BlobTask, spoolFile: Path) {
         var success = false
         try {
-            val progress = BlobProgress(progressListener, task.descriptor)
+            val progress = BlobProgress(progressListener, task.descriptor, totalBlobs)
             var bytesWritten = 0L
             downloader.download(task.image, task.descriptor) { input ->
                 Files.newOutputStream(spoolFile).use { out ->
