@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The CLI moved from `samples/native-cli` to `kirc-cli` (Gradle project `:kirc-cli`, package `de.cmdjulian.kirc.cli`)
   and has its own [README](kirc-cli/README.md); the release assets are unchanged
 - The migration guide describes general 1.x → 2.0 recipes instead of individual applications
+- `kirc login` works like `docker login`: without `--username`/`--password` it tries the stored credentials first and
+  only asks when the registry rejects them; it prompts for a missing user name (stored one as default) and password
+  (without echo), reads the password from stdin when stdin is not a terminal, warns about `--password`, defaults to
+  Docker Hub, and prints `Login Succeeded`
+- Network failures name the cause (`unknown host registry.example`, `cannot connect to host:443: Connection refused`)
+  instead of a bare `ConnectException`
 
 ## [2.0.0-RC7]
 

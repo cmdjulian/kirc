@@ -4,10 +4,13 @@ import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.default
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.DeniedException
+import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.suspending
@@ -18,14 +21,36 @@ import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Path
 
-internal class LoginCommand : CoreSuspendingCliktCommand(name = "login") {
+/**
+ * `kirc login`, behaving like `docker login`:
+ *
+ * - Without `--username` and `--password`, the stored credentials of the registry are tried first; if the registry
+ *   accepts them the command succeeds without asking anything.
+ * - Otherwise the user name is asked for (stored user name as default) unless given, and the password is taken from
+ *   `--password`, from stdin when stdin is not a terminal (or with `--password-stdin`), or asked for without echo.
+ * - Verified credentials are stored in the credential helper responsible for the registry, or in the auth file.
+ *
+ * @param credentialHelper creates the [CredentialHelper] of a helper name (replaceable in tests)
+ * @param io terminal and stdin access (replaceable in tests)
+ * @param verify checks credentials against the registry, throwing [UnauthorizedException] / [DeniedException] if
+ *   they are rejected (replaceable in tests)
+ */
+internal class LoginCommand(
+    private val credentialHelper: (String) -> CredentialHelper = CredentialHelper::of,
+    private val io: LoginIo = LoginIo.Default,
+    private val verify: suspend (Registry, Credentials, Boolean) -> Unit = ::verifyAgainstRegistry,
+) : CoreSuspendingCliktCommand(name = "login") {
     private val tls by TlsOptions()
     private val username: String? by option("-u", "--username", help = "Username")
-    private val password: String? by option("-p", "--password", help = "Password")
-    private val passwordStdin: Boolean by option("--password-stdin", help = "Read password from stdin").flag()
+    private val password: String? by option("-p", "--password", help = "Password (insecure, prefer --password-stdin)")
+    private val passwordStdin: Boolean by option(
+        "--password-stdin",
+        help = "Read the password from stdin (implied when stdin is not a terminal and no password is given)",
+    ).flag()
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val getLogin: Boolean by option("--get-login", help = "Return the current login user for REGISTRY").flag()
-    private val registryRaw: String by argument("REGISTRY", help = "Registry host, e.g. ghcr.io")
+    private val registryRaw: String by argument("REGISTRY", help = "Registry host, e.g. ghcr.io (default: docker.io)")
+        .default(Registry.DOCKER_HUB.value)
 
     override fun help(context: Context): String = "Login to a container registry."
 
@@ -33,45 +58,131 @@ internal class LoginCommand : CoreSuspendingCliktCommand(name = "login") {
         val registry = Registry(registryRaw.removePrefix("docker://").trimEnd('/'))
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
+        val helperName = config.credentialHelper(registry)
 
         if (getLogin) {
-            val helperName = config.credentialHelper(registry)
-            val creds = if (helperName != null) {
-                CredentialHelper.of(helperName).get(registry.value)
-            } else {
-                config.authEntry(registry)?.credentials() ?: Credentials.Anonymous
-            }
-            when (creds) {
-                is Credentials.Basic -> println(creds.username)
-                is Credentials.IdentityToken -> println(creds.username ?: "")
+            when (val creds = storedCredentials(config, registry, helperName)) {
+                is Credentials.Basic -> io.out(creds.username)
+                is Credentials.IdentityToken -> io.out(creds.username ?: "")
                 else -> throw UsageError("not logged in to ${registry.value}")
             }
             return
         }
 
-        val resolvedPassword = when {
-            passwordStdin -> System.`in`.bufferedReader().readText().trimEnd('\r', '\n')
-            password != null -> password!!
-            else -> ""
-        }
-        val user = username ?: throw UsageError("missing --username")
-        val creds = Credentials.basic(user, resolvedPassword)
+        if (password != null && passwordStdin) throw UsageError("--password and --password-stdin are mutually exclusive")
+        if (passwordStdin && username == null) throw UsageError("must provide --username with --password-stdin")
+        if (password != null) io.err("WARNING! Using --password via the CLI is insecure. Use --password-stdin.")
 
-        RegistryClient {
-            credentials { provider { creds } }
-            if (!tls.verifyTls) {
-                transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-            }
-        }.suspending().use { client ->
-            client.verifyCredentials(registry)
+        val stored = storedCredentials(config, registry, helperName)
+        if (username == null && password == null && !passwordStdin && tryStored(registry, stored)) {
+            io.out("Login Succeeded")
+            return
         }
 
-        val helperName = config.credentialHelper(registry)
+        val creds = Credentials.basic(resolveUsername(stored), resolvePassword())
+        verify(registry, creds, !tls.verifyTls)
         if (helperName != null) {
-            CredentialHelper.of(helperName).store(DockerConfig.registryKey(registry), creds)
+            credentialHelper(helperName).store(DockerConfig.registryKey(registry), creds)
         } else {
             config.toBuilder().auth(registry, creds).build().write(targetFile)
         }
-        println("Login Succeeded!")
+        io.out("Login Succeeded")
+    }
+
+    private fun storedCredentials(config: DockerConfig, registry: Registry, helperName: String?): Credentials = if (helperName != null) {
+        credentialHelper(helperName).get(DockerConfig.registryKey(registry))
+    } else {
+        config.authEntry(registry)?.credentials() ?: Credentials.Anonymous
+    }
+
+    /** Whether the registry accepts the [stored] credentials; rejected ones fall back to asking, like Docker. */
+    private suspend fun tryStored(registry: Registry, stored: Credentials): Boolean {
+        val user = when (stored) {
+            is Credentials.Basic -> stored.username
+            is Credentials.IdentityToken -> stored.username.orEmpty()
+            else -> return false
+        }
+        io.out("Authenticating with existing credentials..." + if (user.isNotEmpty()) " [Username: $user]" else "")
+        return try {
+            verify(registry, stored, !tls.verifyTls)
+            true
+        } catch (e: UnauthorizedException) {
+            io.err("Login did not succeed, error: ${e.message}")
+            false
+        } catch (e: DeniedException) {
+            io.err("Login did not succeed, error: ${e.message}")
+            false
+        }
+    }
+
+    private fun resolveUsername(stored: Credentials): String {
+        username?.let { return it }
+        val default = (stored as? Credentials.Basic)?.username?.ifEmpty { null }
+        val answer = io.prompt(if (default != null) "Username ($default): " else "Username: ")
+            ?: throw CliExecutionError(
+                "cannot perform an interactive login from a non-TTY device (use --username with --password-stdin)",
+            )
+        return answer.trim().ifEmpty { default } ?: throw CliExecutionError("username is required")
+    }
+
+    private fun resolvePassword(): String {
+        val secret = when {
+            password != null -> password!!
+
+            passwordStdin || !io.stdinIsTerminal() -> io.readStdin().trimEnd('\r', '\n')
+
+            else -> io.promptPassword("Password: ")
+                ?: throw CliExecutionError("cannot perform an interactive login from a non-TTY device (use --password-stdin)")
+        }
+        if (secret.isEmpty()) throw CliExecutionError("password is required")
+        return secret
+    }
+}
+
+/** Terminal and stdin access of [LoginCommand]. */
+internal interface LoginIo {
+    /** Whether stdin is a terminal; if not, a needed password is read from stdin. */
+    fun stdinIsTerminal(): Boolean
+
+    fun readStdin(): String
+
+    /** Asks for a line on the terminal, `null` if there is no terminal. */
+    fun prompt(text: String): String?
+
+    /** Asks for a secret on the terminal without echo, `null` if there is no terminal. */
+    fun promptPassword(text: String): String?
+
+    fun out(line: String) = println(line)
+
+    fun err(line: String) = System.err.println(line)
+
+    object Default : LoginIo {
+        override fun stdinIsTerminal(): Boolean = runCatching {
+            ProcessBuilder("sh", "-c", "[ -t 0 ]")
+                .redirectInput(ProcessBuilder.Redirect.INHERIT)
+                .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                .start()
+                .waitFor() == 0
+        }.getOrElse { System.console() != null }
+
+        override fun readStdin(): String = System.`in`.bufferedReader().readText()
+
+        override fun prompt(text: String): String? = terminal()?.readLine("%s", text)
+
+        override fun promptPassword(text: String): String? = terminal()?.readPassword("%s", text)?.let(::String)
+
+        private fun terminal() = System.console()?.takeIf { it.isTerminal }
+    }
+}
+
+private suspend fun verifyAgainstRegistry(registry: Registry, creds: Credentials, insecure: Boolean) {
+    RegistryClient {
+        credentials { provider { creds } }
+        if (insecure) {
+            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+        }
+    }.suspending().use { client ->
+        client.verifyCredentials(registry)
     }
 }
