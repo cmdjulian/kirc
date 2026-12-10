@@ -274,7 +274,7 @@ internal class Authorizer(
             null
         } ?: throw invalid("not a JSON object")
         fun field(name: String) = (json[name] as? JsonPrimitive)?.takeIf { it.isString || it.contentOrNull != null }
-            // access_token is the OAuth2 name and wins over the Docker name `token`, like Docker does.
+        // access_token is the OAuth2 name and wins over the Docker name `token`, like Docker does.
         val value = field("access_token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: field("token")?.contentOrNull?.takeIf { it.isNotEmpty() }
             ?: throw invalid("no token")

@@ -18,7 +18,7 @@ kover = "0.9.11"
 sonarqube = "7.6.0.18749"
 # ktlint 2.0 (alpha, new group io.github.ktlint.core) is the first release whose parser reads Kotlin 2.5 syntax (name-based
 # and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
-ktlint = "2.0.0-ALPHA-5"
+ktlint = "2.0.0"
 clikt = "5.2.1"
 owasp-dependencycheck = "13.0.0"
 test-logger = "4.0.0"
