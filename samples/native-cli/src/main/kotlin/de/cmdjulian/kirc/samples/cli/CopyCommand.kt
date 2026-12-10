@@ -34,10 +34,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         "--include-referrers",
         help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures)",
     ).flag()
-    private val format: String? by option("-f", "--format", help = "Manifest/archive format (oci, v2s2, v2s1)").choice(
+    private val format: String? by option(
+        "-f",
+        "--format",
+        help = "Archive format (docker, oci, legacy)",
+    ).choice(
+        "docker",
         "oci",
-        "v2s2",
-        "v2s1",
+        "legacy",
     )
     private val destCompress: Boolean by option("--dest-compress", help = "Compress destination archive layers").flag()
     private val destCompressFormat: String? by option(
@@ -56,19 +60,23 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     override fun help(context: Context): String = "Copy a single image (tag or digest) from SOURCE to DESTINATION."
 
     override fun helpEpilog(context: Context): String = """
-        |**Transports** (unprefixed defaults to registry):
+        |**Locations** (unprefixed paths and registry references are auto-detected):
         |
-        || Prefix | Target | Example |
+        || Prefix / Syntax | Target | Example |
         ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || oci: | Local OCI image layout directory | oci:/tmp/alpine-layout |
+        || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst, or - for stdio) | oci-archive:alpine.tar.zst |
-        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst, or - for stdio) | docker-archive:alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdio) | alpine.tar.gz |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
         |
+        |**Formats (`-f` / `--format`)**:
+        |- `docker`: Docker 25+ archive (OCI layout + manifest.json, default)
+        |- `oci`: Plain OCI layout archive (no manifest.json)
+        |- `legacy`: Pre-Docker 25 archive (manifest.json + layer.tar, no index)
+        |
         |**Piping (`-`)**:
-        |Use `oci-archive:-` or `docker-archive:-` to stream uncompressed tar over stdout/stdin (progress stays on stderr).
+        |Use `-` (or `archive:-`) to stream uncompressed tar over stdout/stdin (progress stays on stderr).
         |Pipe stdout into `gzip` / `zstd` to compress in the pipeline; on stdin, tar/gzip/zstd is auto-detected.
     """.trimMargin()
 
@@ -123,17 +131,8 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
             }
 
-            src is ImageLocation.RegistryRefLoc && dest is ImageLocation.OciArchive -> {
-                exportArchive(src.reference, dest.path, ArchiveFormat.OCI, filter, resolveCompression(dest.path), renderer)
-            }
-
-            src is ImageLocation.RegistryRefLoc && dest is ImageLocation.DockerArchive -> {
-                val archiveFormat = when (format) {
-                    "oci" -> ArchiveFormat.OCI
-                    "v2s1" -> ArchiveFormat.LEGACY
-                    else -> ArchiveFormat.DOCKER_25
-                }
-                exportArchive(src.reference, dest.path, archiveFormat, filter, resolveCompression(dest.path), renderer)
+            src is ImageLocation.RegistryRefLoc && dest is ImageLocation.Archive -> {
+                exportArchive(src.reference, dest.path, resolveArchiveFormat(), filter, resolveCompression(dest.path), renderer)
             }
 
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.DockerDaemonLoc -> {
@@ -179,18 +178,10 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
             }
 
-            (src is ImageLocation.OciArchive || src is ImageLocation.DockerArchive) && dest is ImageLocation.RegistryRefLoc -> {
-                val archivePath = when (src) {
-                    is ImageLocation.OciArchive -> src.path
-                    is ImageLocation.DockerArchive -> src.path
-                }
-                val tagName = when (src) {
-                    is ImageLocation.OciArchive -> src.tag
-                    is ImageLocation.DockerArchive -> src.tag
-                }
+            src is ImageLocation.Archive && dest is ImageLocation.RegistryRefLoc -> {
                 createClient(destAuth, destTls.verifyTls, authfile).use { client ->
-                    withArchive(archivePath) { archive ->
-                        val image = if (tagName != null) archive.image(tagName) else archive.image()
+                    withArchive(src.path) { archive ->
+                        val image = if (src.tag != null) archive.image(src.tag) else archive.image()
                         val result = client.images().push(
                             dest.reference,
                             image.source(),
@@ -222,22 +213,18 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
             }
 
-            (src is ImageLocation.OciArchive || src is ImageLocation.DockerArchive) && dest is ImageLocation.DockerDaemonLoc -> {
-                val archivePath = when (src) {
-                    is ImageLocation.OciArchive -> src.path
-                    is ImageLocation.DockerArchive -> src.path
-                }
+            src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc -> {
                 SuspendingDockerDaemon.connect().use { daemon ->
-                    if (archivePath == STDIN_STDOUT_PATH) {
+                    if (src.path == STDIN_STDOUT_PATH) {
                         daemon.load(System.`in`)
                     } else {
-                        Files.newInputStream(archivePath).use { input ->
+                        Files.newInputStream(src.path).use { input ->
                             daemon.load(input)
                         }
                     }
                 }
                 if (!quiet) {
-                    System.err.println("Loaded $archivePath into Docker daemon")
+                    System.err.println("Loaded ${src.path} into Docker daemon")
                 }
             }
 
@@ -276,29 +263,12 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     renderer.finish("copied", result)
                 }
 
-                is ImageLocation.OciArchive -> {
+                is ImageLocation.Archive -> {
                     val result = exportLocalArchive(
                         source,
                         ref,
                         dest.path,
-                        ArchiveFormat.OCI,
-                        filter,
-                        renderer,
-                    )
-                    renderer.finish("exported", result)
-                }
-
-                is ImageLocation.DockerArchive -> {
-                    val archiveFormat = when (format) {
-                        "oci" -> ArchiveFormat.OCI
-                        "v2s1" -> ArchiveFormat.LEGACY
-                        else -> ArchiveFormat.DOCKER_25
-                    }
-                    val result = exportLocalArchive(
-                        source,
-                        ref,
-                        dest.path,
-                        archiveFormat,
+                        resolveArchiveFormat(),
                         filter,
                         renderer,
                     )
@@ -334,11 +304,9 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
 
             is ImageLocation.DirLoc -> block(DirImageSource(src.path), fallbackRef)
 
-            is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
-                val path = if (src is ImageLocation.OciArchive) src.path else (src as ImageLocation.DockerArchive).path
-                val tag = if (src is ImageLocation.OciArchive) src.tag else (src as ImageLocation.DockerArchive).tag
-                withArchive(path) { archive ->
-                    val image = if (tag != null) archive.image(tag) else archive.image()
+            is ImageLocation.Archive -> {
+                withArchive(src.path) { archive ->
+                    val image = if (src.tag != null) archive.image(src.tag) else archive.image()
                     block(image.source(), image.reference ?: fallbackRef)
                 }
             }
@@ -427,6 +395,13 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
             renderer.finish("exported", result)
         }
+    }
+
+    private fun resolveArchiveFormat(): ArchiveFormat = when (format) {
+        null, "docker" -> ArchiveFormat.DOCKER_25
+        "oci" -> ArchiveFormat.OCI
+        "legacy" -> ArchiveFormat.LEGACY
+        else -> error("unreachable")
     }
 
     private fun resolveCompression(target: Path? = null): Compression? {

@@ -142,24 +142,24 @@ expect '"efficiencyPercent":' "$work/dive.json"
 expect "1 manifests, 2 blobs" "$work/pull.txt"
 [ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
 
-step "copy local-to-local (oci -> dir -> oci-archive -> oci)"
+step "copy local-to-local (oci -> dir -> archive -> oci)"
 "$kirc" copy "oci:$work/pulled" "dir:$work/dir-out" 2> "$work/local-dir.txt"
 expect "1 manifests, 2 blobs" "$work/local-dir.txt"
 [ -f "$work/dir-out/manifest.json" ] && [ -f "$work/dir-out/$layer" ] || fail "dir transport missing files"
-"$kirc" copy "dir:$work/dir-out" "oci-archive:$work/local.tar.gz" 2> "$work/local-arc.txt"
+"$kirc" copy "dir:$work/dir-out" --format oci "$work/local.tar.gz" 2> "$work/local-arc.txt"
 expect "1 manifests, 2 blobs" "$work/local-arc.txt"
-"$kirc" copy "oci-archive:$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
+"$kirc" copy "$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
 expect "1 manifests, 2 blobs" "$work/local-oci.txt"
 [ "$(sha "$work/local-oci/blobs/sha256/$layer")" = "$layer" ] || fail "local-to-local layer differs"
 
 step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect archive"
 for archive in image.tar image.tar.gz image.tar.zst; do
-  "$kirc" copy "$R3/smoke/app:copied" "docker-archive:$work/$archive" 2> "$work/export.txt"
+  "$kirc" copy "$R3/smoke/app:copied" "$work/$archive" 2> "$work/export.txt"
   expect "1 manifests, 2 blobs" "$work/export.txt"
-  "$kirc" inspect --json "docker-archive:$work/$archive" > "$work/inspect-arc.json"
+  "$kirc" inspect --json "$work/$archive" > "$work/inspect-arc.json"
   expect '"Architecture": "amd64"' "$work/inspect-arc.json"
   name=$(echo "$archive" | tr . -)
-  "$kirc" copy "docker-archive:$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
+  "$kirc" copy "$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
   expect "1 manifests, 2 blobs" "$work/import.txt"
 done
 case "$(head -c 4 "$work/image.tar.zst" | od -An -tx1 | tr -d ' ')" in 28b52ffd) ;; *) fail "image.tar.zst is not zstd" ;; esac
@@ -185,10 +185,10 @@ expect '"1"' "$work/basic-tags.json"
 "$kirc" logout --all --authfile "$authfile" > /dev/null
 
 step "pipe archives via stdout/stdin (-)"
-"$kirc" copy "$R3/smoke/app:copied" "docker-archive:-" 2> "$work/pipe-out.txt" | "$kirc" copy "docker-archive:-" "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
+"$kirc" copy "$R3/smoke/app:copied" - 2> "$work/pipe-out.txt" | "$kirc" copy - "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
 expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
 expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
-"$kirc" copy "$R3/smoke/app:copied" "oci-archive:-" 2> /dev/null | "$kirc" inspect --json "oci-archive:-" > "$work/pipe-inspect.json"
+"$kirc" copy "$R3/smoke/app:copied" --format oci - 2> /dev/null | "$kirc" inspect --json - > "$work/pipe-inspect.json"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
 
 step "docker-daemon via dind (tcp:// and http://)"

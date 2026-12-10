@@ -70,7 +70,7 @@ internal class TlsOptions(prefix: String = "") :
 internal class PlatformOptions : OptionGroup(name = "Platform") {
     val platforms: List<String> by option(
         "--platform",
-        help = "Target platform (os/arch[/variant]); repeat to select multiple (default: all)",
+        help = "Target platform (os/arch[/variant]); repeat to select multiple (default: current platform)",
     ).multiple()
 
     fun toFilter(all: Boolean = false): PlatformFilter {
@@ -80,7 +80,7 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
         }
         val parsed = platforms.map(::parsePlatform)
         return when (parsed.size) {
-            0 -> PlatformFilter.all()
+            0 -> PlatformFilter.current()
             1 -> PlatformFilter.single(parsed.single())
             else -> PlatformFilter.matching(parsed)
         }

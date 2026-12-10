@@ -8,7 +8,7 @@ import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Target location parsed from a Skopeo-style transport string (`docker://`, `oci:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`, or unprefixed registry reference). */
+/** Target location parsed from a transport string (`docker://`, `oci:`, `dir:`, `archive:`, `docker-daemon:`, or unprefixed path/registry reference). */
 internal sealed interface ImageLocation {
     data class RegistryRefLoc(val reference: ImageReference) : ImageLocation
 
@@ -16,9 +16,7 @@ internal sealed interface ImageLocation {
 
     data class DirLoc(val path: Path) : ImageLocation
 
-    data class OciArchive(val path: Path, val tag: String?) : ImageLocation
-
-    data class DockerArchive(val path: Path, val tag: String?) : ImageLocation
+    data class Archive(val path: Path, val tag: String?) : ImageLocation
 
     data class DockerDaemonLoc(val reference: ImageReference) : ImageLocation
 }
@@ -49,24 +47,17 @@ private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): Im
         ImageLocation.DirLoc(Path.of(path))
     }
 
-    raw.startsWith("oci-archive:") -> {
-        val (path, tag) = splitPathAndTag(raw.removePrefix("oci-archive:"))
-        ImageLocation.OciArchive(Path.of(path), tag)
-    }
-
-    raw.startsWith("docker-archive:") -> {
-        val (path, tag) = splitPathAndTag(raw.removePrefix("docker-archive:"))
-        ImageLocation.DockerArchive(Path.of(path), tag)
+    raw.startsWith("archive:") -> {
+        val (path, tag) = splitPathAndTag(raw.removePrefix("archive:"))
+        ImageLocation.Archive(Path.of(path), tag)
     }
 
     else -> detectUnprefixedLocation(raw, isDestination)
 }
 
 private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
-    "docker-archieve" to "docker-archive",
-    "docker-archiv" to "docker-archive",
-    "oci-archieve" to "oci-archive",
-    "oci-archiv" to "oci-archive",
+    "archieve" to "archive",
+    "archiv" to "archive",
     "docker-deamon" to "docker-daemon",
     "docker-daemond" to "docker-daemon",
     "dockr" to "docker",
@@ -81,11 +72,7 @@ private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
  * written as a plain tar under a misleading name, so it is rejected up front.
  */
 private fun rejectUnsupportedCompression(location: ImageLocation) {
-    val path = when (location) {
-        is ImageLocation.DockerArchive -> location.path
-        is ImageLocation.OciArchive -> location.path
-        else -> return
-    }
+    val path = (location as? ImageLocation.Archive)?.path ?: return
     val lower = path.toString().lowercase()
     if (BZIP2_EXTENSIONS.any { lower.endsWith(it) }) {
         throw UsageError("bzip2 is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
@@ -117,6 +104,8 @@ private fun looksLikeLocalPath(raw: String, candidate: Path?): Boolean = raw.sta
  * so user data is never clobbered by accident.
  */
 private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): ImageLocation {
+    if (raw == "-") return ImageLocation.Archive(Path.of("-"), null)
+
     val colonIdx = raw.indexOf(':')
     if (colonIdx > 0) {
         val scheme = raw.substring(0, colonIdx)
@@ -139,10 +128,10 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
     val candidate = parsedPath ?: throw UsageError("invalid local path: $raw")
 
     if (Files.isRegularFile(candidate)) {
-        if (!isDestination) return ImageLocation.OciArchive(candidate, null)
-        if (hasArchiveExt) return ImageLocation.DockerArchive(candidate, null)
+        if (!isDestination) return ImageLocation.Archive(candidate, null)
+        if (hasArchiveExt) return ImageLocation.Archive(candidate, null)
         throw UsageError(
-            "refusing to overwrite existing file $raw (use docker-archive:$raw or oci-archive:$raw to replace it)",
+            "refusing to overwrite existing file $raw (use archive:$raw to replace it)",
         )
     }
     if (Files.isDirectory(candidate)) {
@@ -165,7 +154,7 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
 
     if (isDestination) {
         return if (hasArchiveExt) {
-            ImageLocation.DockerArchive(candidate, null)
+            ImageLocation.Archive(candidate, null)
         } else {
             ImageLocation.OciDir(candidate, null)
         }
