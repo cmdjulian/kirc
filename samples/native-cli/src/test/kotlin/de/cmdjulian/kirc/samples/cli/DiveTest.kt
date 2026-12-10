@@ -637,4 +637,177 @@ class DiveTest {
         // Ids that cannot fit even the widened column are visibly cut, never silently shortened
         frame shouldContain "9223372036854775807:… "
     }
+
+    @Test
+    fun `side-by-side left column shrinks layers pane to fit and separates sections with blank lines`() {
+        val l0 = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 500L,
+            command = "RUN echo " + "x".repeat(120),
+            entries = listOf(TarFileEntry("tmp/dup.bin", "dup.bin", isDir = false, size = 500L, mode = 0b110_100_100, uid = 0, gid = 0)),
+        )
+        val l1 = LayerInput(
+            index = 1,
+            digest = "sha256:" + "b".repeat(64),
+            sizeBytes = 500L,
+            command = "RUN overwrite",
+            entries = listOf(TarFileEntry("tmp/dup.bin", "dup.bin", isDir = false, size = 500L, mode = 0b110_100_100, uid = 0, gid = 0)),
+        )
+        val state = DiveState(buildDiveAnalysis("example/compact:1.0", "sha256:cfg", "amd64", "linux", listOf(l0, l1)))
+        val frame = renderFrame(state, 160, 45, Terminal(ansiLevel = AnsiLevel.NONE))
+
+        // Extract left-pane rows before the cursor positioning for the vertical divider
+        val leftRows = frame.split(Regex("\u001B\\[\\d+;1H"))
+            .drop(1)
+            .take(44)
+            .map { it.substringBefore("\u001B[").trimEnd() }
+
+        val layersIdx = leftRows.indexOfFirst { it.contains("Layers") }
+        val layerDetailsIdx = leftRows.indexOfFirst { it.contains("Layer Details") }
+        val imageDetailsIdx = leftRows.indexOfFirst { it.contains("Image Details") }
+
+        // 2 layers = 1 title + 1 header + 2 rows = 4 rows, plus 1 blank separator line before Layer Details
+        (layerDetailsIdx - layersIdx) shouldBe 5
+        leftRows[layerDetailsIdx - 1] shouldBe ""
+        // Wrapped Command in Layer Details must be followed by a blank separator line before Image Details
+        leftRows[imageDetailsIdx - 1] shouldBe ""
+
+        frame shouldContain "Top Wasted Paths:"
+        frame shouldContain "Count  Total Space  Path"
+        frame shouldContain "/tmp/dup.bin"
+    }
+
+    @Test
+    fun `layer details height is fixed across layers and tab cycles to scrollable image details`() {
+        val entries = (1..25).map { i ->
+            TarFileEntry(
+                path = "var/cache/file-$i.bin",
+                name = "file-$i.bin",
+                isDir = false,
+                size = (30 - i).toLong() * 100L,
+                mode = 0b110_100_100,
+                uid = 0,
+                gid = 0,
+            )
+        }
+        val l0 = LayerInput(0, "sha256:" + "a".repeat(64), 1000L, "RUN echo " + "x".repeat(180), entries)
+        val l1 = LayerInput(1, "sha256:" + "b".repeat(64), 1000L, "RUN short", entries)
+        val state = DiveState(buildDiveAnalysis("example/scroll:1.0", "sha256:cfg", "amd64", "linux", listOf(l0, l1)))
+
+        fun imageDetailsRow(frame: String): Int = frame.split(Regex("\u001B\\[\\d+;1H"))
+            .drop(1)
+            .take(27)
+            .map { it.substringBefore("\u001B[").trimEnd() }
+            .indexOfFirst { it.contains("Image Details") }
+
+        val frameOnShortLayer = renderFrame(state, 140, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        val imgRowShort = imageDetailsRow(frameOnShortLayer)
+
+        // Switch to layer 0 (long wrapped command) — Image Details must stay on the exact same row
+        state.handleKey(DiveKey.Up) shouldBe true
+        val frameOnLongLayer = renderFrame(state, 140, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        imageDetailsRow(frameOnLongLayer) shouldBe imgRowShort
+
+        // Tab cycles LAYERS -> FILES -> IMAGE_DETAILS -> LAYERS
+        state.focus shouldBe FocusPane.LAYERS
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.IMAGE_DETAILS
+
+        // Bottom wasted path is initially off-screen; End / Down / j scrolls Image Details to reveal it
+        frameOnLongLayer.contains("/var/cache/file-25.bin") shouldBe false
+        state.handleKey(DiveKey.End) shouldBe true
+        val scrolledFrame = renderFrame(state, 140, 28, Terminal(ansiLevel = AnsiLevel.NONE))
+        scrolledFrame shouldContain "/var/cache/file-25.bin"
+
+        state.handleKey(DiveKey.Home) shouldBe true
+        state.imageDetailsScroll shouldBe 0
+        state.handleKey(DiveKey.Char('j')) shouldBe true
+        state.imageDetailsScroll shouldBe 1
+        state.handleKey(DiveKey.Char('k')) shouldBe true
+        state.imageDetailsScroll shouldBe 0
+
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.LAYERS
+    }
+
+    @Test
+    fun `compact layout keeps tab in scope and layout resize preserves current focus`() {
+        val layer = LayerInput(
+            index = 0,
+            digest = "sha256:" + "a".repeat(64),
+            sizeBytes = 100L,
+            command = "RUN echo ok",
+            entries = listOf(TarFileEntry("etc/hosts", "hosts", isDir = false, size = 100L, mode = 0b110_100_100, uid = 0, gid = 0)),
+        )
+        val state = DiveState(buildDiveAnalysis("example/compact:1.0", "sha256:cfg", "amd64", "linux", listOf(layer)))
+        val terminal = Terminal(ansiLevel = AnsiLevel.NONE)
+
+        // Render in compact/stacked mode: Tab only cycles LAYERS <-> FILES
+        renderFrame(state, 90, 28, terminal)
+        state.focus shouldBe FocusPane.LAYERS
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.LAYERS
+
+        // Pressing 'd' opens details and selects IMAGE_DETAILS; Tab stays there; 'd' restores previous focus
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        state.handleKey(DiveKey.Char('d')) shouldBe true
+        state.focus shouldBe FocusPane.IMAGE_DETAILS
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.IMAGE_DETAILS
+        state.handleKey(DiveKey.Char('d')) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+
+        // Resizing from wide (with IMAGE_DETAILS focused) to compact shows details page and keeps focus
+        renderFrame(state, 140, 28, terminal)
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.IMAGE_DETAILS
+        val compactFromDetails = renderFrame(state, 90, 28, terminal)
+        state.focus shouldBe FocusPane.IMAGE_DETAILS
+        compactFromDetails shouldContain "Layer Details"
+        compactFromDetails shouldContain "Image Details"
+
+        // Resizing from wide (with FILES focused) to compact stays in explorer
+        renderFrame(state, 140, 28, terminal)
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.LAYERS
+        state.handleKey(DiveKey.Tab) shouldBe true
+        state.focus shouldBe FocusPane.FILES
+        val compactFromFiles = renderFrame(state, 90, 28, terminal)
+        state.focus shouldBe FocusPane.FILES
+        compactFromFiles shouldContain "Current Layer Contents"
+    }
+
+    @Test
+    fun `resizing from small back to large terminal resets layerScroll so all fitting layers show`() {
+        val layers = (0 until 7).map { idx ->
+            LayerInput(
+                index = idx,
+                digest = "sha256:" + idx.toString().repeat(64).take(64),
+                sizeBytes = 100L,
+                command = "RUN step-$idx",
+                entries = listOf(
+                    TarFileEntry("f$idx.txt", "f$idx.txt", isDir = false, size = 100L, mode = 0b110_100_100, uid = 0, gid = 0),
+                ),
+            )
+        }
+        val state = DiveState(buildDiveAnalysis("example/resize:1.0", "sha256:cfg", "amd64", "linux", layers))
+        val terminal = Terminal(ansiLevel = AnsiLevel.NONE)
+
+        // Small/compact terminal: last layer (#6) is selected so layerScroll > 0
+        val smallFrame = renderFrame(state, 90, 16, terminal)
+        smallFrame shouldContain "#6"
+        (state.layerScroll > 0) shouldBe true
+
+        // Grow back to large terminal: all 7 layers fit, so layerScroll must reset to 0 (#0 visible)
+        val largeFrame = renderFrame(state, 160, 40, terminal)
+        state.layerScroll shouldBe 0
+        largeFrame shouldContain "#0"
+        largeFrame shouldContain "#6"
+    }
 }

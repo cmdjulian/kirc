@@ -85,7 +85,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         val dest = parseImageLocation(destinationRaw, isDestination = true)
         val filter = platform.toFilter(all)
         val finalizingLabel = when (dest) {
-            is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> "finalizing archive..."
+            is ImageLocation.Archive -> "finalizing archive..."
             is ImageLocation.DockerDaemonLoc -> "loading into daemon..."
             is ImageLocation.RegistryRefLoc -> "writing manifest..."
             is ImageLocation.OciDir, is ImageLocation.DirLoc -> "writing layout..."

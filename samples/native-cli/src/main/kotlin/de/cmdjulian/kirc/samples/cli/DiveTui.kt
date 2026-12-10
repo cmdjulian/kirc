@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 
 internal enum class FocusPane {
     LAYERS,
+    IMAGE_DETAILS,
     FILES,
 }
 
@@ -64,6 +65,9 @@ internal class DiveState(val analysis: DiveAnalysis) {
     var focus: FocusPane = FocusPane.LAYERS
     var selectedLayerIndex: Int = (analysis.layers.size - 1).coerceAtLeast(0)
     var layerScroll: Int = 0
+    var imageDetailsScroll: Int = 0
+    var lastImageDetailsTotalLines: Int = 0
+    var lastImageDetailsPageSize: Int = 10
     var selectedFileIndex: Int = 0
     var fileScroll: Int = 0
     var viewMode: TreeViewMode = TreeViewMode.AGGREGATED
@@ -75,6 +79,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
     var lastRenderWidth: Int = 120
     var lastLeftWidth: Int = 54
     var showStackedDetails: Boolean = false
+    var preDetailsFocus: FocusPane = FocusPane.LAYERS
     var showHelpPopup: Boolean = false
     val expandedPaths: MutableSet<String> = hashSetOf("")
 
@@ -175,7 +180,20 @@ internal class DiveState(val analysis: DiveAnalysis) {
             DiveKey.CtrlC, DiveKey.Char('q'), DiveKey.Char('Q') -> return false
 
             DiveKey.Tab -> {
-                focus = if (focus == FocusPane.LAYERS) FocusPane.FILES else FocusPane.LAYERS
+                val stacked = lastRenderWidth < STACKED_LAYOUT_THRESHOLD
+                focus = if (stacked) {
+                    when {
+                        showStackedDetails || focus == FocusPane.IMAGE_DETAILS -> focus
+                        focus == FocusPane.LAYERS -> FocusPane.FILES
+                        else -> FocusPane.LAYERS
+                    }
+                } else {
+                    when (focus) {
+                        FocusPane.LAYERS -> FocusPane.FILES
+                        FocusPane.FILES -> FocusPane.IMAGE_DETAILS
+                        FocusPane.IMAGE_DETAILS -> FocusPane.LAYERS
+                    }
+                }
             }
 
             DiveKey.CtrlA, DiveKey.Char('a'), DiveKey.Char('A') -> {
@@ -208,7 +226,18 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
             DiveKey.Char('c'), DiveKey.Char('C') -> collapseAllDirs()
 
-            DiveKey.Char('d'), DiveKey.Char('D') -> showStackedDetails = !showStackedDetails
+            DiveKey.Char('d'), DiveKey.Char('D') -> {
+                if (showStackedDetails || focus == FocusPane.IMAGE_DETAILS) {
+                    showStackedDetails = false
+                    if (focus == FocusPane.IMAGE_DETAILS) {
+                        focus = preDetailsFocus
+                    }
+                } else {
+                    preDetailsFocus = focus
+                    showStackedDetails = true
+                    focus = FocusPane.IMAGE_DETAILS
+                }
+            }
 
             DiveKey.Char('?') -> showHelpPopup = true
 
@@ -221,9 +250,23 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
             DiveKey.Down, DiveKey.Char('j') -> moveSelection(1, filePageSize, layerPageSize)
 
-            DiveKey.PageUp -> moveSelection(-(if (focus == FocusPane.FILES) filePageSize else layerPageSize), filePageSize, layerPageSize)
+            DiveKey.PageUp -> {
+                val page = when (focus) {
+                    FocusPane.FILES -> filePageSize
+                    FocusPane.IMAGE_DETAILS -> lastImageDetailsPageSize
+                    FocusPane.LAYERS -> layerPageSize
+                }
+                moveSelection(-page, filePageSize, layerPageSize)
+            }
 
-            DiveKey.PageDown -> moveSelection(if (focus == FocusPane.FILES) filePageSize else layerPageSize, filePageSize, layerPageSize)
+            DiveKey.PageDown -> {
+                val page = when (focus) {
+                    FocusPane.FILES -> filePageSize
+                    FocusPane.IMAGE_DETAILS -> lastImageDetailsPageSize
+                    FocusPane.LAYERS -> layerPageSize
+                }
+                moveSelection(page, filePageSize, layerPageSize)
+            }
 
             DiveKey.Home -> moveSelection(Int.MIN_VALUE / 2, filePageSize, layerPageSize)
 
@@ -263,22 +306,31 @@ internal class DiveState(val analysis: DiveAnalysis) {
     }
 
     private fun moveSelection(delta: Int, filePageSize: Int, layerPageSize: Int) {
-        if (focus == FocusPane.LAYERS) {
-            val count = analysis.layers.size
-            if (count == 0) return
-            val next = (selectedLayerIndex + delta).coerceIn(0, count - 1)
-            if (next != selectedLayerIndex) {
-                selectedLayerIndex = next
-                autoExpandCurrentLayer()
+        when (focus) {
+            FocusPane.LAYERS -> {
+                val count = analysis.layers.size
+                if (count == 0) return
+                val next = (selectedLayerIndex + delta).coerceIn(0, count - 1)
+                if (next != selectedLayerIndex) {
+                    selectedLayerIndex = next
+                    autoExpandCurrentLayer()
+                }
+                layerScroll = adjustScroll(selectedLayerIndex, layerScroll, layerPageSize)
+                selectedFileIndex = 0
+                fileScroll = 0
             }
-            layerScroll = adjustScroll(selectedLayerIndex, layerScroll, layerPageSize)
-            selectedFileIndex = 0
-            fileScroll = 0
-        } else {
-            val rows = visibleRows()
-            if (rows.isEmpty()) return
-            selectedFileIndex = (selectedFileIndex + delta).coerceIn(0, rows.size - 1)
-            fileScroll = adjustScroll(selectedFileIndex, fileScroll, filePageSize)
+
+            FocusPane.IMAGE_DETAILS -> {
+                val maxScroll = (lastImageDetailsTotalLines - lastImageDetailsPageSize).coerceAtLeast(0)
+                imageDetailsScroll = (imageDetailsScroll + delta).coerceIn(0, maxScroll)
+            }
+
+            FocusPane.FILES -> {
+                val rows = visibleRows()
+                if (rows.isEmpty()) return
+                selectedFileIndex = (selectedFileIndex + delta).coerceIn(0, rows.size - 1)
+                fileScroll = adjustScroll(selectedFileIndex, fileScroll, filePageSize)
+            }
         }
     }
 
@@ -380,12 +432,14 @@ internal class DiveState(val analysis: DiveAnalysis) {
     }
 }
 
-private fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int): Int {
+private fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int, totalItems: Int = Int.MAX_VALUE): Int {
     val size = pageSize.coerceAtLeast(1)
+    val maxScroll = (totalItems - size).coerceAtLeast(0)
+    val clamped = currentScroll.coerceIn(0, maxScroll)
     return when {
-        selected < currentScroll -> selected
-        selected >= currentScroll + size -> selected - size + 1
-        else -> currentScroll
+        selected < clamped -> selected
+        selected >= clamped + size -> selected - size + 1
+        else -> clamped
     }
 }
 
@@ -620,10 +674,20 @@ internal object DiveTui {
                     needsRender = true
                 }
 
-                val (layersPageSize, filesPageSize) = computePageSizes(width, height)
+                val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
                 if (needsRender) {
-                    state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, layersPageSize)
-                    state.fileScroll = adjustScroll(state.selectedFileIndex, state.fileScroll, filesPageSize)
+                    state.layerScroll = adjustScroll(
+                        state.selectedLayerIndex,
+                        state.layerScroll,
+                        layersPageSize,
+                        state.analysis.layers.size,
+                    )
+                    state.fileScroll = adjustScroll(
+                        state.selectedFileIndex,
+                        state.fileScroll,
+                        filesPageSize,
+                        state.visibleRows().size,
+                    )
 
                     val frame = buildString {
                         if (resized) append("\u001B[2J")
@@ -708,19 +772,20 @@ internal object DiveTui {
 
 private const val STACKED_LAYOUT_THRESHOLD = 110
 
-private fun computePageSizes(width: Int, height: Int): Pair<Int, Int> {
+private fun computePageSizes(width: Int, height: Int, layerCount: Int = Int.MAX_VALUE): Pair<Int, Int> {
     val w = width.coerceAtLeast(50)
     val h = height.coerceAtLeast(16)
     val bodyHeight = h - 1
     return if (w < STACKED_LAYOUT_THRESHOLD) {
-        val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val maxLayers = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val layersHeight = minOf(maxLayers, (layerCount + 2).coerceAtLeast(3))
         val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
         val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
         val layersPage = (layersHeight - 2).coerceAtLeast(2)
         val filesPage = (filesHeight - if (filesHeight >= 8) 4 else 2).coerceAtLeast(3)
         layersPage to filesPage
     } else {
-        val layersHeight = sideBySideLayersHeight(bodyHeight)
+        val layersHeight = sideBySideLayersHeight(bodyHeight, layerCount)
         val layersPage = (layersHeight - 2).coerceAtLeast(3)
         val filesPage = (bodyHeight - if (bodyHeight >= 8) 4 else 2).coerceAtLeast(4)
         layersPage to filesPage
@@ -728,10 +793,14 @@ private fun computePageSizes(width: Int, height: Int): Pair<Int, Int> {
 }
 
 /**
- * Height of the layers pane in the side-by-side layout. The upper bound is clamped so the range never
- * becomes empty on short terminals (body height below 17 rows).
+ * Height of the layers pane in the side-by-side layout. Shrinks to fit when there are fewer layers
+ * than the budget, and clamps the upper bound so short terminals (body height below 17 rows) never
+ * produce an empty range.
  */
-private fun sideBySideLayersHeight(bodyHeight: Int): Int = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
+private fun sideBySideLayersHeight(bodyHeight: Int, layerCount: Int = Int.MAX_VALUE): Int {
+    val maxHeight = (bodyHeight * 0.42).toInt().coerceIn(5, (bodyHeight - 12).coerceAtLeast(5))
+    return minOf(maxHeight, (layerCount + 2).coerceAtLeast(3))
+}
 
 internal fun renderFrame(
     state: DiveState,
@@ -741,6 +810,7 @@ internal fun renderFrame(
 ): String {
     val w = width.coerceAtLeast(50)
     val h = height.coerceAtLeast(16)
+    state.lastRenderWidth = w
     if (w < STACKED_LAYOUT_THRESHOLD) {
         return renderStackedFrame(state, w, h, terminal)
     }
@@ -748,18 +818,29 @@ internal fun renderFrame(
     val desiredLeftWidth = state.splitPercent?.let { w * it / 100 } ?: autoLeftWidth
     val maxLeftWidth = maxLeftPaneWidth(w)
     val leftWidth = desiredLeftWidth.coerceIn(30, maxLeftWidth)
-    state.lastRenderWidth = w
     state.lastLeftWidth = leftWidth
     val rightWidth = (w - leftWidth - 1).coerceAtLeast(24)
     val bodyHeight = h - 1
 
-    val layersHeight = sideBySideLayersHeight(bodyHeight)
-    val layerDetailsHeight = (bodyHeight * 0.22).toInt().coerceIn(5, 10)
-    val imageDetailsHeight = (bodyHeight - layersHeight - layerDetailsHeight).coerceAtLeast(6)
+    val layersHeight = sideBySideLayersHeight(bodyHeight, state.analysis.layers.size)
+    val sepAfterLayers = if (bodyHeight - layersHeight >= 12) 1 else 0
+    val remainingAfterLayers = (bodyHeight - layersHeight - sepAfterLayers).coerceAtLeast(1)
 
+    val maxLayerDetailsContent = maxLayerDetailsContentLines(state.analysis, leftWidth)
+    val maxLayerDetails = minOf(
+        (bodyHeight * 0.32).toInt().coerceAtLeast(8),
+        (remainingAfterLayers - 6).coerceAtLeast(4),
+    )
+    val layerDetailsHeight = (1 + maxLayerDetailsContent).coerceIn(minOf(4, maxLayerDetails), maxLayerDetails)
+    val sepAfterLayerDetails = if (remainingAfterLayers - layerDetailsHeight >= 7) 1 else 0
+    val imageDetailsHeight = (remainingAfterLayers - layerDetailsHeight - sepAfterLayerDetails).coerceAtLeast(1)
+
+    val blankRow = " ".repeat(leftWidth)
     val leftLines = ArrayList<String>(bodyHeight)
     leftLines += renderLayersPane(state, leftWidth, layersHeight, terminal)
+    if (sepAfterLayers > 0) leftLines += blankRow
     leftLines += renderLayerDetailsPane(state, leftWidth, layerDetailsHeight, terminal)
+    if (sepAfterLayerDetails > 0) leftLines += blankRow
     leftLines += renderImageDetailsPane(state, leftWidth, imageDetailsHeight, terminal)
 
     val rightLines = renderFilesPane(state, rightWidth, bodyHeight, terminal)
@@ -785,13 +866,20 @@ private fun maxLeftPaneWidth(totalWidth: Int): Int = (totalWidth - (totalWidth *
 
 private fun renderStackedFrame(state: DiveState, width: Int, height: Int, terminal: Terminal): String {
     val bodyHeight = height - 1
-    val lines = if (state.showStackedDetails) {
-        val layerDetailsHeight = (bodyHeight * 0.35).toInt().coerceIn(6, 12)
-        val imageDetailsHeight = (bodyHeight - layerDetailsHeight).coerceAtLeast(8)
-        renderLayerDetailsPane(state, width, layerDetailsHeight, terminal) +
-            renderImageDetailsPane(state, width, imageDetailsHeight, terminal)
+    val lines = if (state.showStackedDetails || state.focus == FocusPane.IMAGE_DETAILS) {
+        val maxLayerDetailsContent = maxLayerDetailsContentLines(state.analysis, width)
+        val maxLayerDetails = (bodyHeight * 0.35).toInt().coerceIn(6, 12)
+        val layerDetailsHeight = (1 + maxLayerDetailsContent).coerceIn(minOf(4, maxLayerDetails), maxLayerDetails)
+        val sepAfterLayerDetails = if (bodyHeight - layerDetailsHeight >= 9) 1 else 0
+        val imageDetailsHeight = (bodyHeight - layerDetailsHeight - sepAfterLayerDetails).coerceAtLeast(8)
+        buildList {
+            addAll(renderLayerDetailsPane(state, width, layerDetailsHeight, terminal))
+            if (sepAfterLayerDetails > 0) add(" ".repeat(width))
+            addAll(renderImageDetailsPane(state, width, imageDetailsHeight, terminal))
+        }
     } else {
-        val layersHeight = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val maxLayers = (bodyHeight * 0.30).toInt().coerceIn(4, (bodyHeight - 10).coerceAtLeast(4))
+        val layersHeight = minOf(maxLayers, (state.analysis.layers.size + 2).coerceAtLeast(3))
         val detailsHeight = (bodyHeight * 0.20).toInt().coerceIn(4, 7)
         val filesHeight = (bodyHeight - layersHeight - detailsHeight).coerceAtLeast(6)
         renderLayersPane(state, width, layersHeight, terminal) +
@@ -857,6 +945,9 @@ private fun renderLayersPane(state: DiveState, width: Int, height: Int, terminal
 
     val contentRows = (height - 2).coerceAtLeast(0)
     val layers = state.analysis.layers
+    if (contentRows > 0 && layers.isNotEmpty()) {
+        state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, contentRows, layers.size)
+    }
     val maxLayerBytes = layers.maxOfOrNull { it.sizeBytes }?.coerceAtLeast(1L) ?: 1L
 
     for (i in 0 until contentRows) {
@@ -894,37 +985,49 @@ private fun layerBar(sizeBytes: Long, maxBytes: Long, terminal: Terminal, select
     return style(color, " $ch ", terminal)
 }
 
-private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
+private fun maxLayerDetailsContentLines(analysis: DiveAnalysis, width: Int): Int {
+    if (analysis.layers.isEmpty()) return 1
+    val cmdPrefixLen = "Command: ".length
+    val firstMax = (width - cmdPrefixLen).coerceAtLeast(1)
+    return analysis.layers.maxOf { layer ->
+        val cmd = commandText(layer)
+        val cmdLines = if (cmd.length <= firstMax) 1 else 1 + wrapText(cmd.substring(firstMax), width).size
+        3 + cmdLines
+    }
+}
+
+private fun buildLayerDetailsLines(state: DiveState, width: Int, terminal: Terminal): List<String> {
+    val layer = state.currentLayer ?: return listOf(padTruncate("(no layers)", width))
+    val list = ArrayList<String>()
+    list += kvLine("Digest:", layer.digest, width, terminal)
+    list += kvLine("Size:", "${ProgressRenderer.formatBytes(layer.sizeBytes)} (${layer.sizeBytes} bytes)", width, terminal)
+    list += kvLine(
+        "Changes:",
+        "+${layer.addedCount} added, ~${layer.modifiedCount} modified, -${layer.removedCount} removed",
+        width,
+        terminal,
+    )
+    val cmdPrefix = "Command: "
+    val firstMax = (width - cmdPrefix.length).coerceAtLeast(1)
+    val cmd = commandText(layer)
+    if (cmd.length <= firstMax) {
+        val pad = (width - cmdPrefix.length - cmd.length).coerceAtLeast(0)
+        list += "${style(gray, cmdPrefix, terminal)}$cmd${" ".repeat(pad)}"
+    } else {
+        list += "${style(gray, cmdPrefix, terminal)}${cmd.substring(0, firstMax)}"
+        for (chunk in wrapText(cmd.substring(firstMax), width)) {
+            list += padTruncate(chunk, width)
+        }
+    }
+    return list
+}
+
+private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> =
+    renderLayerDetailsPane(buildLayerDetailsLines(state, width, terminal), width, height, terminal)
+
+private fun renderLayerDetailsPane(details: List<String>, width: Int, height: Int, terminal: Terminal): List<String> {
     val lines = ArrayList<String>(height)
     lines += paneTitle("Layer Details", false, width, terminal)
-    val layer = state.currentLayer
-    val details = if (layer == null) {
-        listOf("(no layers)")
-    } else {
-        val list = ArrayList<String>()
-        list += kvLine("Digest:", layer.digest, width, terminal)
-        list += kvLine("Size:", "${ProgressRenderer.formatBytes(layer.sizeBytes)} (${layer.sizeBytes} bytes)", width, terminal)
-        list += kvLine(
-            "Changes:",
-            "+${layer.addedCount} added, ~${layer.modifiedCount} modified, -${layer.removedCount} removed",
-            width,
-            terminal,
-        )
-        val cmdPrefix = "Command: "
-        val firstMax = (width - cmdPrefix.length).coerceAtLeast(1)
-        val cmd = commandText(layer)
-        if (cmd.length <= firstMax) {
-            val pad = (width - cmdPrefix.length - cmd.length).coerceAtLeast(0)
-            list += "${style(gray, cmdPrefix, terminal)}$cmd${" ".repeat(pad)}"
-        } else {
-            list += "${style(gray, cmdPrefix, terminal)}${cmd.substring(0, firstMax)}"
-            for (chunk in wrapText(cmd.substring(firstMax), width)) {
-                list += padTruncate(chunk, width)
-            }
-        }
-        list
-    }
-
     val contentRows = (height - 1).coerceAtLeast(0)
     for (i in 0 until contentRows) {
         lines += details.getOrElse(i) { " ".repeat(width) }
@@ -934,7 +1037,8 @@ private fun renderLayerDetailsPane(state: DiveState, width: Int, height: Int, te
 
 private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, terminal: Terminal): List<String> {
     val lines = ArrayList<String>(height)
-    lines += paneTitle("Image Details", false, width, terminal)
+    val active = state.focus == FocusPane.IMAGE_DETAILS
+    lines += paneTitle("Image Details", active, width, terminal)
     val a = state.analysis
     val effStr = "%.1f%%".format(Locale.ROOT, a.efficiencyPercent)
     val effColor = when {
@@ -959,6 +1063,7 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
 
     if (a.wastedPaths.isNotEmpty()) {
         details += " ".repeat(width)
+        details += style(terminal, padTruncate("Top Wasted Paths:", width)) { bold(it) }
         details += style(terminal, padTruncate("Count  Total Space  Path", width)) { bold(it) }
         for (wp in a.wastedPaths) {
             val c = wp.count.toString().padStart(5)
@@ -969,8 +1074,12 @@ private fun renderImageDetailsPane(state: DiveState, width: Int, height: Int, te
     }
 
     val contentRows = (height - 1).coerceAtLeast(0)
+    state.lastImageDetailsTotalLines = details.size
+    state.lastImageDetailsPageSize = contentRows.coerceAtLeast(1)
+    val maxScroll = (details.size - contentRows).coerceAtLeast(0)
+    state.imageDetailsScroll = state.imageDetailsScroll.coerceIn(0, maxScroll)
     for (i in 0 until contentRows) {
-        lines += details.getOrElse(i) { " ".repeat(width) }
+        lines += details.getOrElse(state.imageDetailsScroll + i) { " ".repeat(width) }
     }
     return lines
 }
@@ -1210,7 +1319,7 @@ private fun renderFooter(state: DiveState, width: Int, terminal: Terminal): Stri
 
 private fun renderHelpPopup(width: Int, height: Int, terminal: Terminal): String {
     val entries = listOf(
-        "Tab" to "Switch focus (Layers / Filetree)",
+        "Tab" to "Switch focus (Layers / Filetree / Image Details)",
         "↑ / ↓ or j / k" to "Move selection up / down",
         "PgUp / PgDn" to "Scroll page up / down",
         "Home / End" to "Jump to top / bottom",
