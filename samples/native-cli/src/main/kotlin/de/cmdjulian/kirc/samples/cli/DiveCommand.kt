@@ -59,15 +59,14 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
     override fun help(context: Context): String = "Explore image layers, file trees, and wasted space interactively (dive-style)."
 
     override fun helpEpilog(context: Context): String = """
-        |**Transports:**
+        |**Locations:**
         |
-        || Prefix | Target | Example |
-        ||---|---|---|
+        || Prefix / Syntax | Target | Example |
+        ||---|---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || oci: | Local OCI image layout directory | oci:/tmp/alpine-layout |
+        || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst, or - for stdin) | oci-archive:alpine.tar.zst |
-        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst, or - for stdin) | docker-archive:alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdin) | alpine.tar.gz |
         || docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
     """.trimMargin()
 
@@ -134,11 +133,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
         }
 
-        is ImageLocation.OciArchive -> {
-            loadArchiveAnalysis(target.path, target.tag, selectedPlatform)
-        }
-
-        is ImageLocation.DockerArchive -> {
+        is ImageLocation.Archive -> {
             loadArchiveAnalysis(target.path, target.tag, selectedPlatform)
         }
 
