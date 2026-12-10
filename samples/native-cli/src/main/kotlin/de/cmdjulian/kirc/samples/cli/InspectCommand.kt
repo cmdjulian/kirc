@@ -32,13 +32,12 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     override fun help(context: Context): String = "Inspect low-level information about an image."
 
     override fun helpEpilog(context: Context): String = """
-        |**Transports:**
+        |**Locations:**
         |
-        || Prefix | Target | Example |
-        ||---|---|---|
+        || Prefix / Syntax | Target | Example |
+        ||---|---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || oci-archive: | OCI archive (.tar, .tar.gz, .tar.zst, or - for stdin) | oci-archive:alpine.tar.zst |
-        || docker-archive: | Docker archive (.tar, .tar.gz, .tar.zst, or - for stdin) | docker-archive:alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdin) | alpine.tar.gz |
     """.trimMargin()
 
     override suspend fun run() {
@@ -182,15 +181,9 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 }
             }
 
-            is ImageLocation.OciArchive, is ImageLocation.DockerArchive -> {
-                val path = when (target) {
-                    is ImageLocation.OciArchive -> target.path
-                    is ImageLocation.DockerArchive -> target.path
-                }
-                val tag = when (target) {
-                    is ImageLocation.OciArchive -> target.tag
-                    is ImageLocation.DockerArchive -> target.tag
-                }
+            is ImageLocation.Archive -> {
+                val path = target.path
+                val tag = target.tag
                 val archive = if (path == STDIN_STDOUT_PATH) {
                     SuspendingImageArchive.open(System.`in`)
                 } else {
@@ -247,7 +240,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 }
             }
 
-            else -> throw UsageError("inspect currently supports registry, oci-archive:, and docker-archive: targets")
+            else -> throw UsageError("inspect currently supports registry and archive targets")
         }
     }
 

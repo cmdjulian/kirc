@@ -2,7 +2,7 @@
 
 A Skopeo + crane-style container registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt (`CoreSuspendingCliktCommand` + `suspend fun main`), compiled to a GraalVM native executable (using `-H:+StaticExecutableWithDynamicLibC` on Linux) without any reachability metadata.
 
-**Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, `docker-daemon:`) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`), rich terminal inspection (`inspect`), and an interactive `dive`-style layer explorer (`dive`) in a single ~48 MB native binary.
+**Main idea:** combine Skopeo's multi-transport transfers (`docker://`, `oci:`, `dir:`, `archive:`, `docker-daemon:`, plus unprefixed `.tar`/`.tar.gz`/`.tar.zst` and directories) and repository mirroring (`sync`) with crane's ergonomic commands (`ls`, `tag`, `mutate`, `index create`), rich terminal inspection (`inspect`), and an interactive `dive`-style layer explorer (`dive`) in a single ~48 MB native binary.
 
 ### Install
 
@@ -32,7 +32,7 @@ kirc ls ecr.eta-1.com --wide                         # catalog with tag counts, 
 # Copy, sync, mutate, tag, and index management
 kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21 -j 8
 kirc copy alpine:3.21 oci:./alpine-layout --platform linux/amd64,linux/arm64
-kirc copy alpine:3.21 docker-archive:alpine.tar.zst
+kirc copy alpine:3.21 alpine.tar.zst
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app --tag-regex '^v5\.'
 kirc tag registry.example.com/team/app:1.0 latest
 kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:1.0
@@ -43,28 +43,28 @@ kirc update --check                                  # check / self-update nativ
 kirc completion zsh
 ```
 
-Default blob parallelism is `-j 8` (benchmarked against local registries on an 8 x 16 MiB multi-layer image: `0.62s` at `-j 1` down to `0.32s` at `-j 8`, plateauing at `0.31s` for `-j 12..16`). Note that `docker-archive:` / `oci-archive:` tar exports write a single sequential tar stream.
+Default blob parallelism is `-j 8` (benchmarked against local registries on an 8 x 16 MiB multi-layer image: `0.62s` at `-j 1` down to `0.32s` at `-j 8`, plateauing at `0.31s` for `-j 12..16`). Note that tar archive exports write a single sequential tar stream.
 
 `kirc mutate` on a multi-platform tag mutates one platform (this machine's, or `--platform`) and pushes a new index to the destination in which only that platform's entry is replaced; the other platforms are kept, and BuildKit attestations of the replaced image are dropped.
 
 ### Piping via stdout / stdin (`-`)
 
-Streamable archive transports (`oci-archive:-` and `docker-archive:-`) write binary archive bytes to `stdout` and keep
+Streamable archive targets (`-` or `archive:-`) write binary archive bytes to `stdout` and keep
 progress/status output on `stderr`:
 
 ```shell
 # Uncompressed tar to stdout -> push to another registry
-kirc copy alpine:3.21 docker-archive:- | kirc copy docker-archive:- mirror.example.com/alpine:3.21
+kirc copy alpine:3.21 - | kirc copy - mirror.example.com/alpine:3.21
 
 # Compress in the pipeline with standard Unix tools
-kirc copy alpine:3.21 oci-archive:- | zstd > alpine.tar.zst
-kirc copy alpine:3.21 docker-archive:- | gzip | docker load
+kirc copy alpine:3.21 --format oci - | zstd > alpine.tar.zst
+kirc copy alpine:3.21 - | gzip | docker load
 
 # Unpack an OCI layout stream into a directory (dir:/oci: are multi-file directories and cannot be raw-streamed)
-kirc copy alpine:3.21 oci-archive:- | tar -xf - -C ./alpine-layout
+kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout
 ```
 
-- **Format**: chosen by the transport prefix (`oci-archive:-` vs `docker-archive:-`, plus `-f/--format oci|v2s2|v2s1` for `docker-archive`).
+- **Format**: chosen via `-f/--format docker|oci|legacy` (`docker` = Docker 25+ OCI layout + `manifest.json`, default; `oci` = plain OCI layout; `legacy` = pre-Docker 25).
 - **Stdout (`-`)**: always streams uncompressed `tar` (pipe to `gzip` or `zstd` if compressed output is needed).
 - **Stdin (`-`)**: compression (`tar`, `.tar.gz`, `.tar.zst`) is auto-detected by magic bytes.
 

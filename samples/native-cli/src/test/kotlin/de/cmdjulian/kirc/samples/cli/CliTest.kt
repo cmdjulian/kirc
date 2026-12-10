@@ -41,21 +41,21 @@ class CliTest {
         val dir = parseImageLocation("dir:/tmp/dir").shouldBeInstanceOf<ImageLocation.DirLoc>()
         dir.path shouldBe Path.of("/tmp/dir")
 
-        val ociArchive = parseImageLocation("oci-archive:/tmp/img.tar.gz").shouldBeInstanceOf<ImageLocation.OciArchive>()
-        ociArchive.path shouldBe Path.of("/tmp/img.tar.gz")
-        ociArchive.tag shouldBe null
+        val archive = parseImageLocation("archive:/tmp/img.tar.gz").shouldBeInstanceOf<ImageLocation.Archive>()
+        archive.path shouldBe Path.of("/tmp/img.tar.gz")
+        archive.tag shouldBe null
 
-        val dockerArchive = parseImageLocation("docker-archive:/tmp/img.tar:app:1").shouldBeInstanceOf<ImageLocation.DockerArchive>()
-        dockerArchive.path shouldBe Path.of("/tmp/img.tar")
-        dockerArchive.tag shouldBe "app:1"
+        val archiveWithTag = parseImageLocation("archive:/tmp/img.tar:app:1").shouldBeInstanceOf<ImageLocation.Archive>()
+        archiveWithTag.path shouldBe Path.of("/tmp/img.tar")
+        archiveWithTag.tag shouldBe "app:1"
 
-        val ociStdout = parseImageLocation("oci-archive:-").shouldBeInstanceOf<ImageLocation.OciArchive>()
-        ociStdout.path shouldBe Path.of("-")
-        ociStdout.tag shouldBe null
+        val archiveStdio = parseImageLocation("archive:-").shouldBeInstanceOf<ImageLocation.Archive>()
+        archiveStdio.path shouldBe Path.of("-")
+        archiveStdio.tag shouldBe null
 
-        val dockerStdout = parseImageLocation("docker-archive:-").shouldBeInstanceOf<ImageLocation.DockerArchive>()
-        dockerStdout.path shouldBe Path.of("-")
-        dockerStdout.tag shouldBe null
+        val bareStdio = parseImageLocation("-").shouldBeInstanceOf<ImageLocation.Archive>()
+        bareStdio.path shouldBe Path.of("-")
+        bareStdio.tag shouldBe null
 
         val daemon = parseImageLocation("docker-daemon:busybox:1.37").shouldBeInstanceOf<ImageLocation.DockerDaemonLoc>()
         daemon.reference.familiarString shouldBe "busybox:1.37"
@@ -70,7 +70,7 @@ class CliTest {
     @Test
     fun `parseImageLocation auto-detects local archives and layout directories`(@TempDir dir: Path) {
         val tar = dir.resolve("app.tar").also { Files.writeString(it, "dummy") }
-        parseImageLocation(tar.toString()).shouldBeInstanceOf<ImageLocation.OciArchive>().path shouldBe tar
+        parseImageLocation(tar.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe tar
 
         val ociDir = Files.createDirectory(dir.resolve("oci-layout-dir")).also {
             Files.writeString(it.resolve("oci-layout"), "{}")
@@ -84,7 +84,7 @@ class CliTest {
 
         val newTar = dir.resolve("new-export.tar.gz")
         parseImageLocation(newTar.toString(), isDestination = true)
-            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe newTar
+            .shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe newTar
 
         val newOciDir = dir.resolve("new-oci-dir")
         parseImageLocation(newOciDir.toString(), isDestination = true)
@@ -113,7 +113,7 @@ class CliTest {
         val binary = dir.resolve("app").also { Files.writeString(it, "binary") }
         shouldThrow<UsageError> {
             parseImageLocation(binary.toString(), isDestination = true)
-        }.message shouldContain "docker-archive:"
+        }.message shouldContain "archive:"
 
         val emptyDir = Files.createDirectory(dir.resolve("empty"))
         parseImageLocation(emptyDir.toString(), isDestination = true)
@@ -131,20 +131,20 @@ class CliTest {
         }.message shouldContain "bzip2 is not supported"
 
         shouldThrow<UsageError> {
-            parseImageLocation("docker-archive:${dir.resolve("alpine.tar.bz2")}", isDestination = true)
+            parseImageLocation("archive:${dir.resolve("alpine.tar.bz2")}", isDestination = true)
         }.message shouldContain "bzip2 is not supported"
 
         val existing = dir.resolve("existing.tar.bz2").also { Files.writeString(it, "dummy") }
         shouldThrow<UsageError> {
-            parseImageLocation("oci-archive:$existing", isDestination = true)
+            parseImageLocation("archive:$existing", isDestination = true)
         }.message shouldContain "bzip2 is not supported"
     }
 
     @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
         shouldThrow<UsageError> {
-            parseImageLocation("docker-archieve:backend.tar")
-        }.message shouldContain "docker-archive:"
+            parseImageLocation("archieve:backend.tar")
+        }.message shouldContain "archive:"
 
         shouldThrow<UsageError> {
             parseImageLocation("missing-image-5.0.4.tar")
@@ -155,9 +155,9 @@ class CliTest {
     fun `parseImageLocation detects Windows-style local paths that do not exist yet`() {
         val drivePath = "C:\\out\\alpine.tar"
         parseImageLocation(drivePath, isDestination = true)
-            .shouldBeInstanceOf<ImageLocation.DockerArchive>().path shouldBe Path.of(drivePath)
+            .shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe Path.of(drivePath)
         parseImageLocation("D:/out/alpine.tar.gz", isDestination = true)
-            .shouldBeInstanceOf<ImageLocation.DockerArchive>()
+            .shouldBeInstanceOf<ImageLocation.Archive>()
         parseImageLocation(".\\layout", isDestination = true)
             .shouldBeInstanceOf<ImageLocation.OciDir>().path shouldBe Path.of(".\\layout")
         parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
