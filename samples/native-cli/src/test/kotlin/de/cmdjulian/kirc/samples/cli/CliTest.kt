@@ -1,11 +1,16 @@
 package de.cmdjulian.kirc.samples.cli
 
+import com.github.ajalt.clikt.core.CoreCliktCommand
 import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.core.parse
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -367,5 +372,28 @@ class CliTest {
         sanitizeForTerminal("a\tb\r\nc", whitespaceAsSpace = true) shouldBe "a b  c"
         sanitizeForTerminal("a\nb", keepNewlines = true) shouldBe "a\nb"
         sanitizeForTerminal("a\nb") shouldBe "a\\x0ab"
+    }
+
+    @Test
+    fun `PlatformOptions defaults to current platform and supports repeatable --platform and --all`() {
+        class Cmd : CoreCliktCommand() {
+            val platform by PlatformOptions()
+            override fun run() = Unit
+        }
+
+        val defaultCmd = Cmd().apply { parse(emptyList()) }
+        defaultCmd.platform.toFilter().toString() shouldBe PlatformFilter.current().toString()
+        defaultCmd.platform.toFilter(all = true).toString() shouldBe PlatformFilter.all().toString()
+
+        val singleCmd = Cmd().apply { parse(listOf("--platform", "linux/arm64")) }
+        singleCmd.platform.toFilter().toString() shouldBe PlatformFilter.single(Platform.parse("linux/arm64")).toString()
+
+        val multiCmd = Cmd().apply { parse(listOf("--platform", "linux/amd64", "--platform", "linux/arm64")) }
+        multiCmd.platform.toFilter().toString() shouldBe
+            PlatformFilter.matching(Platform.parse("linux/amd64"), Platform.parse("linux/arm64")).toString()
+
+        shouldThrow<UsageError> {
+            multiCmd.platform.toFilter(all = true)
+        }
     }
 }
