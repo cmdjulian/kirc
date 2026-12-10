@@ -121,7 +121,7 @@ class SuspendingProgressTest {
         }
         val layers = ImageManifest.parse(image.manifestBytes()).layers.map { it.digest }.toSet()
         byBlob.filterKeys { it in layers }.values.forAll { blob ->
-            blob.first().kind shouldBe STARTED
+            blob.first().kind shouldBe ProgressEvent.Kind.QUEUED
             // a 2 MiB layer sends 4 PROGRESS events: queued behind the stalled lambda, only the latest is kept
             withClue("conflated: $blob") { blob.count { it.kind == PROGRESS } shouldBeLessThanOrEqual 1 }
             blob.lastOrNull { it.kind == PROGRESS }?.bytes?.let { it shouldBe blob.first().total }

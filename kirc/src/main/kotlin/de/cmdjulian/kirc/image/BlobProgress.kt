@@ -8,12 +8,19 @@ import java.io.InputStream
  * Reports the progress of one blob to [listener]. Streams opened again (retries, chunks starting at an offset) report
  * only beyond the highest position reached so far.
  */
-internal class BlobProgress(private val listener: ProgressListener, private val descriptor: Descriptor) {
+internal class BlobProgress(
+    private val listener: ProgressListener,
+    private val descriptor: Descriptor,
+    private val totalBlobs: Int? = null,
+) {
     @Volatile
     private var started = false
 
     @Volatile
     private var reported = 0L
+
+    /** Reports that this blob is queued for transfer. */
+    fun queued() = listener.onProgress(ProgressEvent(ProgressEvent.Kind.QUEUED, descriptor, 0, totalBlobs))
 
     /**
      * Wraps [input], which starts at byte [offset] of the blob: its first read sends [ProgressEvent.Kind.STARTED],
@@ -22,17 +29,17 @@ internal class BlobProgress(private val listener: ProgressListener, private val 
     fun track(input: InputStream, offset: Long = 0): InputStream = Tracking(input, offset)
 
     fun finished(kind: ProgressEvent.Kind) =
-        listener.onProgress(ProgressEvent(kind, descriptor, if (kind == ProgressEvent.Kind.COMPLETED) descriptor.size else 0))
+        listener.onProgress(ProgressEvent(kind, descriptor, if (kind == ProgressEvent.Kind.COMPLETED) descriptor.size else 0, totalBlobs))
 
     private fun advanced(position: Long) {
         if (!started) {
             started = true
-            listener.onProgress(ProgressEvent(ProgressEvent.Kind.STARTED, descriptor, 0))
+            listener.onProgress(ProgressEvent(ProgressEvent.Kind.STARTED, descriptor, 0, totalBlobs))
         }
         val last = reported
         if (position >= last + ProgressEvent.PROGRESS_STEP || (position >= descriptor.size && position > last)) {
             reported = position
-            listener.onProgress(ProgressEvent(ProgressEvent.Kind.PROGRESS, descriptor, position))
+            listener.onProgress(ProgressEvent(ProgressEvent.Kind.PROGRESS, descriptor, position, totalBlobs))
         }
     }
 

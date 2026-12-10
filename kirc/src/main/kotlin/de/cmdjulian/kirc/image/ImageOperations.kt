@@ -539,11 +539,12 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             fetchBlob: (Descriptor, (InputStream) -> Unit) -> Unit,
         ): TransferResult {
             val transferred = AtomicLong()
+            graph.blobs.forEach { BlobProgress(listener, it, graph.blobs.size).queued() }
             Transfers.run(
                 parallelism,
                 graph.blobs.map { descriptor ->
                     {
-                        val progress = BlobProgress(listener, descriptor)
+                        val progress = BlobProgress(listener, descriptor, graph.blobs.size)
                         if (sink.contains(descriptor)) {
                             progress.finished(ProgressEvent.Kind.EXISTED)
                         } else {

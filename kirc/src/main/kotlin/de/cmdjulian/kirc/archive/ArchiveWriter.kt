@@ -118,6 +118,7 @@ internal class ArchiveWriter(
                 }
             }
         }
+        val pendingCount = blobs.count { (path, _) -> path !in written }
         val toDownload = ArrayList<BlobTask>()
         for ((path, owned) in blobs) {
             if (path in written) continue
@@ -127,16 +128,22 @@ internal class ArchiveWriter(
             written += path
             val cached = image.resolver.cachedConfig(descriptor.digest)
             if (cached != null) {
-                val progress = BlobProgress(options.progress, descriptor)
+                val progress = BlobProgress(options.progress, descriptor, pendingCount)
                 writeBlobEntry(tar, path, descriptor.size) { out -> out.write(cached.bytes()) }
                 progress.finished(ProgressEvent.Kind.COMPLETED)
             } else {
                 toDownload += BlobTask(path, imageIndex, descriptor, image)
             }
         }
+        val queuedOrder = if (parallelism > 1 && toDownload.size > 1) {
+            toDownload.sortedByDescending { it.descriptor.size }
+        } else {
+            toDownload
+        }
+        queuedOrder.forEach { BlobProgress(options.progress, it.descriptor, pendingCount).queued() }
         if (parallelism <= 1 || toDownload.size <= 1) {
             for (task in toDownload) {
-                val progress = BlobProgress(options.progress, task.descriptor)
+                val progress = BlobProgress(options.progress, task.descriptor, pendingCount)
                 writeBlobEntry(tar, task.path, task.descriptor.size) { out ->
                     downloader.download(task.image, task.descriptor) { input ->
                         progress.track(input).copyTo(out, Compression.BUFFER_SIZE)
@@ -153,6 +160,7 @@ internal class ArchiveWriter(
                 downloader,
                 spoolDirectory,
                 spoolBudgetBytes,
+                pendingCount,
             ).run(transferred) { task, write ->
                 writeBlobEntry(tar, task.path, task.descriptor.size, write)
             }
