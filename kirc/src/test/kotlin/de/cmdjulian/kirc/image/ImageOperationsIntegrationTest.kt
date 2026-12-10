@@ -40,8 +40,10 @@ class ImageOperationsIntegrationTest {
     private val arm64 = Platform("linux", "arm64")
     private val armV7 = Platform("linux", "arm", "v7")
 
-    private fun kinds(events: List<ProgressEvent>) =
-        events.filter { it.kind != ProgressEvent.Kind.STARTED && it.kind != ProgressEvent.Kind.PROGRESS }.map { it.kind }.toSet()
+    private fun kinds(events: List<ProgressEvent>): Set<ProgressEvent.Kind> {
+        val transient = setOf(ProgressEvent.Kind.QUEUED, ProgressEvent.Kind.STARTED, ProgressEvent.Kind.PROGRESS)
+        return events.filter { it.kind !in transient }.map { it.kind }.toSet()
+    }
 
     private fun blob(layout: Path, digest: Digest): ByteArray = Files.readAllBytes(layout.resolve("blobs/sha256/${digest.hex}"))
 

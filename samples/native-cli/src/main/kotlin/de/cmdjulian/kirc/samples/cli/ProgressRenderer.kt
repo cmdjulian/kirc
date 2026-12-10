@@ -4,20 +4,25 @@ import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
 import java.io.PrintStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Renders [ProgressEvent]s to [out]. On an interactive TTY (`console = true`), draws a throttled ANSI progress bar
- * per in-flight blob (at most [maxLiveLines] lines, the rest summed up in one line) and prints a finished blob once
- * above them; when redirected (`console = false`), prints one line per completed/existing/mounted blob.
+ * per in-flight blob (at most [maxLiveLines] lines including a live footer with blob count, transferred bytes, and
+ * phase spinner) and prints a finished blob once above them; when redirected (`console = false`), prints one line per
+ * completed/existing/mounted blob.
  */
 internal class ProgressRenderer(
     private val quiet: Boolean,
     private val console: Boolean = System.console() != null,
     private val out: PrintStream = System.err,
     private val maxLiveLines: Int = DEFAULT_MAX_LIVE_LINES,
-) {
+    private val transferringLabel: String = "transferring...",
+    private val finalizingLabel: String = "finalizing...",
+    private val spinnerIntervalMs: Long = DEFAULT_SPINNER_INTERVAL_MS,
+) : AutoCloseable {
     init {
         require(maxLiveLines >= 1) { "maxLiveLines must be at least 1" }
     }
@@ -26,25 +31,32 @@ internal class ProgressRenderer(
         val digest: String,
         val total: Long,
         @Volatile var transferred: Long = 0L,
+        @Volatile var queued: Boolean = false,
         @Volatile var status: String? = null,
     )
 
-    /** Blobs not printed as finished yet, in the order they were first seen; guarded by [lock]. */
+    /** Blobs of the current transfer in fixed insertion order; guarded by [lock]. */
     private val active = LinkedHashMap<String, BlobProgress>()
     private val lastDrawNanos = AtomicLong(0L)
     private val drawnLines = AtomicInteger(0)
+    private val tickerRunning = AtomicBoolean(false)
     private val lock = Any()
+    private var tickerThread: Thread? = null
+    private var spinnerIndex = 0
+    private var knownTotalBlobs: Int? = null
+    private var cursorHidden = false
+    private var shutdownHook: Thread? = null
 
     fun onEvent(event: ProgressEvent) {
-        onBlobEvent(event.kind, event.descriptor.digest.hex.take(12), event.bytes, event.total)
+        onBlobEvent(event.kind, event.descriptor.digest.hex.take(12), event.bytes, event.total, event.totalBlobs)
     }
 
     /** Handles one blob event given by its parts; [onEvent] delegates here (separated so tests can drive it). */
-    internal fun onBlobEvent(kind: ProgressEvent.Kind, key: String, bytes: Long, total: Long) {
+    internal fun onBlobEvent(kind: ProgressEvent.Kind, key: String, bytes: Long, total: Long, totalBlobs: Int? = null) {
         if (quiet) return
         if (!console) {
             when (kind) {
-                ProgressEvent.Kind.COMPLETED -> out.println("  $key: done ($total bytes)")
+                ProgressEvent.Kind.COMPLETED -> out.println("  $key: done (${formatBytes(total)}) ($total bytes)")
                 ProgressEvent.Kind.EXISTED -> out.println("  $key: exists")
                 ProgressEvent.Kind.MOUNTED -> out.println("  $key: mounted")
                 else -> Unit
@@ -52,26 +64,48 @@ internal class ProgressRenderer(
             return
         }
         synchronized(lock) {
+            if (totalBlobs != null) {
+                knownTotalBlobs = totalBlobs
+            }
             val state = active.getOrPut(key) { BlobProgress(key, total) }
             when (kind) {
-                ProgressEvent.Kind.STARTED -> state.transferred = bytes
+                ProgressEvent.Kind.QUEUED -> if (state.status == null && state.transferred == 0L) state.queued = true
 
-                ProgressEvent.Kind.PROGRESS -> state.transferred = bytes
-
-                ProgressEvent.Kind.COMPLETED -> {
-                    state.transferred = total
-                    state.status = "done"
+                ProgressEvent.Kind.STARTED -> {
+                    state.queued = false
+                    state.transferred = bytes
                 }
 
-                ProgressEvent.Kind.EXISTED -> state.status = "exists"
+                ProgressEvent.Kind.PROGRESS -> {
+                    state.queued = false
+                    state.transferred = bytes
+                }
 
-                ProgressEvent.Kind.MOUNTED -> state.status = "mounted"
+                ProgressEvent.Kind.COMPLETED -> {
+                    state.queued = false
+                    state.transferred = total
+                    state.status = "Download complete"
+                }
+
+                ProgressEvent.Kind.EXISTED -> {
+                    state.queued = false
+                    state.status = "Already exists"
+                }
+
+                ProgressEvent.Kind.MOUNTED -> {
+                    state.queued = false
+                    state.status = "Mounted"
+                }
             }
+            ensureTickerLocked()
             val now = System.nanoTime()
             val terminalEvent = state.status != null
-            if (terminalEvent || now - lastDrawNanos.get() >= REDRAW_INTERVAL_NANOS) {
+            val allQueued = kind == ProgressEvent.Kind.QUEUED &&
+                knownTotalBlobs != null &&
+                active.size >= (knownTotalBlobs ?: 0)
+            if (terminalEvent || allQueued || now - lastDrawNanos.get() >= REDRAW_INTERVAL_NANOS) {
                 lastDrawNanos.set(now)
-                redraw()
+                redraw(includeFooter = true)
             }
         }
     }
@@ -89,53 +123,153 @@ internal class ProgressRenderer(
     internal fun finish(summary: String) {
         if (quiet) return
         if (console) {
+            stopTicker()
             synchronized(lock) {
-                redraw()
+                redraw(includeFooter = false)
+                restoreCursorLocked()
                 out.println()
                 active.clear()
                 drawnLines.set(0)
                 lastDrawNanos.set(0L)
+                spinnerIndex = 0
+                knownTotalBlobs = null
             }
         }
         out.println(summary)
     }
 
+    /** Stops the spinner and restores the terminal cursor if hidden (e.g. when interrupted via Ctrl+C). */
+    override fun close() {
+        if (!console) return
+        stopTicker()
+        synchronized(lock) {
+            restoreCursorLocked()
+            removeShutdownHookLocked()
+        }
+    }
+
+    private fun stopTicker() {
+        val threadToJoin: Thread?
+        synchronized(lock) {
+            tickerRunning.set(false)
+            threadToJoin = tickerThread
+            tickerThread = null
+        }
+        threadToJoin?.interrupt()
+        threadToJoin?.join(500)
+    }
+
+    private fun restoreCursorLocked() {
+        if (cursorHidden) {
+            out.print("\u001B[?25h")
+            out.flush()
+            cursorHidden = false
+        }
+    }
+
+    private fun ensureShutdownHookLocked() {
+        if (shutdownHook != null) return
+        val hook = Thread({
+            synchronized(lock) {
+                tickerRunning.set(false)
+                restoreCursorLocked()
+            }
+        }, "kirc-progress-cursor")
+        runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+        shutdownHook = hook
+    }
+
+    private fun removeShutdownHookLocked() {
+        val hook = shutdownHook ?: return
+        shutdownHook = null
+        runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+    }
+
+    private fun ensureTickerLocked() {
+        if (tickerThread != null || spinnerIntervalMs <= 0L) return
+        tickerRunning.set(true)
+        val thread = Thread({
+            while (tickerRunning.get()) {
+                try {
+                    Thread.sleep(spinnerIntervalMs)
+                } catch (_: InterruptedException) {
+                    if (!tickerRunning.get()) break
+                }
+                synchronized(lock) {
+                    if (!tickerRunning.get()) return@synchronized
+                    if (active.isNotEmpty()) {
+                        spinnerIndex = (spinnerIndex + 1) % SPINNER_FRAMES.size
+                        redraw(includeFooter = true)
+                    }
+                }
+            }
+        }, "kirc-progress-spinner")
+        thread.isDaemon = true
+        tickerThread = thread
+        thread.start()
+    }
+
     /**
-     * Moves the cursor back to the start of the live area and clears it, prints the blobs that finished since the
-     * last redraw once (they scroll away like normal output), then redraws the in-flight blobs. The live area never
-     * has more than [maxLiveLines] lines, so the cursor can always get back to its first line.
+     * Moves the cursor back to the start of the live area and redraws all blobs in fixed in-place rows (capped at
+     * [maxLiveLines] when an image has more layers than fit), plus an optional footer.
      */
-    private fun redraw() {
+    private fun redraw(includeFooter: Boolean) {
+        val frame = StringBuilder()
+        frame.append("\u001B[?2026h")
+        if (includeFooter && !cursorHidden) {
+            frame.append("\u001B[?25l")
+            cursorHidden = true
+            ensureShutdownHookLocked()
+        }
         val prev = drawnLines.get()
         if (prev > 0) {
-            out.print("\u001B[${prev}A")
+            frame.append("\u001B[${prev}A\r")
         }
-        out.print("\r\u001B[J")
-        val finished = active.values.filter { it.status != null }
-        for (state in finished) {
-            out.println(formatLine(state))
-            active.remove(state.digest)
-        }
-        val inFlight = active.values
-        val shown = if (inFlight.size <= maxLiveLines) inFlight.size else maxLiveLines - 1
+        val entries = active.values.toList()
+        val footerLines = if (includeFooter && entries.isNotEmpty()) 2 else 0
+        val liveBudget = (maxLiveLines - footerLines).coerceAtLeast(1)
+        val shown = if (entries.size <= liveBudget) entries.size else (liveBudget - 1).coerceAtLeast(0)
         var lines = 0
-        for (state in inFlight.take(shown)) {
-            out.println(formatLine(state))
+        for (state in entries.take(shown)) {
+            frame.append(formatLine(state)).append("\u001B[K\n")
             lines++
         }
-        if (shown < inFlight.size) {
-            out.println("  ... ${inFlight.size - shown} more in progress")
+        if (shown < entries.size) {
+            frame.append("  ... ").append(entries.size - shown).append(" more\u001B[K\n")
             lines++
         }
+        if (footerLines > 0) {
+            frame.append("\u001B[K\n")
+            frame.append(formatFooter(entries)).append("\u001B[K\n")
+            lines += 2
+        }
+        if (lines < prev) {
+            frame.append("\u001B[J")
+        }
+        frame.append("\u001B[?2026l")
+        out.print(frame.toString())
         out.flush()
         drawnLines.set(lines)
     }
 
+    private fun formatFooter(entries: List<BlobProgress>): String {
+        val completed = entries.count { it.status != null }
+        val transferred = entries.sumOf { it.transferred }
+        val total = knownTotalBlobs
+        val countText = if (total != null) "$completed/$total blobs" else "$completed blobs"
+        val allDone = if (total != null) completed >= total else entries.isNotEmpty() && completed == entries.size
+        val spinner = SPINNER_FRAMES[spinnerIndex]
+        val phase = if (allDone) finalizingLabel else transferringLabel
+        return "  $spinner $countText (${formatBytes(transferred)}) · $phase"
+    }
+
     companion object {
-        /** Default upper bound of the redrawn area: fits even small terminals. */
-        internal const val DEFAULT_MAX_LIVE_LINES = 10
+        /** Default upper bound of the redrawn area: fits standard 24-row terminals. */
+        internal const val DEFAULT_MAX_LIVE_LINES = 24
         private const val REDRAW_INTERVAL_NANOS = 100_000_000L
+        private const val DEFAULT_SPINNER_INTERVAL_MS = 100L
         private const val BAR_WIDTH = 20
+        private val SPINNER_FRAMES = charArrayOf('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
 
         internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
             "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
@@ -163,18 +297,20 @@ internal class ProgressRenderer(
         private fun formatLine(state: BlobProgress): String {
             val status = state.status
             if (status != null) {
-                val sizeText = if (state.total > 0) " (${formatBytes(state.total)})" else ""
-                return "  ${state.digest}: $status$sizeText"
+                return "  ${state.digest}: $status"
+            }
+            if (state.queued) {
+                return "  ${state.digest}: Waiting"
             }
             val total = state.total
             if (total <= 0L) {
-                return "  ${state.digest}: ${formatBytes(state.transferred)}"
+                return "  ${state.digest}: Downloading ${formatBytes(state.transferred)}"
             }
             val ratio = (state.transferred.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
             val filled = (ratio * BAR_WIDTH).toInt()
             val bar = "=".repeat(filled) + if (filled < BAR_WIDTH) ">" + " ".repeat(BAR_WIDTH - filled - 1) else ""
             val pct = (ratio * 100).toInt()
-            return "  ${state.digest} [$bar] %3d%% %s / %s".format(
+            return "  ${state.digest}: Downloading [$bar] %3d%% %s / %s".format(
                 Locale.ROOT,
                 pct,
                 formatBytes(state.transferred),

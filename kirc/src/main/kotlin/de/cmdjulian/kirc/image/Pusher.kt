@@ -49,6 +49,7 @@ internal class Pusher(
         val transferred = AtomicLong()
         val abandoned = ConcurrentLinkedQueue<UploadSession>()
         val converted = ConcurrentHashMap<Digest, Descriptor>()
+        graph.blobs.forEach { BlobProgress(progress, it, graph.blobs.size).queued() }
         try {
             Transfers.run(
                 parallelism,
@@ -56,7 +57,7 @@ internal class Pusher(
                     {
                         try {
                             val conversion = blobs.conversion(descriptor)
-                            val pushed = pushBlob(descriptor, conversion, blobs, abandoned)
+                            val pushed = pushBlob(descriptor, conversion, blobs, abandoned, graph.blobs.size)
                             transferred.addAndGet(if (pushed.outcome == PushedBlob.Outcome.UPLOADED) pushed.size else 0)
                             if (conversion !=
                                 null
@@ -94,8 +95,9 @@ internal class Pusher(
         conversion: Conversion?,
         blobs: BlobProvider,
         abandoned: ConcurrentLinkedQueue<UploadSession>,
+        totalBlobs: Int,
     ): PushedBlob {
-        val blobProgress = BlobProgress(progress, descriptor)
+        val blobProgress = BlobProgress(progress, descriptor, totalBlobs)
         val sourceFailure = AtomicReference<Throwable>()
         val tracked = if (conversion != null) {
             BlobSource.of {

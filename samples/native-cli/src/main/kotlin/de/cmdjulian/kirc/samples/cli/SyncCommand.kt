@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Path
 
@@ -56,7 +57,12 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     override suspend fun run() {
         if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
         val filter = platform.toFilter(all)
-        val renderer = ProgressRenderer(quiet)
+        ProgressRenderer(quiet).use { renderer ->
+            syncWithRenderer(filter, renderer)
+        }
+    }
+
+    private suspend fun syncWithRenderer(filter: PlatformFilter?, renderer: ProgressRenderer) {
         val srcRepo = parseRepo(sourceRaw.removePrefix("docker://"))
 
         createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
