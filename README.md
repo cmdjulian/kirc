@@ -7,10 +7,17 @@
 
 ![kirc](./logo.png)
 
-**kirc** is an OCI / Docker container registry client for the JVM (Kotlin & Java 25+) and a **standalone native CLI**. It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
+**kirc** is a **fast, standalone container image CLI** and an OCI / Docker registry client library for the JVM (Kotlin & Java 25+). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
 
+```shell
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+kirc dive eclipse-temurin:25
+```
+
+![kirc dive: interactive layer explorer](docs/images/kirc-dive.png)
+
+- **One binary instead of four:** `kirc` replaces `skopeo`, `crane`, `dive`, and most of `oras` — inspect, copy, sync, tag, mutate, and explore images in a ~48 MB native executable (no JVM, no daemon).
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
-- **Standalone native CLI (`kirc`):** Skopeo + crane-style image inspection, copying, syncing, tagging, and mutation in a single native binary or fat JAR.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
 - **GraalVM native-image ready:** zero reflection or reachability metadata needed.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
@@ -19,63 +26,40 @@
 
 ---
 
-## Standalone CLI (`kirc`)
+## The `kirc` CLI
 
-kirc ships a standalone CLI ([`samples/native-cli`](samples/native-cli)) built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt.
-
-### What it does
-- **Inspect & explore:** `kirc inspect` renders a terminal manifest tree (including full SHA-256 digests, OCI labels, and attestations/SBOMs) and a layer size waterfall; `kirc ls` lists repositories and tags with sizes and platforms (`--json` / `--plain` available for scripting).
-- **Transfer & mirror:** `kirc copy` and `kirc sync` move images across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` transports, including Unix stdio piping (`oci-archive:-` / `docker-archive:-`).
-- **Mutate & manage:** `kirc tag`, `kirc mutate` (labels, env, annotations, attaching artifacts/SBOMs), `kirc index create`, `kirc delete`, `kirc login` / `kirc logout`, `kirc update` (in-place self-update), and shell `kirc completion`.
-
-### How it works
-- **Credentials & registries:** reads `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers (`docker-credential-*`) automatically.
-- **Streaming & parallelism:** streams blobs directly with bounded memory (default `-j 8` parallel transfers), prints progress to `stderr`, and writes results or piped archive streams to `stdout`.
-- **Native or JVM:** compiles to a self-contained GraalVM native executable (no JVM required at runtime) or runs anywhere as a fat JAR.
-
-### Why kirc? (Replacing `skopeo`, `crane`, `oras`, and `docker` CLI)
-
-`kirc` covers the full day-to-day container registry & archive workflow in one binary (or directly in JVM/native code without shelling out):
-
-| Replacing | What `kirc` provides |
-|---|---|
-| **`skopeo`** | `copy`, `sync`, `inspect`, `list-tags`, `delete`, `login`/`logout` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` (including `--json` compatible with Skopeo `inspect`/`list-tags`) |
-| **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform OCI indexes |
-| **`oras`** | OCI 1.1 Referrers & artifact attachment (`kirc mutate --attach`, surfaced in `kirc inspect` with SBOM/provenance summaries) |
-| **`docker` CLI** | `docker save`/`load` archive import/export (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming (`unix://`, `tcp://`, `http://`, `https://`) without needing a daemon for registry ops |
-
-### Download & run
-
-Install the latest native binary into `/usr/local/bin/kirc`:
+Full documentation: **[kirc-cli/README.md](kirc-cli/README.md)**.
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
-```
-
-Or download prebuilt binaries / the fat JAR directly from the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**:
-- Native binaries: `kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe` (with `.sha256` checksums)
-- Runnable fat JAR (Java 25+): `kirc.jar`
-
-Once installed, `sudo kirc update` updates `/usr/local/bin/kirc` in place from GitHub Releases (or `kirc update` when installed in a user-writable location or running `kirc.jar`).
-
-Or build from source:
-
-```shell
-./gradlew :samples:native-cli:nativeCompile   # build/native/nativeCompile/kirc (requires GraalVM 25)
-./gradlew :samples:native-cli:fatJar          # build/libs/native-cli-*-all.jar
-```
-
-Quick examples:
-
-```shell
-kirc inspect alpine:3.21
-kirc inspect --platform linux/arm64 nginx:1.27
-kirc ls ghcr.io/org/app --wide
-kirc copy alpine:3.21 docker-archive:- | kirc copy docker-archive:- mirror.example.com/alpine:3.21
+kirc dive alpine:3.21                                    # interactive layer explorer; --ci fails builds on wasted space
+kirc inspect alpine:3.21                                 # manifest tree, layer waterfall, labels, SBOMs and attestations
+kirc ls ghcr.io/org/app --wide                           # tags with sizes, platforms and digests
+kirc copy alpine:3.21 registry.example.com/alpine:3.21   # registry ↔ registry, OCI layout, archive, Docker daemon
+kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress stays on stderr
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
+kirc mutate --label team=core --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 ```
 
-See [samples/native-cli/README.md](samples/native-cli/README.md) for all commands, transports, and piping examples.
+### Why kirc?
+
+| Instead of | `kirc` gives you |
+|---|---|
+| **`skopeo`** | `copy`, `sync`, `inspect`, `delete`, `login`/`logout` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` (with Skopeo-compatible `--json`) |
+| **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform indexes |
+| **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
+| **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
+| **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
+
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j 8` by default) with bounded memory and on-the-fly digest verification.
+
+### Install
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
+sudo kirc update                                                                        # self-update from GitHub Releases
+```
+
+Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the single-file JVM executable (`kirc-jvm`), and the fat JAR (`kirc.jar`, Java 25+) are on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**. To build from source: `./gradlew :kirc-cli:nativeCompile` (GraalVM 25) or `./gradlew :kirc-cli:fatJar`.
 
 ---
 
@@ -345,7 +329,7 @@ client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compress
 ## GraalVM, Resource Usage & Error Handling
 
 ### GraalVM Native Image
-kirc requires **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:samples:native-cli:nativeSmokeTest`.
+kirc requires **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`.
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.
@@ -374,7 +358,7 @@ Requires **JDK 25** and **Docker** (plus **GraalVM 25** for native tasks):
 ./gradlew nativeTest                          # run tests as GraalVM native images (GRAALVM_HOME = GraalVM 25)
 ./gradlew resourceTest                        # bounded-memory tests (-Pkirc.resource.divisor=4 for lower RAM)
 ./gradlew reflectionGuard                     # verify zero reflection metadata needed
-./gradlew :samples:native-cli:nativeSmokeTest # end-to-end CLI smoke test against local registries
+./gradlew :kirc-cli:nativeSmokeTest # end-to-end CLI smoke test against local registries
 ./gradlew ktlintCheck                         # code style check (ktlintFormat to auto-fix)
 ```
 

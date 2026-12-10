@@ -17,22 +17,22 @@ jobs:
         include:
           - target: linux-amd64
             os: ubuntu-latest
-            binary: samples/native-cli/build/native/nativeCompile/kirc
+            binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-linux-amd64
             march: haswell
           - target: linux-arm64
             os: ubuntu-24.04-arm
-            binary: samples/native-cli/build/native/nativeCompile/kirc
+            binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-linux-arm64
             march: armv8-a
           - target: darwin-arm64
             os: macos-latest
-            binary: samples/native-cli/build/native/nativeCompile/kirc
+            binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-darwin-arm64
             march: native
           - target: windows-amd64
             os: windows-latest
-            binary: samples/native-cli/build/native/nativeCompile/kirc.exe
+            binary: kirc-cli/build/native/nativeCompile/kirc.exe
             asset: kirc-windows-amd64.exe
             march: haswell
     steps:
@@ -46,8 +46,8 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
       - name: Build native CLI
-        # -O3 and -march are set in samples/native-cli/build.gradle.kts; this only picks the portable CPU level
-        run: ./gradlew :samples:native-cli:nativeCompile -PnativeMarch=${{ matrix.march }}
+        # -O3 and -march are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level
+        run: ./gradlew :kirc-cli:nativeCompile -PnativeMarch=${{ matrix.march }}
       - name: Package asset and checksum
         shell: bash
         run: |
@@ -74,7 +74,7 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
       - name: Build fat JAR and executable JVM binary
-        run: ./gradlew :samples:native-cli:fatJar :samples:native-cli:executableJar
+        run: ./gradlew :kirc-cli:fatJar :kirc-cli:executableJar
       - name: Package assets and checksums
         shell: bash
         run: |
@@ -82,8 +82,8 @@ jobs:
           if [ -z "$VERSION" ]; then
             VERSION="$(git describe --tags --match 'v*' | sed 's/^v//')"
           fi
-          JAR_SRC=$(ls samples/native-cli/build/libs/native-cli-*-all.jar | head -n 1)
-          EXEC_SRC=$(ls samples/native-cli/build/libs/kirc-* | grep -v '\.jar$' | head -n 1)
+          JAR_SRC=$(ls kirc-cli/build/libs/kirc-cli-*-all.jar | head -n 1)
+          EXEC_SRC=$(ls kirc-cli/build/libs/kirc-* | grep -v '\.jar$' | head -n 1)
           cp "$JAR_SRC" "kirc-${VERSION}.jar"
           cp "$JAR_SRC" "kirc.jar"
           cp "$EXEC_SRC" "kirc-${VERSION}-jvm"

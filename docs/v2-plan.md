@@ -2,7 +2,7 @@
 
 Status: agreed design, 2026-12-03. Phases 0–8 done (2026-12-04), then the API rework (client builder, vararg
 operation options, `kirc-kotlin`, Kotlin-native `kirc-coroutines`), `2.0.0-RC1` ready for JitPack; next is phase 9
-(consumer migration, see [migration-v1-to-v2.md](migration-v1-to-v2.md)). v2 is a breaking rewrite; v1 stays on the
+(application migration, see [migration-v1-to-v2.md](migration-v1-to-v2.md)). v2 is a breaking rewrite; v1 stays on the
 `1.x` line.
 
 ## Goals
@@ -291,7 +291,7 @@ Decided in phase 8:
   exceptions reflectively only when assertions are on, as in tests; `-Dkotlinx.coroutines.stacktrace.recovery=false`)
   and JUnit's `@EnumSource` (`values()` through `Class.getEnumConstants`, which native images support for every enum).
   The first run found exactly these, nothing in kirc. CI runs it in the native job.
-- Sample CLI `samples/native-cli` (`kirc` binary, kirc + kirc-coroutines, not published): resolve, pull, push, export,
+- Sample CLI `kirc-cli` (`kirc` binary, kirc + kirc-coroutines, not published): resolve, pull, push, export,
   import, copy, tags, login (Docker config check: ping, then an authenticated call; a 404 counts as authenticated).
   `nativeSmokeTest` / `smokeTest` run `smoke-test.sh` with the native binary / JVM distribution: it starts the
   integration registries itself (own state dir), builds an OCI layout with shell tools and runs every command,
@@ -368,5 +368,10 @@ verification strategy in detail, with the coverage matrix and test inventory: [t
 | 6 Archives | `ImageArchive`, import, export (all formats, gzip + zstd, multi-image) | `docker save` → import digests match; export → `docker load` same image ID; `resourceTest` green |
 | 7 Facades + Java | `kirc-coroutines`, `kirc-reactor`, Java test source set | VT/interrupt/pinning/parity tests green |
 | 8 Native + release | reflection guard, sample native CLI, kirc-testing, docs, v1 → v2 migration guide | `2.0.0-RC1` on JitPack (done: build ready, tag pending) |
-| 9 Application migration | migrate 1.x applications | applications green on 2.0.0 |
+| 9 Application migration | migrate 1.x applications (drop `@RegisterReflectionForBinding`, own `Platform.current`, manifest/config walkers, auth locators, hand-written export code, kirc agent traces) | applications green on 2.0.0 |
 
+## Typical 1.x use cases to keep in mind
+
+- Server applications: push of uploaded `docker save` archives (tar/tar.gz, `Path` or `InputStream`), export of one image, `exists`, offline `ImageArchive.metadata`, interrupt semantics. Tests that serve content under made-up digests must be adapted (verification is always on).
+- Orchestration services: `exists`, `tags`, `manifest`, `config`, `manifestDigest`, `deleteManifest`, heavy `ImageReference` usage incl. Spring binding (public `(String)` constructor / static `parse`), Docker config writer for Kaniko/Kubernetes. Some use Jackson 3, so kirc must not pull in Jackson.
+- Native CLIs (suspending): tag listing, `resolve` with platform, multi-image export with dedup, progress, retry, auth from `config.json` + credential helpers incl. identity tokens. Image references deserialized from their own config files via Jackson → provide a tiny serializer snippet or optional module.

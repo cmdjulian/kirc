@@ -1,0 +1,161 @@
+// The kirc CLI (Skopeo + crane-style registry tool) on kirc and kirc-coroutines (published API only), compiled with
+// nativeCompile. Not published as a library; released as native binaries and a fat JAR.
+// nativeSmokeTest runs the native binary against the integration registries (integration/registries.sh), smokeTest
+// the same script against the JVM build.
+plugins {
+    alias(libs.plugins.kotlin.jvm)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.graalvm.native)
+    alias(libs.plugins.git.properties)
+    application
+}
+
+gitProperties {
+    failOnNoGitDirectory = false
+    keys = listOf(
+        "git.closest.tag.name",
+        "git.closest.tag.commit.count",
+        "git.commit.id.abbrev",
+        "git.build.version",
+        "git.dirty",
+    )
+    val closestTag = providers.exec {
+        commandLine("git", "describe", "--tags", "--abbrev=0")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+    val closestTagCount = if (closestTag.isEmpty()) {
+        ""
+    } else {
+        providers.exec {
+            commandLine("git", "rev-list", "$closestTag..HEAD", "--count")
+            isIgnoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    }
+    customProperty("kirc.git.tag", closestTag)
+    customProperty("kirc.git.tag.commit.count", closestTagCount)
+}
+
+dependencies {
+    implementation(project(":kirc"))
+    implementation(project(":kirc-kotlin"))
+    implementation(project(":kirc-coroutines"))
+    implementation(libs.clikt)
+    implementation(libs.clikt.markdown)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.commons.compress)
+    implementation(libs.aircompressor)
+    // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
+    runtimeOnly(libs.slf4j.simple)
+}
+
+application {
+    mainClass = "de.cmdjulian.kirc.cli.MainKt"
+    applicationName = "kirc"
+    applicationDefaultJvmArgs = listOf(
+        "--enable-native-access=ALL-UNNAMED",
+        "--sun-misc-unsafe-memory-access=allow",
+    )
+}
+
+graalvmNative {
+    val isQuickBuild = providers.gradleProperty("quickBuild").map(String::toBoolean).orElse(false)
+    binaries.named("main") {
+        imageName = "kirc"
+        mainClass = application.mainClass
+        quickBuild = isQuickBuild
+        if (!isQuickBuild.get()) {
+            buildArgs.add("-O3")
+        }
+        // The only place -march is set. Local builds tune to this machine; releases pass a portable level per target
+        // (-PnativeMarch=haswell). Only features of that level are used, crypto included: x86-64-v3 lacks AES/CLMUL, so
+        // TLS runs in software there and costs about 25x the CPU; haswell is x86-64-v3 plus AES and CLMUL.
+        buildArgs.add("-march=${providers.gradleProperty("nativeMarch").getOrElse("native")}")
+        if (System.getProperty("os.name").lowercase().contains("linux")) {
+            buildArgs.add("--static-nolibc")
+        }
+    }
+    binaries.all {
+        resources.autodetect()
+    }
+}
+
+val gitDescribe = providers.exec {
+    commandLine("git", "describe", "--tags", "--always")
+    isIgnoreExitValue = true
+}
+val fatJarVersion = gitDescribe.result.zip(gitDescribe.standardOutput.asText) { result, out ->
+    val tag = out.trim().removePrefix("v").removePrefix("V")
+    if (result.exitValue == 0 && tag.isNotEmpty()) tag else project.version.toString()
+}
+
+tasks.register<Jar>("fatJar") {
+    group = "build"
+    description = "Builds a standalone runnable fat JAR."
+    archiveVersion.set(fatJarVersion)
+    archiveClassifier = "all"
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+            "Main-Class" to application.mainClass.get(),
+            "Enable-Native-Access" to "ALL-UNNAMED",
+        )
+    }
+    from(sourceSets.main.get().output)
+    dependsOn(configurations.runtimeClasspath)
+    from({
+        configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }.map { zipTree(it) }
+    }) {
+        exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
+    }
+}
+
+val fatJarTask = tasks.named<Jar>("fatJar")
+tasks.register("executableJar") {
+    group = "build"
+    description = "Builds a single-file self-executing JVM binary (shell stub + fat JAR) for Linux/macOS."
+    dependsOn(fatJarTask)
+    val inputJar = fatJarTask.flatMap { it.archiveFile }
+    val outFile = layout.buildDirectory.file(fatJarVersion.map { "libs/kirc-$it" })
+    inputs.file(inputJar)
+    outputs.file(outFile)
+    doLast {
+        val jarFile = inputJar.get().asFile
+        val target = outFile.get().asFile
+        target.parentFile.mkdirs()
+        val stub = "#!/bin/sh\nexec java --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -jar \"\$0\" \"\$@\"\n"
+        target.outputStream().use { out ->
+            out.write(stub.toByteArray(Charsets.UTF_8))
+            jarFile.inputStream().use { it.copyTo(out) }
+        }
+        target.setExecutable(true, false)
+    }
+}
+
+val smokeScript = layout.projectDirectory.file("smoke-test.sh").asFile
+val registriesScript = rootProject.layout.projectDirectory.file("integration/registries.sh").asFile
+
+fun Exec.smokeTest(binary: Provider<RegularFile>, state: String) {
+    group = "verification"
+    inputs.file(smokeScript)
+    val stateDir = layout.buildDirectory.dir(state)
+    commandLine("bash", smokeScript.absolutePath)
+    argumentProviders.add(
+        CommandLineArgumentProvider {
+            listOf(binary.get().asFile.absolutePath, registriesScript.absolutePath, stateDir.get().asFile.absolutePath)
+        },
+    )
+    outputs.upToDateWhen { false }
+}
+
+tasks.register<Exec>("nativeSmokeTest") {
+    description = "Runs every command of the native CLI against the integration registries (needs Docker and GraalVM)."
+    dependsOn(tasks.named("nativeCompile"))
+    smokeTest(layout.buildDirectory.file("native/nativeCompile/kirc"), "smoke-native")
+}
+
+tasks.register<Exec>("smokeTest") {
+    description = "Runs every command of the CLI on the JVM against the integration registries (needs Docker)."
+    dependsOn(tasks.named("installDist"))
+    smokeTest(layout.buildDirectory.file("install/kirc/bin/kirc"), "smoke-jvm")
+}

@@ -1,7 +1,7 @@
 # Migrating from kirc 1.x to 2.0
 
 kirc 2 is a rewrite: new modules, one client class for every API style, no Jackson, no Ktor, no kotlinx-io. This guide
-maps the 1.x API to 2.0, lists the behavioural changes.
+maps the 1.x API to 2.0, lists the behavioural changes, and closes with recipes for the most common 1.x patterns.
 
 ## Dependencies
 
@@ -167,7 +167,8 @@ exports stream, and only `ImageArchive.open(InputStream)` spools to `java.io.tmp
 ## Behavioural changes
 
 - **Digest verification is always on.** Blobs, manifests and configs are checked against their digest while they
-  stream; a mismatch throws `DigestMismatchException`. Tests that serve content under made-up digests must use real digests, e.g. images from `kirc-testing`'s `ImageFixture`.
+  stream; a mismatch throws `DigestMismatchException`. Tests that serve content under made-up digests must use real
+  digests, e.g. images from `kirc-testing`'s `ImageFixture`.
 - **Docker Hub normalization like the Docker CLI.** `alpine` is `docker.io/library/alpine:latest` (1.x:
   `docker.io/alpine:latest`), `index.docker.io` becomes `docker.io`. `toString()` is the full normalized form; strings
   persisted by 1.x still parse to the same image, but compare references, not strings. `familiarString` gives the
@@ -271,3 +272,22 @@ class KircJacksonModule : SimpleModule("kirc") {
 The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`Digest.parse` / `toString`) and
 `Platform` (`Platform.parse` / `format()`).
 
+## Common migration recipes
+
+| 1.x pattern | 2.0 |
+|---|---|
+| A factory-built client per registry, with `url`, `skipTlsVerify` and `timeout` | one `RegistryClient` for all registries: `credentials(host, Credentials.basic(…))` per registry, `JdkHttpTransport.builder().insecureSkipTlsVerify(…).connectTimeout(…)`, `RegistryHosts` for non-default endpoints; make it a long-lived (singleton) object and `close()` it on shutdown |
+| Gzip an uploaded archive yourself, then `client.upload(repo, ref, tar)` | `client.images().push(reference, archivePath)`: the `Path` is read in place, gzip and zstd are detected, uncompressed layers are gzip-compressed on push |
+| Return `client.download(repo, ref)` as a download (e.g. an HTTP response body) | stream into the response: `client.images().export(reference, outputStream)` (e.g. Spring's `StreamingResponseBody`), or export to a temporary `Path` |
+| Read labels or the tag of an uploaded archive with `ImageExtractor(path, isGzipped).metadata(platform)` | `ImageArchive.open(path).use { it.metadata(platform) }`: `repoTags`, `config.parsed.config?.labels`; catch `PlatformNotFoundException`, `CorruptArchiveException` |
+| Walk `ManifestList` / `ManifestSingle` by hand to find a platform's config | `client.images().config(reference, platform).parsed` or `client.images().resolve(reference, platform)` (nested indexes, attestations and platform matching built in) |
+| Hand-written `docker save` writer (`config` + `blob` per layer) | `client.images().export(references, path, PlatformFilter.single(platform), Compression.GZIP)`: multi-image, layer dedup, progress events, streamed |
+| Own `config.json` / credential helper lookup | `CredentialProvider.dockerConfig()` (`DOCKER_AUTH_CONFIG`, `credHelpers`, `credsStore`, identity tokens) |
+| Own Docker config writer (e.g. for Kaniko or Kubernetes pull secrets) | `DockerConfig.builder().auth(registry, user, password).build().toJson()` (Docker Hub under `https://index.docker.io/v1/`) |
+| `testConnection()` as a credentials check | `client.ping(registry)` plus a repository scoped call such as `client.tags(repository)`; `UnauthorizedException` means bad credentials |
+| `manifestDelete` + `catch ClientException.NotFoundException` | `client.images().deleteManifest(reference)` + `catch NotFoundException` (call `manifestDigest` first if you log the digest) |
+| Own `Platform.current()` mapping (OS/arch enums) | `Platform.current()`, or `Platform("linux", Platform.current().architecture)` where Linux images are wanted on a Mac |
+| Spring `Converter<String, ContainerImageName>` / JDBC converters | `ImageReference.parse` / `toString()`, or no converter at all (Spring binds through the public `String` constructor); stored 1.x values such as `docker.io/foo:1` parse to `docker.io/library/foo:1` |
+| Catching `RegistryClientException` / `NetworkErrorException` | `KircException` (sealed) or the specific `RegistryException`, `NetworkException`, `UnauthorizedException`, … |
+| Self-made registry Testcontainers and test image builders | `kirc-testing`: `RegistryContainer().withBasicAuth().withUser(…)`, `registry.client()`, `ImageFixture.builder().platform(…).label(…).build()` |
+| `@RegisterReflectionForBinding` or `reachability-metadata.json` entries for kirc, Jackson-for-kirc or Ktor | remove them; kirc 2 needs no metadata in native images |

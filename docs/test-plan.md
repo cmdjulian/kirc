@@ -113,7 +113,7 @@ flowchart LR
     I --> D["Docker parity<br/>Testcontainers DinD,<br/>graphdriver + containerd"]
     D --> R["Resource<br/>-Xmx48m, multi-GiB images"]
     R --> N["Native<br/>nativeTest, nativeResourceTest,<br/>reflectionGuard"]
-    N --> C["CLI smoke<br/>samples/native-cli,<br/>JVM + native binary"]
+    N --> C["CLI smoke<br/>kirc-cli,<br/>JVM + native binary"]
 ```
 
 | Level | Where | Needs | Runs in |
@@ -124,7 +124,7 @@ flowchart LR
 | Docker parity | `DockerParityTest`, `ArchiveDockerParityTest` (tag `docker-parity`) | Docker | `test` (JVM only) |
 | Resource | `kirc/src/resourceTest` | Docker, RAM for the registries | `resourceTest`, `nativeResourceTest` |
 | Native | all of the above except parity, `@DisabledInNativeImage` and `kirc-testing`; plus `reflectionGuard` | GraalVM for JDK 21 | `nativeTest`, `nativeResourceTest`, `reflectionGuard` |
-| CLI smoke | `samples/native-cli/smoke-test.sh`: every command (resolve, pull, push, export, import, copy, tags, login, usage errors) against the integration registries, Basic and token logins from a generated Docker config | Docker (+ GraalVM) | `smokeTest`, `nativeSmokeTest` |
+| CLI smoke | `kirc-cli/smoke-test.sh`: every command (resolve, pull, push, export, import, copy, tags, login, usage errors) against the integration registries, Basic and token logins from a generated Docker config | Docker (+ GraalVM) | `smokeTest`, `nativeSmokeTest` |
 
 ## Infrastructure
 
@@ -136,7 +136,7 @@ flowchart TB
         AT[":kirc:agentTest"] --> RG[":kirc:reflectionGuard"]
         RT[":kirc:resourceTest"]
         NRT[":kirc:nativeResourceTest"]
-        SM[":samples:native-cli:smokeTest / nativeSmokeTest"]
+        SM[":kirc-cli:smokeTest / nativeSmokeTest"]
         SR[":kirc:stopRegistries"]
     end
     RS["integration/registries.sh up / down"]
@@ -335,7 +335,7 @@ flowchart TB
         j1["checkout (full history), setup-java 21, setup-gradle"] --> j2["ktlintCheck --continue"]
         j2 --> j3["build koverXmlReport :koverHtmlReport<br/>unit, protocol, integration, Docker parity,<br/>kirc-testing, kdocCheck"]
         j3 --> j4["resourceTest -Pkirc.resource.divisor=4"]
-        j4 --> j5[":samples:native-cli:smokeTest"]
+        j4 --> j5[":kirc-cli:smokeTest"]
         j5 --> j6["JitPack build: publishToMavenLocal<br/>JITPACK=true -Pkirc.integration=false"]
         j6 -.->|always| j7["test results: check 'JVM test results',<br/>annotations, job summary"]
         j7 -.->|always| j8["coverage: job summary, sticky PR comment,<br/>HTML report artifact"]
@@ -346,7 +346,7 @@ flowchart TB
         direction TB
         n1["checkout, setup-graalvm 21, setup-gradle"] --> n2["nativeTest -Pkirc.dockerParity=false"]
         n2 --> n3["reflectionGuard"]
-        n3 --> n4[":samples:native-cli:nativeSmokeTest"]
+        n3 --> n4[":kirc-cli:nativeSmokeTest"]
         n4 --> n5["nativeResourceTest -Pkirc.resource.divisor=4"]
         n5 -.->|always| n6["test results: check 'Native test results',<br/>annotations, job summary"]
         n6 -.->|on failure| n7["upload test reports + agent output"]
@@ -395,7 +395,7 @@ Docker daemons of the parity tests run in containers.
 # everything the JVM job runs (starts and stops the registries itself)
 ./gradlew ktlintCheck build
 ./gradlew resourceTest -Pkirc.resource.divisor=4   # full size without the divisor: ~25 GiB of registry tmpfs
-./gradlew :samples:native-cli:smokeTest
+./gradlew :kirc-cli:smokeTest
 
 # fast loop without Docker: unit and protocol tests, integration tests skipped
 ./gradlew test -Pkirc.integration=false
@@ -412,7 +412,7 @@ KIRC_IT_REQUIRED=true ./gradlew :kirc:test -Pkirc.dockerParity=false
 # native (GraalVM for JDK 21)
 ./gradlew nativeTest -Pkirc.dockerParity=false
 ./gradlew reflectionGuard
-./gradlew :samples:native-cli:nativeSmokeTest
+./gradlew :kirc-cli:nativeSmokeTest
 ./gradlew nativeResourceTest -Pkirc.resource.divisor=4
 
 # style, KDoc, coverage

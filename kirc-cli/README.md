@@ -1,0 +1,135 @@
+# kirc CLI
+
+**One fast binary for everything you do with container images and registries:** inspect, copy, mirror, tag, mutate,
+and explore images, across registries, OCI layouts, `docker save` archives, and the Docker daemon. Skopeo's
+transports, crane's ergonomics, and a `dive`-style layer explorer, in a single ~48 MB GraalVM native executable with
+no JVM, no daemon, and no runtime dependencies.
+
+![kirc dive: interactive layer explorer](../docs/images/kirc-dive.png)
+
+<sub>`kirc dive eclipse-temurin:25`: layers, per-layer file tree diff, image efficiency, and wasted space.</sub>
+
+## Install
+
+```shell
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # → /usr/local/bin/kirc
+kirc update                                                                             # self-update later (sudo if needed)
+```
+
+Or grab a build from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases):
+
+| Asset | Runs on |
+|---|---|
+| `kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe` | native binaries, nothing else needed |
+| `kirc-jvm` | single-file executable for Linux/macOS, Java 25+ |
+| `kirc.jar` / `kirc-<version>.jar` | `java -jar kirc.jar …`, Java 25+ |
+
+Every asset has a `.sha256` checksum. `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR).
+
+## Quick tour
+
+```shell
+# Explore
+kirc dive alpine:3.21                                # interactive layer explorer (TUI)
+kirc inspect alpine:3.21                             # manifest tree, layer waterfall, config, labels, env, SBOMs
+kirc inspect --platform linux/arm64 nginx:1.27       # one platform of a multi-arch index
+kirc ls docker.io/library/alpine --limit 10          # newest SemVer tags with sizes, platforms and layer counts
+kirc ls registry.example.com --wide                  # catalog with tag counts, latest digest, platforms, size, created
+
+# Move images around
+kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21 -j 8
+kirc copy alpine:3.21 oci:./alpine-layout --platform linux/amd64,linux/arm64
+kirc copy alpine:3.21 alpine.tar.zst                 # docker load-able archive, zstd compressed
+kirc copy docker-daemon:myapp:dev registry.example.com/team/myapp:dev
+kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app --tag-regex '^v5\.'
+
+# Change images in place
+kirc tag registry.example.com/team/app:1.0 latest
+kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:1.0
+kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
+kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
+kirc delete registry.example.com/team/app:old
+
+# Housekeeping
+kirc login registry.example.com
+kirc update --check
+kirc completion zsh
+```
+
+Run `kirc --help` or `kirc <command> --help` for every option.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
+| `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall; `--json` is Skopeo `inspect` compatible |
+| `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--json` / `--plain` / `-1` for scripts |
+| `copy` | Copies images between any two transports (below), with platform selection and parallel blob transfers |
+| `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex |
+| `tag` | Adds a tag to an existing image without pulling it |
+| `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers |
+| `index create` | Builds a multi-platform OCI index from single-platform images |
+| `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon |
+| `login` / `logout` | Stores credentials in the Docker config (respects credential helpers) |
+| `update` | Self-update from GitHub Releases (`--check` only checks) |
+| `version`, `completion` | Version info and shell completion (bash, zsh, fish) |
+
+## Transports
+
+| Transport | Example |
+|---|---|
+| Registry | `alpine:3.21`, `docker://ghcr.io/org/app:1.0` |
+| OCI layout | `oci:./layout`, `oci:./layout:app` |
+| Directory | `dir:./image` |
+| Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz`, `app.tar.zst` |
+| Docker daemon | `docker-daemon:myapp:dev` (`unix://`, `tcp://`, `http://`, `https://` via `DOCKER_HOST`) |
+| Stdin / stdout | `-`, `docker-archive:-`, `oci-archive:-` |
+
+Unprefixed locations are local only with explicit path syntax (`./`, `../`, `/` or an archive extension), so a
+same-named file never hijacks an image reference.
+
+### Piping
+
+Archive streams go to `stdout` while progress stays on `stderr`, so kirc composes with Unix tools:
+
+```shell
+kirc copy alpine:3.21 - | kirc copy - mirror.example.com/alpine:3.21       # registry → registry through a pipe
+kirc copy alpine:3.21 --format oci - | zstd > alpine.tar.zst                # compress in the pipeline
+kirc copy alpine:3.21 - | gzip | docker load                                # straight into Docker
+kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # unpack an OCI layout
+```
+
+- **Format**: `-f/--format docker|oci|legacy` (`docker` = Docker 25+ OCI layout + `manifest.json`, the default;
+  `oci` = plain OCI layout; `legacy` = pre-Docker 25).
+- **Stdout** always streams an uncompressed tar; **stdin** compression (tar, gzip, zstd) is detected from magic bytes.
+
+## Good to know
+
+- **Credentials** come from the Docker config (`~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`) and
+  Docker credential helpers (`docker-credential-*`), exactly like the Docker CLI.
+- **Platform**: commands default to the current machine's platform; `--platform` picks others (comma separated where
+  several make sense).
+- **Parallelism**: `-j 8` by default (on an 8 × 16 MiB image against local registries: 0.62 s at `-j 1`, 0.32 s at
+  `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
+- **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
+- **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
+  only that entry is replaced; BuildKit attestations of the replaced image are dropped.
+- **Output & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage.
+  `JAVA_OPTS=-Dorg.slf4j.simpleLogger.defaultLogLevel=debug` shows every HTTP exchange of the JVM build.
+
+## Build from source
+
+The CLI lives in this module (`kirc-cli`) and is built on `kirc`, `kirc-kotlin`, `kirc-coroutines` and
+[Clikt](https://ajalt.github.io/clikt/). It compiles to a native image without any reachability metadata.
+
+```shell
+./gradlew :kirc-cli:nativeCompile     # build/native/nativeCompile/kirc (GRAALVM_HOME = GraalVM for JDK 25)
+./gradlew :kirc-cli:installDist       # JVM variant: build/install/kirc/bin/kirc
+./gradlew :kirc-cli:fatJar            # fat JAR: build/libs/kirc-cli-*-all.jar
+./gradlew :kirc-cli:executableJar     # single-file JVM executable: build/libs/kirc-<version>
+```
+
+`./gradlew :kirc-cli:nativeSmokeTest` (or `smokeTest` for the JVM build) runs [`smoke-test.sh`](smoke-test.sh): it
+starts the integration registries (`integration/registries.sh`, needs Docker), builds a tiny OCI layout with shell
+tools and runs every command against them, including Basic and token logins and the `docker-daemon:` transport.

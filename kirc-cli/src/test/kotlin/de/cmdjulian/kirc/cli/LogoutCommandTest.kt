@@ -1,0 +1,80 @@
+package de.cmdjulian.kirc.cli
+
+import com.github.ajalt.clikt.command.parse
+import de.cmdjulian.kirc.docker.CredentialHelper
+import de.cmdjulian.kirc.docker.DockerConfig
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.maps.shouldBeEmpty
+import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+
+class LogoutCommandTest {
+    @Test
+    fun `logout --all erases credentials stored in credsStore and credHelpers`(@TempDir dir: Path): Unit = runBlocking {
+        val bin = Files.createDirectories(dir.resolve("bin"))
+        writeHelper(bin, "store", list = """{"https://index.docker.io/v1/":"alice","keychain.example":"bob"}""")
+        writeHelper(bin, "ecr", list = null)
+        val authfile = dir.resolve("config.json")
+        Files.writeString(
+            authfile,
+            """
+            {
+              "auths": {"https://index.docker.io/v1/": {}, "stub.example": {}},
+              "credsStore": "store",
+              "credHelpers": {"123.dkr.ecr.example": "ecr"}
+            }
+            """.trimIndent(),
+        )
+
+        LogoutCommand { CredentialHelper.builder(it).searchPath(bin.toString()).build() }
+            .parse(listOf("--all", "--authfile", authfile.toString()))
+
+        erased(bin, "store") shouldContainExactlyInAnyOrder listOf("https://index.docker.io/v1/", "keychain.example", "stub.example")
+        erased(bin, "ecr") shouldContainExactlyInAnyOrder listOf("123.dkr.ecr.example")
+        DockerConfig.load(authfile).auths.shouldBeEmpty()
+    }
+
+    @Test
+    fun `logout --all reports credentials it could not erase instead of claiming success`(@TempDir dir: Path): Unit = runBlocking {
+        val bin = Files.createDirectories(dir.resolve("bin"))
+        val authfile = dir.resolve("config.json")
+        Files.writeString(authfile, """{"auths": {"stub.example": {}}, "credsStore": "missing"}""")
+
+        val error = shouldThrow<CliExecutionError> {
+            LogoutCommand { CredentialHelper.builder(it).searchPath(bin.toString()).build() }
+                .parse(listOf("--all", "--authfile", authfile.toString()))
+        }
+
+        error.message shouldContain "docker-credential-missing"
+        error.message shouldContain "stub.example"
+        DockerConfig.load(authfile).auths.shouldBeEmpty()
+    }
+
+    private fun erased(bin: Path, name: String): List<String> =
+        bin.resolve("$name.erased").let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }
+
+    private fun writeHelper(bin: Path, name: String, list: String?) {
+        val listBranch = if (list == null) "echo 'list not supported' >&2; exit 1" else "printf '%s' '$list'"
+        val script = bin.resolve("docker-credential-$name")
+        Files.writeString(
+            script,
+            """
+            |#!/bin/sh
+            |input=${'$'}(cat)
+            |case "${'$'}1" in
+            |  erase) printf '%s\n' "${'$'}input" >> "${'$'}(dirname "${'$'}0")/$name.erased" ;;
+            |  list) $listBranch ;;
+            |  *) echo "credentials not found in native keychain"; exit 1 ;;
+            |esac
+            |
+            """.trimMargin(),
+        )
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwx------"))
+    }
+}

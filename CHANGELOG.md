@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The CLI moved from `samples/native-cli` to `kirc-cli` (Gradle project `:kirc-cli`, package `de.cmdjulian.kirc.cli`)
+  and has its own [README](kirc-cli/README.md); the release assets are unchanged
+- The migration guide describes general 1.x → 2.0 recipes instead of individual applications
+
 ## [2.0.0-RC7]
 
 ### Fixed

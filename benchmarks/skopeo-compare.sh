@@ -18,9 +18,9 @@ command -v skopeo >/dev/null || { echo "skopeo not found on PATH" >&2; exit 1; }
 [ -x /usr/bin/time ] || { echo "/usr/bin/time not found" >&2; exit 1; }
 
 echo "==> Building kirc JVM dist and GraalVM native binary (-O3 -march=native)"
-"$root/gradlew" :samples:native-cli:installDist :samples:native-cli:nativeCompile -q
-kirc_jvm="$root/samples/native-cli/build/install/kirc/bin/kirc"
-kirc_native="$root/samples/native-cli/build/native/nativeCompile/kirc"
+"$root/gradlew" :kirc-cli:installDist :kirc-cli:nativeCompile -q
+kirc_jvm="$root/kirc-cli/build/install/kirc/bin/kirc"
+kirc_native="$root/kirc-cli/build/native/nativeCompile/kirc"
 
 state="$root/benchmarks/build/skopeo-compare"
 work="$state/work"

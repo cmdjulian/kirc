@@ -5,11 +5,11 @@
 - **Default to JVM tests** during feature development for fast feedback:
   ```bash
   ./gradlew test
-  ./gradlew :samples:native-cli:smokeTest
+  ./gradlew :kirc-cli:smokeTest
   ```
 - **Run native builds/tests less often** (only to verify GraalVM compatibility or before wrapping up). Always use `-PquickBuild=true` (enables `-Ob`) locally to speed up native compilation:
   ```bash
-  ./gradlew :samples:native-cli:nativeSmokeTest -PquickBuild=true
+  ./gradlew :kirc-cli:nativeSmokeTest -PquickBuild=true
   ```
 - **Code style & docs** before committing:
   ```bash
@@ -28,4 +28,4 @@
 - **No reflection**: Do not use reflection anywhere, in library code or in tests (`getDeclaredField`, `isAccessible`, `java.lang.reflect`, `kotlin.reflect`, `Class.forName`, `MethodHandles`, ...). If a test needs internal state, expose a small `internal` accessor instead; tests share the module. `:kirc:reflectionGuard` fails on reflective access to kirc classes, including field access from tests.
 - **GraalVM compatibility**: Prefer dependencies that work with GraalVM `native-image` out of the box without manual reflection hints.
 - **Coverage**: Keep Sonar New Code coverage >= 80% by adding unit tests for new or modified code.
-- **CLI smoke tests**: Keep `samples/native-cli/smoke-test.sh` covering all CLI commands and transports (including `docker-daemon` via `dind`).
+- **CLI smoke tests**: Keep `kirc-cli/smoke-test.sh` covering all CLI commands and transports (including `docker-daemon` via `dind`).
