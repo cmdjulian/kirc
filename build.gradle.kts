@@ -35,12 +35,19 @@ val jitpack = System.getenv("JITPACK") == "true"
 // (Kotlin 2.2 PSI) fails on the Kotlin 2.5 destructuring syntax used here; ktlint 2.0 (alpha) parses it.
 // Derive version from the latest git tag (e.g. v2.0.0-RC4 -> 2.0.0-RC4, or 2.0.0-RC4-16-g<sha> when ahead)
 // unless explicitly overridden with -Pversion=...
+// -Pkirc.ci.stable=true (the Build workflow) pins the version to 0.0.0-ci instead: the version is compiled into kirc
+// (KircVersion), so a per-commit `git describe` value would change the build cache key of every task downstream of it and
+// no commit could reuse the previous commit's outputs. Releases never set it.
 val explicitVersion = gradle.startParameter.projectProperties["version"]
-val gitDescribedVersion = providers.exec {
-    commandLine("git", "describe", "--tags", "--match", "v*")
-    isIgnoreExitValue = true
-}.standardOutput.asText.map { it.trim().removePrefix("v").removePrefix("V") }.getOrElse("")
-val resolvedVersion = explicitVersion ?: gitDescribedVersion.ifEmpty { version.toString() }
+val stableCiInputs = providers.gradleProperty("kirc.ci.stable").map(String::toBoolean).getOrElse(false)
+val resolvedVersion = explicitVersion ?: if (stableCiInputs) {
+    "0.0.0-ci"
+} else {
+    providers.exec {
+        commandLine("git", "describe", "--tags", "--match", "v*")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.map { it.trim().removePrefix("v").removePrefix("V") }.getOrElse("").ifEmpty { version.toString() }
+}
 
 allprojects {
     version = resolvedVersion

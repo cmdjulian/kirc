@@ -34,6 +34,8 @@ jobs:
       pull-requests: write # coverage comment
     env:
       KIRC_IT_REQUIRED: "true"
+      # see the native job; the JVM steps all pass the same flags so later steps reuse what the earlier ones built
+      CI_GRADLE_FLAGS: -Pkirc.ci.stable=true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -43,30 +45,30 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      # Only main writes the cache (the setup-gradle default); pull requests and tags restore main's entries read-only.
+      # A PR-scoped entry could only ever be restored by the same PR, yet counted against the repository's 10 GB cache
+      # quota and pushed main's entries out (LRU eviction).
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          # PR runs write their own cache (GitHub scopes it to the PR); by default only main would write.
-          cache-read-only: false
       - name: ktlint
         # fails fast on formatting errors, before the long build
-        run: ./gradlew ktlintCheck --continue
+        run: ./gradlew ktlintCheck --continue $CI_GRADLE_FLAGS
       - name: Build and test
         id: build
         # unit, protocol, integration and Docker parity tests, kirc-testing's Testcontainers tests, KDoc check. The Docker
         # parity tests need no tools on the runner: Docker (docker:dind, both image stores), crane and zstd run in
         # containers pinned by digest, so they behave the same as on a developer machine.
-        run: ./gradlew build koverXmlReport :koverHtmlReport
+        run: ./gradlew build koverXmlReport :koverHtmlReport $CI_GRADLE_FLAGS
       - name: Resource test
         id: resource-test
         # push, pull, copy, export and import of large synthetic images with a 48 MiB heap
-        run: ./gradlew resourceTest -Pkirc.resource.divisor=4
+        run: ./gradlew resourceTest -Pkirc.resource.divisor=4 $CI_GRADLE_FLAGS
       - name: Sample CLI smoke test (JVM)
-        run: ./gradlew :kirc-cli:smokeTest
+        run: ./gradlew :kirc-cli:smokeTest $CI_GRADLE_FLAGS
       - name: JitPack build
         # what jitpack.yml runs: no Docker there, so nothing may need the registries
         env:
           JITPACK: "true"
-        run: ./gradlew publishToMavenLocal -Pkirc.integration=false
+        run: ./gradlew publishToMavenLocal -Pkirc.integration=false $CI_GRADLE_FLAGS
       - name: Test results
         if: ${{ !cancelled() }}
         uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
@@ -98,20 +100,35 @@ jobs:
             echo "### SonarQube Cloud: skipped" >> "$GITHUB_STEP_SUMMARY"
             echo "No \`SONAR_TOKEN\` secret available (pull request from a fork, or the secret is not set), so no analysis and no quality gate." >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Cache SonarQube Cloud packages
+      - name: SonarQube Cloud cache key
+        # a new key every month, so the scanner's plugin cache refreshes (a fixed key is never saved again once it hits)
+        id: sonar-cache
         if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        run: echo "key=${{ runner.os }}-sonar-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore SonarQube Cloud packages
+        id: sonar-restore
+        if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
-          key: ${{ runner.os }}-sonar
-          restore-keys: ${{ runner.os }}-sonar
+          key: ${{ steps.sonar-cache.outputs.key }}
+          restore-keys: ${{ runner.os }}-sonar-
       - name: SonarQube Cloud analysis and quality gate
         # after the tests (and the resource test, when it ran) so their results and the coverage are there; everything
         # is compiled already. sonar.qualitygate.wait (build.gradle.kts) fails the step when the quality gate fails.
         if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        # without $CI_GRADLE_FLAGS: sonar.projectVersion is the real (git describe) version, which a New Code period of
+        # "previous version" needs; skipCompile keeps the scanner from rebuilding anything
         run: ./gradlew sonar -Dsonar.gradle.skipCompile=true
+      - name: Save SonarQube Cloud packages
+        # only main writes, like the Gradle cache
+        if: ${{ !cancelled() && steps.sonar-cache.outputs.key != '' && steps.sonar-restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.sonar/cache
+          key: ${{ steps.sonar-cache.outputs.key }}
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -131,6 +148,10 @@ jobs:
       checks: write # test results check run
     env:
       KIRC_IT_REQUIRED: "true"
+      # -Pkirc.ci.stable=true: a fixed version (0.0.0-ci) and no per-commit git.properties in the cache keys, so unchanged
+      # modules restore FROM-CACHE on the next commit (build.gradle.kts). -PnativeMarch=haswell: a portable CPU level, as in
+      # releases, so a binary restored from the cache never uses CPU features the current runner lacks (-march=native).
+      CI_GRADLE_FLAGS: -Pkirc.ci.stable=true -PnativeMarch=haswell
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -141,23 +162,21 @@ jobs:
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: false
       - name: Native tests
         # nativeTest runs the JVM tests first (to list the tests for the native image); the Docker parity tests run on
         # the JVM only and the JVM job already runs them, so -Pkirc.dockerParity=false leaves them out here (giving
         # kirc:test its own cache key). BuildNativeImageTask and nativeTest opt into the Gradle build cache
         # (outputs.cacheIf { true }, relative kirc.it.endpoints) so unchanged modules/commits restore FROM-CACHE.
-        run: ./gradlew nativeTest -Pkirc.dockerParity=false
+        run: ./gradlew nativeTest -Pkirc.dockerParity=false $CI_GRADLE_FLAGS
       - name: Reflection guard
         # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code (cached via agentTest)
-        run: ./gradlew reflectionGuard
+        run: ./gradlew reflectionGuard $CI_GRADLE_FLAGS
       - name: Sample CLI (native)
         # builds kirc-cli with nativeCompile (cached) and runs every command against fresh registries (uncached)
-        run: ./gradlew :kirc-cli:nativeSmokeTest
+        run: ./gradlew :kirc-cli:nativeSmokeTest $CI_GRADLE_FLAGS
       - name: Native resource test
         # nativeResourceTestCompile and nativeResourceTest opt into the Gradle build cache; code/registry changes still miss and run afresh
-        run: ./gradlew nativeResourceTest -Pkirc.resource.divisor=4
+        run: ./gradlew nativeResourceTest -Pkirc.resource.divisor=4 $CI_GRADLE_FLAGS
       - name: Test results
         if: ${{ !cancelled() }}
         uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1

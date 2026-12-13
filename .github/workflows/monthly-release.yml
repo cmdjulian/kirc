@@ -59,5 +59,7 @@ jobs:
       contents: write
       packages: write
     uses: ./.github/workflows/release.yml
+    # the JReleaser, Maven Central and GPG secrets; a called workflow gets none unless passed
+    secrets: inherit
     with:
       tag_name: ${{ needs.prepare.outputs.tag_name }}
