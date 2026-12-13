@@ -234,7 +234,7 @@ internal suspend fun <T> withDiveTempDirectory(
     block: suspend (Path) -> T,
 ): T {
     val tempDir = Files.createTempDirectory("kirc-dive-")
-    val cleanup = Thread { runCatching { deleter(tempDir) } }
+    val cleanup = Thread { val _ = runCatching { deleter(tempDir) } }
     hooks.add(cleanup)
     var primary: Throwable? = null
     try {

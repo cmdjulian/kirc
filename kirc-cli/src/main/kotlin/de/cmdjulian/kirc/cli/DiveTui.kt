@@ -692,10 +692,10 @@ internal object DiveTui {
             }
         } finally {
             readerThread.interrupt()
-            runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
+            val _ = runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
             restoreTerminal(out, savedStty)
             if (input !== System.`in`) {
-                runCatching { input.close() }
+                val _ = runCatching { input.close() }
             }
         }
     }

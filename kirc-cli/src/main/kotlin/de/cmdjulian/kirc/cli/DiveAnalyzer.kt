@@ -577,7 +577,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
 private fun drainQuietly(input: InputStream) {
     val buf = ByteArray(8192)
-    runCatching {
+    val _ = runCatching {
         while (input.read(buf) != -1) {
             // drain
         }

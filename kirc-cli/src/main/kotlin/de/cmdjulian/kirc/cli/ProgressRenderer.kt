@@ -175,14 +175,14 @@ internal class ProgressRenderer(
                 restoreCursorLocked()
             }
         }, "kirc-progress-cursor")
-        runCatching { Runtime.getRuntime().addShutdownHook(hook) }
+        val _ = runCatching { Runtime.getRuntime().addShutdownHook(hook) }
         shutdownHook = hook
     }
 
     private fun removeShutdownHookLocked() {
         val hook = shutdownHook ?: return
         shutdownHook = null
-        runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+        val _ = runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
     }
 
     private fun ensureTickerLocked() {

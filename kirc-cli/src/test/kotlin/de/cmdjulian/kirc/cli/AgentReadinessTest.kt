@@ -453,10 +453,11 @@ class AgentReadinessTest {
                     uout.flush()
                     val t1 =
                         Thread.startVirtualThread {
-                            runCatching { cin.transferTo(uout) }.also { runCatching { upstream.shutdownOutput() } }
+                            val _ = runCatching { cin.transferTo(uout) }
+                            val _ = runCatching { upstream.shutdownOutput() }
                         }
-                    runCatching { upstream.getInputStream().transferTo(c.getOutputStream()) }
-                    runCatching { c.shutdownOutput() }
+                    val _ = runCatching { upstream.getInputStream().transferTo(c.getOutputStream()) }
+                    val _ = runCatching { c.shutdownOutput() }
                     t1.join(1000)
                 }
             }
@@ -628,7 +629,7 @@ class AgentReadinessTest {
         }
 
         override fun close() {
-            runCatching { proxy.close() }
+            val _ = runCatching { proxy.close() }
             server.stop(0)
         }
     }
