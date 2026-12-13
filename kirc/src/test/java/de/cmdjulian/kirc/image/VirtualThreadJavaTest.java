@@ -116,12 +116,13 @@ class VirtualThreadJavaTest {
     void interruptingAPushThrowsInterruptedException() throws Exception {
         try (FakeRegistry registry = new FakeRegistry()) {
             // larger than the socket buffers, so the uploads cannot complete into them
-            List<TestLayer> layers = randomLayers(2, 48 << 20);
+            long layerBytes = 32L << 20;
+            List<TestLayer> layers = randomLayers(2, (int) layerBytes);
             TestImage image = ImageBuilder.INSTANCE.image(AMD64, layers);
             CountDownLatch aborted = new CountDownLatch(layers.size());
             registry.setUpload((id, exchange) -> {
                 if (!exchange.getRequestMethod().equals("PATCH")) return false;
-                readSlowly(exchange, aborted);
+                readSlowly(exchange, layerBytes, aborted);
                 return true;
             });
             assertInterrupted(registry, layers.size(), aborted, client -> client.images().push(registry.reference("app:v1"), image.source()));
@@ -217,18 +218,26 @@ class VirtualThreadJavaTest {
         }
     }
 
-    /** Reads an upload of 48 MiB in about 38 s; it ends earlier only if the client aborted it. */
-    private static void readSlowly(HttpExchange exchange, CountDownLatch aborted) {
+    /** Reads an upload slowly and counts down {@code aborted} only if the client aborted before {@code expectedBytes}. */
+    private static void readSlowly(HttpExchange exchange, long expectedBytes, CountDownLatch aborted) {
         serving.incrementAndGet();
+        long totalRead = 0;
+        boolean sawIoError = false;
         try (exchange) {
-            byte[] buffer = new byte[64 * 1024];
-            while (exchange.getRequestBody().read(buffer) >= 0) Thread.sleep(50);
+            byte[] buffer = new byte[128 * 1024];
+            int n;
+            while ((n = exchange.getRequestBody().read(buffer)) >= 0) {
+                totalRead += n;
+                Thread.sleep(20);
+            }
         } catch (IOException e) {
-            // the client aborted the upload
+            sawIoError = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            aborted.countDown();
+            if (sawIoError || totalRead < expectedBytes) {
+                aborted.countDown();
+            }
         }
     }
 }
