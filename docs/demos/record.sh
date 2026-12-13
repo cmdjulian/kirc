@@ -8,10 +8,7 @@ KIRC_BIN=""
 DOCKER_BIN_MOUNT=()
 CONTAINER_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-if [[ -x /usr/local/bin/kirc ]]; then
-  KIRC_BIN="/usr/local/bin/kirc"
-  DOCKER_BIN_MOUNT=(-v "/usr/local/bin/kirc:/usr/local/bin/kirc:ro")
-elif [[ -x "$ROOT_DIR/kirc-cli/build/native/nativeCompile/kirc" ]]; then
+if [[ -x "$ROOT_DIR/kirc-cli/build/native/nativeCompile/kirc" ]]; then
   KIRC_BIN="$ROOT_DIR/kirc-cli/build/native/nativeCompile/kirc"
   CONTAINER_PATH="/vhs/kirc-cli/build/native/nativeCompile:$CONTAINER_PATH"
 else
