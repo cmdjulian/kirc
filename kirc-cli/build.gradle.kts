@@ -35,6 +35,14 @@ gitProperties {
     customProperty("kirc.git.tag.commit.count", closestTagCount)
 }
 
+// With -Pkirc.ci.stable=true (the Build workflow) the per-commit git.properties (commit id and count) stays out of the
+// build cache keys of the tasks that take the runtime classpath (tests, nativeCompile), so an unchanged CLI restores
+// FROM-CACHE on the next commit; the restored outputs may then report an older commit, which CI does not check. Releases
+// never set it, so their binaries always carry their own git.properties.
+if (providers.gradleProperty("kirc.ci.stable").map(String::toBoolean).getOrElse(false)) {
+    normalization { runtimeClasspath { ignore("git.properties") } }
+}
+
 dependencies {
     implementation(project(":kirc"))
     implementation(project(":kirc-kotlin"))

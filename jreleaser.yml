@@ -22,7 +22,9 @@ release:
     tagName: "v{{projectVersion}}"
     releaseName: "v{{projectVersion}}"
     skipTag: true
-    overwrite: true
+    # the release always exists already (published by hand, or created with generated notes by the monthly workflow):
+    # only attach the assets and keep its notes and prerelease flag (overwrite would delete and recreate it, empty)
+    overwrite: false
     update:
       enabled: true
       sections:
