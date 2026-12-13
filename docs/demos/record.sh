@@ -22,6 +22,7 @@ fi
 if [[ $# -eq 0 ]]; then
   TAPES=(
     docs/demos/kirc-dive.tape
+    docs/demos/kirc-help.tape
     docs/demos/kirc-inspect.tape
     docs/demos/kirc-ls.tape
     docs/demos/kirc-copy.tape

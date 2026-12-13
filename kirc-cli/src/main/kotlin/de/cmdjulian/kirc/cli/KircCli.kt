@@ -52,6 +52,16 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
+    override fun helpEpilog(context: Context): String = """
+        ```
+        Examples:
+          kirc dive postgres:17                   Explore layers & wasted space interactively
+          kirc inspect alpine:3.21                Manifest tree, layer waterfall & attestations
+          kirc ls library/alpine --wide           Tags, platforms, sizes & metadata
+          kirc copy nginx:1.27 nginx.tar.gz       Export image to compressed archive
+        ```
+    """.trimIndent()
+
     override suspend fun run() {
         if (debug) {
             System.setProperty("org.slf4j.simpleLogger.log.de.cmdjulian.kirc.http", "debug")
