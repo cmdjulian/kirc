@@ -5,9 +5,9 @@ and explore images, across registries, OCI layouts, `docker save` archives, and 
 transports, crane's ergonomics, and a `dive`-style layer explorer, in a single ~48 MB GraalVM native executable with
 no JVM, no daemon, and no runtime dependencies.
 
-![kirc dive: interactive layer explorer](../docs/images/kirc-dive.png)
+![kirc dive: interactive layer explorer](../docs/images/kirc-dive.gif)
 
-<sub>`kirc dive eclipse-temurin:25`: layers, per-layer file tree diff, image efficiency, and wasted space.</sub>
+<sub>`kirc dive postgres:17`: layers, per-layer file tree diff, live filtering, image efficiency, and wasted space.</sub>
 
 ## Install
 
@@ -58,6 +58,29 @@ kirc completion zsh
 ```
 
 Run `kirc --help` or `kirc <command> --help` for every option.
+
+<details>
+<summary>CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
+
+#### `kirc version` & `kirc --help` — version banner, live runtime info & command overview
+
+![kirc help and version demo](../docs/images/kirc-help.gif)
+
+#### `kirc inspect` — manifest tree, layer waterfall, labels & annotations
+
+![kirc inspect demo](../docs/images/kirc-inspect.gif)
+
+#### `kirc ls --wide` — tags, platforms, digests & per-tag metadata
+
+![kirc ls --wide demo](../docs/images/kirc-ls.gif)
+
+#### `kirc copy` — parallel multi-blob transfer with live progress
+
+![kirc copy demo](../docs/images/kirc-copy.gif)
+
+<sub>Recorded with <a href="https://github.com/charmbracelet/vhs">VHS</a> from <code>docs/demos/*.tape</code> via <code>./docs/demos/record.sh</code>.</sub>
+
+</details>
 
 ## Commands
 

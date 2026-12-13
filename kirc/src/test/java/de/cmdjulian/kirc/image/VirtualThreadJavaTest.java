@@ -116,12 +116,13 @@ class VirtualThreadJavaTest {
     void interruptingAPushThrowsInterruptedException() throws Exception {
         try (FakeRegistry registry = new FakeRegistry()) {
             // larger than the socket buffers, so the uploads cannot complete into them
-            List<TestLayer> layers = randomLayers(2, 32 << 20);
+            long layerBytes = 32L << 20;
+            List<TestLayer> layers = randomLayers(2, (int) layerBytes);
             TestImage image = ImageBuilder.INSTANCE.image(AMD64, layers);
             CountDownLatch aborted = new CountDownLatch(layers.size());
             registry.setUpload((id, exchange) -> {
                 if (!exchange.getRequestMethod().equals("PATCH")) return false;
-                readSlowly(exchange, aborted);
+                readSlowly(exchange, layerBytes, aborted);
                 return true;
             });
             assertInterrupted(registry, layers.size(), aborted, client -> client.images().push(registry.reference("app:v1"), image.source()));
@@ -168,7 +169,7 @@ class VirtualThreadJavaTest {
             serving.set(0);
         }
         assertThat(failure.get()).isExactlyInstanceOf(InterruptedException.class);
-        assertThat(aborted.await(15, TimeUnit.SECONDS)).describedAs("the registry saw every transfer aborted").isTrue();
+        assertThat(aborted.await(25, TimeUnit.SECONDS)).describedAs("the registry saw every transfer aborted").isTrue();
         TestThreads.INSTANCE.awaitEnded(baseline, Duration.ofSeconds(30));
     }
 
@@ -217,18 +218,30 @@ class VirtualThreadJavaTest {
         }
     }
 
-    /** Reads an upload of 32 MiB in about 20 s; it ends earlier only if the client aborted it. */
-    private static void readSlowly(HttpExchange exchange, CountDownLatch aborted) {
+    /**
+     * Holds the upload open briefly so the caller's interrupt fires while the client is blocked on the
+     * full socket buffer, then drains at full speed and counts down {@code aborted} if the upload
+     * ended before {@code expectedBytes}.
+     */
+    private static void readSlowly(HttpExchange exchange, long expectedBytes, CountDownLatch aborted) {
         serving.incrementAndGet();
+        long totalRead = 0;
+        boolean sawIoError = false;
         try (exchange) {
-            byte[] buffer = new byte[32 * 1024];
-            while (exchange.getRequestBody().read(buffer) >= 0) Thread.sleep(20);
+            Thread.sleep(500);
+            byte[] buffer = new byte[128 * 1024];
+            int n;
+            while ((n = exchange.getRequestBody().read(buffer)) >= 0) {
+                totalRead += n;
+            }
         } catch (IOException e) {
-            // the client aborted the upload
+            sawIoError = true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            aborted.countDown();
+            if (sawIoError || totalRead < expectedBytes) {
+                aborted.countDown();
+            }
         }
     }
 }

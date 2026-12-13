@@ -7,22 +7,33 @@
 
 ![kirc](./logo.png)
 
-**kirc** is a **fast, standalone container image CLI** and an OCI / Docker registry client library for the JVM (Kotlin & Java 25+). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
+**kirc** is a **fast, standalone container image CLI** (built for both humans and AI agents) and an **OCI / Docker registry client library** for the JVM (Kotlin & Java 25+ via blocking, DSL, coroutines, or Project Reactor). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
-kirc dive eclipse-temurin:25
+kirc dive postgres:17
 ```
 
-![kirc dive: interactive layer explorer](docs/images/kirc-dive.png)
+![kirc dive: interactive layer explorer](docs/images/kirc-dive.gif)
 
 - **One binary instead of four:** `kirc` replaces `skopeo`, `crane`, `dive`, and most of `oras` — inspect, copy, sync, tag, mutate, and explore images in a ~48 MB native executable (no JVM, no daemon).
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
+- **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and a [`SKILL.md`](docs/SKILL.md) for LLMs and CI pipelines.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
 - **GraalVM native-image ready:** zero reflection or reachability metadata needed.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
 
 > Coming from kirc 1.x? See the [migration guide](docs/migration-v1-to-v2.md). For architecture details, see [docs/v2-plan.md](docs/v2-plan.md).
+
+### Everything Supported at a Glance
+
+| Area | Supported |
+|---|---|
+| **Specs & Images** | OCI Distribution 1.1, OCI Image 1.0 (multi-platform indexes, referrers, SBOMs, BuildKit attestations), Docker Schema 2 |
+| **Transports** | Registries (`docker://`), OCI layouts (`oci:`), directories (`dir:`), archives (`docker-archive:`, `oci-archive:` in `.tar`, `.tar.gz`, `.tar.zst`), Docker daemon (`docker-daemon:`), pipes (`-`) |
+| **Auth & Network** | `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, `docker-credential-*` helpers, Anonymous / Basic / Bearer / OAuth `IdentityToken`, mTLS, custom CA, proxies, insecure/HTTP registries |
+| **JVM / Kotlin APIs** | Blocking Kotlin & Java 25+ (`kirc`), Kotlin DSL (`kirc-kotlin`), Kotlin Coroutines (`kirc-coroutines`), Project Reactor (`kirc-reactor`), Testcontainers (`kirc-testing`) |
+| **CLI & Agents** | Interactive `dive` TUI & CI gates (`--ci`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `update`; `--json`, `--dry-run`, `--no-input`, [`docs/SKILL.md`](docs/SKILL.md) |
 
 ---
 
@@ -40,6 +51,27 @@ kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 ```
 
+<details>
+<summary>More CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
+
+**`kirc version` & `kirc --help` — version banner, live runtime info, and command overview:**
+
+![kirc help and version demo](docs/images/kirc-help.gif)
+
+**`kirc inspect` — manifest tree, layer waterfall, labels & annotations:**
+
+![kirc inspect demo](docs/images/kirc-inspect.gif)
+
+**`kirc ls --wide` — tags, platforms, digests & per-tag metadata:**
+
+![kirc ls --wide demo](docs/images/kirc-ls.gif)
+
+**`kirc copy` — parallel multi-blob transfer with live progress:**
+
+![kirc copy demo](docs/images/kirc-copy.gif)
+
+</details>
+
 ### Why kirc?
 
 | Instead of | `kirc` gives you |
@@ -51,6 +83,14 @@ kirc mutate --label team=core --attach sbom.json --artifact-type application/spd
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
 Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j 8` by default) with bounded memory and on-the-fly digest verification.
+
+### Built for AI Agents & CI Automation
+
+`kirc` is designed to be safe and predictable for LLM agents and scripts:
+- **`--json`** (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on `stdout` and structured error objects (`error`, `message`, `hint`, `exitCode`) on `stderr`.
+- **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
+- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` interrupted).
+- **Agent skill**: drop [`docs/SKILL.md`](docs/SKILL.md) (or `.agents/skills/kirc/SKILL.md`) into your coding agent setup.
 
 ### Install
 
@@ -67,17 +107,17 @@ Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-a
 
 Requires **Java 25+**. Artifacts are published on [JitPack](https://jitpack.io/#cmdjulian/kirc) under `com.github.cmdjulian.kirc:<module>:<version>`.
 
-| Module | Pick this when you want… | Key Dependencies |
-|---|---|---|
-| `kirc` | The core blocking client (Kotlin or Java with virtual threads), `ImageOperations`, `ImageArchive`, Docker config & daemon client | `kotlinx-serialization-json`, `commons-compress`, `aircompressor`, `slf4j-api` |
-| `kirc-kotlin` | Idiomatic Kotlin DSL (`RegistryClient { … }`) and named arguments on top of `kirc` | `kirc` |
-| `kirc-coroutines` | `suspend` API (`SuspendingRegistryClient`), `Flow`-based pagination, and suspending progress callbacks | `kirc-kotlin`, `kotlinx-coroutines-core` |
-| `kirc-reactor` | Project Reactor `Mono` / `Flux` API (`ReactiveRegistryClient` / `KircReactor`) | `kirc`, `reactor-core` |
-| `kirc-testing` | Testcontainers `RegistryContainer` (no auth, Basic, or Bearer token) and `ImageFixture` builders for tests | `kirc`, `testcontainers` |
+| Module | Artifact (`com.github.cmdjulian.kirc:…`) | Entry Point & Style | Key Dependencies |
+|---|---|---|---|
+| **`kirc`** | `kirc` | `RegistryClient`, `ImageOperations`, `ImageArchive`, `DockerConfig` — blocking Kotlin & Java 25+ (virtual threads) | `kotlinx-serialization-json`, `commons-compress`, `aircompressor`, `slf4j-api` |
+| **`kirc-kotlin`** | `kirc-kotlin` | `RegistryClient { … }` — idiomatic Kotlin DSL & named-argument extensions on top of `kirc` | `kirc` |
+| **`kirc-coroutines`** | `kirc-coroutines` | `SuspendingRegistryClient` — `suspend` API, `Flow` pagination, suspending progress callbacks | `kirc-kotlin`, `kotlinx-coroutines-core` |
+| **`kirc-reactor`** | `kirc-reactor` | `ReactiveRegistryClient` / `KircReactor` — lazy Project Reactor `Mono` / `Flux` wrappers | `kirc`, `reactor-core` |
+| **`kirc-testing`** | `kirc-testing` | `RegistryContainer` (no auth / Basic / Bearer) & `ImageFixture` builders for integration tests | `kirc`, `testcontainers` |
 
-### Installation
+### Adding the Dependency
 
-Pick **one** module — each facade (`kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`) already pulls in `kirc` as a transitive dependency, so you do not need to declare both.
+Pick **one** client module — each facade (`kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`) pulls in `kirc` transitively, so you never need to declare both.
 
 **Gradle (Kotlin DSL):**
 
@@ -88,7 +128,7 @@ repositories {
 }
 
 dependencies {
-    // Pick one (kirc, kirc-kotlin, kirc-coroutines, or kirc-reactor):
+    // Pick one: kirc, kirc-kotlin, kirc-coroutines, or kirc-reactor
     implementation("com.github.cmdjulian.kirc:kirc-kotlin:<version>")
 
     // Optional Testcontainers helpers for JVM tests:
@@ -96,7 +136,24 @@ dependencies {
 }
 ```
 
-**Maven:**
+<details>
+<summary>Gradle Version Catalog (<code>libs.versions.toml</code>) &amp; Maven</summary>
+
+**`gradle/libs.versions.toml`:**
+
+```toml
+[versions]
+kirc = "<version>"
+
+[libraries]
+kirc = { module = "com.github.cmdjulian.kirc:kirc", version.ref = "kirc" }
+kirc-kotlin = { module = "com.github.cmdjulian.kirc:kirc-kotlin", version.ref = "kirc" }
+kirc-coroutines = { module = "com.github.cmdjulian.kirc:kirc-coroutines", version.ref = "kirc" }
+kirc-reactor = { module = "com.github.cmdjulian.kirc:kirc-reactor", version.ref = "kirc" }
+kirc-testing = { module = "com.github.cmdjulian.kirc:kirc-testing", version.ref = "kirc" }
+```
+
+**Maven (`pom.xml`):**
 
 ```xml
 <repositories>
@@ -108,10 +165,12 @@ dependencies {
 
 <dependency>
     <groupId>com.github.cmdjulian.kirc</groupId>
-    <artifactId>kirc-reactor</artifactId> <!-- or kirc -->
+    <artifactId>kirc-coroutines</artifactId> <!-- or kirc, kirc-kotlin, kirc-reactor -->
     <version>VERSION</version>
 </dependency>
 ```
+
+</details>
 
 ---
 

@@ -4,6 +4,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag_name:
+        description: Release tag to build and upload assets for
+        required: true
+        type: string
 
 jobs:
   build:
@@ -38,6 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag_name || github.ref }}
           fetch-depth: 0
       - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
@@ -54,10 +61,12 @@ jobs:
           cp "${{ matrix.binary }}" "${{ matrix.asset }}"
           sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
       - name: Upload to release
-        if: ${{ github.event_name == 'release' }}
+        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_call' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.event.release.tag_name }}" "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" --clobber
+        run: |
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          gh release upload "$TAG" "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" --clobber
 
   fatjar:
     name: Build CLI (Fat JAR)
@@ -67,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.tag_name || github.ref }}
           fetch-depth: 0
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
@@ -78,7 +88,8 @@ jobs:
       - name: Package assets and checksums
         shell: bash
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
           if [ -z "$VERSION" ]; then
             VERSION="$(git describe --tags --match 'v*' | sed 's/^v//')"
           fi
@@ -94,12 +105,13 @@ jobs:
           sha256sum "kirc-${VERSION}-jvm" > "kirc-${VERSION}-jvm.sha256"
           sha256sum "kirc-jvm" > "kirc-jvm.sha256"
       - name: Upload to release
-        if: ${{ github.event_name == 'release' }}
+        if: ${{ github.event_name == 'release' || github.event_name == 'workflow_call' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          gh release upload "${{ github.event.release.tag_name }}" \
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
+          gh release upload "$TAG" \
             "kirc-${VERSION}.jar" "kirc-${VERSION}.jar.sha256" \
             kirc.jar kirc.jar.sha256 \
             "kirc-${VERSION}-jvm" "kirc-${VERSION}-jvm.sha256" \

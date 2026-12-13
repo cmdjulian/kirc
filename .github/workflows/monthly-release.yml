@@ -1,0 +1,61 @@
+name: Monthly Patch Release
+
+on:
+  schedule:
+    - cron: "0 9 1 * *" # 1st of every month at 09:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Create monthly patch release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      tag_name: ${{ steps.check.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Compute next patch tag and create release
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          LATEST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
+          COMMITS_SINCE="$(git rev-list --count "${LATEST_TAG}..HEAD")"
+          echo "Latest tag: $LATEST_TAG ($COMMITS_SINCE new commits)"
+
+          if [ "$COMMITS_SINCE" -eq 0 ]; then
+            echo "No new commits since $LATEST_TAG; skipping release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BASE="${LATEST_TAG#v}"
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
+          echo "Creating release $NEXT_TAG..."
+
+          gh release create "$NEXT_TAG" \
+            --target main \
+            --title "$NEXT_TAG" \
+            --generate-notes
+
+          echo "should_release=true" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$NEXT_TAG" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_release == 'true' }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag_name: ${{ needs.prepare.outputs.tag_name }}
