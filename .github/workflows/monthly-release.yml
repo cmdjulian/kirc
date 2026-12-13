@@ -6,12 +6,14 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   prepare:
     name: Create monthly patch release
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
       tag_name: ${{ steps.check.outputs.tag_name }}
