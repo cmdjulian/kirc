@@ -5,9 +5,11 @@
 
 # kirc – (k)container image registry client
 
-![kirc](./logo.png)
+<img align="left" src="./logo.png" alt="kirc" width="170" />
 
 **kirc** is a **fast, standalone container image CLI** (built for both humans and AI agents) and an **OCI / Docker registry client library** for the JVM (Kotlin & Java 25+ via blocking, DSL, coroutines, or Project Reactor). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
+
+<br clear="left" />
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
