@@ -1,4 +1,5 @@
 [![](https://jitpack.io/v/cmdjulian/kirc.svg)](https://jitpack.io/#cmdjulian/kirc)
+[![Maven Central](https://img.shields.io/maven-central/v/de.cmdjulian.kirc/kirc)](https://central.sonatype.com/artifact/de.cmdjulian.kirc/kirc)
 [![Build](https://github.com/cmdjulian/kirc/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cmdjulian/kirc/actions/workflows/build.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=coverage)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)

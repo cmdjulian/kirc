@@ -57,7 +57,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `runCli emits structured JSON error for usage errors and execution errors`(): Unit = runBlocking {
+    fun `runCli emits structured JSON error for usage errors and execution errors`(@TempDir dir: Path): Unit = runBlocking {
         val errBuf = ByteArrayOutputStream()
         val code = runCli(arrayOf("frobnicate", "--json"), PrintStream(errBuf, true, StandardCharsets.UTF_8))
         code shouldBe 2
@@ -67,12 +67,16 @@ class AgentReadinessTest {
         parsed.message.isNotBlank().shouldBeTrue()
 
         val errBuf2 = ByteArrayOutputStream()
-        val code2 = runCli(arrayOf("--json", "update"), PrintStream(errBuf2, true, StandardCharsets.UTF_8))
+        val authfile = dir.resolve("config.json")
+        val code2 = runCli(
+            arrayOf("--json", "--no-input", "login", "--authfile", authfile.toString(), "localhost:1"),
+            PrintStream(errBuf2, true, StandardCharsets.UTF_8),
+        )
         code2 shouldBe 1
         val parsed2 = CliJson.decodeFromString(CliErrorOutput.serializer(), errBuf2.toString(StandardCharsets.UTF_8).trim())
         parsed2.error shouldBe "execution_error"
         parsed2.exitCode shouldBe 1
-        parsed2.message shouldContain "self-update"
+        parsed2.message shouldContain "--no-input"
     }
 
     @Test
