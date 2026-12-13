@@ -13,6 +13,11 @@ project:
     bugTracker: https://github.com/cmdjulian/kirc/issues
     vcsBrowser: https://github.com/cmdjulian/kirc
   inceptionYear: "2023"
+  languages:
+    java:
+      # the Maven Central deployer needs it (and derives the Central namespace from it): the group of the published
+      # modules (build.gradle.kts)
+      groupId: de.cmdjulian.kirc
 
 release:
   github:
@@ -67,7 +72,8 @@ files:
 
 distributions:
   kirc:
-    type: BINARY
+    # raw platform executables, not archives: Homebrew and Scoop accept only .zip for BINARY and were disabled
+    type: FLAT_BINARY
     executable:
       name: kirc
       windowsExtension: exe
@@ -95,6 +101,8 @@ packagers:
   scoop:
     active: ALWAYS
     packageName: kirc
+    # '#/kirc.exe' makes Scoop save kirc-windows-amd64.exe as kirc.exe, the executable the manifest links
+    downloadUrl: "https://github.com/cmdjulian/kirc/releases/download/{{tagName}}/{{artifactFile}}#/kirc.exe"
     repository:
       owner: cmdjulian
       name: scoop-bucket
