@@ -51,12 +51,12 @@ jobs:
           java-version: "25"
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      # restores the newest main entry for this OS and CPU (linux-amd64 from the Build workflow, the others from the
-      # Warm release caches workflow)
+      # restores the newest main entry for this OS and CPU; only linux-amd64 has one (from the Build workflow), the other
+      # targets start with an empty Gradle cache
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # also when the monthly release calls this workflow from main, where the default would write: release-version
-          # outputs never hit again, and the Build and Warm release caches workflows keep main's entries fresh
+          # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Build native CLI
         # -O3 and -march are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level
@@ -89,7 +89,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # also when the monthly release calls this workflow from main, where the default would write: release-version
-          # outputs never hit again, and the Build and Warm release caches workflows keep main's entries fresh
+          # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Build fat JAR and executable JVM binary
         run: ./gradlew :kirc-cli:fatJar :kirc-cli:executableJar
@@ -139,7 +139,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           # also when the monthly release calls this workflow from main, where the default would write: release-version
-          # outputs never hit again, and the Build and Warm release caches workflows keep main's entries fresh
+          # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Resolve release version
         shell: bash
