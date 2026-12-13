@@ -23,7 +23,8 @@ release:
   github:
     owner: cmdjulian
     name: kirc
-    token: "{{Env.RELEASE_GITHUB_TOKEN}}"
+    # no token here: JReleaser uses config values verbatim (no {{Env.*}} templating), so a template would be sent
+    # literally. The token comes from JRELEASER_GITHUB_TOKEN (release.yml): the workflow's GITHUB_TOKEN.
     tagName: "v{{projectVersion}}"
     releaseName: "v{{projectVersion}}"
     skipTag: true
@@ -59,7 +60,7 @@ deploy:
         active: RELEASE
         url: https://maven.pkg.github.com/cmdjulian/kirc
         username: cmdjulian
-        password: "{{Env.RELEASE_GITHUB_TOKEN}}"
+        # no password: falls back to the release token (JRELEASER_GITHUB_TOKEN, the GITHUB_TOKEN with packages: write)
         stagingRepositories:
           - build/staging-deploy
 
