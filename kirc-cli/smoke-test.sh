@@ -32,6 +32,13 @@ unset DOCKER_AUTH_CONFIG
 step() { echo; echo "==> $*"; }
 fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }
 expect() { grep -q -- "$1" "$2" || { cat "$2" >&2; fail "expected '$1' in $2"; }; }
+no_jdk_warnings() {
+  local label=$1; shift
+  if grep -qE 'WARNING: (A terminally deprecated method|A restricted method)' "$@"; then
+    grep -E 'WARNING: ' "$@" >&2
+    fail "unexpected JDK Unsafe/native-access warning during $label"
+  fi
+}
 sha() { sha256sum "$1" | cut -d' ' -f1; }
 code() { local c=0; "$@" > /dev/null 2>&1 || c=$?; echo "$c"; }
 expect_code() { local expected=$1; shift; local c; c=$(code "$@"); [ "$c" = "$expected" ] || fail "expected exit code $expected, got $c: $*"; }
@@ -52,7 +59,9 @@ expect "completion" "$work/help.txt"
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
-"$kirc" version --json | grep -q '"kircVersion"' || fail "version --json"
+"$kirc" version --json > "$work/version.json" 2> "$work/version.err"
+grep -q '"kircVersion"' "$work/version.json" || fail "version --json"
+no_jdk_warnings "version --json" "$work/version.err"
 expect_code 2 "$kirc" frobnicate
 expect_code 2 "$kirc" copy
 "$kirc" frobnicate --json 2> "$work/err.json" && fail "expected frobnicate --json to fail" || true
@@ -173,11 +182,14 @@ step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect arc
 for archive in image.tar image.tar.gz image.tar.zst; do
   "$kirc" copy "$R3/smoke/app:copied" "$work/$archive" 2> "$work/export.txt"
   expect "1 manifests, 2 blobs" "$work/export.txt"
-  "$kirc" inspect --json "$work/$archive" > "$work/inspect-arc.json"
+  no_jdk_warnings "copy $archive export" "$work/export.txt"
+  "$kirc" inspect --json "$work/$archive" > "$work/inspect-arc.json" 2> "$work/inspect-arc.err"
   expect '"Architecture": "amd64"' "$work/inspect-arc.json"
+  no_jdk_warnings "inspect $archive" "$work/inspect-arc.err"
   name=$(echo "$archive" | tr . -)
   "$kirc" copy "$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
   expect "1 manifests, 2 blobs" "$work/import.txt"
+  no_jdk_warnings "copy $archive import" "$work/import.txt"
 done
 case "$(head -c 4 "$work/image.tar.zst" | od -An -tx1 | tr -d ' ')" in 28b52ffd) ;; *) fail "image.tar.zst is not zstd" ;; esac
 

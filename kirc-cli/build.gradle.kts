@@ -74,6 +74,9 @@ graalvmNative {
         if (System.getProperty("os.name").lowercase().contains("linux")) {
             buildArgs.add("--static-nolibc")
         }
+        // Suppress JDK 25 sun.misc.Unsafe deprecation warnings (from aircompressor zstd) in the shipped native binary
+        // so stderr and --json output stay clean for humans and agents.
+        buildArgs.add("-Dsun.misc.unsafe.memory.access=allow")
     }
     binaries.all {
         resources.autodetect()
