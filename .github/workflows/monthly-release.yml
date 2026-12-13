@@ -14,6 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
       tag_name: ${{ steps.check.outputs.tag_name }}
@@ -56,6 +57,7 @@ jobs:
     if: ${{ needs.prepare.outputs.should_release == 'true' }}
     permissions:
       contents: write
+      packages: write
     uses: ./.github/workflows/release.yml
     with:
       tag_name: ${{ needs.prepare.outputs.tag_name }}

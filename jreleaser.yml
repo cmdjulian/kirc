@@ -18,8 +18,22 @@ release:
   github:
     owner: cmdjulian
     name: kirc
-    skipRelease: true
+    token: "{{Env.RELEASE_GITHUB_TOKEN}}"
+    tagName: "v{{projectVersion}}"
+    releaseName: "v{{projectVersion}}"
     skipTag: true
+    overwrite: true
+    update:
+      enabled: true
+      sections:
+        - ASSETS
+    changelog:
+      enabled: false
+
+checksum:
+  individual: true
+  files: false
+  artifacts: true
 
 signing:
   active: ALWAYS
@@ -33,6 +47,21 @@ deploy:
         url: https://central.sonatype.com/api/v1/publisher
         stagingRepositories:
           - build/staging-deploy
+    github:
+      githubPackages:
+        active: RELEASE
+        url: https://maven.pkg.github.com/cmdjulian/kirc
+        username: cmdjulian
+        password: "{{Env.RELEASE_GITHUB_TOKEN}}"
+        stagingRepositories:
+          - build/staging-deploy
+
+files:
+  artifacts:
+    - path: build/distributions/kirc-{{projectVersion}}.jar
+    - path: build/distributions/kirc.jar
+    - path: build/distributions/kirc-{{projectVersion}}-jvm
+    - path: build/distributions/kirc-jvm
 
 distributions:
   kirc:
