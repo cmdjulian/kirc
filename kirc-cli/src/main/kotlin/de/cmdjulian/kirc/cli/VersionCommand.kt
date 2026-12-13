@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.mordant.rendering.TextColors
+import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.TextStyles.dim
 import de.cmdjulian.kirc.KircVersion
@@ -33,7 +34,7 @@ internal class VersionCommand : CoreSuspendingCliktCommand(name = "version") {
             return
         }
 
-        term.println(renderVersionBanner(CliVersion.VERSION, detectRuntimeInfo()))
+        term.println(renderVersionBanner(CliVersion.VERSION, detectRuntimeInfo(), term.theme.info))
     }
 }
 
@@ -52,14 +53,14 @@ internal fun detectRuntimeInfo(): String {
     return if (details.isNotEmpty()) "$kind ($details)" else kind
 }
 
-internal fun renderVersionBanner(version: String, runtime: String): String {
+internal fun renderVersionBanner(version: String, runtime: String, labelStyle: TextStyle = TextColors.cyan): String {
     val brandColors = listOf(
-        TextColors.rgb("#A5F3FC"),
-        TextColors.rgb("#67E8F9"),
+        TextColors.rgb("#7DD3FC"),
         TextColors.rgb("#38BDF8"),
         TextColors.rgb("#0EA5E9"),
-        TextColors.rgb("#2563EB"),
-        TextColors.rgb("#1D4ED8"),
+        TextColors.rgb("#0284C7"),
+        TextColors.rgb("#0369A1"),
+        TextColors.rgb("#075985"),
     )
     val logoLines = listOf(
         "  ██╗  ██╗██╗██████╗  ██████╗",
@@ -69,13 +70,12 @@ internal fun renderVersionBanner(version: String, runtime: String): String {
         "  ██║  ██╗██║██║  ██║╚██████╗",
         "  ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝ ╚═════╝",
     )
-    val labelColor = TextColors.blue
     val valueStyle = bold
     val logo = logoLines.mapIndexed { idx, line -> (bold + brandColors[idx])(line) }.joinToString("\n")
     val rows = listOf(
-        "  ${(bold + labelColor)("Version")}   ${valueStyle(version)}",
-        "  ${(bold + labelColor)("Runtime")}   ${dim(runtime)}",
-        "  ${(bold + labelColor)("Specs")}     ${dim("OCI Distribution 1.1 · Docker Schema 2")}",
+        "  ${labelStyle("Version")}   ${valueStyle(version)}",
+        "  ${labelStyle("Runtime")}   ${dim(runtime)}",
+        "  ${labelStyle("Specs")}     ${dim("OCI Distribution 1.1 · Docker Schema 2")}",
     ).joinToString("\n")
     return "\n$logo\n\n$rows\n"
 }
