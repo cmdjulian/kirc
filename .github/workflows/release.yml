@@ -69,7 +69,7 @@ jobs:
           gh release upload "$TAG" "${{ matrix.asset }}" "${{ matrix.asset }}.sha256" --clobber
       - name: Upload binary artifact for JReleaser
         if: ${{ github.event_name == 'release' || github.event_name == 'workflow_call' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
@@ -150,12 +150,12 @@ jobs:
       - name: Stage Maven publications
         run: ./gradlew publishAllPublicationsToStagingRepository -Pversion="${{ env.RELEASE_VERSION }}" -Pkirc.integration=false
       - name: Download native binaries
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: build/distributions
           merge-multiple: true
       - name: Run JReleaser
-        uses: jreleaser/release-action@v2
+        uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
         with:
           version: "1.18.0"
           arguments: full-release

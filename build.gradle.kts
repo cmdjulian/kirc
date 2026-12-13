@@ -119,6 +119,36 @@ subprojects {
                 "--sun-misc-unsafe-memory-access=allow",
             )
         }
+
+        val testSignatureCheck = tasks.register("testSignatureCheck") {
+            group = "verification"
+            description = "Fails if any @Test function uses an expression body (= ...) without an explicit : Unit return type."
+            val testSources = layout.projectDirectory.dir("src/test/kotlin")
+            inputs.dir(testSources)
+            doLast {
+                if (!testSources.asFile.isDirectory) return@doLast
+                val violations = mutableListOf<String>()
+                testSources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted().forEach { file ->
+                    val lines = file.readLines()
+                    for (i in lines.indices) {
+                        val line = lines[i].trim()
+                        if (line.startsWith("fun ") && line.contains("= runBlocking") && !line.contains(": Unit =")) {
+                            val hasTestAnnotation = (maxOf(0, i - 3) until i).any { lines[it].trim().startsWith("@Test") }
+                            if (hasTestAnnotation) {
+                                violations += "${file.relativeTo(rootDir)}:${i + 1}: $line"
+                            }
+                        }
+                    }
+                }
+                if (violations.isNotEmpty()) {
+                    throw GradleException(
+                        "@Test functions using '= runBlocking' must declare ': Unit =' so JUnit does not skip them:\n" +
+                            violations.joinToString("\n") { "  $it" },
+                    )
+                }
+            }
+        }
+        tasks.named("check") { dependsOn(testSignatureCheck) }
     }
 
     pluginManager.withPlugin("org.graalvm.buildtools.native") {
