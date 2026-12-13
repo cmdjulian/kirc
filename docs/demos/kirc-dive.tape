@@ -14,37 +14,43 @@ Set BorderRadius 8
 Set TypingSpeed 45ms
 Set Framerate 20
 
-Type "kirc dive nginx:1.27"
+Type "kirc dive postgres:17"
 Sleep 400ms
 Enter
 
 # Wait for the TUI to finish fetching & analyzing layers
-Wait+Screen@30s /Image Details/
+Wait+Screen@60s /Image Details/
 Sleep 1.5s
 
-# Step through layers to show per-layer file tree diffs (land on #1 which has nginx)
-Up 2
-Sleep 700ms
+# Step through layers on the left-hand pane
 Up 3
+Sleep 700ms
+Up 4
 Sleep 800ms
 
-# Switch to Layer Changes view on layer #1 (42.1 MiB app layer)
+# Resize panels using ] and [
+Type "]]]"
+Sleep 900ms
+Type "[[["
+Sleep 800ms
+
+# Toggle Layer Changes view on the selected layer
 Type "a"
 Sleep 1.4s
 
-# Switch back to Aggregated view, focus Files pane, and filter for "nginx"
+# Switch back to Aggregated view, focus Files pane, and filter for "postgres"
 Type "a"
-Sleep 800ms
+Sleep 700ms
 Tab
 Sleep 500ms
 Type "/"
 Sleep 300ms
-Type "nginx"
+Type "postgres"
 Sleep 400ms
 Enter
-Sleep 1.8s
+Sleep 1.6s
 
-# Sort by size descending
+# Sort matching files by size descending
 Type "s"
 Sleep 1.5s
 

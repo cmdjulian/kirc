@@ -7,7 +7,7 @@ no JVM, no daemon, and no runtime dependencies.
 
 ![kirc dive: interactive layer explorer](../docs/images/kirc-dive.gif)
 
-<sub>`kirc dive nginx:1.27`: layers, per-layer file tree diff, live filtering, image efficiency, and wasted space.</sub>
+<sub>`kirc dive postgres:17`: layers, per-layer file tree diff, live filtering, image efficiency, and wasted space.</sub>
 
 ## Install
 

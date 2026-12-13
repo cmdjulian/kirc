@@ -11,7 +11,7 @@ Set BorderRadius 8
 Set TypingSpeed 45ms
 Set Framerate 15
 
-Type "kirc ls docker.io/library/alpine --wide --limit 2"
+Type "kirc ls library/alpine --wide --limit 2"
 Sleep 400ms
 Enter
 
