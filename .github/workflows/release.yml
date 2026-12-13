@@ -129,7 +129,12 @@ jobs:
         shell: bash
         run: |
           TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
-          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          VERSION="${TAG#v}"
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          if [ "${{ github.event.release.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
+            echo "JRELEASER_PACKAGERS_BREW_ACTIVE=NEVER" >> "$GITHUB_ENV"
+            echo "JRELEASER_PACKAGERS_SCOOP_ACTIVE=NEVER" >> "$GITHUB_ENV"
+          fi
       - name: Stage Maven publications
         run: ./gradlew publishAllPublicationsToStagingRepository -Pversion="${{ env.RELEASE_VERSION }}" -Pkirc.integration=false
       - name: Download CLI artifacts
