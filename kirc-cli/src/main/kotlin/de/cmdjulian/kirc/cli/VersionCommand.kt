@@ -69,7 +69,7 @@ internal fun renderVersionBanner(version: String, runtime: String): String {
         "  ██║  ██╗██║██║  ██║╚██████╗",
         "  ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝ ╚═════╝",
     )
-    val labelColor = TextColors.rgb("#38BDF8")
+    val labelColor = TextColors.blue
     val valueStyle = bold
     val logo = logoLines.mapIndexed { idx, line -> (bold + brandColors[idx])(line) }.joinToString("\n")
     val rows = listOf(
