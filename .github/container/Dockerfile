@@ -11,5 +11,8 @@ ARG TARGETARCH
 # `docker run -t` sets TERM=xterm (16 colors) unless the image sets it; every current terminal does 256 colors. Output is
 # only colored with a TTY (-t), so piped output and --json stay plain; `-e TERM` / `-e COLORTERM=truecolor` override it.
 ENV TERM=xterm-256color
+# the interactive `kirc dive` switches the terminal to raw mode with the stty program, which distroless lacks: busybox's
+# static musl binary picks its applet from argv[0], so copied as /usr/bin/stty it is stty (and nothing else)
+COPY --from=busybox:1.37-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 /bin/busybox /usr/bin/stty
 COPY --chmod=0755 kirc-linux-${TARGETARCH} /usr/local/bin/kirc
 ENTRYPOINT ["/usr/local/bin/kirc"]
