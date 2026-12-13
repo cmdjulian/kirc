@@ -13,8 +13,15 @@ import java.nio.file.Path
 internal val DEFAULT_PARALLELISM: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
 internal val STDIN_STDOUT_PATH: Path = Path.of("-")
 
-internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
+internal data class GlobalCliConfig(var quiet: Boolean = false, var noInput: Boolean = false, var json: Boolean = false)
+
+internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
+
+internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliConfig()) : CoreSuspendingCliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()
+    private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
+    private val noInput: Boolean by option("--no-input", help = "Never prompt for interactive input").flag()
+    private val json: Boolean by option("--json", help = "Output structured JSON (including errors)").flag()
 
     init {
         context {
@@ -49,5 +56,9 @@ internal class KircCli : CoreSuspendingCliktCommand(name = "kirc") {
         if (debug) {
             System.setProperty("org.slf4j.simpleLogger.log.de.cmdjulian.kirc.http", "debug")
         }
+        globalConfig.quiet = quiet
+        globalConfig.noInput = noInput
+        globalConfig.json = json
+        currentContext.findOrSetObject { globalConfig }
     }
 }

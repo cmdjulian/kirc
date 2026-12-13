@@ -28,15 +28,21 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
     CoreSuspendingCliktCommand(name = "logout") {
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val all: Boolean by option("-a", "--all", help = "Remove credentials for all registries").flag()
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val quiet: Boolean by option("-q", "--quiet", help = "Suppress informational output").flag()
     private val registryRaw: String? by argument("REGISTRY", help = "Registry host").optional()
 
     override fun help(context: Context): String = "Logout of a container registry."
 
     override suspend fun run() {
+        val global = globalConfig()
+        val isJson = json || global.json
+        val effectiveQuiet = quiet || global.quiet || isJson
+
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
         if (all) {
-            logoutAll(config, targetFile)
+            logoutAll(config, targetFile, isJson, effectiveQuiet)
             return
         }
         val raw = registryRaw ?: throw UsageError("specify REGISTRY or --all")
@@ -46,10 +52,14 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
             credentialHelper(helperName).erase(DockerConfig.registryKey(registry))
         }
         config.toBuilder().removeAuth(DockerConfig.registryKey(registry)).build().write(targetFile)
-        println("Removing login credentials for ${registry.value}")
+        if (isJson) {
+            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = registry.value, all = false)))
+        } else if (!effectiveQuiet) {
+            println("Removing login credentials for ${registry.value}")
+        }
     }
 
-    private fun logoutAll(config: DockerConfig, targetFile: Path) {
+    private fun logoutAll(config: DockerConfig, targetFile: Path, isJson: Boolean, effectiveQuiet: Boolean) {
         val failures = mutableListOf<String>()
         val credsStore = config.credsStore?.ifEmpty { null }
         // Helper name -> server URLs to erase from it.
@@ -86,6 +96,10 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
                     failures.joinToString("\n") { "  $it" },
             )
         }
-        println("Removed login credentials for all registries")
+        if (isJson) {
+            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = null, all = true)))
+        } else if (!effectiveQuiet) {
+            println("Removed login credentials for all registries")
+        }
     }
 }

@@ -6,6 +6,8 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.MediaTypes
@@ -23,6 +25,8 @@ internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
 private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
     private val destinationRaw: String by argument("DESTINATION", help = "Destination index reference")
     private val sourcesRaw: List<String> by argument("SOURCE", help = "Source image references").multiple(required = true)
 
@@ -30,10 +34,29 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
 
     override suspend fun run() {
         val dest = parseRef(destinationRaw.removePrefix("docker://"))
+        val sources = sourcesRaw.map { parseRef(it.removePrefix("docker://")) }
+        val isJson = json || globalConfig().json
+        if (dryRun) {
+            if (isJson) {
+                println(
+                    CliJson.encodeToString(
+                        IndexCreateOutput.serializer(),
+                        IndexCreateOutput(
+                            destination = dest.toString(),
+                            sources = sources.map { it.toString() },
+                            manifestsCount = sources.size,
+                            dryRun = true,
+                        ),
+                    ),
+                )
+            } else {
+                println("DRY-RUN: would create index $dest from ${sources.joinToString(", ")}")
+            }
+            return
+        }
         createClient(auth, tls.verifyTls).use { client ->
             val descriptors = ArrayList<Descriptor>()
-            for (raw in sourcesRaw) {
-                val src = parseRef(raw.removePrefix("docker://"))
+            for (src in sources) {
                 val resolved = client.images().resolve(src)
                 if (src.repositoryRef != dest.repositoryRef) {
                     client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))
@@ -47,7 +70,22 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             }
             val indexBytes = ImageIndex(MediaTypes.OCI_INDEX, descriptors).encode()
             val pushed = client.putManifest(dest, indexBytes, MediaTypes.OCI_INDEX)
-            println("$dest@${pushed.digest}")
+            if (isJson) {
+                println(
+                    CliJson.encodeToString(
+                        IndexCreateOutput.serializer(),
+                        IndexCreateOutput(
+                            destination = dest.toString(),
+                            sources = sources.map { it.toString() },
+                            digest = pushed.digest.toString(),
+                            manifestsCount = descriptors.size,
+                            dryRun = false,
+                        ),
+                    ),
+                )
+            } else {
+                println("$dest@${pushed.digest}")
+            }
         }
     }
 }

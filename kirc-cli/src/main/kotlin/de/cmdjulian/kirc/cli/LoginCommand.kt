@@ -49,44 +49,87 @@ internal class LoginCommand(
     ).flag()
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val getLogin: Boolean by option("--get-login", help = "Return the current login user for REGISTRY").flag()
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val quiet: Boolean by option("-q", "--quiet", help = "Suppress informational output").flag()
     private val registryRaw: String by argument("REGISTRY", help = "Registry host, e.g. ghcr.io (default: docker.io)")
         .default(Registry.DOCKER_HUB.value)
 
     override fun help(context: Context): String = "Login to a container registry."
 
     override suspend fun run() {
+        val global = globalConfig()
+        val isJson = json || global.json
+        val effectiveQuiet = quiet || global.quiet || isJson
+        val noInput = global.noInput
+
         val registry = Registry(registryRaw.removePrefix("docker://").trimEnd('/'))
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
         val helperName = config.credentialHelper(registry)
 
         if (getLogin) {
-            when (val creds = storedCredentials(config, registry, helperName)) {
-                is Credentials.Basic -> io.out(creds.username)
-                is Credentials.IdentityToken -> io.out(creds.username ?: "")
+            val user = when (val creds = storedCredentials(config, registry, helperName)) {
+                is Credentials.Basic -> creds.username
+                is Credentials.IdentityToken -> creds.username ?: ""
                 else -> throw UsageError("not logged in to ${registry.value}")
+            }
+            if (isJson) {
+                io.out(
+                    CliJson.encodeToString(
+                        LoginOutput.serializer(),
+                        LoginOutput(registry = registry.value, username = user, authenticated = true, method = "stored"),
+                    ),
+                )
+            } else {
+                io.out(user)
             }
             return
         }
 
         if (password != null && passwordStdin) throw UsageError("--password and --password-stdin are mutually exclusive")
         if (passwordStdin && username == null) throw UsageError("must provide --username with --password-stdin")
-        if (password != null) io.err("WARNING! Using --password via the CLI is insecure. Use --password-stdin.")
+        if (password != null && !effectiveQuiet) {
+            io.err("WARNING! Using --password via the CLI is insecure. Use --password-stdin.")
+        }
 
         val stored = storedCredentials(config, registry, helperName)
-        if (username == null && password == null && !passwordStdin && tryStored(registry, stored)) {
-            io.out("Login Succeeded")
+        if (username == null && password == null && !passwordStdin && tryStored(registry, stored, effectiveQuiet)) {
+            val storedUser = when (stored) {
+                is Credentials.Basic -> stored.username
+                is Credentials.IdentityToken -> stored.username.orEmpty()
+                else -> ""
+            }
+            if (isJson) {
+                io.out(
+                    CliJson.encodeToString(
+                        LoginOutput.serializer(),
+                        LoginOutput(registry = registry.value, username = storedUser, authenticated = true, method = "stored"),
+                    ),
+                )
+            } else if (!effectiveQuiet) {
+                io.out("Login Succeeded")
+            }
             return
         }
 
-        val creds = Credentials.basic(resolveUsername(stored), resolvePassword())
+        val resolvedUsername = resolveUsername(stored, noInput)
+        val creds = Credentials.basic(resolvedUsername, resolvePassword(noInput))
         verify(registry, creds, !tls.verifyTls)
         if (helperName != null) {
             credentialHelper(helperName).store(DockerConfig.registryKey(registry), creds)
         } else {
             config.toBuilder().auth(registry, creds).build().write(targetFile)
         }
-        io.out("Login Succeeded")
+        if (isJson) {
+            io.out(
+                CliJson.encodeToString(
+                    LoginOutput.serializer(),
+                    LoginOutput(registry = registry.value, username = resolvedUsername, authenticated = true, method = "credentials"),
+                ),
+            )
+        } else if (!effectiveQuiet) {
+            io.out("Login Succeeded")
+        }
     }
 
     private fun storedCredentials(config: DockerConfig, registry: Registry, helperName: String?): Credentials = if (helperName != null) {
@@ -96,27 +139,32 @@ internal class LoginCommand(
     }
 
     /** Whether the registry accepts the [stored] credentials; rejected ones fall back to asking, like Docker. */
-    private suspend fun tryStored(registry: Registry, stored: Credentials): Boolean {
+    private suspend fun tryStored(registry: Registry, stored: Credentials, effectiveQuiet: Boolean): Boolean {
         val user = when (stored) {
             is Credentials.Basic -> stored.username
             is Credentials.IdentityToken -> stored.username.orEmpty()
             else -> return false
         }
-        io.out("Authenticating with existing credentials..." + if (user.isNotEmpty()) " [Username: $user]" else "")
+        if (!effectiveQuiet) {
+            io.out("Authenticating with existing credentials..." + if (user.isNotEmpty()) " [Username: $user]" else "")
+        }
         return try {
             verify(registry, stored, !tls.verifyTls)
             true
         } catch (e: UnauthorizedException) {
-            io.err("Login did not succeed, error: ${e.message}")
+            if (!effectiveQuiet) io.err("Login did not succeed, error: ${e.message}")
             false
         } catch (e: DeniedException) {
-            io.err("Login did not succeed, error: ${e.message}")
+            if (!effectiveQuiet) io.err("Login did not succeed, error: ${e.message}")
             false
         }
     }
 
-    private fun resolveUsername(stored: Credentials): String {
+    private fun resolveUsername(stored: Credentials, noInput: Boolean): String {
         username?.let { return it }
+        if (noInput) {
+            throw CliExecutionError("cannot prompt for username with --no-input (use --username)")
+        }
         val default = (stored as? Credentials.Basic)?.username?.ifEmpty { null }
         val answer = io.prompt(if (default != null) "Username ($default): " else "Username: ")
             ?: throw CliExecutionError(
@@ -125,11 +173,13 @@ internal class LoginCommand(
         return answer.trim().ifEmpty { default } ?: throw CliExecutionError("username is required")
     }
 
-    private fun resolvePassword(): String {
+    private fun resolvePassword(noInput: Boolean): String {
         val secret = when {
             password != null -> password!!
 
             passwordStdin || !io.stdinIsTerminal() -> io.readStdin().trimEnd('\r', '\n')
+
+            noInput -> throw CliExecutionError("cannot prompt for password with --no-input (use --password-stdin or --password)")
 
             else -> io.promptPassword("Password: ")
                 ?: throw CliExecutionError("cannot perform an interactive login from a non-TTY device (use --password-stdin)")

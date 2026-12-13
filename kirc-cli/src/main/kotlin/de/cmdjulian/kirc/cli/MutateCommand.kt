@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
@@ -47,6 +48,8 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         help = "Artifact media type for --attach",
     ).default("application/vnd.oci.artifact.v1")
     private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE)")
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
 
     override fun help(context: Context): String = "Mutate config, labels, env, layers, or attach an OCI artifact."
@@ -55,6 +58,31 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val src = parseRef(imageRaw.removePrefix("docker://"))
         val dest = tag?.let { parseRef(it.removePrefix("docker://")) } ?: src
         val selected = platform.selectedPlatform()
+        val parsedLabels = parseKeyValues(labels)
+        val parsedAnnotations = parseKeyValues(annotations)
+        mergeEnv(emptyList(), envs)
+        val isJson = json || globalConfig().json
+
+        if (dryRun) {
+            if (isJson) {
+                println(
+                    CliJson.encodeToString(
+                        MutateOutput.serializer(),
+                        MutateOutput(
+                            source = src.toString(),
+                            destination = dest.toString(),
+                            platform = selected?.toString(),
+                            dryRun = true,
+                        ),
+                    ),
+                )
+            } else if (attachFile != null) {
+                println("DRY-RUN: would attach $attachFile to $src")
+            } else {
+                println("DRY-RUN: would mutate $src -> $dest")
+            }
+            return
+        }
 
         createClient(auth, tls.verifyTls).use { client ->
             val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
@@ -101,14 +129,28 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                         MediaTypes.OCI_INDEX,
                     )
                 }
-                println("attached ${pushed.digest} -> $subject")
+                if (isJson) {
+                    println(
+                        CliJson.encodeToString(
+                            MutateOutput.serializer(),
+                            MutateOutput(
+                                source = src.toString(),
+                                destination = dest.toString(),
+                                attachedDigest = pushed.digest.toString(),
+                                subjectDigest = resolved.digest.toString(),
+                            ),
+                        ),
+                    )
+                } else {
+                    println("attached ${pushed.digest} -> $subject")
+                }
                 return
             }
 
             resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
             val oldConfig = resolved.config.parsed
             val oldContainer = oldConfig.config ?: ContainerConfig()
-            val newLabels = oldContainer.labels + parseKeyValues(labels)
+            val newLabels = oldContainer.labels + parsedLabels
             val newEnv = mergeEnv(oldContainer.env, envs)
             val newContainer = oldContainer.copy(
                 labels = newLabels,
@@ -135,7 +177,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
             val configBytes = newConfig.encode()
             val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(configBytes))
-            val newAnnotations = manifest.annotations + parseKeyValues(annotations)
+            val newAnnotations = manifest.annotations + parsedAnnotations
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
                 layers = layers,
@@ -146,7 +188,20 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val index = resolved.index
             if (index == null) {
                 val pushed = client.putManifest(dest, manifestBytes, mediaType)
-                println("$dest@${pushed.digest}")
+                if (isJson) {
+                    println(
+                        CliJson.encodeToString(
+                            MutateOutput.serializer(),
+                            MutateOutput(
+                                source = src.toString(),
+                                destination = dest.toString(),
+                                digest = pushed.digest.toString(),
+                            ),
+                        ),
+                    )
+                } else {
+                    println("$dest@${pushed.digest}")
+                }
                 return
             }
             // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
@@ -160,7 +215,22 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             )
             val indexMediaType = newIndex.mediaType ?: index.mediaType
             val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
-            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+            if (isJson) {
+                println(
+                    CliJson.encodeToString(
+                        MutateOutput.serializer(),
+                        MutateOutput(
+                            source = src.toString(),
+                            destination = dest.toString(),
+                            digest = pushed.digest.toString(),
+                            platform = resolved.platform.toString(),
+                            platformDigest = pushedManifest.digest.toString(),
+                        ),
+                    ),
+                )
+            } else {
+                println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+            }
         }
     }
 

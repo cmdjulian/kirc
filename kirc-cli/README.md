@@ -66,15 +66,15 @@ Run `kirc --help` or `kirc <command> --help` for every option.
 | `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
 | `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall; `--json` is Skopeo `inspect` compatible |
 | `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--json` / `--plain` / `-1` for scripts |
-| `copy` | Copies images between any two transports (below), with platform selection and parallel blob transfers |
-| `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex |
-| `tag` | Adds a tag to an existing image without pulling it |
-| `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers |
-| `index create` | Builds a multi-platform OCI index from single-platform images |
-| `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon |
-| `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; stores credentials in the Docker config (respects credential helpers) |
-| `update` | Self-update from GitHub Releases (`--check` only checks) |
-| `version`, `completion` | Version info and shell completion (bash, zsh, fish) |
+| `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |
+| `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex (`--dry-run`, `--json`) |
+| `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
+| `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers (`--dry-run`, `--json`) |
+| `index create` | Builds a multi-platform OCI index from single-platform images (`--dry-run`, `--json`) |
+| `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`) |
+| `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |
+| `update` | Self-update from GitHub Releases (`--check`, `--json`) |
+| `version`, `completion` | Version info (`--json`) and shell completion (bash, zsh, fish) |
 
 ## Transports
 
@@ -116,7 +116,10 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
   only that entry is replaced; BuildKit attestations of the replaced image are dropped.
-- **Output & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage.
+- **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted.
+  - `--json` (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on stdout and structured JSON error objects (`error`, `message`, `hint`, `exitCode`) on stderr.
+  - `-q` / `--quiet` (global or per-command) suppresses progress output; `--no-input` (global) fails fast instead of blocking on interactive prompts; `--dry-run` previews mutating/destructive operations.
+  - See [`docs/SKILL.md`](../docs/SKILL.md) for the agent skill reference.
   `JAVA_OPTS=-Dorg.slf4j.simpleLogger.defaultLogLevel=debug` shows every HTTP exchange of the JVM build.
 
 ## Build from source
