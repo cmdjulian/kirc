@@ -57,7 +57,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `runCli emits structured JSON error for usage errors and execution errors`() = runBlocking {
+    fun `runCli emits structured JSON error for usage errors and execution errors`(@TempDir dir: Path): Unit = runBlocking {
         val errBuf = ByteArrayOutputStream()
         val code = runCli(arrayOf("frobnicate", "--json"), PrintStream(errBuf, true, StandardCharsets.UTF_8))
         code shouldBe 2
@@ -67,7 +67,11 @@ class AgentReadinessTest {
         parsed.message.isNotBlank().shouldBeTrue()
 
         val errBuf2 = ByteArrayOutputStream()
-        val code2 = runCli(arrayOf("--json", "--no-input", "dive", "alpine:3.21"), PrintStream(errBuf2, true, StandardCharsets.UTF_8))
+        val authfile = dir.resolve("config.json")
+        val code2 = runCli(
+            arrayOf("--json", "--no-input", "login", "--authfile", authfile.toString(), "localhost:1"),
+            PrintStream(errBuf2, true, StandardCharsets.UTF_8),
+        )
         code2 shouldBe 1
         val parsed2 = CliJson.decodeFromString(CliErrorOutput.serializer(), errBuf2.toString(StandardCharsets.UTF_8).trim())
         parsed2.error shouldBe "execution_error"
@@ -76,7 +80,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `runCli emits structured JSON error for missing file and help stays exit 0`(@TempDir dir: Path) = runBlocking {
+    fun `runCli emits structured JSON error for missing file and help stays exit 0`(@TempDir dir: Path): Unit = runBlocking {
         val missing = dir.resolve("missing.tar")
         val errBuf = ByteArrayOutputStream()
         val code = runCli(arrayOf("inspect", "--json", "archive:$missing"), PrintStream(errBuf, true, StandardCharsets.UTF_8))
@@ -93,7 +97,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `runCli emits structured JSON error for registry 404 not found`() = runBlocking {
+    fun `runCli emits structured JSON error for registry 404 not found`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             val errBuf = ByteArrayOutputStream()
             val code = runCli(
@@ -123,7 +127,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `update --check supports --json`(@TempDir dir: Path) = runBlocking {
+    fun `update --check supports --json`(@TempDir dir: Path): Unit = runBlocking {
         val binFile = dir.resolve("kirc")
         Files.writeString(binFile, "old")
         val assetBytes = "new".encodeToByteArray()
@@ -144,7 +148,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `dry-run and json work cleanly on delete, tag, copy, mutate, and index create`(@TempDir dir: Path) = runBlocking {
+    fun `dry-run and json work cleanly on delete, tag, copy, mutate, and index create`(@TempDir dir: Path): Unit = runBlocking {
         val delOut = captureStdout { DeleteCommand().parse(listOf("--dry-run", "--json", "ghcr.io/org/app:1")) }
         val del = CliJson.decodeFromString(DeleteOutput.serializer(), delOut)
         del.target shouldBe "ghcr.io/org/app:1"
@@ -194,7 +198,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `copy --json emits structured receipt and global -q suppresses stderr`(@TempDir dir: Path) = runBlocking {
+    fun `copy --json emits structured receipt and global -q suppresses stderr`(@TempDir dir: Path): Unit = runBlocking {
         val srcLayout = createMinimalOciLayout(dir.resolve("src-layout"))
         val destDir = dir.resolve("dest-dir")
         val errBuf = ByteArrayOutputStream()
@@ -308,7 +312,7 @@ class AgentReadinessTest {
     }
 
     @Test
-    fun `global --no-input prevents interactive prompts in login and dive`(@TempDir dir: Path) = runBlocking {
+    fun `global --no-input prevents interactive prompts in login and dive`(@TempDir dir: Path): Unit = runBlocking {
         val authfile = dir.resolve("config.json").also { Files.writeString(it, "{}") }
         DockerConfig.of("reg.example", Credentials.basic("alice", "s3cret")).write(authfile)
 

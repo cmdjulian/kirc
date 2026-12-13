@@ -115,107 +115,24 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
     /** Processes [key] and returns `false` if the user requested to quit. */
     fun handleKey(key: DiveKey, filePageSize: Int = 20, layerPageSize: Int = 10): Boolean {
-        if (showHelpPopup) {
-            when (key) {
-                DiveKey.CtrlC -> return false
-
-                DiveKey.Char('?'), DiveKey.Escape, DiveKey.Enter, DiveKey.Space, DiveKey.Char('q'), DiveKey.Char('Q') -> {
-                    showHelpPopup = false
-                }
-
-                else -> Unit
-            }
-            return true
-        }
-
-        if (filterActive) {
-            when (key) {
-                DiveKey.CtrlC -> return false
-
-                DiveKey.Enter -> filterActive = false
-
-                DiveKey.Escape -> {
-                    filterQuery = ""
-                    filterActive = false
-                    selectedFileIndex = 0
-                    fileScroll = 0
-                }
-
-                DiveKey.Backspace -> {
-                    if (filterQuery.isNotEmpty()) {
-                        filterQuery = filterQuery.dropLast(if (filterQuery.length >= 2 && filterQuery.last().isLowSurrogate()) 2 else 1)
-                        selectedFileIndex = 0
-                        fileScroll = 0
-                    }
-                }
-
-                DiveKey.Space -> {
-                    filterQuery += ' '
-                    selectedFileIndex = 0
-                    fileScroll = 0
-                }
-
-                is DiveKey.Char -> {
-                    if (!key.ch.isISOControl()) {
-                        filterQuery += key.ch
-                        selectedFileIndex = 0
-                        fileScroll = 0
-                    }
-                }
-
-                is DiveKey.Text -> {
-                    if (key.text.none { it.isISOControl() }) {
-                        filterQuery += key.text
-                        selectedFileIndex = 0
-                        fileScroll = 0
-                    }
-                }
-
-                else -> Unit
-            }
-            return true
-        }
+        if (showHelpPopup) return handleHelpPopupKey(key)
+        if (filterActive) return handleFilterKey(key)
 
         when (key) {
             DiveKey.CtrlC, DiveKey.Char('q'), DiveKey.Char('Q') -> return false
 
-            DiveKey.Tab -> {
-                val stacked = lastRenderWidth < STACKED_LAYOUT_THRESHOLD
-                focus = if (stacked) {
-                    when {
-                        showStackedDetails || focus == FocusPane.IMAGE_DETAILS -> focus
-                        focus == FocusPane.LAYERS -> FocusPane.FILES
-                        else -> FocusPane.LAYERS
-                    }
-                } else {
-                    when (focus) {
-                        FocusPane.LAYERS -> FocusPane.FILES
-                        FocusPane.FILES -> FocusPane.IMAGE_DETAILS
-                        FocusPane.IMAGE_DETAILS -> FocusPane.LAYERS
-                    }
-                }
-            }
+            DiveKey.Tab -> cycleFocus()
 
-            DiveKey.CtrlA, DiveKey.Char('a'), DiveKey.Char('A') -> {
-                viewMode = if (viewMode == TreeViewMode.AGGREGATED) {
-                    TreeViewMode.LAYER_CHANGES
-                } else {
-                    TreeViewMode.AGGREGATED
-                }
-                selectedFileIndex = 0
-                fileScroll = 0
-            }
+            DiveKey.CtrlA, DiveKey.Char('a'), DiveKey.Char('A') -> toggleViewMode()
 
             DiveKey.CtrlU, DiveKey.Char('u'), DiveKey.Char('U') -> {
                 showUnmodified = !showUnmodified
-                selectedFileIndex = 0
-                fileScroll = 0
+                resetFileSelection()
             }
 
             DiveKey.Char('s'), DiveKey.Char('S') -> {
                 sortMode = if (sortMode == SortMode.NAME) SortMode.SIZE_DESC else SortMode.NAME
-                selectedFileIndex = 0
-                fileScroll = 0
+                resetFileSelection()
             }
 
             DiveKey.Char('[') -> adjustSplit(-3)
@@ -226,18 +143,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
 
             DiveKey.Char('c'), DiveKey.Char('C') -> collapseAllDirs()
 
-            DiveKey.Char('d'), DiveKey.Char('D') -> {
-                if (showStackedDetails || focus == FocusPane.IMAGE_DETAILS) {
-                    showStackedDetails = false
-                    if (focus == FocusPane.IMAGE_DETAILS) {
-                        focus = preDetailsFocus
-                    }
-                } else {
-                    preDetailsFocus = focus
-                    showStackedDetails = true
-                    focus = FocusPane.IMAGE_DETAILS
-                }
-            }
+            DiveKey.Char('d'), DiveKey.Char('D') -> toggleDetailsPane()
 
             DiveKey.Char('?') -> showHelpPopup = true
 
@@ -246,63 +152,139 @@ internal class DiveState(val analysis: DiveAnalysis) {
                 focus = FocusPane.FILES
             }
 
+            DiveKey.Escape -> if (filterQuery.isNotEmpty()) {
+                filterQuery = ""
+                resetFileSelection()
+            }
+
+            else -> handleNavigationKey(key, filePageSize, layerPageSize)
+        }
+        return true
+    }
+
+    private fun handleNavigationKey(key: DiveKey, filePageSize: Int, layerPageSize: Int) {
+        when (key) {
             DiveKey.Up, DiveKey.Char('k') -> moveSelection(-1, filePageSize, layerPageSize)
 
             DiveKey.Down, DiveKey.Char('j') -> moveSelection(1, filePageSize, layerPageSize)
 
-            DiveKey.PageUp -> {
-                val page = when (focus) {
-                    FocusPane.FILES -> filePageSize
-                    FocusPane.IMAGE_DETAILS -> lastImageDetailsPageSize
-                    FocusPane.LAYERS -> layerPageSize
-                }
-                moveSelection(-page, filePageSize, layerPageSize)
-            }
+            DiveKey.PageUp -> moveSelection(-pageSizeForFocus(filePageSize, layerPageSize), filePageSize, layerPageSize)
 
-            DiveKey.PageDown -> {
-                val page = when (focus) {
-                    FocusPane.FILES -> filePageSize
-                    FocusPane.IMAGE_DETAILS -> lastImageDetailsPageSize
-                    FocusPane.LAYERS -> layerPageSize
-                }
-                moveSelection(page, filePageSize, layerPageSize)
-            }
+            DiveKey.PageDown -> moveSelection(pageSizeForFocus(filePageSize, layerPageSize), filePageSize, layerPageSize)
 
             DiveKey.Home -> moveSelection(Int.MIN_VALUE / 2, filePageSize, layerPageSize)
 
             DiveKey.End -> moveSelection(Int.MAX_VALUE / 2, filePageSize, layerPageSize)
 
             DiveKey.Enter, DiveKey.Space -> {
-                if (focus == FocusPane.FILES) {
-                    toggleSelectedDir()
-                } else {
-                    focus = FocusPane.FILES
-                }
+                if (focus == FocusPane.FILES) toggleSelectedDir() else focus = FocusPane.FILES
             }
 
-            DiveKey.Right, DiveKey.Char('l') -> {
-                if (focus == FocusPane.FILES) {
-                    expandSelectedDir()
-                }
-            }
+            DiveKey.Right, DiveKey.Char('l') -> if (focus == FocusPane.FILES) expandSelectedDir()
 
-            DiveKey.Left, DiveKey.Char('h') -> {
-                if (focus == FocusPane.FILES) {
-                    collapseSelectedOrParent(filePageSize)
-                }
-            }
+            DiveKey.Left, DiveKey.Char('h') -> if (focus == FocusPane.FILES) collapseSelectedOrParent(filePageSize)
+
+            else -> Unit
+        }
+    }
+
+    private fun handleHelpPopupKey(key: DiveKey): Boolean {
+        when (key) {
+            DiveKey.CtrlC -> return false
+
+            DiveKey.Char('?'), DiveKey.Escape, DiveKey.Enter, DiveKey.Space, DiveKey.Char('q'), DiveKey.Char('Q') ->
+                showHelpPopup = false
+
+            else -> Unit
+        }
+        return true
+    }
+
+    private fun handleFilterKey(key: DiveKey): Boolean {
+        when (key) {
+            DiveKey.CtrlC -> return false
+
+            DiveKey.Enter -> filterActive = false
 
             DiveKey.Escape -> {
-                if (filterQuery.isNotEmpty()) {
-                    filterQuery = ""
-                    selectedFileIndex = 0
-                    fileScroll = 0
-                }
+                filterQuery = ""
+                filterActive = false
+                resetFileSelection()
+            }
+
+            DiveKey.Backspace -> if (filterQuery.isNotEmpty()) {
+                filterQuery = filterQuery.dropLast(if (filterQuery.length >= 2 && filterQuery.last().isLowSurrogate()) 2 else 1)
+                resetFileSelection()
+            }
+
+            DiveKey.Space -> {
+                filterQuery += ' '
+                resetFileSelection()
+            }
+
+            is DiveKey.Char -> if (!key.ch.isISOControl()) {
+                filterQuery += key.ch
+                resetFileSelection()
+            }
+
+            is DiveKey.Text -> if (key.text.none { it.isISOControl() }) {
+                filterQuery += key.text
+                resetFileSelection()
             }
 
             else -> Unit
         }
         return true
+    }
+
+    private fun resetFileSelection() {
+        selectedFileIndex = 0
+        fileScroll = 0
+    }
+
+    private fun cycleFocus() {
+        val stacked = lastRenderWidth < STACKED_LAYOUT_THRESHOLD
+        focus = if (stacked) {
+            when {
+                showStackedDetails || focus == FocusPane.IMAGE_DETAILS -> focus
+                focus == FocusPane.LAYERS -> FocusPane.FILES
+                else -> FocusPane.LAYERS
+            }
+        } else {
+            when (focus) {
+                FocusPane.LAYERS -> FocusPane.FILES
+                FocusPane.FILES -> FocusPane.IMAGE_DETAILS
+                FocusPane.IMAGE_DETAILS -> FocusPane.LAYERS
+            }
+        }
+    }
+
+    private fun toggleViewMode() {
+        viewMode = if (viewMode == TreeViewMode.AGGREGATED) {
+            TreeViewMode.LAYER_CHANGES
+        } else {
+            TreeViewMode.AGGREGATED
+        }
+        resetFileSelection()
+    }
+
+    private fun toggleDetailsPane() {
+        if (showStackedDetails || focus == FocusPane.IMAGE_DETAILS) {
+            showStackedDetails = false
+            if (focus == FocusPane.IMAGE_DETAILS) {
+                focus = preDetailsFocus
+            }
+        } else {
+            preDetailsFocus = focus
+            showStackedDetails = true
+            focus = FocusPane.IMAGE_DETAILS
+        }
+    }
+
+    private fun pageSizeForFocus(filePageSize: Int, layerPageSize: Int): Int = when (focus) {
+        FocusPane.FILES -> filePageSize
+        FocusPane.IMAGE_DETAILS -> lastImageDetailsPageSize
+        FocusPane.LAYERS -> layerPageSize
     }
 
     private fun moveSelection(delta: Int, filePageSize: Int, layerPageSize: Int) {
@@ -761,8 +743,8 @@ internal object DiveTui {
             if (parts.size == 2) {
                 val rows = parts[0].toIntOrNull()
                 val cols = parts[1].toIntOrNull()
-                if (rows != null && cols != null && rows > 0 && cols > 0) {
-                    return cols to rows
+                if ((rows ?: 0) > 0 && (cols ?: 0) > 0) {
+                    return cols!! to rows!!
                 }
             }
         }

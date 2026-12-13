@@ -21,21 +21,21 @@ import org.junit.jupiter.api.Test
 /** Property-based tests of the `WWW-Authenticate` parser: generated RFC 7235 headers and arbitrary strings. */
 class AuthChallengePropertyTest {
     @Test
-    fun `generated headers parse to their challenges`() = propertyTest {
+    fun `generated headers parse to their challenges`(): Unit = propertyTest {
         checkAll(propertyConfig(), headers) { [challenges, header] ->
             AuthChallenge.parse(header) shouldBe challenges.map { it.expected }
         }
     }
 
     @Test
-    fun `several header values parse like one header with all challenges`() = propertyTest {
+    fun `several header values parse like one header with all challenges`(): Unit = propertyTest {
         checkAll(propertyConfig(iterations = 300), Arb.list(headers, 0..3)) { values ->
             AuthChallenge.parse(values.map { it.header }) shouldBe values.flatMap { [challenges, _] -> challenges.map { it.expected } }
         }
     }
 
     @Test
-    fun `arbitrary strings never throw`() = propertyTest {
+    fun `arbitrary strings never throw`(): Unit = propertyTest {
         val inputs = Arb.choice(
             Arb.string(0..80),
             Arb.string(0..40, Arb.codepoints()),
@@ -125,7 +125,7 @@ class AuthChallengePropertyTest {
 /** Property-based tests of [Scope] parsing. */
 class ScopePropertyTest {
     @Test
-    fun `scopes parse back from their string`() = propertyTest {
+    fun `scopes parse back from their string`(): Unit = propertyTest {
         checkAll(propertyConfig(), Arb.list(scopes, 0..4)) { scopes ->
             Scope.parseAll(scopes.joinToString(" ")) shouldBe scopes
             scopes.forEach { Scope.parseAll(it.toString()) shouldBe listOf(it) }
@@ -133,7 +133,7 @@ class ScopePropertyTest {
     }
 
     @Test
-    fun `arbitrary strings never throw`() = propertyTest {
+    fun `arbitrary strings never throw`(): Unit = propertyTest {
         checkAll(propertyConfig(), Arb.choice(Arb.string(0..60), stringOf("repository:ab/:,* ", 0..40))) { input ->
             shouldNotThrowAny { Scope.parseAll(input) }
         }

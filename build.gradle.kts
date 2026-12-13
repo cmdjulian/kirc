@@ -1,5 +1,6 @@
 import com.adarshr.gradle.testlogger.TestLoggerExtension
 import com.adarshr.gradle.testlogger.theme.ThemeType
+import dev.detekt.gradle.extensions.DetektExtension
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
@@ -17,6 +18,7 @@ plugins {
     alias(libs.plugins.sonarqube)
     alias(libs.plugins.owasp.dependencycheck)
     alias(libs.plugins.test.logger.gradle) apply false
+    alias(libs.plugins.detekt) apply false
 }
 
 val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
@@ -87,6 +89,18 @@ subprojects {
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         apply(plugin = "com.adarshr.test-logger")
+        if (project.name != "detekt-rules") {
+            apply(plugin = "dev.detekt")
+            configure<DetektExtension> {
+                buildUponDefaultConfig = true
+                parallel = true
+                config.setFrom(rootProject.files("detekt.yml"))
+                val baselineFile = project.file("detekt-baseline.xml")
+                if (baselineFile.exists()) {
+                    baseline.set(baselineFile)
+                }
+            }
+        }
         configure<TestLoggerExtension> {
             theme = ThemeType.MOCHA
             showSummary = true
@@ -104,6 +118,9 @@ subprojects {
         }
 
         dependencies {
+            if (project.name != "detekt-rules") {
+                "detektPlugins"(project(":detekt-rules"))
+            }
             "testImplementation"(platform(rootProject.libs.junit.bom))
             "testImplementation"(rootProject.libs.junit.jupiter)
             "testImplementation"(rootProject.libs.kotest.assertions.core)
@@ -183,6 +200,7 @@ subprojects {
 
             configure<JavaPluginExtension> {
                 withSourcesJar()
+                withJavadocJar()
             }
 
             configure<PublishingExtension> {
@@ -194,6 +212,10 @@ subprojects {
                             username = System.getenv("GITHUB_ACTOR")
                             password = System.getenv("GITHUB_TOKEN")
                         }
+                    }
+                    maven {
+                        name = "staging"
+                        url = uri(rootProject.layout.buildDirectory.dir("staging-deploy"))
                     }
                 }
                 publications {
@@ -209,8 +231,17 @@ subprojects {
                                     url = "https://opensource.org/licenses/MIT"
                                 }
                             }
+                            developers {
+                                developer {
+                                    id = "cmdjulian"
+                                    name = "Julian"
+                                    email = "info@cmdjulian.de"
+                                }
+                            }
                             scm {
                                 url = "https://github.com/cmdjulian/kirc"
+                                connection = "scm:git:https://github.com/cmdjulian/kirc.git"
+                                developerConnection = "scm:git:ssh://git@github.com:cmdjulian/kirc.git"
                             }
                         }
                     }
@@ -267,7 +298,7 @@ project(":kirc") {
     }
 }
 
-listOf(":benchmarks", ":kirc-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
+listOf(":benchmarks", ":detekt-rules", ":kirc-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
 
 // Everything CI checks, in one run: ktlint, build (unit, integration and Docker parity tests, kdocCheck), the resource
 // tests, the sample CLI's smoke tests, and on a GraalVM JDK 21 the native tests and the reflection guard. Needs Docker

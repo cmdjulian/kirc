@@ -1,4 +1,5 @@
 [![](https://jitpack.io/v/cmdjulian/kirc.svg)](https://jitpack.io/#cmdjulian/kirc)
+[![Maven Central](https://img.shields.io/maven-central/v/de.cmdjulian.kirc/kirc)](https://central.sonatype.com/artifact/de.cmdjulian.kirc/kirc)
 [![Build](https://github.com/cmdjulian/kirc/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cmdjulian/kirc/actions/workflows/build.yml)
 [![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)
 [![Coverage](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=coverage)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)
@@ -97,6 +98,9 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 ### Install
 
 ```shell
+brew install cmdjulian/tap/kirc                                                         # macOS / Linux (Homebrew)
+scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
+mise use -g ubi:cmdjulian/kirc                                                          # Linux / macOS / Windows (mise)
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
 sudo kirc update                                                                        # self-update from GitHub Releases
 ```

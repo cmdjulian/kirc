@@ -73,6 +73,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
 
         createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
             val tagPattern = tagRegexRaw?.let {
+                @Suppress("SwallowedException")
                 try {
                     Regex(it)
                 } catch (e: IllegalArgumentException) {

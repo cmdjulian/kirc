@@ -173,12 +173,14 @@ internal fun parseRepositoryLocation(raw: String): RepositoryLocation = when {
 internal fun parseRef(value: String): ImageReference =
     ImageReference.parseOrNull(value) ?: throw UsageError("invalid image reference: $value")
 
+@Suppress("SwallowedException")
 internal fun parseRepo(value: String): RepositoryRef = try {
     RepositoryRef.parse(value)
 } catch (e: InvalidReferenceException) {
     throw UsageError("invalid repository reference: $value (${e.message})")
 }
 
+@Suppress("SwallowedException")
 private fun parseTag(value: String): Tag = try {
     Tag(value)
 } catch (e: IllegalArgumentException) {

@@ -68,21 +68,7 @@ internal class LoginCommand(
         val helperName = config.credentialHelper(registry)
 
         if (getLogin) {
-            val user = when (val creds = storedCredentials(config, registry, helperName)) {
-                is Credentials.Basic -> creds.username
-                is Credentials.IdentityToken -> creds.username ?: ""
-                else -> throw UsageError("not logged in to ${registry.value}")
-            }
-            if (isJson) {
-                io.out(
-                    CliJson.encodeToString(
-                        LoginOutput.serializer(),
-                        LoginOutput(registry = registry.value, username = user, authenticated = true, method = "stored"),
-                    ),
-                )
-            } else {
-                io.out(user)
-            }
+            handleGetLogin(config, registry, helperName, isJson)
             return
         }
 
@@ -93,22 +79,8 @@ internal class LoginCommand(
         }
 
         val stored = storedCredentials(config, registry, helperName)
-        if (username == null && password == null && !passwordStdin && tryStored(registry, stored, effectiveQuiet)) {
-            val storedUser = when (stored) {
-                is Credentials.Basic -> stored.username
-                is Credentials.IdentityToken -> stored.username.orEmpty()
-                else -> ""
-            }
-            if (isJson) {
-                io.out(
-                    CliJson.encodeToString(
-                        LoginOutput.serializer(),
-                        LoginOutput(registry = registry.value, username = storedUser, authenticated = true, method = "stored"),
-                    ),
-                )
-            } else if (!effectiveQuiet) {
-                io.out("Login Succeeded")
-            }
+        if (hasNoExplicitCredentials() && tryStored(registry, stored, effectiveQuiet)) {
+            reportStoredLogin(registry, stored, isJson, effectiveQuiet)
             return
         }
 
@@ -139,6 +111,8 @@ internal class LoginCommand(
     }
 
     /** Whether the registry accepts the [stored] credentials; rejected ones fall back to asking, like Docker. */
+    private fun hasNoExplicitCredentials(): Boolean = username == null && password == null && !passwordStdin
+
     private suspend fun tryStored(registry: Registry, stored: Credentials, effectiveQuiet: Boolean): Boolean {
         val user = when (stored) {
             is Credentials.Basic -> stored.username
@@ -186,6 +160,42 @@ internal class LoginCommand(
         }
         if (secret.isEmpty()) throw CliExecutionError("password is required")
         return secret
+    }
+
+    private fun handleGetLogin(config: DockerConfig, registry: Registry, helperName: String?, isJson: Boolean) {
+        val user = when (val creds = storedCredentials(config, registry, helperName)) {
+            is Credentials.Basic -> creds.username
+            is Credentials.IdentityToken -> creds.username ?: ""
+            else -> throw UsageError("not logged in to ${registry.value}")
+        }
+        if (isJson) {
+            io.out(
+                CliJson.encodeToString(
+                    LoginOutput.serializer(),
+                    LoginOutput(registry = registry.value, username = user, authenticated = true, method = "stored"),
+                ),
+            )
+        } else {
+            io.out(user)
+        }
+    }
+
+    private fun reportStoredLogin(registry: Registry, stored: Credentials, isJson: Boolean, effectiveQuiet: Boolean) {
+        val storedUser = when (stored) {
+            is Credentials.Basic -> stored.username
+            is Credentials.IdentityToken -> stored.username.orEmpty()
+            else -> ""
+        }
+        if (isJson) {
+            io.out(
+                CliJson.encodeToString(
+                    LoginOutput.serializer(),
+                    LoginOutput(registry = registry.value, username = storedUser, authenticated = true, method = "stored"),
+                ),
+            )
+        } else if (!effectiveQuiet) {
+            io.out("Login Succeeded")
+        }
     }
 }
 

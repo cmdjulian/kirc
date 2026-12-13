@@ -154,6 +154,7 @@ abstract class HttpTransportContract {
             }
         }
         val runtime = Runtime.getRuntime()
+        @Suppress("ExplicitGarbageCollectionCall")
         System.gc()
         val usedBefore = runtime.totalMemory() - runtime.freeMemory()
 
@@ -174,6 +175,7 @@ abstract class HttpTransportContract {
             // The server can only be ahead by what the socket buffers and the transport's small queue hold.
             written.get() shouldBeLessThan 48L * 1024 * 1024
             readSome(size / 2)
+            @Suppress("ExplicitGarbageCollectionCall")
             System.gc()
             val usedHalfway = runtime.totalMemory() - runtime.freeMemory()
             usedHalfway - usedBefore shouldBeLessThan 64L * 1024 * 1024

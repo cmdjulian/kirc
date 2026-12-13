@@ -393,13 +393,16 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         /** Creates the transport. */
         public fun build(): JdkHttpTransport = JdkHttpTransport(this)
 
+        private fun usesDefaultSslConfig(selective: RegistryHosts?): Boolean =
+            !insecure && selective == null && trustStore == null && trustedCertificates.isEmpty() && keyStore == null
+
         internal fun buildSslContext(): SSLContext {
             sslContext?.let {
                 check(insecureRegistries == null) { "insecureRegistries cannot be combined with a custom sslContext" }
                 return it
             }
             val selective = insecureRegistries
-            if (!insecure && selective == null && trustStore == null && trustedCertificates.isEmpty() && keyStore == null) {
+            if (usesDefaultSslConfig(selective)) {
                 return SSLContext.getDefault()
             }
             val builder = SSLFactory.builder()

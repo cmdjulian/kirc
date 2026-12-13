@@ -153,35 +153,43 @@ internal class DockerEngineClient private constructor(
     private fun openConnection(): OpenConnection = try {
         val inet = address as? InetSocketAddress
         if (sslContext != null && inet != null) {
-            val socket = sslContext.socketFactory.createSocket(inet.hostString, inet.port) as SSLSocket
-            try {
-                if (tlsVerify) {
-                    socket.sslParameters = socket.sslParameters.apply {
-                        endpointIdentificationAlgorithm = "HTTPS"
-                    }
-                }
-                socket.startHandshake()
-                OpenConnection(socket.inputStream, socket.outputStream, socket)
-            } catch (t: Throwable) {
-                closeQuietly(socket)
-                throw t
-            }
+            openTlsConnection(sslContext, inet)
         } else {
-            val channel = when (address) {
-                is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
-                else -> SocketChannel.open()
-            }
-            try {
-                channel.connect(address)
-                OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
-            } catch (t: Throwable) {
-                closeQuietly(channel)
-                throw t
-            }
+            openPlainConnection()
         }
     } catch (e: IOException) {
         if (e is ClosedByInterruptException || Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
         throw NetworkException("cannot connect to docker daemon at $display: ${e.message}", e)
+    }
+
+    private fun openTlsConnection(context: SSLContext, inet: InetSocketAddress): OpenConnection {
+        val socket = context.socketFactory.createSocket(inet.hostString, inet.port) as SSLSocket
+        try {
+            if (tlsVerify) {
+                socket.sslParameters = socket.sslParameters.apply {
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+            }
+            socket.startHandshake()
+            return OpenConnection(socket.inputStream, socket.outputStream, socket)
+        } catch (t: Throwable) {
+            closeQuietly(socket)
+            throw t
+        }
+    }
+
+    private fun openPlainConnection(): OpenConnection {
+        val channel = when (address) {
+            is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
+            else -> SocketChannel.open()
+        }
+        try {
+            channel.connect(address)
+            return OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
+        } catch (t: Throwable) {
+            closeQuietly(channel)
+            throw t
+        }
     }
 
     companion object {
@@ -327,6 +335,9 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
 
     override fun read(): Int = if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
 
+    private fun isHexSizeField(sizeField: String): Boolean =
+        sizeField.isNotEmpty() && sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         if (len == 0) return 0
         if (eof) return -1
@@ -335,7 +346,7 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
             val sizeField = sizeLine.substringBefore(';').trim()
             // toInt(16) alone accepts a leading sign; a negative size would later blow up as an
             // IndexOutOfBoundsException in read(), escaping every IOException mapping.
-            if (sizeField.isEmpty() || !sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            if (!isHexSizeField(sizeField)) {
                 throw IOException("malformed chunk size: $sizeLine")
             }
             val size = try {

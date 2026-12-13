@@ -112,14 +112,19 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
             // the transport refuses a body that is shorter or longer than its declared length
             val sent = latest.get()
             val size = source.size
-            if (sent == null || size == null || (sent.bytesRead <= size && !(sent.isComplete && sent.bytesRead < size))) throw e
-            throw sizeMismatch(sent, size, known).apply { addSuppressed(e) }
+            if (!isTruncatedOrOversizedUpload(sent, size)) throw e
+            throw sizeMismatch(sent!!, size!!, known).apply { addSuppressed(e) }
         }
         val digesting = latest.get() ?: throw IllegalStateException("the transport did not read the blob")
         if (source.size != null && digesting.bytesRead != source.size) throw sizeMismatch(digesting, source.size, known)
         val actual = digesting.currentDigest()
         if (known != null && actual != known) throw DigestMismatchException(known, actual)
         return PushedBlob(client.completeUpload(uploaded, actual), digesting.bytesRead, PushedBlob.Outcome.UPLOADED)
+    }
+
+    private fun isTruncatedOrOversizedUpload(sent: DigestingInputStream?, size: Long?): Boolean {
+        if (sent == null || size == null) return false
+        return sent.bytesRead > size || (sent.isComplete && sent.bytesRead < size)
     }
 
     private fun sizeMismatch(sent: DigestingInputStream, size: Long, known: Digest?): DigestMismatchException {

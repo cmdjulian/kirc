@@ -34,7 +34,7 @@ class VersionCommandTest {
     }
 
     @Test
-    fun `version command supports text, interactive banner, and json output`() = runBlocking {
+    fun `version command supports text, interactive banner, and json output`(): Unit = runBlocking {
         val recorder = TerminalRecorder(ansiLevel = AnsiLevel.NONE, outputInteractive = true)
         val interactiveCli = KircCli().apply {
             context { terminal = Terminal(terminalInterface = recorder) }

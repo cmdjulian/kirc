@@ -12,8 +12,11 @@ no JVM, no daemon, and no runtime dependencies.
 ## Install
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # → /usr/local/bin/kirc
-kirc update                                                                             # self-update later (sudo if needed)
+brew install cmdjulian/tap/kirc                                                             # macOS / Linux (Homebrew)
+scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
+mise use -g ubi:cmdjulian/kirc                                                              # Linux / macOS / Windows (mise)
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh       # → /usr/local/bin/kirc
+kirc update                                                                                 # self-update later (sudo if needed)
 ```
 
 Or grab a build from the [GitHub Releases page](https://github.com/cmdjulian/kirc/releases):

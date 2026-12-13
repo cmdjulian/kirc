@@ -58,7 +58,7 @@ class TestServer private constructor(private val server: HttpServer, val scheme:
             } catch (_: InterruptedException) {
                 // server stopped while the handler waited
             } catch (e: Throwable) {
-                e.printStackTrace()
+                System.err.println("TestServer handler failed: ${e.stackTraceToString()}")
                 try {
                     exchange.respond(599, e.toString())
                 } catch (_: IOException) {

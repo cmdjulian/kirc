@@ -1,0 +1,40 @@
+# Detekt configuration (layered on top of default-detekt-config.yml).
+# Formatting is already enforced by ktlint; keep Detekt focused on correctness, complexity, exceptions, and maintainability.
+style:
+  MaxLineLength:
+    active: false
+  MagicNumber:
+    active: false
+  ReturnCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+  ThrowsCount:
+    active: false
+  StringShouldBeRawString:
+    active: false
+  DestructuringDeclarationWithTooManyEntries:
+    active: false
+
+complexity:
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    allowedLines: 100
+    excludes:
+      - "**/test/**"
+  CyclomaticComplexMethod:
+    allowedComplexity: 25
+    excludes:
+      - "**/test/**"
+  LargeClass:
+    excludes:
+      - "**/test/**"
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+
+kirc:
+  TestFunctionReturnUnit:
+    active: true

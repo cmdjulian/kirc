@@ -21,6 +21,8 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
 
     override suspend fun run() {
         val src = parseRef(imageRaw.removePrefix("docker://"))
+
+        @Suppress("SwallowedException")
         val newTag = try {
             Tag(newTagRaw)
         } catch (e: IllegalArgumentException) {

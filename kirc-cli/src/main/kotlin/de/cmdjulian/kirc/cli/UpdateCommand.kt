@@ -344,33 +344,7 @@ private fun downloadAndReplace(
     val cleanup = Thread { deleteQuietly(tempFile) }
     Runtime.getRuntime().addShutdownHook(cleanup)
     try {
-        val downloadReq = HttpRequest.newBuilder(URI.create(asset.browserDownloadUrl))
-            .timeout(Duration.ofMinutes(5))
-            .header("User-Agent", "kirc/$currentVersion")
-            .GET()
-            .build()
-        val downloadRes = http.send(downloadReq, HttpResponse.BodyHandlers.ofInputStream())
-        if (downloadRes.statusCode() !in 200..299) {
-            downloadRes.body().close()
-            throw CliExecutionError("failed to download ${asset.name}: HTTP ${downloadRes.statusCode()}")
-        }
-
-        val totalBytes = downloadRes.headers().firstValueAsLong("content-length").orElse(asset.size)
-        val progress = UpdateDownloadProgress(asset.name, totalBytes, showProgress, interactiveConsole)
-        downloadRes.body().use { input ->
-            Files.newOutputStream(tempFile).use { output ->
-                val buffer = ByteArray(64 * 1024)
-                var transferred = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read < 0) break
-                    output.write(buffer, 0, read)
-                    transferred += read
-                    progress.update(transferred)
-                }
-                progress.complete(transferred)
-            }
-        }
+        downloadToTempFile(http, asset, tempFile, currentVersion, showProgress, interactiveConsole)
 
         if (checksumAsset != null) {
             val expectedSha = fetchExpectedSha256(http, checksumAsset, currentVersion)
@@ -584,12 +558,50 @@ private fun moveLockedTarget(tempFile: Path, target: SelfUpdateTarget, cause: IO
     }
     // On Windows a running .exe cannot be overwritten directly, but can usually be renamed aside.
     val backup = targetPath.resolveSibling("${targetPath.fileName}.old")
+    @Suppress("SwallowedException")
     try {
         Files.deleteIfExists(backup)
         Files.move(targetPath, backup, StandardCopyOption.REPLACE_EXISTING)
         Files.move(tempFile, targetPath, StandardCopyOption.REPLACE_EXISTING)
     } catch (e: IOException) {
         throw CliExecutionError("cannot replace $targetPath while in use: ${e.message}")
+    }
+}
+
+private fun downloadToTempFile(
+    http: HttpClient,
+    asset: GitHubAsset,
+    tempFile: Path,
+    currentVersion: String,
+    showProgress: Boolean,
+    interactiveConsole: Boolean,
+) {
+    val downloadReq = HttpRequest.newBuilder(URI.create(asset.browserDownloadUrl))
+        .timeout(Duration.ofMinutes(5))
+        .header("User-Agent", "kirc/$currentVersion")
+        .GET()
+        .build()
+    val downloadRes = http.send(downloadReq, HttpResponse.BodyHandlers.ofInputStream())
+    if (downloadRes.statusCode() !in 200..299) {
+        downloadRes.body().close()
+        throw CliExecutionError("failed to download ${asset.name}: HTTP ${downloadRes.statusCode()}")
+    }
+
+    val totalBytes = downloadRes.headers().firstValueAsLong("content-length").orElse(asset.size)
+    val progress = UpdateDownloadProgress(asset.name, totalBytes, showProgress, interactiveConsole)
+    downloadRes.body().use { input ->
+        Files.newOutputStream(tempFile).use { output ->
+            val buffer = ByteArray(64 * 1024)
+            var transferred = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                output.write(buffer, 0, read)
+                transferred += read
+                progress.update(transferred)
+            }
+            progress.complete(transferred)
+        }
     }
 }
 

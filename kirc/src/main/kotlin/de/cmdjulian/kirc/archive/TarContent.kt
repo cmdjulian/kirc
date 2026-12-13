@@ -129,10 +129,8 @@ internal class TarContent private constructor(
             cursor.also { cursor = null }
         }
         val pass = try {
-            if (previous != null &&
-                (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
-            ) {
-                previous
+            if (canReusePass(previous, entry, offset)) {
+                previous!!
             } else {
                 // the wanted data is behind the cursor: start over
                 previous?.close()
@@ -201,28 +199,37 @@ internal class TarContent private constructor(
                 var ordinal = 0
                 while (true) {
                     val entry = tar.nextEntry ?: break
-                    val dataOffset = raw.count
-                    val name = normalize(entry.name)
-                    if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
-                    when {
-                        entry.isSymbolicLink || entry.isLink -> entries[name] =
-                            TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
-
-                        entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, ordinal)
-
-                        entry.isFile -> {
-                            if (dataOffset + entry.size > fileSize) {
-                                ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
-                            }
-                            val head = tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
-                            if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) {
-                                ArchiveErrors.corrupt("$file is truncated in entry $name")
-                            }
-                            entries[name] = TarEntry(name, entry.size, ordinal, dataOffset, null, head)
-                        }
-                    }
+                    indexRandomAccessEntry(tar, entry, raw.count, fileSize, ordinal)
                     ordinal++
                 }
+            }
+        }
+    }
+
+    private fun indexRandomAccessEntry(
+        tar: TarArchiveInputStream,
+        entry: TarArchiveEntry,
+        dataOffset: Long,
+        fileSize: Long,
+        ordinal: Int,
+    ) {
+        val name = normalize(entry.name)
+        if (exceedsEntryLimit(entry)) tooManyEntries()
+        when {
+            entry.isSymbolicLink || entry.isLink -> entries[name] =
+                TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
+
+            entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, ordinal)
+
+            entry.isFile -> {
+                if (dataOffset + entry.size > fileSize) {
+                    ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
+                }
+                val head = tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
+                if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) {
+                    ArchiveErrors.corrupt("$file is truncated in entry $name")
+                }
+                entries[name] = TarEntry(name, entry.size, ordinal, dataOffset, null, head)
             }
         }
     }
@@ -232,37 +239,43 @@ internal class TarContent private constructor(
         Pass().use { pass ->
             while (true) {
                 val entry = pass.next() ?: break
-                val name = normalize(entry.name)
-                if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
-                // a name written again (tar append semantics) means its last entry: drop what an earlier one kept
-                if (entry.isFile || entry.isLink || entry.isSymbolicLink) metadata.remove(name)?.let { kept -= it.size }
-                when {
-                    entry.isSymbolicLink || entry.isLink -> entries[name] =
-                        TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
-
-                    entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, pass.ordinal)
-
-                    entry.isFile -> {
-                        val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
-                        if (head.size.toLong() !=
-                            minOf(entry.size, HEAD_SIZE.toLong())
-                        ) {
-                            ArchiveErrors.corrupt("$file is truncated in entry $name")
-                        }
-                        entries[name] = TarEntry(name, entry.size, pass.ordinal, -1, null, head)
-                        if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
-                            val rest = pass.tar.readNBytes((entry.size - head.size).toInt())
-                            if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
-                            kept += entry.size
-                            if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
-                            metadata[name] = head + rest
-                        }
-                    }
-                }
+                kept = indexSequentialEntry(pass, entry, kept)
             }
             // the end of the tar must also be the end of the compressed stream, else the archive was cut
             drain(pass.decompressed)
         }
+    }
+
+    private fun indexSequentialEntry(pass: Pass, entry: TarArchiveEntry, initialKept: Long): Long {
+        var kept = initialKept
+        val name = normalize(entry.name)
+        if (exceedsEntryLimit(entry)) tooManyEntries()
+        // a name written again (tar append semantics) means its last entry: drop what an earlier one kept
+        if (entry.isFile || entry.isLink || entry.isSymbolicLink) metadata.remove(name)?.let { kept -= it.size }
+        when {
+            entry.isSymbolicLink || entry.isLink -> entries[name] =
+                TarEntry(name, 0, pass.ordinal, -1, linkTarget(entry, name), EMPTY)
+
+            entry.isFile && entry.isSparse -> entries[name] = sparseEntry(name, entry, pass.ordinal)
+
+            entry.isFile -> {
+                val head = pass.tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
+                if (head.size.toLong() !=
+                    minOf(entry.size, HEAD_SIZE.toLong())
+                ) {
+                    ArchiveErrors.corrupt("$file is truncated in entry $name")
+                }
+                entries[name] = TarEntry(name, entry.size, pass.ordinal, -1, null, head)
+                if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
+                    val rest = pass.tar.readNBytes((entry.size - head.size).toInt())
+                    if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
+                    kept += entry.size
+                    if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                    metadata[name] = head + rest
+                }
+            }
+        }
+        return kept
     }
 
     /**
@@ -271,6 +284,14 @@ internal class TarContent private constructor(
      */
     private fun sparseEntry(name: String, entry: TarArchiveEntry, ordinal: Int) =
         TarEntry(name, entry.realSize, ordinal, -1, null, EMPTY, sparse = true)
+
+    private fun canReusePass(previous: Pass?, entry: TarEntry, offset: Long): Boolean {
+        if (previous == null) return false
+        return previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset)
+    }
+
+    private fun exceedsEntryLimit(entry: TarArchiveEntry): Boolean =
+        entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)
 
     private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
 
