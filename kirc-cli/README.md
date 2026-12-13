@@ -62,7 +62,7 @@ Run `kirc --help` or `kirc <command> --help` for every option.
 <details>
 <summary>CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
 
-#### `kirc version` & `kirc --help` — fire banner, live runtime info & command overview
+#### `kirc version` & `kirc --help` — version banner, live runtime info & command overview
 
 ![kirc help and version demo](../docs/images/kirc-help.gif)
 

@@ -7,17 +7,18 @@
 
 ![kirc](./logo.png)
 
-**kirc** is a **fast, standalone container image CLI** and an OCI / Docker registry client library for the JVM (Kotlin & Java 25+). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
+**kirc** is a **fast, standalone container image CLI** (built for both humans and AI agents) and an **OCI / Docker registry client library** for the JVM (Kotlin & Java 25+ via blocking, DSL, coroutines, or Project Reactor). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
-kirc dive eclipse-temurin:25
+kirc dive postgres:17
 ```
 
 ![kirc dive: interactive layer explorer](docs/images/kirc-dive.gif)
 
 - **One binary instead of four:** `kirc` replaces `skopeo`, `crane`, `dive`, and most of `oras` — inspect, copy, sync, tag, mutate, and explore images in a ~48 MB native executable (no JVM, no daemon).
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
+- **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and a [`SKILL.md`](docs/SKILL.md) for LLMs and CI pipelines.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
 - **GraalVM native-image ready:** zero reflection or reachability metadata needed.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
@@ -43,7 +44,7 @@ kirc mutate --label team=core --attach sbom.json --artifact-type application/spd
 <details>
 <summary>More CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
 
-**`kirc version` & `kirc --help` — fire banner, live runtime info, and command overview:**
+**`kirc version` & `kirc --help` — version banner, live runtime info, and command overview:**
 
 ![kirc help and version demo](docs/images/kirc-help.gif)
 
@@ -72,6 +73,14 @@ kirc mutate --label team=core --attach sbom.json --artifact-type application/spd
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
 Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j 8` by default) with bounded memory and on-the-fly digest verification.
+
+### Built for AI Agents & CI Automation
+
+`kirc` is designed to be safe and predictable for LLM agents and scripts:
+- **`--json`** (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on `stdout` and structured error objects (`error`, `message`, `hint`, `exitCode`) on `stderr`.
+- **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
+- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` interrupted).
+- **Agent skill**: drop [`docs/SKILL.md`](docs/SKILL.md) (or `.agents/skills/kirc/SKILL.md`) into your coding agent setup.
 
 ### Install
 
