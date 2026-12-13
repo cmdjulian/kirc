@@ -24,7 +24,7 @@ import java.util.Base64
 /** Property-based tests of the Docker `config.json` parsing helpers: `auth` decoding and key normalization. */
 class DockerConfigPropertyTest {
     @Test
-    fun `auth fields decode to user name and password`() = propertyTest {
+    fun `auth fields decode to user name and password`(): Unit = propertyTest {
         checkAll(propertyConfig(), usernames, passwords) { username, password ->
             val bytes = "$username:$password".encodeToByteArray()
 
@@ -35,7 +35,7 @@ class DockerConfigPropertyTest {
     }
 
     @Test
-    fun `credentials survive writing and parsing config json`() = propertyTest {
+    fun `credentials survive writing and parsing config json`(): Unit = propertyTest {
         checkAll(propertyConfig(), usernames, passwords.filter { it.isNotEmpty() }) { username, password ->
             val json = DockerConfig.builder().auth("ghcr.io", username, password).build().toJson()
             val entry = DockerConfig.parse(json).authEntry(Registry("ghcr.io")).shouldNotBeNull()
@@ -46,7 +46,7 @@ class DockerConfigPropertyTest {
     }
 
     @Test
-    fun `invalid auth fields are rejected with IllegalArgumentException`() = propertyTest {
+    fun `invalid auth fields are rejected with IllegalArgumentException`(): Unit = propertyTest {
         val inputs = Arb.choice(Arb.string(0..40), stringOf("QUJDabc=+/:\n", 0..40))
         checkAll(propertyConfig(), inputs) { auth ->
             runCatching { AuthEntry.decodeAuth(auth) }.exceptionOrNull()?.shouldBeInstanceOf<IllegalArgumentException>()
@@ -54,7 +54,7 @@ class DockerConfigPropertyTest {
     }
 
     @Test
-    fun `an auth without user name is rejected`() = propertyTest {
+    fun `an auth without user name is rejected`(): Unit = propertyTest {
         checkAll(propertyConfig(), passwords) { password ->
             val auth = Base64.getEncoder().encodeToString(":$password".encodeToByteArray())
 
@@ -64,7 +64,7 @@ class DockerConfigPropertyTest {
     }
 
     @Test
-    fun `keys normalize to the host name or the Docker Hub key`() = propertyTest {
+    fun `keys normalize to the host name or the Docker Hub key`(): Unit = propertyTest {
         checkAll(propertyConfig(), keys) { [host, key] ->
             val expected = if (host.lowercase() in HUB_HOSTS) DockerConfig.DOCKER_HUB_KEY else host
 
@@ -73,7 +73,7 @@ class DockerConfigPropertyTest {
     }
 
     @Test
-    fun `key normalization is idempotent`() = propertyTest {
+    fun `key normalization is idempotent`(): Unit = propertyTest {
         val inputs = Arb.choice(keys.map { it.key }, Arb.string(0..40), stringOf("htps:/ .Docker.io\t", 0..30))
         checkAll(propertyConfig(), inputs) { key ->
             val normalized = runCatching { DockerConfig.normalizeKey(key) }

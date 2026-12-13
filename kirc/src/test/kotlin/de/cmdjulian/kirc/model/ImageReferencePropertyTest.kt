@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test
  */
 class ImageReferencePropertyTest {
     @Test
-    fun `generated references parse to their normalized parts`() = propertyTest {
+    fun `generated references parse to their normalized parts`(): Unit = propertyTest {
         checkAll(propertyConfig(), references) { generated ->
             val reference = ImageReference.parse(generated.text)
 
@@ -42,7 +42,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `toString parses back to an equal reference`() = propertyTest {
+    fun `toString parses back to an equal reference`(): Unit = propertyTest {
         checkAll(propertyConfig(), references) { generated ->
             val reference = ImageReference.parse(generated.text)
             val reparsed = ImageReference.parse(reference.toString())
@@ -54,7 +54,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `familiar strings parse back to an equal reference`() = propertyTest {
+    fun `familiar strings parse back to an equal reference`(): Unit = propertyTest {
         checkAll(propertyConfig(), references) { generated ->
             val reference = ImageReference.parse(generated.text)
             // Like Docker's FamiliarString, a Docker Hub path whose first component looks like a registry
@@ -67,7 +67,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `familiar names get docker io and the library prefix`() = propertyTest {
+    fun `familiar names get docker io and the library prefix`(): Unit = propertyTest {
         checkAll(propertyConfig(), familiarPaths) { path ->
             val reference = ImageReference.parse(path)
 
@@ -80,7 +80,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `arbitrary strings parse or throw InvalidReferenceException`() = propertyTest {
+    fun `arbitrary strings parse or throw InvalidReferenceException`(): Unit = propertyTest {
         val inputs = Arb.choice(
             Arb.string(0..80),
             Arb.string(0..40, Arb.codepoints()),
@@ -100,7 +100,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `the possessive grammar matches like the literal translation of regexp go`() = propertyTest {
+    fun `the possessive grammar matches like the literal translation of regexp go`(): Unit = propertyTest {
         val inputs = Arb.choice(
             references.map { it.text },
             arbitrary { random -> random.mutate(references.bind().text, REFERENCE_CHARS) },
@@ -118,7 +118,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `uppercase repository names are rejected`() = propertyTest {
+    fun `uppercase repository names are rejected`(): Unit = propertyTest {
         checkAll(propertyConfig(), references) { generated ->
             // the last component: an uppercase first component of several would be a registry
             val path = generated.path.substringBeforeLast('/', "") + (if ('/' in generated.path) "/" else "") +
@@ -131,7 +131,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `repository paths of at most 255 characters are accepted, longer ones rejected`() = propertyTest {
+    fun `repository paths of at most 255 characters are accepted, longer ones rejected`(): Unit = propertyTest {
         checkAll(propertyConfig(iterations = 300), Arb.int(1..400)) { length ->
             val path = longPath(length)
             val input = "ghcr.io/$path:v1"
@@ -146,14 +146,14 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `references longer than 1024 characters are rejected`() = propertyTest {
+    fun `references longer than 1024 characters are rejected`(): Unit = propertyTest {
         checkAll(propertyConfig(iterations = 100), stringOf(REFERENCE_CHARS, 1025..5000)) { input ->
             shouldThrow<InvalidReferenceException> { ImageReference.parse(input) }.message shouldContain "reference too long"
         }
     }
 
     @Test
-    fun `64 character hex identifiers are rejected`() = propertyTest {
+    fun `64 character hex identifiers are rejected`(): Unit = propertyTest {
         checkAll(propertyConfig(), stringOf(HEX, 64..64)) { identifier ->
             shouldThrow<InvalidReferenceException> { ImageReference.parse(identifier) }
                 .message shouldContain "cannot specify 64-byte hexadecimal strings"
@@ -163,7 +163,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `references with invalid digests are rejected`() = propertyTest {
+    fun `references with invalid digests are rejected`(): Unit = propertyTest {
         val badDigests = Arb.choice(
             // the grammar accepts 32 or more hex characters of any case; the digest then needs the algorithm's length
             arbitrary { "sha256:" + stringOf(HEX, 32..200).bind() }.filter { it.length != "sha256:".length + 64 },
@@ -181,7 +181,7 @@ class ImageReferencePropertyTest {
     }
 
     @Test
-    fun `registries split into host and port`() = propertyTest {
+    fun `registries split into host and port`(): Unit = propertyTest {
         checkAll(propertyConfig(), hosts.filter { it != "index.docker.io" }, Arb.int(0..65535)) { host, port ->
             Registry(host).host shouldBe host
             Registry(host).port.shouldBeNull()

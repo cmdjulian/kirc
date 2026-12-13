@@ -25,7 +25,7 @@ import java.io.InputStream
 /** Property-based tests of [Digest] parsing and computing. */
 class DigestPropertyTest {
     @Test
-    fun `valid digests parse back from their string`() = propertyTest {
+    fun `valid digests parse back from their string`(): Unit = propertyTest {
         checkAll(propertyConfig(), validDigests) { [algorithm, hex] ->
             val digest = Digest.parse("$algorithm:$hex")
 
@@ -37,7 +37,7 @@ class DigestPropertyTest {
     }
 
     @Test
-    fun `hex of the wrong length is rejected`() = propertyTest {
+    fun `hex of the wrong length is rejected`(): Unit = propertyTest {
         val wrongLength = arbitrary { random ->
             val algorithm = random.pick(Digest.Algorithm.entries)
             Encoded(algorithm, stringOf(HEX, 1..200).bind())
@@ -49,7 +49,7 @@ class DigestPropertyTest {
     }
 
     @Test
-    fun `uppercase hex is rejected`() = propertyTest {
+    fun `uppercase hex is rejected`(): Unit = propertyTest {
         val uppercase = arbitrary { random ->
             val algorithm = random.pick(Digest.Algorithm.entries)
             Encoded(algorithm, stringOf("0123456789ABCDEFabcdef", algorithm.hexLength..algorithm.hexLength).bind())
@@ -61,7 +61,7 @@ class DigestPropertyTest {
     }
 
     @Test
-    fun `unknown algorithms are rejected`() = propertyTest {
+    fun `unknown algorithms are rejected`(): Unit = propertyTest {
         val algorithms = Arb.choice(
             arbitrary { random -> random.pick(listOf("md5", "sha1", "sha224", "blake3", "sha256+b64u", "sha-256")) },
             stringOf("abcdefghijklmnopqrstuvwxyz0123456789", 1..10),
@@ -73,7 +73,7 @@ class DigestPropertyTest {
     }
 
     @Test
-    fun `arbitrary strings parse or throw IllegalArgumentException`() = propertyTest {
+    fun `arbitrary strings parse or throw IllegalArgumentException`(): Unit = propertyTest {
         val inputs =
             Arb.choice(Arb.string(0..80), Arb.string(0..40, Arb.codepoints()), stringOf("sha256:0123456789abcdefABCDEF+._-", 0..140))
         checkAll(propertyConfig(), inputs) { input ->
@@ -84,7 +84,7 @@ class DigestPropertyTest {
     }
 
     @Test
-    fun `digest of bytes equals the digest of a stream of them, read in any chunks`() = propertyTest {
+    fun `digest of bytes equals the digest of a stream of them, read in any chunks`(): Unit = propertyTest {
         val contents = Arb.byteArray(Arb.int(0..200_000), Arb.byte())
         checkAll(propertyConfig(iterations = 50), contents, Arb.element(Digest.Algorithm.entries), Arb.int(1..100_000)) {
                 bytes,

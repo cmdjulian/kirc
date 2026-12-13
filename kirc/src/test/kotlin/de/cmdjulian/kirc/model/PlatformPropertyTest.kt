@@ -25,14 +25,14 @@ import kotlin.math.sign
  */
 class PlatformPropertyTest {
     @Test
-    fun `normalize is idempotent`() = propertyTest {
+    fun `normalize is idempotent`(): Unit = propertyTest {
         checkAll(propertyConfig(), platforms) { platform ->
             platform.normalize().normalize() shouldBe platform.normalize()
         }
     }
 
     @Test
-    fun `normalized platforms parse back from formatAll`() = propertyTest {
+    fun `normalized platforms parse back from formatAll`(): Unit = propertyTest {
         checkAll(propertyConfig(), platforms) { platform ->
             val normalized = platform.normalize()
 
@@ -41,7 +41,7 @@ class PlatformPropertyTest {
     }
 
     @Test
-    fun `normalized platforms parse back from format without os version and features`() = propertyTest {
+    fun `normalized platforms parse back from format without os version and features`(): Unit = propertyTest {
         checkAll(propertyConfig(), platforms) { platform ->
             val normalized = platform.normalize()
 
@@ -50,7 +50,7 @@ class PlatformPropertyTest {
     }
 
     @Test
-    fun `arbitrary strings parse or throw IllegalArgumentException`() = propertyTest {
+    fun `arbitrary strings parse or throw IllegalArgumentException`(): Unit = propertyTest {
         val inputs = Arb.choice(Arb.string(0..60), Arb.string(0..30, Arb.codepoints()), stringOf("linuxarm64v8/()+%2F.-_*", 0..40))
         checkAll(propertyConfig(), inputs) { input ->
             val result = runCatching { Platform.parse(input) }
@@ -60,7 +60,7 @@ class PlatformPropertyTest {
     }
 
     @Test
-    fun `a platform matches itself`() = propertyTest {
+    fun `a platform matches itself`(): Unit = propertyTest {
         checkAll(propertyConfig(), platforms) { platform ->
             val normalized = platform.normalize()
             PlatformMatcher.onlyStrict(normalized).matches(normalized).shouldBeTrue()
@@ -71,7 +71,7 @@ class PlatformPropertyTest {
     }
 
     @Test
-    fun `matchers compare antisymmetrically`() = propertyTest {
+    fun `matchers compare antisymmetrically`(): Unit = propertyTest {
         checkAll(propertyConfig(), platforms, platforms, platforms) { wanted, a, b ->
             val matcher = PlatformMatcher.only(wanted)
 
@@ -81,7 +81,7 @@ class PlatformPropertyTest {
     }
 
     @Test
-    fun `only prefers the closest platform like containerd`() = propertyTest {
+    fun `only prefers the closest platform like containerd`(): Unit = propertyTest {
         val cases = arbitrary { random ->
             val wanted = random.pick(PREFERENCES.keys.toList())
             val preferences = PREFERENCES.getValue(wanted).map(Platform::parse)

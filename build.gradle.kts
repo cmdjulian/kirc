@@ -89,14 +89,16 @@ subprojects {
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         apply(plugin = "com.adarshr.test-logger")
-        apply(plugin = "dev.detekt")
-        configure<DetektExtension> {
-            buildUponDefaultConfig = true
-            parallel = true
-            config.setFrom(rootProject.files("detekt.yml"))
-            val baselineFile = project.file("detekt-baseline.xml")
-            if (baselineFile.exists()) {
-                baseline.set(baselineFile)
+        if (project.name != "detekt-rules") {
+            apply(plugin = "dev.detekt")
+            configure<DetektExtension> {
+                buildUponDefaultConfig = true
+                parallel = true
+                config.setFrom(rootProject.files("detekt.yml"))
+                val baselineFile = project.file("detekt-baseline.xml")
+                if (baselineFile.exists()) {
+                    baseline.set(baselineFile)
+                }
             }
         }
         configure<TestLoggerExtension> {
@@ -116,6 +118,9 @@ subprojects {
         }
 
         dependencies {
+            if (project.name != "detekt-rules") {
+                "detektPlugins"(project(":detekt-rules"))
+            }
             "testImplementation"(platform(rootProject.libs.junit.bom))
             "testImplementation"(rootProject.libs.junit.jupiter)
             "testImplementation"(rootProject.libs.kotest.assertions.core)
@@ -131,36 +136,6 @@ subprojects {
                 "--sun-misc-unsafe-memory-access=allow",
             )
         }
-
-        val testSignatureCheck = tasks.register("testSignatureCheck") {
-            group = "verification"
-            description = "Fails if any @Test function uses an expression body (= ...) without an explicit : Unit return type."
-            val testSources = layout.projectDirectory.dir("src/test/kotlin")
-            inputs.dir(testSources)
-            doLast {
-                if (!testSources.asFile.isDirectory) return@doLast
-                val violations = mutableListOf<String>()
-                testSources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted().forEach { file ->
-                    val lines = file.readLines()
-                    for (i in lines.indices) {
-                        val line = lines[i].trim()
-                        if (line.startsWith("fun ") && line.contains("= runBlocking") && !line.contains(": Unit =")) {
-                            val hasTestAnnotation = (maxOf(0, i - 3) until i).any { lines[it].trim().startsWith("@Test") }
-                            if (hasTestAnnotation) {
-                                violations += "${file.relativeTo(rootDir)}:${i + 1}: $line"
-                            }
-                        }
-                    }
-                }
-                if (violations.isNotEmpty()) {
-                    throw GradleException(
-                        "@Test functions using '= runBlocking' must declare ': Unit =' so JUnit does not skip them:\n" +
-                            violations.joinToString("\n") { "  $it" },
-                    )
-                }
-            }
-        }
-        tasks.named("check") { dependsOn(testSignatureCheck) }
     }
 
     pluginManager.withPlugin("org.graalvm.buildtools.native") {
@@ -323,7 +298,7 @@ project(":kirc") {
     }
 }
 
-listOf(":benchmarks", ":kirc-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
+listOf(":benchmarks", ":detekt-rules", ":kirc-cli").forEach { path -> project(path) { sonar { isSkipProject = true } } }
 
 // Everything CI checks, in one run: ktlint, build (unit, integration and Docker parity tests, kdocCheck), the resource
 // tests, the sample CLI's smoke tests, and on a GraalVM JDK 21 the native tests and the reflection guard. Needs Docker

@@ -34,3 +34,7 @@ complexity:
 exceptions:
   TooGenericExceptionCaught:
     active: false
+
+kirc:
+  TestFunctionReturnUnit:
+    active: true
