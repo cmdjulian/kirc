@@ -25,6 +25,16 @@ kirc dive postgres:17
 
 > Coming from kirc 1.x? See the [migration guide](docs/migration-v1-to-v2.md). For architecture details, see [docs/v2-plan.md](docs/v2-plan.md).
 
+### Everything Supported at a Glance
+
+| Area | Supported |
+|---|---|
+| **Specs & Images** | OCI Distribution 1.1, OCI Image 1.0 (multi-platform indexes, referrers, SBOMs, BuildKit attestations), Docker Schema 2 |
+| **Transports** | Registries (`docker://`), OCI layouts (`oci:`), directories (`dir:`), archives (`docker-archive:`, `oci-archive:` in `.tar`, `.tar.gz`, `.tar.zst`), Docker daemon (`docker-daemon:`), pipes (`-`) |
+| **Auth & Network** | `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, `docker-credential-*` helpers, Anonymous / Basic / Bearer / OAuth `IdentityToken`, mTLS, custom CA, proxies, insecure/HTTP registries |
+| **JVM / Kotlin APIs** | Blocking Kotlin & Java 25+ (`kirc`), Kotlin DSL (`kirc-kotlin`), Kotlin Coroutines (`kirc-coroutines`), Project Reactor (`kirc-reactor`), Testcontainers (`kirc-testing`) |
+| **CLI & Agents** | Interactive `dive` TUI & CI gates (`--ci`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `update`; `--json`, `--dry-run`, `--no-input`, [`docs/SKILL.md`](docs/SKILL.md) |
+
 ---
 
 ## The `kirc` CLI
@@ -97,17 +107,17 @@ Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-a
 
 Requires **Java 25+**. Artifacts are published on [JitPack](https://jitpack.io/#cmdjulian/kirc) under `com.github.cmdjulian.kirc:<module>:<version>`.
 
-| Module | Pick this when you want… | Key Dependencies |
-|---|---|---|
-| `kirc` | The core blocking client (Kotlin or Java with virtual threads), `ImageOperations`, `ImageArchive`, Docker config & daemon client | `kotlinx-serialization-json`, `commons-compress`, `aircompressor`, `slf4j-api` |
-| `kirc-kotlin` | Idiomatic Kotlin DSL (`RegistryClient { … }`) and named arguments on top of `kirc` | `kirc` |
-| `kirc-coroutines` | `suspend` API (`SuspendingRegistryClient`), `Flow`-based pagination, and suspending progress callbacks | `kirc-kotlin`, `kotlinx-coroutines-core` |
-| `kirc-reactor` | Project Reactor `Mono` / `Flux` API (`ReactiveRegistryClient` / `KircReactor`) | `kirc`, `reactor-core` |
-| `kirc-testing` | Testcontainers `RegistryContainer` (no auth, Basic, or Bearer token) and `ImageFixture` builders for tests | `kirc`, `testcontainers` |
+| Module | Artifact (`com.github.cmdjulian.kirc:…`) | Entry Point & Style | Key Dependencies |
+|---|---|---|---|
+| **`kirc`** | `kirc` | `RegistryClient`, `ImageOperations`, `ImageArchive`, `DockerConfig` — blocking Kotlin & Java 25+ (virtual threads) | `kotlinx-serialization-json`, `commons-compress`, `aircompressor`, `slf4j-api` |
+| **`kirc-kotlin`** | `kirc-kotlin` | `RegistryClient { … }` — idiomatic Kotlin DSL & named-argument extensions on top of `kirc` | `kirc` |
+| **`kirc-coroutines`** | `kirc-coroutines` | `SuspendingRegistryClient` — `suspend` API, `Flow` pagination, suspending progress callbacks | `kirc-kotlin`, `kotlinx-coroutines-core` |
+| **`kirc-reactor`** | `kirc-reactor` | `ReactiveRegistryClient` / `KircReactor` — lazy Project Reactor `Mono` / `Flux` wrappers | `kirc`, `reactor-core` |
+| **`kirc-testing`** | `kirc-testing` | `RegistryContainer` (no auth / Basic / Bearer) & `ImageFixture` builders for integration tests | `kirc`, `testcontainers` |
 
-### Installation
+### Adding the Dependency
 
-Pick **one** module — each facade (`kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`) already pulls in `kirc` as a transitive dependency, so you do not need to declare both.
+Pick **one** client module — each facade (`kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`) pulls in `kirc` transitively, so you never need to declare both.
 
 **Gradle (Kotlin DSL):**
 
@@ -118,7 +128,7 @@ repositories {
 }
 
 dependencies {
-    // Pick one (kirc, kirc-kotlin, kirc-coroutines, or kirc-reactor):
+    // Pick one: kirc, kirc-kotlin, kirc-coroutines, or kirc-reactor
     implementation("com.github.cmdjulian.kirc:kirc-kotlin:<version>")
 
     // Optional Testcontainers helpers for JVM tests:
@@ -126,7 +136,24 @@ dependencies {
 }
 ```
 
-**Maven:**
+<details>
+<summary>Gradle Version Catalog (<code>libs.versions.toml</code>) &amp; Maven</summary>
+
+**`gradle/libs.versions.toml`:**
+
+```toml
+[versions]
+kirc = "<version>"
+
+[libraries]
+kirc = { module = "com.github.cmdjulian.kirc:kirc", version.ref = "kirc" }
+kirc-kotlin = { module = "com.github.cmdjulian.kirc:kirc-kotlin", version.ref = "kirc" }
+kirc-coroutines = { module = "com.github.cmdjulian.kirc:kirc-coroutines", version.ref = "kirc" }
+kirc-reactor = { module = "com.github.cmdjulian.kirc:kirc-reactor", version.ref = "kirc" }
+kirc-testing = { module = "com.github.cmdjulian.kirc:kirc-testing", version.ref = "kirc" }
+```
+
+**Maven (`pom.xml`):**
 
 ```xml
 <repositories>
@@ -138,10 +165,12 @@ dependencies {
 
 <dependency>
     <groupId>com.github.cmdjulian.kirc</groupId>
-    <artifactId>kirc-reactor</artifactId> <!-- or kirc -->
+    <artifactId>kirc-coroutines</artifactId> <!-- or kirc, kirc-kotlin, kirc-reactor -->
     <version>VERSION</version>
 </dependency>
 ```
+
+</details>
 
 ---
 
