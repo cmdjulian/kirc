@@ -113,6 +113,7 @@ subprojects {
             compilerOptions {
                 jvmTarget = JvmTarget.JVM_25
                 javaParameters = true
+                allWarningsAsErrors = true
                 freeCompilerArgs.addAll("-Xjsr305=strict")
             }
         }

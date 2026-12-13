@@ -226,8 +226,6 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
             }
         }
-
-        else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
     }
 
     private suspend fun pushToRegistry(

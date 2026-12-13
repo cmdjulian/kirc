@@ -36,7 +36,7 @@ fun main(args: Array<String>) {
             130
         } finally {
             // throws IllegalStateException while the JVM is already shutting down; the hook then runs anyway
-            runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
+            val _ = runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
         }
     }
     if (status != 0) exitProcess(status)

@@ -37,7 +37,9 @@ class DockerDaemonStreamLoadInterruptTest {
                     }
                     headersReceived.countDown()
                     // Drain whatever arrives and never answer.
-                    while (input.read() >= 0) Unit
+                    while (input.read() >= 0) {
+                        // discard
+                    }
                 }
             } catch (_: Throwable) {
                 // server closed

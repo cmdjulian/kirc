@@ -281,7 +281,7 @@ class ArchiveDockerParityTest(private val store: DockerImageStore) {
 
     /** The `io.containerd.image.name` annotations of the archive's `index.json`. */
     private fun indexNames(archive: Path): List<String?> = TarArchiveInputStream(Files.newInputStream(archive)).use { tar ->
-        generateSequence { tar.nextEntry }.first { it.name == "index.json" }
+        val _ = generateSequence { tar.nextEntry }.first { it.name == "index.json" }
         ImageIndex.parse(tar.readAllBytes()).manifests.map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] }
     }
 
