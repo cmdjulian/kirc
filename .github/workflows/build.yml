@@ -8,9 +8,11 @@ on:
 permissions:
   contents: read
 
+# A new push to the same ref cancels the running build, on main too: only the newest main commit needs CI, Sonar and a
+# fresh Gradle cache entry (a cancelled run saves no cache; the next run restores the last completed one).
 concurrency:
   group: build-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  cancel-in-progress: true
 
 # Test results: each job publishes its JUnit XML (mikepenz/action-junit-report: a check run with annotations of the failed
 # tests, and the job summary). Coverage: the aggregated Kover report (JaCoCo XML) goes to the job summary and, on pull
