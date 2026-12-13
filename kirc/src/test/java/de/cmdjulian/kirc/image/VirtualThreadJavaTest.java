@@ -218,17 +218,21 @@ class VirtualThreadJavaTest {
         }
     }
 
-    /** Reads an upload slowly and counts down {@code aborted} only if the client aborted before {@code expectedBytes}. */
+    /**
+     * Holds the upload open briefly so the caller's interrupt fires while the client is blocked on the
+     * full socket buffer, then drains at full speed and counts down {@code aborted} if the upload
+     * ended before {@code expectedBytes}.
+     */
     private static void readSlowly(HttpExchange exchange, long expectedBytes, CountDownLatch aborted) {
         serving.incrementAndGet();
         long totalRead = 0;
         boolean sawIoError = false;
         try (exchange) {
+            Thread.sleep(500);
             byte[] buffer = new byte[128 * 1024];
             int n;
             while ((n = exchange.getRequestBody().read(buffer)) >= 0) {
                 totalRead += n;
-                Thread.sleep(20);
             }
         } catch (IOException e) {
             sawIoError = true;
