@@ -1,0 +1,72 @@
+project:
+  name: kirc
+  description: Fast, agent-ready container image CLI and OCI / Docker registry client for Kotlin & Java 25+
+  longDescription: >
+    kirc is a standalone container image CLI (dive, inspect, ls, copy, sync, mutate)
+    and an OCI Distribution 1.1 / Docker registry client library for Kotlin and Java 25+.
+  authors:
+    - Julian
+  license: MIT
+  stereotype: CLI
+  links:
+    homepage: https://github.com/cmdjulian/kirc
+    bugTracker: https://github.com/cmdjulian/kirc/issues
+    vcsBrowser: https://github.com/cmdjulian/kirc
+  inceptionYear: "2023"
+
+release:
+  github:
+    owner: cmdjulian
+    name: kirc
+    skipRelease: true
+    skipTag: true
+
+signing:
+  active: ALWAYS
+  armored: true
+
+deploy:
+  maven:
+    mavenCentral:
+      sonatype:
+        active: RELEASE
+        url: https://central.sonatype.com/api/v1/publisher
+        stagingRepositories:
+          - build/staging-deploy
+
+distributions:
+  kirc:
+    type: BINARY
+    executable:
+      name: kirc
+      windowsExtension: exe
+    artifacts:
+      - path: build/distributions/kirc-linux-amd64
+        platform: linux-x86_64
+      - path: build/distributions/kirc-linux-arm64
+        platform: linux-aarch_64
+      - path: build/distributions/kirc-darwin-arm64
+        platform: osx-aarch_64
+      - path: build/distributions/kirc-windows-amd64.exe
+        platform: windows-x86_64
+
+packagers:
+  brew:
+    active: ALWAYS
+    formulaName: kirc
+    multiPlatform: true
+    repository:
+      owner: cmdjulian
+      name: homebrew-tap
+    commitAuthor:
+      name: cmdjulian
+      email: info@cmdjulian.de
+  scoop:
+    active: ALWAYS
+    packageName: kirc
+    repository:
+      owner: cmdjulian
+      name: scoop-bucket
+    commitAuthor:
+      name: cmdjulian
+      email: info@cmdjulian.de

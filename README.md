@@ -97,6 +97,9 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 ### Install
 
 ```shell
+brew install cmdjulian/tap/kirc                                                         # macOS / Linux (Homebrew)
+scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
+mise use -g ubi:cmdjulian/kirc                                                          # Linux / macOS / Windows (mise)
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
 sudo kirc update                                                                        # self-update from GitHub Releases
 ```

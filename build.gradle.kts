@@ -183,6 +183,7 @@ subprojects {
 
             configure<JavaPluginExtension> {
                 withSourcesJar()
+                withJavadocJar()
             }
 
             configure<PublishingExtension> {
@@ -194,6 +195,10 @@ subprojects {
                             username = System.getenv("GITHUB_ACTOR")
                             password = System.getenv("GITHUB_TOKEN")
                         }
+                    }
+                    maven {
+                        name = "staging"
+                        url = uri(rootProject.layout.buildDirectory.dir("staging-deploy"))
                     }
                 }
                 publications {
@@ -209,8 +214,17 @@ subprojects {
                                     url = "https://opensource.org/licenses/MIT"
                                 }
                             }
+                            developers {
+                                developer {
+                                    id = "cmdjulian"
+                                    name = "Julian"
+                                    email = "info@cmdjulian.de"
+                                }
+                            }
                             scm {
                                 url = "https://github.com/cmdjulian/kirc"
+                                connection = "scm:git:https://github.com/cmdjulian/kirc.git"
+                                developerConnection = "scm:git:ssh://git@github.com:cmdjulian/kirc.git"
                             }
                         }
                     }
