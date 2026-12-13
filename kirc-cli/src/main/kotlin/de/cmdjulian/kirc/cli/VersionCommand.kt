@@ -53,13 +53,13 @@ internal fun detectRuntimeInfo(): String {
 }
 
 internal fun renderVersionBanner(version: String, runtime: String): String {
-    val fireColors = listOf(
-        TextColors.rgb("#FFD166"),
-        TextColors.rgb("#FFA62B"),
-        TextColors.rgb("#FF7B00"),
-        TextColors.rgb("#FF5400"),
-        TextColors.rgb("#E63946"),
-        TextColors.rgb("#C1121F"),
+    val brandColors = listOf(
+        TextColors.rgb("#A5F3FC"),
+        TextColors.rgb("#67E8F9"),
+        TextColors.rgb("#38BDF8"),
+        TextColors.rgb("#0EA5E9"),
+        TextColors.rgb("#2563EB"),
+        TextColors.rgb("#1D4ED8"),
     )
     val logoLines = listOf(
         "  ██╗  ██╗██╗██████╗  ██████╗",
@@ -69,9 +69,9 @@ internal fun renderVersionBanner(version: String, runtime: String): String {
         "  ██║  ██╗██║██║  ██║╚██████╗",
         "  ╚═╝  ╚═╝╚═╝╚═╝  ╚═╝ ╚═════╝",
     )
-    val labelColor = TextColors.rgb("#FFA62B")
+    val labelColor = TextColors.rgb("#38BDF8")
     val valueStyle = bold
-    val logo = logoLines.mapIndexed { idx, line -> (bold + fireColors[idx])(line) }.joinToString("\n")
+    val logo = logoLines.mapIndexed { idx, line -> (bold + brandColors[idx])(line) }.joinToString("\n")
     val rows = listOf(
         "  ${(bold + labelColor)("Version")}   ${valueStyle(version)}",
         "  ${(bold + labelColor)("Runtime")}   ${dim(runtime)}",
