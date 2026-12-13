@@ -684,40 +684,42 @@ private class LayerDelta(val changes: Map<String, ChangeType>, val removedEntrie
  * Applies [layer] on top of [currentFiles] (the cumulative filesystem of all earlier layers) and returns what changed.
  * When [stats] is given, wasted space and layer bytes are recorded in it.
  */
-private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
-    val changesInLayer = LinkedHashMap<String, ChangeType>()
-    val removedEntries = LinkedHashMap<String, TarFileEntry>()
+private class PartitionedLayerEntries(val opaqueDirs: List<String>, val whiteouts: List<String>, val regularEntries: List<TarFileEntry>)
 
-    // Process opaque whiteouts first, then regular whiteouts, then normal entries
+private fun partitionLayerEntries(entries: List<TarFileEntry>): PartitionedLayerEntries {
     val opaqueDirs = ArrayList<String>()
     val whiteouts = ArrayList<String>()
     val regularEntries = ArrayList<TarFileEntry>()
-
-    for (entry in layer.entries) {
+    for (entry in entries) {
         when {
-            entry.name == ".wh..wh..opq" -> {
-                val parent = entry.path.substringBeforeLast('/', "")
-                opaqueDirs += parent
-            }
+            entry.name == ".wh..wh..opq" -> opaqueDirs += entry.path.substringBeforeLast('/', "")
 
             entry.name.startsWith(".wh.") -> {
                 val targetName = entry.name.removePrefix(".wh.")
                 val parent = entry.path.substringBeforeLast('/', "")
-                val targetPath = if (parent.isEmpty()) targetName else "$parent/$targetName"
-                whiteouts += targetPath
+                whiteouts += if (parent.isEmpty()) targetName else "$parent/$targetName"
             }
 
             else -> regularEntries += entry
         }
     }
+    return PartitionedLayerEntries(opaqueDirs, whiteouts, regularEntries)
+}
+
+private fun WasteStats.recordOverwrite(path: String, prev: TarFileEntry) {
+    if (!prev.isDir && prev.size > 0L) {
+        wastedByPath[path] = (wastedByPath[path] ?: 0L) + prev.size
+    }
+    countByPath[path] = (countByPath[path] ?: 1) + 1
+}
+
+private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileEntry>, stats: WasteStats?): LayerDelta {
+    val changesInLayer = LinkedHashMap<String, ChangeType>()
+    val removedEntries = LinkedHashMap<String, TarFileEntry>()
+    val partitioned = partitionLayerEntries(layer.entries)
 
     fun removeEntry(path: String, prev: TarFileEntry) {
-        if (stats != null) {
-            if (!prev.isDir && prev.size > 0L) {
-                stats.wastedByPath[path] = (stats.wastedByPath[path] ?: 0L) + prev.size
-            }
-            stats.countByPath[path] = (stats.countByPath[path] ?: 1) + 1
-        }
+        stats?.recordOverwrite(path, prev)
         removedEntries[path] = prev
         changesInLayer[path] = ChangeType.REMOVED
     }
@@ -736,57 +738,62 @@ private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileE
         if (targetPath.isNotEmpty()) removeSubtree(targetPath)
     }
 
-    for (dir in opaqueDirs) {
+    for (dir in partitioned.opaqueDirs) {
         removeSubtree(dir)
     }
-
-    for (targetPath in whiteouts) {
+    for (targetPath in partitioned.whiteouts) {
         markRemoved(targetPath)
     }
 
-    for (entry in regularEntries) {
-        if (stats != null && !entry.isDir && !entry.isSymlink) {
-            stats.totalLayerBytes += entry.size
-        }
-        // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
-        // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
-        if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
-            markRemoved(entry.path, includeSelf = false)
-        }
-        var ancestor = entry.path.substringBeforeLast('/', "")
-        while (ancestor.isNotEmpty()) {
-            val existing = currentFiles[ancestor]
-            if (existing != null && !existing.isDir) markRemoved(ancestor)
-            ancestor = ancestor.substringBeforeLast('/', "")
-        }
-        val prev = currentFiles[entry.path]
-        val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
-        if (prev != null && prev.isUnchangedDirectory(entry)) {
-            // Layer tars repeat every parent directory of each added file; such re-listed
-            // directories are only a change when their type or metadata differs (like dive).
-            currentFiles[entry.path] = entry
-            continue
-        }
-        if (prev != null) {
-            if (stats != null) {
-                if (!prev.isDir && prev.size > 0L) {
-                    stats.wastedByPath[entry.path] = (stats.wastedByPath[entry.path] ?: 0L) + prev.size
-                }
-                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 1) + 1
-            }
-            changesInLayer[entry.path] = ChangeType.MODIFIED
-        } else if (wasRemovedInSameLayer) {
-            removedEntries.remove(entry.path)
-            changesInLayer[entry.path] = ChangeType.MODIFIED
-        } else {
-            if (stats != null) {
-                stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 0) + 1
-            }
-            changesInLayer[entry.path] = ChangeType.ADDED
-        }
-        currentFiles[entry.path] = entry
+    for (entry in partitioned.regularEntries) {
+        applyRegularEntry(entry, currentFiles, changesInLayer, removedEntries, stats, ::markRemoved)
     }
     return LayerDelta(changesInLayer, removedEntries)
+}
+
+private fun applyRegularEntry(
+    entry: TarFileEntry,
+    currentFiles: TreeMap<String, TarFileEntry>,
+    changesInLayer: MutableMap<String, ChangeType>,
+    removedEntries: MutableMap<String, TarFileEntry>,
+    stats: WasteStats?,
+    markRemoved: (String, Boolean) -> Unit,
+) {
+    if (stats != null && !entry.isDir && !entry.isSymlink) {
+        stats.totalLayerBytes += entry.size
+    }
+    // Overlay semantics without whiteouts: a non-directory replaces a whole lower directory tree,
+    // and an entry below a lower non-directory replaces that non-directory (implicit parent dir).
+    if (currentFiles[entry.path]?.isDir == true && !entry.isDir) {
+        markRemoved(entry.path, false)
+    }
+    var ancestor = entry.path.substringBeforeLast('/', "")
+    while (ancestor.isNotEmpty()) {
+        val existing = currentFiles[ancestor]
+        if (existing != null && !existing.isDir) markRemoved(ancestor, true)
+        ancestor = ancestor.substringBeforeLast('/', "")
+    }
+    val prev = currentFiles[entry.path]
+    val wasRemovedInSameLayer = removedEntries.containsKey(entry.path)
+    if (prev != null && prev.isUnchangedDirectory(entry)) {
+        // Layer tars repeat every parent directory of each added file; such re-listed
+        // directories are only a change when their type or metadata differs (like dive).
+        currentFiles[entry.path] = entry
+        return
+    }
+    if (prev != null) {
+        stats?.recordOverwrite(entry.path, prev)
+        changesInLayer[entry.path] = ChangeType.MODIFIED
+    } else if (wasRemovedInSameLayer) {
+        removedEntries.remove(entry.path)
+        changesInLayer[entry.path] = ChangeType.MODIFIED
+    } else {
+        if (stats != null) {
+            stats.countByPath[entry.path] = (stats.countByPath[entry.path] ?: 0) + 1
+        }
+        changesInLayer[entry.path] = ChangeType.ADDED
+    }
+    currentFiles[entry.path] = entry
 }
 
 /** Builds the tree of the cumulative filesystem [currentFiles], marking the changes of [delta]. */

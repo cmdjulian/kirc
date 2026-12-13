@@ -313,6 +313,7 @@ internal class Authorizer(
         while (true) {
             val existing = cache[key]
             if (existing != null) {
+                @Suppress("SwallowedException")
                 val value = try {
                     existing.get()
                 } catch (e: ExecutionException) {

@@ -46,23 +46,11 @@ internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.er
     val globalConfig = GlobalCliConfig()
     val cli = KircCli(globalConfig)
     val jsonMode = { isJsonRequested(args, globalConfig) }
-    try {
+    return try {
         cli.parse(args)
-        return 0
+        0
     } catch (e: CliktError) {
-        if ((e is UsageError || e.printError) && jsonMode()) {
-            val code = if (e is UsageError) 2 else e.statusCode
-            val (type, rawMsg) = when (e) {
-                is CliExecutionError -> "execution_error" to e.message.orEmpty().removePrefix("kirc: ")
-                is UsageError -> "usage_error" to formatUsageError(cli, e)
-                else -> "cli_error" to e.message.orEmpty()
-            }
-            val (msg, hint) = splitMessageAndHint(rawMsg)
-            emitJsonError(errOut, CliErrorOutput(type, msg, hint, code))
-            return code
-        }
-        cli.echoFormattedHelp(e)
-        return if (e is UsageError) 2 else e.statusCode
+        handleCliktError(cli, errOut, jsonMode(), e)
     } catch (e: UnauthorizedException) {
         val hint = if (e.message?.contains("registry-1.docker.io") == true) {
             "authentication required or repository does not exist on docker.io " +
@@ -70,28 +58,44 @@ internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.er
         } else {
             "authentication required or credentials rejected (run 'kirc login <registry>')"
         }
-        return reportExecutionError(cli, errOut, jsonMode(), "unauthorized", e.message ?: "unauthorized", hint, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "unauthorized", e.message ?: "unauthorized", hint, 1)
     } catch (e: DeniedException) {
         val hint = "access denied (check repository permissions or run 'kirc login <registry>')"
-        return reportExecutionError(cli, errOut, jsonMode(), "denied", e.message ?: "access denied", hint, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "denied", e.message ?: "access denied", hint, 1)
     } catch (e: NotFoundException) {
         val hint = "image, tag, or manifest does not exist (verify the repository and tag name)"
-        return reportExecutionError(cli, errOut, jsonMode(), "not_found", e.message ?: "not found", hint, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "not_found", e.message ?: "not found", hint, 1)
     } catch (e: KircException) {
-        return reportExecutionError(cli, errOut, jsonMode(), "registry_error", e.message ?: "registry error", null, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "registry_error", e.message ?: "registry error", null, 1)
     } catch (e: NoSuchFileException) {
         val target = e.file ?: e.message ?: "unknown path"
-        return reportExecutionError(cli, errOut, jsonMode(), "file_not_found", "file or directory not found: $target", null, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "file_not_found", "file or directory not found: $target", null, 1)
     } catch (e: AccessDeniedException) {
         val target = e.file ?: e.message ?: "unknown path"
-        return reportExecutionError(cli, errOut, jsonMode(), "permission_denied", "permission denied: $target", null, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "permission_denied", "permission denied: $target", null, 1)
     } catch (e: IOException) {
-        return reportExecutionError(cli, errOut, jsonMode(), "io_error", "I/O error: ${e.message}", null, 1)
+        reportExecutionError(cli, errOut, jsonMode(), "io_error", "I/O error: ${e.message}", null, 1)
     } catch (e: IllegalArgumentException) {
-        return reportExecutionError(cli, errOut, jsonMode(), "usage_error", e.message ?: "invalid argument", null, 2)
+        reportExecutionError(cli, errOut, jsonMode(), "usage_error", e.message ?: "invalid argument", null, 2)
     } catch (_: InterruptedException) {
-        return reportExecutionError(cli, errOut, jsonMode(), "interrupted", "interrupted", null, 130)
+        reportExecutionError(cli, errOut, jsonMode(), "interrupted", "interrupted", null, 130)
     }
+}
+
+private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, e: CliktError): Int {
+    val code = if (e is UsageError) 2 else e.statusCode
+    if ((e is UsageError || e.printError) && jsonMode) {
+        val (type, rawMsg) = when (e) {
+            is CliExecutionError -> "execution_error" to e.message.orEmpty().removePrefix("kirc: ")
+            is UsageError -> "usage_error" to formatUsageError(cli, e)
+            else -> "cli_error" to e.message.orEmpty()
+        }
+        val (msg, hint) = splitMessageAndHint(rawMsg)
+        emitJsonError(errOut, CliErrorOutput(type, msg, hint, code))
+        return code
+    }
+    cli.echoFormattedHelp(e)
+    return code
 }
 
 private fun reportExecutionError(

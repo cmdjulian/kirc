@@ -11,13 +11,17 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.image.ResolvedImage
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RootFs
 import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
@@ -64,23 +68,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val isJson = json || globalConfig().json
 
         if (dryRun) {
-            if (isJson) {
-                println(
-                    CliJson.encodeToString(
-                        MutateOutput.serializer(),
-                        MutateOutput(
-                            source = src.toString(),
-                            destination = dest.toString(),
-                            platform = selected?.toString(),
-                            dryRun = true,
-                        ),
-                    ),
-                )
-            } else if (attachFile != null) {
-                println("DRY-RUN: would attach $attachFile to $src")
-            } else {
-                println("DRY-RUN: would mutate $src -> $dest")
-            }
+            printDryRun(src, dest, selected, isJson)
             return
         }
 
@@ -91,59 +79,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             }
 
             attachFile?.let { file ->
-                val blob = client.pushBlob(dest.repositoryRef, BlobSource.of(file))
-                val emptyConfig = "{}".encodeToByteArray()
-                val cfgBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(emptyConfig))
-                val subject = Descriptor(resolved.manifest.mediaType, resolved.digest, resolved.manifest.size.toLong())
-                val artifactManifest = ImageManifest(
-                    schemaVersion = 2,
-                    mediaType = MediaTypes.OCI_MANIFEST,
-                    artifactType = artifactType,
-                    config = Descriptor(MediaTypes.OCI_EMPTY, cfgBlob.digest, cfgBlob.size),
-                    layers = listOf(Descriptor("application/octet-stream", blob.digest, blob.size)),
-                    subject = subject,
-                    annotations = parseKeyValues(annotations),
-                )
-                val manifestBytes = artifactManifest.encode()
-                val manifestDigest = Digest.of(manifestBytes)
-                val pushed =
-                    client.putManifest(
-                        dest.repositoryRef.withDigest(manifestDigest),
-                        manifestBytes,
-                        MediaTypes.OCI_MANIFEST,
-                    )
-                if (pushed.subject == null) {
-                    val existing = client.referrers(dest.repositoryRef, resolved.digest)
-                    val entry = Descriptor(
-                        mediaType = MediaTypes.OCI_MANIFEST,
-                        digest = pushed.digest,
-                        size = pushed.size,
-                        artifactType = artifactType,
-                        annotations = parseKeyValues(annotations),
-                    )
-                    val updated = existing.filterNot { it.digest == pushed.digest } + entry
-                    val fallbackIndex = ImageIndex(MediaTypes.OCI_INDEX, updated).encode()
-                    client.putManifest(
-                        dest.repositoryRef.withTag(Tag("sha256-${resolved.digest.hex}")),
-                        fallbackIndex,
-                        MediaTypes.OCI_INDEX,
-                    )
-                }
-                if (isJson) {
-                    println(
-                        CliJson.encodeToString(
-                            MutateOutput.serializer(),
-                            MutateOutput(
-                                source = src.toString(),
-                                destination = dest.toString(),
-                                attachedDigest = pushed.digest.toString(),
-                                subjectDigest = resolved.digest.toString(),
-                            ),
-                        ),
-                    )
-                } else {
-                    println("attached ${pushed.digest} -> $subject")
-                }
+                attachArtifact(client, src, dest, resolved, file, isJson)
                 return
             }
 
@@ -175,46 +111,111 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             }
 
             val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
-            val configBytes = newConfig.encode()
-            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(configBytes))
-            val newAnnotations = manifest.annotations + parsedAnnotations
+            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
                 layers = layers,
-                annotations = newAnnotations,
+                annotations = manifest.annotations + parsedAnnotations,
             )
-            val mediaType = newManifest.mediaType ?: MediaTypes.OCI_MANIFEST
-            val manifestBytes = newManifest.encode()
-            val index = resolved.index
-            if (index == null) {
-                val pushed = client.putManifest(dest, manifestBytes, mediaType)
-                if (isJson) {
-                    println(
-                        CliJson.encodeToString(
-                            MutateOutput.serializer(),
-                            MutateOutput(
-                                source = src.toString(),
-                                destination = dest.toString(),
-                                digest = pushed.digest.toString(),
-                            ),
-                        ),
-                    )
-                } else {
-                    println("$dest@${pushed.digest}")
-                }
-                return
-            }
-            // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
-            // only that platform's entry is replaced, so the other platforms stay reachable.
-            val pushedManifest =
-                client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, mediaType)
-            val newIndex = replacePlatformEntry(
-                index.parsed as ImageIndex,
-                resolved.manifestDigest,
-                Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+            pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
+        }
+    }
+
+    private fun printDryRun(src: ImageReference, dest: ImageReference, selected: Platform?, isJson: Boolean) {
+        if (isJson) {
+            println(
+                CliJson.encodeToString(
+                    MutateOutput.serializer(),
+                    MutateOutput(
+                        source = src.toString(),
+                        destination = dest.toString(),
+                        platform = selected?.toString(),
+                        dryRun = true,
+                    ),
+                ),
             )
-            val indexMediaType = newIndex.mediaType ?: index.mediaType
-            val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+        } else if (attachFile != null) {
+            println("DRY-RUN: would attach $attachFile to $src")
+        } else {
+            println("DRY-RUN: would mutate $src -> $dest")
+        }
+    }
+
+    private suspend fun attachArtifact(
+        client: SuspendingRegistryClient,
+        src: ImageReference,
+        dest: ImageReference,
+        resolved: ResolvedImage,
+        file: Path,
+        isJson: Boolean,
+    ) {
+        val blob = client.pushBlob(dest.repositoryRef, BlobSource.of(file))
+        val cfgBlob = client.pushBlob(dest.repositoryRef, BlobSource.of("{}".encodeToByteArray()))
+        val subject = Descriptor(resolved.manifest.mediaType, resolved.digest, resolved.manifest.size.toLong())
+        val artifactManifest = ImageManifest(
+            schemaVersion = 2,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            artifactType = artifactType,
+            config = Descriptor(MediaTypes.OCI_EMPTY, cfgBlob.digest, cfgBlob.size),
+            layers = listOf(Descriptor("application/octet-stream", blob.digest, blob.size)),
+            subject = subject,
+            annotations = parseKeyValues(annotations),
+        )
+        val manifestBytes = artifactManifest.encode()
+        val manifestDigest = Digest.of(manifestBytes)
+        val pushed =
+            client.putManifest(
+                dest.repositoryRef.withDigest(manifestDigest),
+                manifestBytes,
+                MediaTypes.OCI_MANIFEST,
+            )
+        if (pushed.subject == null) {
+            val existing = client.referrers(dest.repositoryRef, resolved.digest)
+            val entry = Descriptor(
+                mediaType = MediaTypes.OCI_MANIFEST,
+                digest = pushed.digest,
+                size = pushed.size,
+                artifactType = artifactType,
+                annotations = parseKeyValues(annotations),
+            )
+            val updated = existing.filterNot { it.digest == pushed.digest } + entry
+            val fallbackIndex = ImageIndex(MediaTypes.OCI_INDEX, updated).encode()
+            client.putManifest(
+                dest.repositoryRef.withTag(Tag("sha256-${resolved.digest.hex}")),
+                fallbackIndex,
+                MediaTypes.OCI_INDEX,
+            )
+        }
+        if (isJson) {
+            println(
+                CliJson.encodeToString(
+                    MutateOutput.serializer(),
+                    MutateOutput(
+                        source = src.toString(),
+                        destination = dest.toString(),
+                        attachedDigest = pushed.digest.toString(),
+                        subjectDigest = resolved.digest.toString(),
+                    ),
+                ),
+            )
+        } else {
+            println("attached ${pushed.digest} -> $subject")
+        }
+    }
+
+    private suspend fun pushMutatedManifest(
+        client: SuspendingRegistryClient,
+        src: ImageReference,
+        dest: ImageReference,
+        resolved: ResolvedImage,
+        newManifest: ImageManifest,
+        isJson: Boolean,
+    ) {
+        val mediaType = newManifest.mediaType ?: MediaTypes.OCI_MANIFEST
+        val manifestBytes = newManifest.encode()
+        val index = resolved.index
+        if (index == null) {
+            val pushed = client.putManifest(dest, manifestBytes, mediaType)
             if (isJson) {
                 println(
                     CliJson.encodeToString(
@@ -223,14 +224,40 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                             source = src.toString(),
                             destination = dest.toString(),
                             digest = pushed.digest.toString(),
-                            platform = resolved.platform.toString(),
-                            platformDigest = pushedManifest.digest.toString(),
                         ),
                     ),
                 )
             } else {
-                println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+                println("$dest@${pushed.digest}")
             }
+            return
+        }
+        // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
+        // only that platform's entry is replaced, so the other platforms stay reachable.
+        val pushedManifest =
+            client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, mediaType)
+        val newIndex = replacePlatformEntry(
+            index.parsed as ImageIndex,
+            resolved.manifestDigest,
+            Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+        )
+        val indexMediaType = newIndex.mediaType ?: index.mediaType
+        val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+        if (isJson) {
+            println(
+                CliJson.encodeToString(
+                    MutateOutput.serializer(),
+                    MutateOutput(
+                        source = src.toString(),
+                        destination = dest.toString(),
+                        digest = pushed.digest.toString(),
+                        platform = resolved.platform.toString(),
+                        platformDigest = pushedManifest.digest.toString(),
+                    ),
+                ),
+            )
+        } else {
+            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
         }
     }
 

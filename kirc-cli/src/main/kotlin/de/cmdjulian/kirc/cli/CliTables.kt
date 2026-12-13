@@ -14,6 +14,7 @@ import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.rendering.Widget
 import com.github.ajalt.mordant.table.Borders
 import com.github.ajalt.mordant.table.ColumnWidth
+import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
@@ -94,6 +95,27 @@ internal object CliTables {
     private val terminal = Terminal()
 
     fun renderInspect(data: InspectViewData) {
+        renderInspectSummary(data)
+
+        if (!data.isAttestationOnly) {
+            renderManifestTree(data)
+            renderRuntimeConfig(data)
+            renderLayersAndHistory(data)
+
+            renderKeyValueTable("Labels (${data.labels.size})", data.labels)
+            renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
+
+            val envPairs = data.env.associate { entry ->
+                val eq = entry.indexOf('=')
+                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
+            }
+            renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        }
+        renderAttestations(data.attestations)
+        terminal.println()
+    }
+
+    private fun renderInspectSummary(data: InspectViewData) {
         val summary = table {
             borderType = BorderType.ROUNDED
             tableBorders = Borders.NONE
@@ -124,22 +146,7 @@ internal object CliTables {
                     val baseText = listOfNotNull(baseName, baseDigest?.let { "@$it" }).joinToString("")
                     row(gray("Base Image"), cyan(baseText))
                 }
-                data.ociMeta("org.opencontainers.image.title")?.let { row(gray("Title"), bold(it)) }
-                data.ociMeta("org.opencontainers.image.description")?.let { row(gray("Description"), it) }
-                data.ociMeta("org.opencontainers.image.version")?.let { row(gray("Version"), it) }
-                data.ociMeta("org.opencontainers.image.revision")?.let { row(gray("Revision"), it) }
-                data.ociMeta("org.opencontainers.image.source")?.let { row(gray("Source"), cyan(it)) }
-                data.ociMeta("org.opencontainers.image.url")?.let { row(gray("URL"), cyan(it)) }
-                data.ociMeta("org.opencontainers.image.documentation")?.let { row(gray("Docs"), cyan(it)) }
-                data.ociMeta("org.opencontainers.image.licenses")?.let { row(gray("Licenses"), it) }
-                data.ociMeta("org.opencontainers.image.vendor")?.let { row(gray("Vendor"), it) }
-                val maintainer = listOfNotNull(
-                    data.author?.takeIf { it.isNotBlank() },
-                    data.ociMeta("org.opencontainers.image.authors")?.takeIf { it.isNotBlank() },
-                ).distinct().joinToString(" · ")
-                if (maintainer.isNotEmpty()) {
-                    row(gray("Maintainer"), maintainer)
-                }
+                renderSummaryOciMetadata(data)
                 if (data.created.isNotEmpty()) {
                     row(gray("Created"), data.created)
                 }
@@ -156,54 +163,57 @@ internal object CliTables {
         }
         printSectionTitle("Image Details")
         printIndented(summary)
+    }
 
-        if (!data.isAttestationOnly) {
-            renderManifestTree(data)
-
-            val hasConfig = data.entrypoint.isNotEmpty() ||
-                data.cmd.isNotEmpty() ||
-                !data.workingDir.isNullOrEmpty() ||
-                !data.user.isNullOrEmpty() ||
-                data.exposedPorts.isNotEmpty()
-            if (hasConfig) {
-                printSectionTitle("Runtime Config")
-                printIndented(
-                    sectionTable {
-                        column(0) {
-                            width = ColumnWidth.Fixed(14)
-                            whitespace = Whitespace.NOWRAP
-                        }
-                        column(1) {
-                            whitespace = Whitespace.NORMAL
-                            overflowWrap = OverflowWrap.BREAK_WORD
-                        }
-                        header {
-                            row(bold("Field"), bold("Value"))
-                        }
-                        body {
-                            if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
-                            if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
-                            if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
-                            if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
-                            if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
-                        }
-                    },
-                )
-            }
-
-            renderLayersAndHistory(data)
-
-            renderKeyValueTable("Labels (${data.labels.size})", data.labels)
-            renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
-
-            val envPairs = data.env.associate { entry ->
-                val eq = entry.indexOf('=')
-                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
-            }
-            renderKeyValueTable("Environment (${data.env.size})", envPairs)
+    private fun SectionBuilder.renderSummaryOciMetadata(data: InspectViewData) {
+        data.ociMeta("org.opencontainers.image.title")?.let { row(gray("Title"), bold(it)) }
+        data.ociMeta("org.opencontainers.image.description")?.let { row(gray("Description"), it) }
+        data.ociMeta("org.opencontainers.image.version")?.let { row(gray("Version"), it) }
+        data.ociMeta("org.opencontainers.image.revision")?.let { row(gray("Revision"), it) }
+        data.ociMeta("org.opencontainers.image.source")?.let { row(gray("Source"), cyan(it)) }
+        data.ociMeta("org.opencontainers.image.url")?.let { row(gray("URL"), cyan(it)) }
+        data.ociMeta("org.opencontainers.image.documentation")?.let { row(gray("Docs"), cyan(it)) }
+        data.ociMeta("org.opencontainers.image.licenses")?.let { row(gray("Licenses"), it) }
+        data.ociMeta("org.opencontainers.image.vendor")?.let { row(gray("Vendor"), it) }
+        val maintainer = listOfNotNull(
+            data.author?.takeIf { it.isNotBlank() },
+            data.ociMeta("org.opencontainers.image.authors")?.takeIf { it.isNotBlank() },
+        ).distinct().joinToString(" · ")
+        if (maintainer.isNotEmpty()) {
+            row(gray("Maintainer"), maintainer)
         }
-        renderAttestations(data.attestations)
-        terminal.println()
+    }
+
+    private fun renderRuntimeConfig(data: InspectViewData) {
+        val hasConfig = data.entrypoint.isNotEmpty() ||
+            data.cmd.isNotEmpty() ||
+            !data.workingDir.isNullOrEmpty() ||
+            !data.user.isNullOrEmpty() ||
+            data.exposedPorts.isNotEmpty()
+        if (!hasConfig) return
+        printSectionTitle("Runtime Config")
+        printIndented(
+            sectionTable {
+                column(0) {
+                    width = ColumnWidth.Fixed(14)
+                    whitespace = Whitespace.NOWRAP
+                }
+                column(1) {
+                    whitespace = Whitespace.NORMAL
+                    overflowWrap = OverflowWrap.BREAK_WORD
+                }
+                header {
+                    row(bold("Field"), bold("Value"))
+                }
+                body {
+                    if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
+                    if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
+                    if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
+                    if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
+                    if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
+                }
+            },
+        )
     }
 
     /**
@@ -440,126 +450,27 @@ internal object CliTables {
 
         printIndented(
             sectionTable {
-                column(0) {
-                    width = ColumnWidth.Fixed(4)
-                    whitespace = Whitespace.NOWRAP
-                }
-                if (appStartIdx != null) {
-                    column(1) {
-                        width = ColumnWidth.Fixed(5)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(2) {
-                        width = ColumnWidth.Fixed(20)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(3) {
-                        width = ColumnWidth.Fixed(5)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(4) {
-                        width = ColumnWidth.Fixed(19)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(5) {
-                        width = ColumnWidth.Fixed(10)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(6) {
-                        width = ColumnWidth.Fixed(6)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(7) {
-                        width = ColumnWidth.Fixed(20)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(8) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(
-                            bold("Step"),
-                            bold("Stage"),
-                            bold("Created"),
-                            bold("Layer"),
-                            bold("Digest"),
-                            bold("Size"),
-                            bold("Share"),
-                            bold("Distribution"),
-                            bold("Command"),
-                        )
-                    }
-                } else {
-                    column(1) {
-                        width = ColumnWidth.Fixed(20)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(2) {
-                        width = ColumnWidth.Fixed(5)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(3) {
-                        width = ColumnWidth.Fixed(19)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(4) {
-                        width = ColumnWidth.Fixed(10)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(5) {
-                        width = ColumnWidth.Fixed(6)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(6) {
-                        width = ColumnWidth.Fixed(20)
-                        whitespace = Whitespace.NOWRAP
-                    }
-                    column(7) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(
-                            bold("Step"),
-                            bold("Created"),
-                            bold("Layer"),
-                            bold("Digest"),
-                            bold("Size"),
-                            bold("Share"),
-                            bold("Distribution"),
-                            bold("Command"),
-                        )
-                    }
-                }
+                configureLayerHistoryColumns(appStartIdx != null)
                 body {
                     data.history.forEachIndexed { stepIdx, h ->
                         val stageCell = if (stepIdx < (appStartIdx ?: 0)) gray("base") else cyan("app")
                         val createdCell = gray(formatHistoryTimestamp(h.created))
                         if (!h.emptyLayer && layerIdx < data.layers.size) {
                             val layer = data.layers[layerIdx]
-                            val pct = layer.sizeBytes * 100.0 / totalLayersBytes
-                            val pctText = String.format(Locale.US, "%5.1f%%", pct)
-                            val bar = renderWaterfallBar(
-                                startBytes = cumulativeBytes,
-                                sizeBytes = layer.sizeBytes,
-                                totalBytes = totalLayersBytes,
-                                color = barColors[layerIdx % barColors.size],
+                            row(
+                                *layerRowCells(
+                                    stepCell = if (appStartIdx != null) stageCell else null,
+                                    stepLabel = gray(h.index.toString()),
+                                    createdLabel = createdCell,
+                                    layer = layer,
+                                    cumulativeBytes = cumulativeBytes,
+                                    totalLayersBytes = totalLayersBytes,
+                                    color = barColors[layerIdx % barColors.size],
+                                    command = h.command.ifEmpty { "-" },
+                                ),
                             )
                             cumulativeBytes += layer.sizeBytes
                             layerIdx++
-                            val cells = buildList<Any> {
-                                add(gray(h.index.toString()))
-                                if (appStartIdx != null) add(stageCell)
-                                add(createdCell)
-                                add(cyan("#${layer.index}"))
-                                add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
-                                add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
-                                add(pctText)
-                                add(bar)
-                                add(h.command.ifEmpty { "-" })
-                            }
-                            row(*cells.toTypedArray())
                         } else {
                             val cells = buildList<Any> {
                                 add(gray(h.index.toString()))
@@ -577,28 +488,20 @@ internal object CliTables {
                     }
                     while (layerIdx < data.layers.size) {
                         val layer = data.layers[layerIdx]
-                        val pct = layer.sizeBytes * 100.0 / totalLayersBytes
-                        val pctText = String.format(Locale.US, "%5.1f%%", pct)
-                        val bar = renderWaterfallBar(
-                            startBytes = cumulativeBytes,
-                            sizeBytes = layer.sizeBytes,
-                            totalBytes = totalLayersBytes,
-                            color = barColors[layerIdx % barColors.size],
+                        row(
+                            *layerRowCells(
+                                stepCell = if (appStartIdx != null) gray("-") else null,
+                                stepLabel = gray("-"),
+                                createdLabel = gray("-"),
+                                layer = layer,
+                                cumulativeBytes = cumulativeBytes,
+                                totalLayersBytes = totalLayersBytes,
+                                color = barColors[layerIdx % barColors.size],
+                                command = gray("-"),
+                            ),
                         )
                         cumulativeBytes += layer.sizeBytes
                         layerIdx++
-                        val cells = buildList<Any> {
-                            add(gray("-"))
-                            if (appStartIdx != null) add(gray("-"))
-                            add(gray("-"))
-                            add(cyan("#${layer.index}"))
-                            add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
-                            add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
-                            add(pctText)
-                            add(bar)
-                            add(gray("-"))
-                        }
-                        row(*cells.toTypedArray())
                     }
                 }
             },
@@ -606,6 +509,63 @@ internal object CliTables {
         if (appStartIdx != null) {
             terminal.println("  ${gray("note: Stage (base vs app) inferred heuristically from builder/timestamps")}")
         }
+    }
+
+    private fun TableBuilder.configureLayerHistoryColumns(hasStageColumn: Boolean) {
+        val widths = if (hasStageColumn) {
+            listOf(4, 5, 20, 5, 19, 10, 6, 20)
+        } else {
+            listOf(4, 20, 5, 19, 10, 6, 20)
+        }
+        widths.forEachIndexed { idx, w ->
+            column(idx) {
+                width = ColumnWidth.Fixed(w)
+                whitespace = Whitespace.NOWRAP
+            }
+        }
+        column(widths.size) {
+            whitespace = Whitespace.NORMAL
+            overflowWrap = OverflowWrap.BREAK_WORD
+        }
+        header {
+            val headers = buildList {
+                add(bold("Step"))
+                if (hasStageColumn) add(bold("Stage"))
+                add(bold("Created"))
+                add(bold("Layer"))
+                add(bold("Digest"))
+                add(bold("Size"))
+                add(bold("Share"))
+                add(bold("Distribution"))
+                add(bold("Command"))
+            }
+            row(*headers.toTypedArray())
+        }
+    }
+
+    private fun layerRowCells(
+        stepCell: Any?,
+        stepLabel: Any,
+        createdLabel: Any,
+        layer: LayerRow,
+        cumulativeBytes: Long,
+        totalLayersBytes: Long,
+        color: TextStyle,
+        command: Any,
+    ): Array<Any> {
+        val pctText = String.format(Locale.US, "%5.1f%%", layer.sizeBytes * 100.0 / totalLayersBytes)
+        val bar = renderWaterfallBar(cumulativeBytes, layer.sizeBytes, totalLayersBytes, color)
+        return buildList {
+            add(stepLabel)
+            if (stepCell != null) add(stepCell)
+            add(createdLabel)
+            add(cyan("#${layer.index}"))
+            add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
+            add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
+            add(pctText)
+            add(bar)
+            add(command)
+        }.toTypedArray()
     }
 
     private fun formatHistoryTimestamp(raw: String): String {

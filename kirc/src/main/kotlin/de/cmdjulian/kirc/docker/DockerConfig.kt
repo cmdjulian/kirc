@@ -315,7 +315,7 @@ public class DockerConfig private constructor(
             return try {
                 fromJson(element, "Docker config")
             } catch (e: CredentialsException) {
-                throw SerializationException(e.message)
+                throw SerializationException(e.message, e)
             }
         }
 

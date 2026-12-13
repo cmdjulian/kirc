@@ -83,6 +83,8 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         }
 
         val selectedPlatform = platform.selectedPlatform()
+
+        @Suppress("SwallowedException")
         val analysis = try {
             loadAnalysis(selectedPlatform, effectiveQuiet)
         } catch (e: DiveLimitExceededException) {

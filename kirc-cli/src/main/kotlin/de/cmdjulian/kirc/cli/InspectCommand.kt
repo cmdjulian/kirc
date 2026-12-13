@@ -9,10 +9,15 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.image.ResolvedImage
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.ManifestResponse
+import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.ByteArrayOutputStream
 
@@ -47,201 +52,209 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         }
         val selected = platform.selectedPlatform()
         when (val target = parseImageLocation(targetRaw)) {
-            is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
-                val directManifest = if (target.reference.digest != null) {
-                    runCatching { client.manifest(target.reference) }.getOrNull()
-                } else {
-                    null
-                }
-                val directImageManifest = directManifest?.parsed as? ImageManifest
-                if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
-                    if (digestOnly) {
-                        println(directManifest.digest)
-                        return
-                    }
-                    if (raw) {
-                        println(directManifest.text())
-                        return
-                    }
-                    val attBlobs = fetchManifestAttestationBlobs(client, target.reference.repositoryRef, directImageManifest)
-                    val viewData = buildViewData(
-                        repository = target.reference.repositoryRef.toString(),
-                        reference = target.reference.familiarString,
-                        digest = directManifest.digest.toString(),
-                        selectedManifestDigest = directManifest.digest.toString(),
-                        isIndex = false,
-                        mediaType = directManifest.mediaType,
-                        platformSelection = "attestation / artifact",
-                        manifest = directImageManifest,
-                        config = ImageConfig(architecture = "unknown", os = "unknown"),
-                        repoTags = emptyList(),
-                        platforms = emptyList(),
-                        annotations = directImageManifest.annotations,
-                        attestations = attBlobs,
-                        isAttestationOnly = true,
-                    )
-                    if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
-                    return
-                }
-                val resolved = if (selected != null) {
-                    client.images().resolve(target.reference, selected)
-                } else {
-                    client.images().resolve(target.reference)
-                }
-                if (digestOnly) {
-                    println(resolved.digest)
-                    return
-                }
-                if (referrersOnly) {
-                    val entries = client.referrers(target.reference.repositoryRef, resolved.digest).map { ref ->
-                        ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
-                    }
-                    println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(resolved.digest.toString(), entries)))
-                    return
-                }
-                if (raw) {
-                    println(resolved.manifest.text())
-                    return
-                }
-                if (configOnly) {
-                    println(resolved.config.text())
-                    return
-                }
-                val tags = if (noTags) {
-                    emptyList()
-                } else {
-                    runCatching { sortTagsNewestFirst(client.tags(target.reference.repositoryRef)) }.getOrDefault(
-                        emptyList(),
-                    )
-                }
-                val manifest = resolved.manifest.parsed as ImageManifest
-                val config = resolved.config.parsed
-                if (effectiveJson) {
-                    val output = buildInspectOutput(
-                        name = target.reference.repositoryRef.toString(),
-                        digest = resolved.digest,
-                        manifest = manifest,
-                        config = config,
-                        repoTags = tags,
-                    )
-                    println(CliJson.encodeToString(InspectOutput.serializer(), output))
-                    return
-                }
-                val topLevel = directManifest ?: runCatching { client.manifest(target.reference) }.getOrNull()
-                val index = topLevel?.parsed as? ImageIndex
-                val platformRows = index?.manifests.orEmpty().map { desc ->
-                    val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
-                        (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
-                    val plat = if (isAttestation) {
-                        val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
-                        if (refDigest != null) "attestation ($refDigest)" else "attestation"
-                    } else {
-                        desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
-                    }
-                    val media = if (isAttestation) {
-                        val attManifest = runCatching {
-                            client.manifest(target.reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
-                        }.getOrNull()
-                        if (attManifest != null) {
-                            val kinds = attManifest.layers.map { layer ->
-                                classifyAttestation(
-                                    layer.annotations["in-toto.io/predicate-type"],
-                                    layer.mediaType,
-                                    attManifest.artifactType,
-                                )
-                            }.distinct()
-                            if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
-                        } else {
-                            "BuildKit attestation"
-                        }
-                    } else {
-                        desc.mediaType.orEmpty()
-                    }
-                    PlatformRow(plat, desc.digest.toString(), desc.size, media)
-                }
-                val annotations = (index?.annotations.orEmpty()) + manifest.annotations
-                val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
-                val viewData = buildViewData(
-                    repository = target.reference.repositoryRef.toString(),
-                    reference = target.reference.familiarString,
-                    digest = (topLevel?.digest ?: resolved.digest).toString(),
-                    selectedManifestDigest = resolved.manifest.digest.toString(),
-                    isIndex = index != null,
-                    mediaType = (topLevel?.mediaType ?: manifest.mediaType).orEmpty(),
-                    platformSelection = platformSelection,
+            is ImageLocation.RegistryRefLoc -> inspectRegistry(target, selected, effectiveJson)
+            is ImageLocation.Archive -> inspectArchive(target, selected, effectiveJson)
+            else -> throw UsageError("inspect currently supports registry and archive targets")
+        }
+    }
+
+    private suspend fun inspectRegistry(target: ImageLocation.RegistryRefLoc, selected: Platform?, effectiveJson: Boolean) {
+        createClient(auth, tls.verifyTls).use { client ->
+            val directManifest = if (target.reference.digest != null) {
+                runCatching { client.manifest(target.reference) }.getOrNull()
+            } else {
+                null
+            }
+            val directImageManifest = directManifest?.parsed as? ImageManifest
+            if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
+                renderDirectAttestation(client, target.reference, directManifest, directImageManifest)
+                return
+            }
+            val resolved = if (selected != null) {
+                client.images().resolve(target.reference, selected)
+            } else {
+                client.images().resolve(target.reference)
+            }
+            if (printRegistrySpecialOutput(client, target.reference, resolved)) return
+
+            val tags = if (noTags) {
+                emptyList()
+            } else {
+                runCatching { sortTagsNewestFirst(client.tags(target.reference.repositoryRef)) }.getOrDefault(emptyList())
+            }
+            val manifest = resolved.manifest.parsed as ImageManifest
+            val config = resolved.config.parsed
+            if (effectiveJson) {
+                val output = buildInspectOutput(
+                    name = target.reference.repositoryRef.toString(),
+                    digest = resolved.digest,
                     manifest = manifest,
                     config = config,
                     repoTags = tags,
-                    platforms = platformRows,
-                    annotations = annotations,
                 )
-                if (plain) {
-                    CliTables.renderInspectPlain(viewData)
-                } else {
-                    CliTables.renderInspect(viewData)
+                println(CliJson.encodeToString(InspectOutput.serializer(), output))
+                return
+            }
+            val topLevel = directManifest ?: runCatching { client.manifest(target.reference) }.getOrNull()
+            val index = topLevel?.parsed as? ImageIndex
+            val platformRows = index?.manifests.orEmpty().map { desc -> buildPlatformRow(client, target.reference, desc) }
+            val annotations = (index?.annotations.orEmpty()) + manifest.annotations
+            val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
+            val viewData = buildViewData(
+                repository = target.reference.repositoryRef.toString(),
+                reference = target.reference.familiarString,
+                digest = (topLevel?.digest ?: resolved.digest).toString(),
+                selectedManifestDigest = resolved.manifest.digest.toString(),
+                isIndex = index != null,
+                mediaType = (topLevel?.mediaType ?: manifest.mediaType).orEmpty(),
+                platformSelection = platformSelection,
+                manifest = manifest,
+                config = config,
+                repoTags = tags,
+                platforms = platformRows,
+                annotations = annotations,
+            )
+            if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
+        }
+    }
+
+    private suspend fun renderDirectAttestation(
+        client: SuspendingRegistryClient,
+        reference: ImageReference,
+        directManifest: ManifestResponse,
+        directImageManifest: ImageManifest,
+    ) {
+        if (digestOnly) {
+            println(directManifest.digest)
+            return
+        }
+        if (raw) {
+            println(directManifest.text())
+            return
+        }
+        val attBlobs = fetchManifestAttestationBlobs(client, reference.repositoryRef, directImageManifest)
+        val viewData = buildViewData(
+            repository = reference.repositoryRef.toString(),
+            reference = reference.familiarString,
+            digest = directManifest.digest.toString(),
+            selectedManifestDigest = directManifest.digest.toString(),
+            isIndex = false,
+            mediaType = directManifest.mediaType,
+            platformSelection = "attestation / artifact",
+            manifest = directImageManifest,
+            config = ImageConfig(architecture = "unknown", os = "unknown"),
+            repoTags = emptyList(),
+            platforms = emptyList(),
+            annotations = directImageManifest.annotations,
+            attestations = attBlobs,
+            isAttestationOnly = true,
+        )
+        if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
+    }
+
+    private suspend fun printRegistrySpecialOutput(
+        client: SuspendingRegistryClient,
+        reference: ImageReference,
+        resolved: ResolvedImage,
+    ): Boolean {
+        when {
+            digestOnly -> println(resolved.digest)
+
+            referrersOnly -> {
+                val entries = client.referrers(reference.repositoryRef, resolved.digest).map { ref ->
+                    ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
                 }
+                println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(resolved.digest.toString(), entries)))
             }
 
-            is ImageLocation.Archive -> {
-                val path = target.path
-                val tag = target.tag
-                val archive = if (path == STDIN_STDOUT_PATH) {
-                    SuspendingImageArchive.open(System.`in`)
-                } else {
-                    SuspendingImageArchive.open(path)
+            raw -> println(resolved.manifest.text())
+
+            configOnly -> println(resolved.config.text())
+
+            else -> return false
+        }
+        return true
+    }
+
+    private suspend fun buildPlatformRow(client: SuspendingRegistryClient, reference: ImageReference, desc: Descriptor): PlatformRow {
+        val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+            (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
+        val plat = if (isAttestation) {
+            val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
+            if (refDigest != null) "attestation ($refDigest)" else "attestation"
+        } else {
+            desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
+        }
+        val media = if (isAttestation) {
+            val attManifest = runCatching {
+                client.manifest(reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
+            }.getOrNull()
+            if (attManifest != null) {
+                val kinds = attManifest.layers.map { layer ->
+                    classifyAttestation(
+                        layer.annotations["in-toto.io/predicate-type"],
+                        layer.mediaType,
+                        attManifest.artifactType,
+                    )
+                }.distinct()
+                if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
+            } else {
+                "BuildKit attestation"
+            }
+        } else {
+            desc.mediaType.orEmpty()
+        }
+        return PlatformRow(plat, desc.digest.toString(), desc.size, media)
+    }
+
+    private suspend fun inspectArchive(target: ImageLocation.Archive, selected: Platform?, effectiveJson: Boolean) {
+        val path = target.path
+        val tag = target.tag
+        val archive = if (path == STDIN_STDOUT_PATH) {
+            SuspendingImageArchive.open(System.`in`)
+        } else {
+            SuspendingImageArchive.open(path)
+        }
+        archive.use { opened ->
+            val image = if (tag != null) opened.image(tag) else opened.image()
+            val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
+            when {
+                raw -> println(meta.manifest.text())
+
+                configOnly -> println(meta.config.text())
+
+                effectiveJson -> {
+                    val manifest = meta.imageManifest
+                    val output = buildInspectOutput(
+                        name = image.reference?.repositoryRef?.toString() ?: path.toString(),
+                        digest = meta.manifest.digest,
+                        manifest = manifest,
+                        config = meta.config.parsed,
+                        repoTags = meta.repoTags,
+                    )
+                    println(CliJson.encodeToString(InspectOutput.serializer(), output))
                 }
-                archive.use { opened ->
-                    val image = if (tag != null) opened.image(tag) else opened.image()
-                    val meta = if (selected != null) {
-                        opened.metadata(image, selected)
-                    } else {
-                        opened.metadata(image)
-                    }
-                    when {
-                        raw -> println(meta.manifest.text())
 
-                        configOnly -> println(meta.config.text())
-
-                        effectiveJson -> {
-                            val manifest = meta.imageManifest
-                            val output = buildInspectOutput(
-                                name = image.reference?.repositoryRef?.toString() ?: path.toString(),
-                                digest = meta.manifest.digest,
-                                manifest = manifest,
-                                config = meta.config.parsed,
-                                repoTags = meta.repoTags,
-                            )
-                            println(CliJson.encodeToString(InspectOutput.serializer(), output))
-                        }
-
-                        else -> {
-                            val manifest = meta.imageManifest
-                            val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
-                            val viewData = buildViewData(
-                                repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
-                                reference = image.reference?.familiarString ?: path.toString(),
-                                digest = meta.manifest.digest.toString(),
-                                selectedManifestDigest = meta.manifest.digest.toString(),
-                                isIndex = false,
-                                mediaType = manifest.mediaType.orEmpty(),
-                                platformSelection = platformSelection,
-                                manifest = manifest,
-                                config = meta.config.parsed,
-                                repoTags = meta.repoTags,
-                                platforms = emptyList(),
-                                annotations = manifest.annotations,
-                            )
-                            if (plain) {
-                                CliTables.renderInspectPlain(viewData)
-                            } else {
-                                CliTables.renderInspect(viewData)
-                            }
-                        }
-                    }
+                else -> {
+                    val manifest = meta.imageManifest
+                    val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
+                    val viewData = buildViewData(
+                        repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
+                        reference = image.reference?.familiarString ?: path.toString(),
+                        digest = meta.manifest.digest.toString(),
+                        selectedManifestDigest = meta.manifest.digest.toString(),
+                        isIndex = false,
+                        mediaType = manifest.mediaType.orEmpty(),
+                        platformSelection = platformSelection,
+                        manifest = manifest,
+                        config = meta.config.parsed,
+                        repoTags = meta.repoTags,
+                        platforms = emptyList(),
+                        annotations = manifest.annotations,
+                    )
+                    if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
                 }
             }
-
-            else -> throw UsageError("inspect currently supports registry and archive targets")
         }
     }
 

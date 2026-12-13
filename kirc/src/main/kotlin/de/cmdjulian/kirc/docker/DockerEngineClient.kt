@@ -153,35 +153,43 @@ internal class DockerEngineClient private constructor(
     private fun openConnection(): OpenConnection = try {
         val inet = address as? InetSocketAddress
         if (sslContext != null && inet != null) {
-            val socket = sslContext.socketFactory.createSocket(inet.hostString, inet.port) as SSLSocket
-            try {
-                if (tlsVerify) {
-                    socket.sslParameters = socket.sslParameters.apply {
-                        endpointIdentificationAlgorithm = "HTTPS"
-                    }
-                }
-                socket.startHandshake()
-                OpenConnection(socket.inputStream, socket.outputStream, socket)
-            } catch (t: Throwable) {
-                closeQuietly(socket)
-                throw t
-            }
+            openTlsConnection(sslContext, inet)
         } else {
-            val channel = when (address) {
-                is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
-                else -> SocketChannel.open()
-            }
-            try {
-                channel.connect(address)
-                OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
-            } catch (t: Throwable) {
-                closeQuietly(channel)
-                throw t
-            }
+            openPlainConnection()
         }
     } catch (e: IOException) {
         if (e is ClosedByInterruptException || Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
         throw NetworkException("cannot connect to docker daemon at $display: ${e.message}", e)
+    }
+
+    private fun openTlsConnection(context: SSLContext, inet: InetSocketAddress): OpenConnection {
+        val socket = context.socketFactory.createSocket(inet.hostString, inet.port) as SSLSocket
+        try {
+            if (tlsVerify) {
+                socket.sslParameters = socket.sslParameters.apply {
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+            }
+            socket.startHandshake()
+            return OpenConnection(socket.inputStream, socket.outputStream, socket)
+        } catch (t: Throwable) {
+            closeQuietly(socket)
+            throw t
+        }
+    }
+
+    private fun openPlainConnection(): OpenConnection {
+        val channel = when (address) {
+            is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
+            else -> SocketChannel.open()
+        }
+        try {
+            channel.connect(address)
+            return OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
+        } catch (t: Throwable) {
+            closeQuietly(channel)
+            throw t
+        }
     }
 
     companion object {
