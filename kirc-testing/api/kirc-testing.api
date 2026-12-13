@@ -1,0 +1,92 @@
+public final class de/cmdjulian/kirc/testing/ImageFixture : de/cmdjulian/kirc/image/ImageSource {
+	public static final field Companion Lde/cmdjulian/kirc/testing/ImageFixture$Companion;
+	public fun blob (Lde/cmdjulian/kirc/model/Descriptor;)Lde/cmdjulian/kirc/client/BlobSource;
+	public final fun blobBytes (Lde/cmdjulian/kirc/model/Digest;)[B
+	public final fun blobDigests ()Ljava/util/Set;
+	public static final fun builder ()Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun images ()Ljava/util/List;
+	public static final fun index (Ljava/util/List;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public static final fun index ([Lde/cmdjulian/kirc/testing/ImageFixture;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public fun manifest (Lde/cmdjulian/kirc/model/Descriptor;)[B
+	public final fun manifestBytes ()[B
+	public static final fun multiPlatform ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun push (Lde/cmdjulian/kirc/client/RegistryClient;Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun random ()Lde/cmdjulian/kirc/testing/ImageFixture;
+	public static final fun random (II)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public fun root ()Lde/cmdjulian/kirc/model/Descriptor;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/testing/ImageFixture$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun cmd ([Ljava/lang/String;)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun config (Lkotlin/jvm/functions/Function1;)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun docker (Z)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun file (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun file (Ljava/lang/String;[B)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun label (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun layerSize (I)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun layers (I)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun platform (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun seed (J)Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+}
+
+public final class de/cmdjulian/kirc/testing/ImageFixture$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/testing/ImageFixture$Builder;
+	public final fun index (Ljava/util/List;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun index ([Lde/cmdjulian/kirc/testing/ImageFixture;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun multiPlatform ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun random ()Lde/cmdjulian/kirc/testing/ImageFixture;
+	public final fun random (II)Lde/cmdjulian/kirc/testing/ImageFixture;
+}
+
+public final class de/cmdjulian/kirc/testing/RegistryContainer : org/testcontainers/containers/GenericContainer {
+	public static final field Companion Lde/cmdjulian/kirc/testing/RegistryContainer$Companion;
+	public static final field DEFAULT_USERNAME Ljava/lang/String;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Lorg/testcontainers/utility/DockerImageName;)V
+	public final fun anonymousClient ()Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun client ()Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun client (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun clientBuilder ()Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun credentials ()Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun getAuth ()Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+	public final fun getBaseUri ()Ljava/net/URI;
+	public final fun getEndpoint ()Ljava/lang/String;
+	public final fun getPassword ()Ljava/lang/String;
+	public final fun getRegistry ()Lde/cmdjulian/kirc/model/Registry;
+	public final fun getTokenRealm ()Ljava/net/URI;
+	public final fun getUsername ()Ljava/lang/String;
+	public final fun reference (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun registryHosts ()Lde/cmdjulian/kirc/transport/RegistryHosts;
+	public final fun repository (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RepositoryRef;
+	public fun stop ()V
+	public final fun withAuth (Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;)Lde/cmdjulian/kirc/testing/RegistryContainer;
+	public final fun withBasicAuth ()Lde/cmdjulian/kirc/testing/RegistryContainer;
+	public final fun withLegacyTokenKeyId (Z)Lde/cmdjulian/kirc/testing/RegistryContainer;
+	public final fun withTokenAuth ()Lde/cmdjulian/kirc/testing/RegistryContainer;
+	public final fun withTokenServiceImage (Lorg/testcontainers/utility/DockerImageName;)Lde/cmdjulian/kirc/testing/RegistryContainer;
+	public final fun withUser (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/testing/RegistryContainer;
+}
+
+public final class de/cmdjulian/kirc/testing/RegistryContainer$Auth : java/lang/Enum {
+	public static final field ANONYMOUS Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+	public static final field BASIC Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+	public static final field TOKEN Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+	public static fun values ()[Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;
+}
+
+public final class de/cmdjulian/kirc/testing/RegistryContainer$Companion {
+}
+
+public final class de/cmdjulian/kirc/testing/RegistryImages {
+	public static final field DISTRIBUTION Lorg/testcontainers/utility/DockerImageName;
+	public static final field DISTRIBUTION_2 Lorg/testcontainers/utility/DockerImageName;
+	public static final field DOCKER_AUTH Lorg/testcontainers/utility/DockerImageName;
+	public static final field INSTANCE Lde/cmdjulian/kirc/testing/RegistryImages;
+}
+

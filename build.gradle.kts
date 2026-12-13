@@ -7,6 +7,7 @@ import org.graalvm.buildtools.gradle.tasks.BuildNativeImageTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -150,6 +151,8 @@ subprojects {
         pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
             configure<KotlinJvmProjectExtension> {
                 explicitApi()
+                @OptIn(ExperimentalAbiValidation::class)
+                abiValidation()
                 coreLibrariesVersion = "2.4.21"
                 compilerOptions {
                     apiVersion = KotlinVersion.KOTLIN_2_4

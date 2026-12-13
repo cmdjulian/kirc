@@ -1,0 +1,1775 @@
+public final class de/cmdjulian/kirc/ArchiveException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/CorruptArchiveException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/CredentialsException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/DeniedException : de/cmdjulian/kirc/RegistryException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/DigestMismatchException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/model/Digest;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/model/Digest;Ljava/lang/String;)V
+	public synthetic fun <init> (Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/model/Digest;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getActual ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getExpected ()Lde/cmdjulian/kirc/model/Digest;
+}
+
+public final class de/cmdjulian/kirc/InvalidManifestException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/InvalidReferenceException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getReference ()Ljava/lang/String;
+}
+
+public abstract class de/cmdjulian/kirc/KircException : java/lang/RuntimeException {
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/KircVersion {
+	public static final field INSTANCE Lde/cmdjulian/kirc/KircVersion;
+	public static final field USER_AGENT Ljava/lang/String;
+	public static final field VERSION Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/NetworkException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/NotFoundException : de/cmdjulian/kirc/RegistryException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/PlatformNotFoundException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Lde/cmdjulian/kirc/model/Platform;Ljava/util/List;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Platform;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (Lde/cmdjulian/kirc/model/Platform;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAvailable ()Ljava/util/List;
+	public final fun getPlatform ()Lde/cmdjulian/kirc/model/Platform;
+}
+
+public final class de/cmdjulian/kirc/RateLimitedException : de/cmdjulian/kirc/RegistryException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/time/Duration;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/time/Duration;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/time/Duration;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getRetryAfter ()Ljava/time/Duration;
+}
+
+public abstract class de/cmdjulian/kirc/RegistryException : de/cmdjulian/kirc/KircException {
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getErrorCodes ()Ljava/util/List;
+	public final fun getErrors ()Ljava/util/List;
+	public final fun getStatusCode ()I
+}
+
+public final class de/cmdjulian/kirc/RequestTimeoutException : de/cmdjulian/kirc/KircException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/UnauthorizedException : de/cmdjulian/kirc/RegistryException {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;I)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/UnexpectedStatusException : de/cmdjulian/kirc/RegistryException {
+	public fun <init> (Ljava/lang/String;I)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;)V
+	public fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;)V
+	public synthetic fun <init> (Ljava/lang/String;ILjava/util/List;Ljava/lang/Throwable;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public final class de/cmdjulian/kirc/archive/ArchiveMetadata {
+	public final fun getConfig ()Lde/cmdjulian/kirc/model/ConfigResponse;
+	public final fun getConfigDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getImageManifest ()Lde/cmdjulian/kirc/model/ImageManifest;
+	public final fun getIndex ()Lde/cmdjulian/kirc/model/ManifestResponse;
+	public final fun getManifest ()Lde/cmdjulian/kirc/model/ManifestResponse;
+	public final fun getPlatform ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun getRepoTags ()Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class de/cmdjulian/kirc/archive/ArchiveOption {
+	public static final field Companion Lde/cmdjulian/kirc/archive/ArchiveOption$Companion;
+	public static final field NO_DIFF_ID_VERIFICATION Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public static fun maxEntries (I)Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public static fun maxMetadata (J)Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public static fun maxZstdWindow (J)Lde/cmdjulian/kirc/archive/ArchiveOption;
+}
+
+public final class de/cmdjulian/kirc/archive/ArchiveOption$Companion {
+	public final fun maxEntries (I)Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public final fun maxMetadata (J)Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public final fun maxZstdWindow (J)Lde/cmdjulian/kirc/archive/ArchiveOption;
+}
+
+public final class de/cmdjulian/kirc/archive/ImageArchive : java/lang/AutoCloseable {
+	public static final field Companion Lde/cmdjulian/kirc/archive/ImageArchive$Companion;
+	public final fun blob (Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/client/BlobReader;)Ljava/lang/Object;
+	public fun close ()V
+	public final fun getCompression ()Lde/cmdjulian/kirc/image/Compression;
+	public final fun getFormat ()Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public final fun image ()Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;
+	public final fun image (Ljava/lang/String;)Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;
+	public final fun images ()Ljava/util/List;
+	public final fun metadata ()Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public final fun metadata (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public final fun metadata (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public static final fun open (Ljava/io/InputStream;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public static final fun open (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public final fun repoTags ()Ljava/util/List;
+	public final fun source ()Lde/cmdjulian/kirc/image/ImageSource;
+	public fun toString ()Ljava/lang/String;
+	public final fun verify ()V
+}
+
+public final class de/cmdjulian/kirc/archive/ImageArchive$ArchiveImage {
+	public final fun getRefName ()Ljava/lang/String;
+	public final fun getReference ()Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun getRepoTags ()Ljava/util/List;
+	public final fun getRoot ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun metadata ()Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public final fun metadata (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public final fun metadata (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/archive/ArchiveMetadata;
+	public final fun source ()Lde/cmdjulian/kirc/image/ImageSource;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/archive/ImageArchive$Companion {
+	public final fun open (Ljava/io/InputStream;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public final fun open (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lde/cmdjulian/kirc/archive/ImageArchive;
+}
+
+public abstract interface class de/cmdjulian/kirc/auth/CredentialProvider {
+	public static final field Companion Lde/cmdjulian/kirc/auth/CredentialProvider$Companion;
+	public static fun anonymous ()Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun chain (Ljava/util/List;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun chain ([Lde/cmdjulian/kirc/auth/CredentialProvider;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public abstract fun credentials (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/auth/Credentials;
+	public static fun dockerConfig ()Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun fromDockerConfig (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun of (Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun of (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public static fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+}
+
+public final class de/cmdjulian/kirc/auth/CredentialProvider$Companion {
+	public final fun anonymous ()Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun chain (Ljava/util/List;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun chain ([Lde/cmdjulian/kirc/auth/CredentialProvider;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun dockerConfig ()Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun fromDockerConfig (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun of (Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun of (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+	public final fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/auth/CredentialProvider;
+}
+
+public abstract class de/cmdjulian/kirc/auth/Credentials {
+	public static final field Companion Lde/cmdjulian/kirc/auth/Credentials$Companion;
+	public static final fun anonymous ()Lde/cmdjulian/kirc/auth/Credentials;
+	public static final fun basic (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public static final fun identityToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public static final fun identityToken (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public static final fun registryToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+}
+
+public final class de/cmdjulian/kirc/auth/Credentials$Anonymous : de/cmdjulian/kirc/auth/Credentials {
+	public static final field INSTANCE Lde/cmdjulian/kirc/auth/Credentials$Anonymous;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/auth/Credentials$Basic : de/cmdjulian/kirc/auth/Credentials {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPassword ()Ljava/lang/String;
+	public final fun getUsername ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/auth/Credentials$Companion {
+	public final fun anonymous ()Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun basic (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun identityToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun identityToken (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun registryToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+}
+
+public final class de/cmdjulian/kirc/auth/Credentials$IdentityToken : de/cmdjulian/kirc/auth/Credentials {
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getToken ()Ljava/lang/String;
+	public final fun getUsername ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/auth/Credentials$RegistryToken : de/cmdjulian/kirc/auth/Credentials {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getToken ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class de/cmdjulian/kirc/client/BlobReader {
+	public abstract fun read (Ljava/io/InputStream;)Ljava/lang/Object;
+}
+
+public final class de/cmdjulian/kirc/client/BlobSource {
+	public static final field Companion Lde/cmdjulian/kirc/client/BlobSource$Companion;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getSize ()Ljava/lang/Long;
+	public static final fun of (Lde/cmdjulian/kirc/transport/InputStreamOpener;)Lde/cmdjulian/kirc/client/BlobSource;
+	public static final fun of (Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/Long;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/client/BlobSource;
+	public static final fun of (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/client/BlobSource;
+	public static final fun of (Ljava/nio/file/Path;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/client/BlobSource;
+	public static final fun of ([B)Lde/cmdjulian/kirc/client/BlobSource;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/BlobSource$Companion {
+	public final fun of (Lde/cmdjulian/kirc/transport/InputStreamOpener;)Lde/cmdjulian/kirc/client/BlobSource;
+	public final fun of (Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/Long;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/client/BlobSource;
+	public final fun of (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/client/BlobSource;
+	public final fun of (Ljava/nio/file/Path;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/client/BlobSource;
+	public final fun of ([B)Lde/cmdjulian/kirc/client/BlobSource;
+}
+
+public final class de/cmdjulian/kirc/client/MountResult {
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getSession ()Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun isMounted ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/Page {
+	public final fun getHasMore ()Z
+	public final fun getItems ()Ljava/util/List;
+	public final fun getLast ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/PingResult {
+	public final fun getApiVersion ()Ljava/lang/String;
+	public final fun getAuthSchemes ()Ljava/util/List;
+	public final fun getEndpoint ()Ljava/net/URI;
+	public final fun getRegistry ()Lde/cmdjulian/kirc/model/Registry;
+	public final fun getRequiresAuthentication ()Z
+	public final fun getStatusCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/PushedBlob {
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getOutcome ()Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+	public final fun getSize ()J
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/PushedBlob$Outcome : java/lang/Enum {
+	public static final field EXISTED Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+	public static final field MOUNTED Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+	public static final field UPLOADED Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+	public static fun values ()[Lde/cmdjulian/kirc/client/PushedBlob$Outcome;
+}
+
+public final class de/cmdjulian/kirc/client/PushedManifest {
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getMediaType ()Ljava/lang/String;
+	public final fun getSize ()J
+	public final fun getSubject ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun toDescriptor ()Lde/cmdjulian/kirc/model/Descriptor;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/client/RegistryClient : java/lang/AutoCloseable {
+	public static final field Companion Lde/cmdjulian/kirc/client/RegistryClient$Companion;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Ljava/io/InputStream;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/client/BlobReader;)Ljava/lang/Object;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/io/OutputStream;)J
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/nio/file/Path;)J
+	public final fun blobRange (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;J)Ljava/io/InputStream;
+	public final fun blobRange (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;JLjava/lang/Long;)Ljava/io/InputStream;
+	public static final fun builder ()Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun cancelUpload (Lde/cmdjulian/kirc/client/UploadSession;)V
+	public final fun catalog (Lde/cmdjulian/kirc/model/Registry;)Ljava/util/List;
+	public final fun catalogPage (Lde/cmdjulian/kirc/model/Registry;I)Lde/cmdjulian/kirc/client/Page;
+	public final fun catalogPage (Lde/cmdjulian/kirc/model/Registry;ILjava/lang/String;)Lde/cmdjulian/kirc/client/Page;
+	public fun close ()V
+	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/transport/RequestBody;)Lde/cmdjulian/kirc/model/Digest;
+	public static final fun create ()Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun deleteBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)V
+	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)V
+	public final fun getMaxParallelTransfers ()I
+	public final fun headBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun headManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun images ()Lde/cmdjulian/kirc/image/ImageOperations;
+	public final fun manifest (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/model/ManifestResponse;
+	public final fun mountBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/model/RepositoryRef;)Lde/cmdjulian/kirc/client/MountResult;
+	public final fun ping (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/client/PingResult;
+	public final fun pushBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/client/BlobSource;)Lde/cmdjulian/kirc/client/PushedBlob;
+	public final fun pushBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/client/BlobSource;Lde/cmdjulian/kirc/model/RepositoryRef;)Lde/cmdjulian/kirc/client/PushedBlob;
+	public final fun putManifest (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ManifestResponse;)Lde/cmdjulian/kirc/client/PushedManifest;
+	public final fun putManifest (Lde/cmdjulian/kirc/model/ImageReference;[BLjava/lang/String;)Lde/cmdjulian/kirc/client/PushedManifest;
+	public final fun referrers (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Ljava/util/List;
+	public final fun referrers (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/lang/String;)Ljava/util/List;
+	public final fun startUpload (Lde/cmdjulian/kirc/model/RepositoryRef;)Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun tagPage (Lde/cmdjulian/kirc/model/RepositoryRef;I)Lde/cmdjulian/kirc/client/Page;
+	public final fun tagPage (Lde/cmdjulian/kirc/model/RepositoryRef;ILjava/lang/String;)Lde/cmdjulian/kirc/client/Page;
+	public final fun tags (Lde/cmdjulian/kirc/model/RepositoryRef;)Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+	public final fun uploadChunk (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/transport/RequestBody;)Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun uploadMonolithic (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/transport/RequestBody;)Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun uploadStatus (Lde/cmdjulian/kirc/client/UploadSession;)Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun uploadStream (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/transport/RequestBody;)Lde/cmdjulian/kirc/client/UploadSession;
+	public final fun verifyCredentials (Lde/cmdjulian/kirc/model/Registry;)V
+}
+
+public final class de/cmdjulian/kirc/client/RegistryClient$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun chunkSize (Ljava/lang/Long;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun connectTimeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun credentials (Lde/cmdjulian/kirc/auth/CredentialProvider;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun credentials (Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun credentials (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun dockerCredentials ()Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun idleTimeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun maxAttempts (I)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun maxParallelTransfers (I)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun registryHosts (Lde/cmdjulian/kirc/transport/RegistryHosts;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun responseTimeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun transport (Lde/cmdjulian/kirc/transport/HttpTransport;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun userAgent (Ljava/lang/String;)Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+}
+
+public final class de/cmdjulian/kirc/client/RegistryClient$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/client/RegistryClient$Builder;
+	public final fun create ()Lde/cmdjulian/kirc/client/RegistryClient;
+}
+
+public final class de/cmdjulian/kirc/client/UploadSession {
+	public final fun getLocation ()Ljava/net/URI;
+	public final fun getOffset ()J
+	public final fun getRepository ()Lde/cmdjulian/kirc/model/RepositoryRef;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/docker/AuthEntry {
+	public static final field Companion Lde/cmdjulian/kirc/docker/AuthEntry$Companion;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun credentials ()Lde/cmdjulian/kirc/auth/Credentials;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuth ()Ljava/lang/String;
+	public final fun getEmail ()Ljava/lang/String;
+	public final fun getIdentityToken ()Ljava/lang/String;
+	public final fun getPassword ()Ljava/lang/String;
+	public final fun getRegistryToken ()Ljava/lang/String;
+	public final fun getUsername ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of (Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/AuthEntry;
+	public static final fun of (Lde/cmdjulian/kirc/auth/Credentials;Ljava/lang/String;)Lde/cmdjulian/kirc/docker/AuthEntry;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/docker/AuthEntry$Companion {
+	public final fun of (Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/AuthEntry;
+	public final fun of (Lde/cmdjulian/kirc/auth/Credentials;Ljava/lang/String;)Lde/cmdjulian/kirc/docker/AuthEntry;
+}
+
+public final class de/cmdjulian/kirc/docker/CredentialHelper {
+	public static final field Companion Lde/cmdjulian/kirc/docker/CredentialHelper$Companion;
+	public static final field DEFAULT_TIMEOUT Ljava/time/Duration;
+	public static final field NOT_FOUND Ljava/lang/String;
+	public static final field TOKEN_USERNAME Ljava/lang/String;
+	public static final fun builder (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/CredentialHelper$Builder;
+	public final fun erase (Ljava/lang/String;)V
+	public final fun executable ()Ljava/nio/file/Path;
+	public final fun get (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getProgram ()Ljava/lang/String;
+	public final fun isInstalled ()Z
+	public final fun list ()Ljava/util/Map;
+	public static final fun of (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/CredentialHelper;
+	public final fun store (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/docker/CredentialHelper$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/docker/CredentialHelper;
+	public final fun searchPath (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/CredentialHelper$Builder;
+	public final fun timeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/docker/CredentialHelper$Builder;
+}
+
+public final class de/cmdjulian/kirc/docker/CredentialHelper$Companion {
+	public final fun builder (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/CredentialHelper$Builder;
+	public final fun of (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/CredentialHelper;
+}
+
+public final class de/cmdjulian/kirc/docker/DaemonImageSource : de/cmdjulian/kirc/image/ImageSource, java/lang/AutoCloseable {
+	public fun blob (Lde/cmdjulian/kirc/model/Descriptor;)Lde/cmdjulian/kirc/client/BlobSource;
+	public fun close ()V
+	public fun manifest (Lde/cmdjulian/kirc/model/Descriptor;)[B
+	public fun root ()Lde/cmdjulian/kirc/model/Descriptor;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfig {
+	public static final field Companion Lde/cmdjulian/kirc/docker/DockerConfig$Companion;
+	public static final field DOCKER_AUTH_CONFIG Ljava/lang/String;
+	public static final field DOCKER_CONFIG Ljava/lang/String;
+	public static final field DOCKER_HUB_KEY Ljava/lang/String;
+	public final fun authEntry (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/docker/AuthEntry;
+	public static final fun builder ()Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public static final fun configFile (Ljava/util/Map;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public static final fun containersAuthFiles (Ljava/util/Map;Ljava/nio/file/Path;)Ljava/util/List;
+	public final fun credentialHelper (Lde/cmdjulian/kirc/model/Registry;)Ljava/lang/String;
+	public static final fun empty ()Lde/cmdjulian/kirc/docker/DockerConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuths ()Ljava/util/Map;
+	public final fun getCredHelpers ()Ljava/util/Map;
+	public final fun getCredsStore ()Ljava/lang/String;
+	public final fun getExtra ()Ljava/util/Map;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public static final fun load ()Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun load (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun load (Ljava/util/Map;Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun normalizeKey (Ljava/lang/String;)Ljava/lang/String;
+	public static final fun of (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun parse ([B)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public static final fun registryKey (Lde/cmdjulian/kirc/model/Registry;)Ljava/lang/String;
+	public final fun toBuilder ()Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun toJson ()Ljava/lang/String;
+	public final fun toJson (Z)Ljava/lang/String;
+	public final fun toJsonObject ()Lkotlinx/serialization/json/JsonObject;
+	public fun toString ()Ljava/lang/String;
+	public final fun write (Ljava/nio/file/Path;)V
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfig$Builder {
+	public final fun auth (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun auth (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun auth (Ljava/lang/String;Lde/cmdjulian/kirc/docker/AuthEntry;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun auth (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun build ()Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun credHelper (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun credsStore (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun extra (Ljava/lang/String;Lkotlinx/serialization/json/JsonElement;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun removeAuth (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfig$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/docker/DockerConfig$Builder;
+	public final fun configFile (Ljava/util/Map;Ljava/nio/file/Path;)Ljava/nio/file/Path;
+	public final fun containersAuthFiles (Ljava/util/Map;Ljava/nio/file/Path;)Ljava/util/List;
+	public final fun empty ()Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun load ()Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun load (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun load (Ljava/util/Map;Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun normalizeKey (Ljava/lang/String;)Ljava/lang/String;
+	public final fun of (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun parse ([B)Lde/cmdjulian/kirc/docker/DockerConfig;
+	public final fun registryKey (Lde/cmdjulian/kirc/model/Registry;)Ljava/lang/String;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfigCredentialProvider : de/cmdjulian/kirc/auth/CredentialProvider {
+	public static final field Companion Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Companion;
+	public static final fun builder ()Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun configs ()Ljava/util/List;
+	public static final fun create ()Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider;
+	public fun credentials (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun reload ()V
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider;
+	public final fun cacheTtl (Ljava/time/Duration;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun config (Lde/cmdjulian/kirc/docker/DockerConfig;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun configFile (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun containersAuth (Z)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun environment (Ljava/util/Map;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun failOnHelperError (Z)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun helperSearchPath (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun helperTimeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun homeDirectory (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider$Builder;
+	public final fun create ()Lde/cmdjulian/kirc/docker/DockerConfigCredentialProvider;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerDaemon : java/lang/AutoCloseable {
+	public static final field Companion Lde/cmdjulian/kirc/docker/DockerDaemon$Companion;
+	public static final field DEFAULT_HOST Ljava/lang/String;
+	public fun close ()V
+	public final fun exists (Lde/cmdjulian/kirc/model/ImageReference;)Z
+	public final fun load (Lde/cmdjulian/kirc/client/RegistryClient;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun load (Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun load (Ljava/io/InputStream;)V
+	public final fun remove (Lde/cmdjulian/kirc/model/ImageReference;Z)V
+	public static synthetic fun remove$default (Lde/cmdjulian/kirc/docker/DockerDaemon;Lde/cmdjulian/kirc/model/ImageReference;ZILjava/lang/Object;)V
+	public final fun source (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/docker/DaemonImageSource;
+}
+
+public final class de/cmdjulian/kirc/docker/DockerDaemon$Companion {
+	public final fun connect ()Lde/cmdjulian/kirc/docker/DockerDaemon;
+	public final fun connect (Ljava/lang/String;)Lde/cmdjulian/kirc/docker/DockerDaemon;
+	public final fun connect (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/docker/DockerDaemon;
+}
+
+public final class de/cmdjulian/kirc/image/ArchiveFormat : java/lang/Enum, de/cmdjulian/kirc/image/ExportOption {
+	public static final field DOCKER_25 Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public static final field LEGACY Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public static final field OCI Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public static fun values ()[Lde/cmdjulian/kirc/image/ArchiveFormat;
+}
+
+public final class de/cmdjulian/kirc/image/Compression : java/lang/Enum, de/cmdjulian/kirc/image/ExportOption, de/cmdjulian/kirc/image/PushOption {
+	public static final field GZIP Lde/cmdjulian/kirc/image/Compression;
+	public static final field NONE Lde/cmdjulian/kirc/image/Compression;
+	public static final field ZSTD Lde/cmdjulian/kirc/image/Compression;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/image/Compression;
+	public static fun values ()[Lde/cmdjulian/kirc/image/Compression;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/CopyOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/CopyOption$Companion;
+	public static final field INCLUDE_REFERRERS Lde/cmdjulian/kirc/image/CopyOption;
+	public static final field NO_MOUNT Lde/cmdjulian/kirc/image/CopyOption;
+	public static fun destinationClient (Lde/cmdjulian/kirc/client/RegistryClient;)Lde/cmdjulian/kirc/image/CopyOption;
+}
+
+public final class de/cmdjulian/kirc/image/CopyOption$Companion {
+	public final fun destinationClient (Lde/cmdjulian/kirc/client/RegistryClient;)Lde/cmdjulian/kirc/image/CopyOption;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/ExportOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/ExportOption$Companion;
+	public static fun parallelism (I)Lde/cmdjulian/kirc/image/TransferOption;
+	public static fun progress (Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/ProgressOption;
+	public static fun savedAs (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/image/ExportOption;
+	public static fun savedAs (Lde/cmdjulian/kirc/model/RelativeReference;)Lde/cmdjulian/kirc/image/ExportOption;
+}
+
+public final class de/cmdjulian/kirc/image/ExportOption$Companion {
+	public final fun parallelism (I)Lde/cmdjulian/kirc/image/TransferOption;
+	public final fun progress (Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/ProgressOption;
+	public final fun savedAs (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/image/ExportOption;
+	public final fun savedAs (Lde/cmdjulian/kirc/model/RelativeReference;)Lde/cmdjulian/kirc/image/ExportOption;
+}
+
+public final class de/cmdjulian/kirc/image/ImageOperations {
+	public static final field Companion Lde/cmdjulian/kirc/image/ImageOperations$Companion;
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/model/ConfigResponse;
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/ConfigResponse;
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/model/ConfigResponse;
+	public final fun copy (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/CopyOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)V
+	public final fun exists (Lde/cmdjulian/kirc/model/ImageReference;)Z
+	public final fun export (Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun export (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun export (Ljava/util/List;Ljava/io/OutputStream;[Lde/cmdjulian/kirc/image/ExportOption;)Ljava/util/List;
+	public final fun export (Ljava/util/List;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/ExportOption;)Ljava/util/List;
+	public final fun manifestDigest (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun pull (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSink;[Lde/cmdjulian/kirc/image/PullOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun pull (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PullOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun push (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSource;[Lde/cmdjulian/kirc/image/PushOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun push (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PushOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun push (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PushOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/image/ResolvedImage;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/ResolvedImage;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/ResolvedImage;
+	public final fun resolveAll (Lde/cmdjulian/kirc/model/ImageReference;)Ljava/util/List;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/image/ImageOperations$Companion {
+	public final fun copy (Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/image/ImageSink;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/PullOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun copy (Lde/cmdjulian/kirc/image/ImageSource;Ljava/nio/file/Path;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/PullOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun export (Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+	public final fun export (Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/ExportOption;)Lde/cmdjulian/kirc/image/TransferResult;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/ImageSink {
+	public static final field Companion Lde/cmdjulian/kirc/image/ImageSink$Companion;
+	public abstract fun contains (Lde/cmdjulian/kirc/model/Descriptor;)Z
+	public abstract fun finish (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/Descriptor;)V
+	public static fun ociLayout (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/image/ImageSink;
+	public abstract fun writeBlob (Lde/cmdjulian/kirc/model/Descriptor;Ljava/io/InputStream;)V
+	public abstract fun writeManifest (Lde/cmdjulian/kirc/model/Descriptor;[B)V
+}
+
+public final class de/cmdjulian/kirc/image/ImageSink$Companion {
+	public final fun ociLayout (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/image/ImageSink;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/ImageSource {
+	public static final field Companion Lde/cmdjulian/kirc/image/ImageSource$Companion;
+	public abstract fun blob (Lde/cmdjulian/kirc/model/Descriptor;)Lde/cmdjulian/kirc/client/BlobSource;
+	public abstract fun manifest (Lde/cmdjulian/kirc/model/Descriptor;)[B
+	public static fun ociLayout (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/image/ImageSource;
+	public static fun ociLayout (Ljava/nio/file/Path;Ljava/lang/String;)Lde/cmdjulian/kirc/image/ImageSource;
+	public abstract fun root ()Lde/cmdjulian/kirc/model/Descriptor;
+}
+
+public final class de/cmdjulian/kirc/image/ImageSource$Companion {
+	public final fun ociLayout (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/image/ImageSource;
+	public final fun ociLayout (Ljava/nio/file/Path;Ljava/lang/String;)Lde/cmdjulian/kirc/image/ImageSource;
+}
+
+public final class de/cmdjulian/kirc/image/PlatformFilter : de/cmdjulian/kirc/image/CopyOption, de/cmdjulian/kirc/image/ExportOption, de/cmdjulian/kirc/image/PullOption, de/cmdjulian/kirc/image/PushOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/PlatformFilter$Companion;
+	public static final fun all ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun current ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun matching (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun matching (Ljava/util/List;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun matching ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun single (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun single (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/image/PlatformFilter$Companion {
+	public final fun all ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun current ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun matching (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun matching (Ljava/util/List;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun matching ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun single (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun single (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
+}
+
+public final class de/cmdjulian/kirc/image/ProgressEvent {
+	public static final field Companion Lde/cmdjulian/kirc/image/ProgressEvent$Companion;
+	public static final field PROGRESS_STEP J
+	public final fun getBytes ()J
+	public final fun getDescriptor ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun getKind ()Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public final fun getTotal ()J
+	public final fun getTotalBlobs ()Ljava/lang/Integer;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/image/ProgressEvent$Companion {
+}
+
+public final class de/cmdjulian/kirc/image/ProgressEvent$Kind : java/lang/Enum {
+	public static final field COMPLETED Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static final field EXISTED Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static final field MOUNTED Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static final field PROGRESS Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static final field QUEUED Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static final field STARTED Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+	public static fun values ()[Lde/cmdjulian/kirc/image/ProgressEvent$Kind;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/ProgressListener {
+	public static final field Companion Lde/cmdjulian/kirc/image/ProgressListener$Companion;
+	public static final field NONE Lde/cmdjulian/kirc/image/ProgressListener;
+	public abstract fun onProgress (Lde/cmdjulian/kirc/image/ProgressEvent;)V
+}
+
+public final class de/cmdjulian/kirc/image/ProgressListener$Companion {
+}
+
+public final class de/cmdjulian/kirc/image/ProgressOption : de/cmdjulian/kirc/image/ExportOption, de/cmdjulian/kirc/image/TransferOption {
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/PullOption {
+}
+
+public abstract interface class de/cmdjulian/kirc/image/PushOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/PushOption$Companion;
+	public static fun mountFrom (Lde/cmdjulian/kirc/model/RepositoryRef;)Lde/cmdjulian/kirc/image/PushOption;
+}
+
+public final class de/cmdjulian/kirc/image/PushOption$Companion {
+	public final fun mountFrom (Lde/cmdjulian/kirc/model/RepositoryRef;)Lde/cmdjulian/kirc/image/PushOption;
+}
+
+public final class de/cmdjulian/kirc/image/ResolvedImage {
+	public final fun getConfig ()Lde/cmdjulian/kirc/model/ConfigResponse;
+	public final fun getDescriptor ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getImageManifest ()Lde/cmdjulian/kirc/model/ImageManifest;
+	public final fun getIndex ()Lde/cmdjulian/kirc/model/ManifestResponse;
+	public final fun getIndexDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getManifest ()Lde/cmdjulian/kirc/model/ManifestResponse;
+	public final fun getManifestDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getPlatform ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun getReference ()Lde/cmdjulian/kirc/model/ImageReference;
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class de/cmdjulian/kirc/image/TransferOption : de/cmdjulian/kirc/image/CopyOption, de/cmdjulian/kirc/image/ExportOption, de/cmdjulian/kirc/image/PullOption, de/cmdjulian/kirc/image/PushOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/TransferOption$Companion;
+	public static fun parallelism (I)Lde/cmdjulian/kirc/image/TransferOption;
+	public static fun progress (Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/ProgressOption;
+}
+
+public final class de/cmdjulian/kirc/image/TransferOption$Companion {
+	public final fun parallelism (I)Lde/cmdjulian/kirc/image/TransferOption;
+	public final fun progress (Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/ProgressOption;
+}
+
+public final class de/cmdjulian/kirc/image/TransferResult {
+	public final fun getBlobs ()Ljava/util/List;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getManifests ()Ljava/util/List;
+	public final fun getReference ()Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun getRoot ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun getTransferredBytes ()J
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/Annotations {
+	public static final field ATTESTATION_MANIFEST Ljava/lang/String;
+	public static final field CONTAINERD_IMAGE_NAME Ljava/lang/String;
+	public static final field CREATED Ljava/lang/String;
+	public static final field DOCKER_REFERENCE_DIGEST Ljava/lang/String;
+	public static final field DOCKER_REFERENCE_TYPE Ljava/lang/String;
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/Annotations;
+	public static final field REF_NAME Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/ConfigResponse {
+	public fun <init> ([B)V
+	public fun <init> ([BLde/cmdjulian/kirc/model/Digest;)V
+	public final fun bytes ()[B
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getParsed ()Lde/cmdjulian/kirc/model/ImageConfig;
+	public final fun getSize ()I
+	public final fun text ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/ContainerConfig {
+	public static final field Companion Lde/cmdjulian/kirc/model/ContainerConfig$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/lang/Boolean;
+	public final fun component11 ()Lde/cmdjulian/kirc/model/Healthcheck;
+	public final fun component12 ()Ljava/util/List;
+	public final fun component13 ()Ljava/util/List;
+	public final fun component2 ()Ljava/util/Set;
+	public final fun component3 ()Ljava/util/List;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Ljava/util/Set;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/util/Map;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;Ljava/util/List;)Lde/cmdjulian/kirc/model/ContainerConfig;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ContainerConfig;Ljava/lang/String;Ljava/util/Set;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/util/Set;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/Boolean;Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ContainerConfig;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArgsEscaped ()Ljava/lang/Boolean;
+	public final fun getCmd ()Ljava/util/List;
+	public final fun getEntrypoint ()Ljava/util/List;
+	public final fun getEnv ()Ljava/util/List;
+	public final fun getExposedPorts ()Ljava/util/Set;
+	public final fun getHealthcheck ()Lde/cmdjulian/kirc/model/Healthcheck;
+	public final fun getLabels ()Ljava/util/Map;
+	public final fun getOnBuild ()Ljava/util/List;
+	public final fun getShell ()Ljava/util/List;
+	public final fun getStopSignal ()Ljava/lang/String;
+	public final fun getUser ()Ljava/lang/String;
+	public final fun getVolumes ()Ljava/util/Set;
+	public final fun getWorkingDir ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ContainerConfig$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ContainerConfig$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ContainerConfig;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ContainerConfig;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ContainerConfig$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Descriptor {
+	public static final field Companion Lde/cmdjulian/kirc/model/Descriptor$Companion;
+	public static final field EMPTY Lde/cmdjulian/kirc/model/Descriptor;
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;J)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;Lde/cmdjulian/kirc/model/Platform;)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;Lde/cmdjulian/kirc/model/Platform;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;Lde/cmdjulian/kirc/model/Platform;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun component3 ()J
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/util/Map;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;Lde/cmdjulian/kirc/model/Platform;Ljava/lang/String;)Lde/cmdjulian/kirc/model/Descriptor;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/Descriptor;Ljava/lang/String;Lde/cmdjulian/kirc/model/Digest;JLjava/util/List;Ljava/util/Map;Ljava/lang/String;Lde/cmdjulian/kirc/model/Platform;Ljava/lang/String;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun decodeData ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnnotations ()Ljava/util/Map;
+	public final fun getArtifactType ()Ljava/lang/String;
+	public final fun getData ()Ljava/lang/String;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getMediaType ()Ljava/lang/String;
+	public final fun getPlatform ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun getSize ()J
+	public final fun getUrls ()Ljava/util/List;
+	public fun hashCode ()I
+	public final fun isAttestation ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/Descriptor$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/Descriptor$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/Descriptor;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/Descriptor;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Descriptor$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Digest {
+	public static final field Companion Lde/cmdjulian/kirc/model/Digest$Companion;
+	public fun <init> (Lde/cmdjulian/kirc/model/Digest$Algorithm;Ljava/lang/String;)V
+	public static final fun compute (Ljava/io/InputStream;)Lde/cmdjulian/kirc/model/Digest;
+	public static final fun compute (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;)Lde/cmdjulian/kirc/model/Digest;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlgorithm ()Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public final fun getHex ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun of ([B)Lde/cmdjulian/kirc/model/Digest;
+	public static final fun of ([BLde/cmdjulian/kirc/model/Digest$Algorithm;)Lde/cmdjulian/kirc/model/Digest;
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest;
+	public static final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/Digest$Algorithm : java/lang/Enum {
+	public static final field Companion Lde/cmdjulian/kirc/model/Digest$Algorithm$Companion;
+	public static final field SHA256 Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public static final field SHA384 Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public static final field SHA512 Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getHexLength ()I
+	public final fun getJdkName ()Ljava/lang/String;
+	public final fun getValue ()Ljava/lang/String;
+	public final fun newMessageDigest ()Ljava/security/MessageDigest;
+	public static final fun of (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public fun toString ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest$Algorithm;
+	public static fun values ()[Lde/cmdjulian/kirc/model/Digest$Algorithm;
+}
+
+public final class de/cmdjulian/kirc/model/Digest$Algorithm$Companion {
+	public final fun of (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest$Algorithm;
+}
+
+public final class de/cmdjulian/kirc/model/Digest$Companion {
+	public final fun compute (Ljava/io/InputStream;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun compute (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;)Lde/cmdjulian/kirc/model/Digest;
+	public static synthetic fun compute$default (Lde/cmdjulian/kirc/model/Digest$Companion;Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun of ([B)Lde/cmdjulian/kirc/model/Digest;
+	public final fun of ([BLde/cmdjulian/kirc/model/Digest$Algorithm;)Lde/cmdjulian/kirc/model/Digest;
+	public static synthetic fun of$default (Lde/cmdjulian/kirc/model/Digest$Companion;[BLde/cmdjulian/kirc/model/Digest$Algorithm;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Digest;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/DigestingInputStream : java/io/FilterInputStream {
+	public fun <init> (Ljava/io/InputStream;)V
+	public fun <init> (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;)V
+	public synthetic fun <init> (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest;)V
+	public fun <init> (Ljava/io/InputStream;Lde/cmdjulian/kirc/model/Digest;J)V
+	public final fun abort ()V
+	public fun close ()V
+	public final fun currentDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun digest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getBytesRead ()J
+	public final fun isComplete ()Z
+	public fun mark (I)V
+	public fun markSupported ()Z
+	public fun read ()I
+	public fun read ([BII)I
+	public fun reset ()V
+	public fun skip (J)J
+}
+
+public final class de/cmdjulian/kirc/model/DigestingOutputStream : java/io/FilterOutputStream {
+	public fun <init> (Ljava/io/OutputStream;)V
+	public fun <init> (Ljava/io/OutputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;)V
+	public synthetic fun <init> (Ljava/io/OutputStream;Lde/cmdjulian/kirc/model/Digest$Algorithm;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/io/OutputStream;Lde/cmdjulian/kirc/model/Digest;)V
+	public fun close ()V
+	public final fun currentDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun digest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getBytesWritten ()J
+	public final fun isComplete ()Z
+	public fun write (I)V
+	public fun write ([BII)V
+}
+
+public final class de/cmdjulian/kirc/model/ErrorCode {
+	public static final field BLOB_UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field BLOB_UPLOAD_INVALID Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field BLOB_UPLOAD_UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field Companion Lde/cmdjulian/kirc/model/ErrorCode$Companion;
+	public static final field DENIED Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field DIGEST_INVALID Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field MANIFEST_BLOB_UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field MANIFEST_INVALID Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field MANIFEST_UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field NAME_INVALID Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field NAME_UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field SIZE_INVALID Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field TOOMANYREQUESTS Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field UNAUTHORIZED Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field UNAVAILABLE Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field UNKNOWN Lde/cmdjulian/kirc/model/ErrorCode;
+	public static final field UNSUPPORTED Lde/cmdjulian/kirc/model/ErrorCode;
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/ErrorCode$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ErrorDetail {
+	public static final field Companion Lde/cmdjulian/kirc/model/ErrorDetail$Companion;
+	public fun <init> ()V
+	public fun <init> (Lde/cmdjulian/kirc/model/ErrorCode;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/ErrorCode;Ljava/lang/String;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/ErrorCode;Ljava/lang/String;Lkotlinx/serialization/json/JsonElement;)V
+	public synthetic fun <init> (Lde/cmdjulian/kirc/model/ErrorCode;Ljava/lang/String;Lkotlinx/serialization/json/JsonElement;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Lde/cmdjulian/kirc/model/ErrorCode;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Lkotlinx/serialization/json/JsonElement;
+	public final fun copy (Lde/cmdjulian/kirc/model/ErrorCode;Ljava/lang/String;Lkotlinx/serialization/json/JsonElement;)Lde/cmdjulian/kirc/model/ErrorDetail;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ErrorDetail;Lde/cmdjulian/kirc/model/ErrorCode;Ljava/lang/String;Lkotlinx/serialization/json/JsonElement;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ErrorDetail;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Lde/cmdjulian/kirc/model/ErrorCode;
+	public final fun getDetail ()Lkotlinx/serialization/json/JsonElement;
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ErrorDetail$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ErrorDetail$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ErrorDetail;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ErrorDetail;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ErrorDetail$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ErrorResponse {
+	public static final field Companion Lde/cmdjulian/kirc/model/ErrorResponse$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ErrorResponse;Ljava/util/List;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getErrors ()Ljava/util/List;
+	public fun hashCode ()I
+	public static final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public static final fun parseOrNull ([B)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ErrorResponse$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ErrorResponse$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ErrorResponse;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ErrorResponse$Companion {
+	public final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public final fun parseOrNull ([B)Lde/cmdjulian/kirc/model/ErrorResponse;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Healthcheck {
+	public static final field Companion Lde/cmdjulian/kirc/model/Healthcheck$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/util/List;)V
+	public fun <init> (Ljava/util/List;J)V
+	public fun <init> (Ljava/util/List;JJ)V
+	public fun <init> (Ljava/util/List;JJJ)V
+	public fun <init> (Ljava/util/List;JJJJ)V
+	public fun <init> (Ljava/util/List;JJJJI)V
+	public synthetic fun <init> (Ljava/util/List;JJJJIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun component2 ()J
+	public final fun component3 ()J
+	public final fun component4 ()J
+	public final fun component5 ()J
+	public final fun component6 ()I
+	public final fun copy (Ljava/util/List;JJJJI)Lde/cmdjulian/kirc/model/Healthcheck;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/Healthcheck;Ljava/util/List;JJJJIILjava/lang/Object;)Lde/cmdjulian/kirc/model/Healthcheck;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getInterval ()J
+	public final fun getRetries ()I
+	public final fun getStartInterval ()J
+	public final fun getStartPeriod ()J
+	public final fun getTest ()Ljava/util/List;
+	public final fun getTimeout ()J
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/Healthcheck$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/Healthcheck$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/Healthcheck;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/Healthcheck;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Healthcheck$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/History {
+	public static final field Companion Lde/cmdjulian/kirc/model/History$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)Lde/cmdjulian/kirc/model/History;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/History;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZILjava/lang/Object;)Lde/cmdjulian/kirc/model/History;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAuthor ()Ljava/lang/String;
+	public final fun getComment ()Ljava/lang/String;
+	public final fun getCreated ()Ljava/lang/String;
+	public final fun getCreatedBy ()Ljava/lang/String;
+	public final fun getEmptyLayer ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/History$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/History$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/History;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/History;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/History$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageConfig {
+	public static final field Companion Lde/cmdjulian/kirc/model/ImageConfig$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;Lde/cmdjulian/kirc/model/RootFs;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;Lde/cmdjulian/kirc/model/RootFs;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;Lde/cmdjulian/kirc/model/RootFs;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/List;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Lde/cmdjulian/kirc/model/ContainerConfig;
+	public final fun component9 ()Lde/cmdjulian/kirc/model/RootFs;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;Lde/cmdjulian/kirc/model/RootFs;Ljava/util/List;)Lde/cmdjulian/kirc/model/ImageConfig;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ImageConfig;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/ContainerConfig;Lde/cmdjulian/kirc/model/RootFs;Ljava/util/List;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ImageConfig;
+	public final fun encode ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getArchitecture ()Ljava/lang/String;
+	public final fun getAuthor ()Ljava/lang/String;
+	public final fun getConfig ()Lde/cmdjulian/kirc/model/ContainerConfig;
+	public final fun getCreated ()Ljava/lang/String;
+	public final fun getHistory ()Ljava/util/List;
+	public final fun getOs ()Ljava/lang/String;
+	public final fun getOsFeatures ()Ljava/util/List;
+	public final fun getOsVersion ()Ljava/lang/String;
+	public final fun getPlatform ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun getRootfs ()Lde/cmdjulian/kirc/model/RootFs;
+	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
+	public static final fun parse ([B)Lde/cmdjulian/kirc/model/ImageConfig;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ImageConfig$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ImageConfig$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ImageConfig;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ImageConfig;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageConfig$Companion {
+	public final fun parse ([B)Lde/cmdjulian/kirc/model/ImageConfig;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageIndex : de/cmdjulian/kirc/model/Manifest {
+	public static final field Companion Lde/cmdjulian/kirc/model/ImageIndex$Companion;
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun component6 ()Ljava/util/Map;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;)Lde/cmdjulian/kirc/model/ImageIndex;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ImageIndex;ILjava/lang/String;Ljava/lang/String;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ImageIndex;
+	public fun encode ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAnnotations ()Ljava/util/Map;
+	public fun getArtifactType ()Ljava/lang/String;
+	public final fun getManifests ()Ljava/util/List;
+	public fun getMediaType ()Ljava/lang/String;
+	public fun getSchemaVersion ()I
+	public fun getSubject ()Lde/cmdjulian/kirc/model/Descriptor;
+	public fun hashCode ()I
+	public static final fun parse ([B)Lde/cmdjulian/kirc/model/ImageIndex;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ImageIndex$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ImageIndex$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ImageIndex;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ImageIndex;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageIndex$Companion {
+	public final fun parse ([B)Lde/cmdjulian/kirc/model/ImageIndex;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageManifest : de/cmdjulian/kirc/model/Manifest {
+	public static final field Companion Lde/cmdjulian/kirc/model/ImageManifest$Companion;
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/List;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun component7 ()Ljava/util/Map;
+	public final fun copy (ILjava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;)Lde/cmdjulian/kirc/model/ImageManifest;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/ImageManifest;ILjava/lang/String;Ljava/lang/String;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/List;Lde/cmdjulian/kirc/model/Descriptor;Ljava/util/Map;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/ImageManifest;
+	public fun encode ()[B
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getAnnotations ()Ljava/util/Map;
+	public fun getArtifactType ()Ljava/lang/String;
+	public final fun getConfig ()Lde/cmdjulian/kirc/model/Descriptor;
+	public final fun getLayers ()Ljava/util/List;
+	public fun getMediaType ()Ljava/lang/String;
+	public fun getSchemaVersion ()I
+	public fun getSubject ()Lde/cmdjulian/kirc/model/Descriptor;
+	public fun hashCode ()I
+	public static final fun parse ([B)Lde/cmdjulian/kirc/model/ImageManifest;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/ImageManifest$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/ImageManifest$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/ImageManifest;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/ImageManifest;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageManifest$Companion {
+	public final fun parse ([B)Lde/cmdjulian/kirc/model/ImageManifest;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/ImageReference {
+	public static final field Companion Lde/cmdjulian/kirc/model/ImageReference$Companion;
+	public fun <init> (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/model/Repository;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;)V
+	public synthetic fun <init> (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getFamiliarName ()Ljava/lang/String;
+	public final fun getFamiliarString ()Ljava/lang/String;
+	public final fun getManifestReference ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getRegistry ()Lde/cmdjulian/kirc/model/Registry;
+	public final fun getRelative ()Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun getRepository ()Lde/cmdjulian/kirc/model/Repository;
+	public final fun getRepositoryRef ()Lde/cmdjulian/kirc/model/RepositoryRef;
+	public final fun getTag ()Lde/cmdjulian/kirc/model/Tag;
+	public fun hashCode ()I
+	public static final fun isValid (Ljava/lang/String;)Z
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
+	public static final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
+	public fun toString ()Ljava/lang/String;
+	public final fun withDigest (Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun withRegistry (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun withTag (Lde/cmdjulian/kirc/model/Tag;)Lde/cmdjulian/kirc/model/ImageReference;
+}
+
+public final class de/cmdjulian/kirc/model/ImageReference$Companion {
+	public final fun isValid (Ljava/lang/String;)Z
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
+}
+
+public abstract interface class de/cmdjulian/kirc/model/Manifest {
+	public static final field Companion Lde/cmdjulian/kirc/model/Manifest$Companion;
+	public abstract fun encode ()[B
+	public abstract fun getAnnotations ()Ljava/util/Map;
+	public abstract fun getArtifactType ()Ljava/lang/String;
+	public abstract fun getMediaType ()Ljava/lang/String;
+	public abstract fun getSchemaVersion ()I
+	public abstract fun getSubject ()Lde/cmdjulian/kirc/model/Descriptor;
+	public static fun parse ([BLjava/lang/String;)Lde/cmdjulian/kirc/model/Manifest;
+}
+
+public final class de/cmdjulian/kirc/model/Manifest$Companion {
+	public final fun parse ([BLjava/lang/String;)Lde/cmdjulian/kirc/model/Manifest;
+}
+
+public final class de/cmdjulian/kirc/model/ManifestResponse {
+	public static final field Companion Lde/cmdjulian/kirc/model/ManifestResponse$Companion;
+	public static final field MAX_SIZE I
+	public fun <init> ([BLjava/lang/String;)V
+	public fun <init> ([BLjava/lang/String;Lde/cmdjulian/kirc/model/Digest;)V
+	public final fun bytes ()[B
+	public final fun getContentType ()Ljava/lang/String;
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getMediaType ()Ljava/lang/String;
+	public final fun getParsed ()Lde/cmdjulian/kirc/model/Manifest;
+	public final fun getSize ()I
+	public final fun isIndex ()Z
+	public final fun text ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/ManifestResponse$Companion {
+}
+
+public final class de/cmdjulian/kirc/model/MediaTypes {
+	public static final field DOCKER_CONFIG Ljava/lang/String;
+	public static final field DOCKER_FOREIGN_LAYER_GZIP Ljava/lang/String;
+	public static final field DOCKER_FOREIGN_LAYER_TAR Ljava/lang/String;
+	public static final field DOCKER_LAYER_GZIP Ljava/lang/String;
+	public static final field DOCKER_LAYER_TAR Ljava/lang/String;
+	public static final field DOCKER_MANIFEST Ljava/lang/String;
+	public static final field DOCKER_MANIFEST_LIST Ljava/lang/String;
+	public static final field DOCKER_MANIFEST_V1 Ljava/lang/String;
+	public static final field DOCKER_MANIFEST_V1_SIGNED Ljava/lang/String;
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/MediaTypes;
+	public static final field IN_TOTO Ljava/lang/String;
+	public static final field MANIFEST_TYPES Ljava/util/List;
+	public static final field OCI_CONFIG Ljava/lang/String;
+	public static final field OCI_EMPTY Ljava/lang/String;
+	public static final field OCI_INDEX Ljava/lang/String;
+	public static final field OCI_LAYER_NONDISTRIBUTABLE_TAR Ljava/lang/String;
+	public static final field OCI_LAYER_NONDISTRIBUTABLE_TAR_GZIP Ljava/lang/String;
+	public static final field OCI_LAYER_NONDISTRIBUTABLE_TAR_ZSTD Ljava/lang/String;
+	public static final field OCI_LAYER_TAR Ljava/lang/String;
+	public static final field OCI_LAYER_TAR_GZIP Ljava/lang/String;
+	public static final field OCI_LAYER_TAR_ZSTD Ljava/lang/String;
+	public static final field OCI_MANIFEST Ljava/lang/String;
+	public static final fun isImageManifest (Ljava/lang/String;)Z
+	public static final fun isIndex (Ljava/lang/String;)Z
+	public static final fun isNonDistributable (Ljava/lang/String;)Z
+}
+
+public final class de/cmdjulian/kirc/model/Platform {
+	public static final field Companion Lde/cmdjulian/kirc/model/Platform$Companion;
+	public static final field LINUX_AMD64 Lde/cmdjulian/kirc/model/Platform;
+	public static final field LINUX_ARM64 Lde/cmdjulian/kirc/model/Platform;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public static final fun current ()Lde/cmdjulian/kirc/model/Platform;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun format ()Ljava/lang/String;
+	public final fun formatAll ()Ljava/lang/String;
+	public final fun getArchitecture ()Ljava/lang/String;
+	public final fun getOs ()Ljava/lang/String;
+	public final fun getOsFeatures ()Ljava/util/List;
+	public final fun getOsVersion ()Ljava/lang/String;
+	public final fun getVariant ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun normalize ()Lde/cmdjulian/kirc/model/Platform;
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Platform;
+	public static final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Platform;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/Platform$Companion {
+	public final fun current ()Lde/cmdjulian/kirc/model/Platform;
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Platform;
+	public final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/Platform;
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public abstract interface class de/cmdjulian/kirc/model/PlatformMatcher : java/util/Comparator {
+	public static final field Companion Lde/cmdjulian/kirc/model/PlatformMatcher$Companion;
+	public static fun current ()Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public static fun host (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public abstract fun matches (Lde/cmdjulian/kirc/model/Platform;)Z
+	public static fun only (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public static fun onlyStrict (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public fun select (Ljava/lang/Iterable;)Lde/cmdjulian/kirc/model/Platform;
+}
+
+public final class de/cmdjulian/kirc/model/PlatformMatcher$Companion {
+	public final fun current ()Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public final fun host (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public final fun only (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+	public final fun onlyStrict (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/model/PlatformMatcher;
+}
+
+public final class de/cmdjulian/kirc/model/PlatformMatcher$DefaultImpls {
+	public static fun select (Lde/cmdjulian/kirc/model/PlatformMatcher;Ljava/lang/Iterable;)Lde/cmdjulian/kirc/model/Platform;
+}
+
+public final class de/cmdjulian/kirc/model/Registry {
+	public static final field Companion Lde/cmdjulian/kirc/model/Registry$Companion;
+	public static final field DOCKER_HUB Lde/cmdjulian/kirc/model/Registry;
+	public static final field DOCKER_HUB_API_HOST Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApiHost ()Ljava/lang/String;
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getPort ()Ljava/lang/Integer;
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isDockerHub ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/Registry$Companion {
+}
+
+public final class de/cmdjulian/kirc/model/RelativeReference {
+	public static final field Companion Lde/cmdjulian/kirc/model/RelativeReference$Companion;
+	public fun <init> (Lde/cmdjulian/kirc/model/Repository;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;)V
+	public fun <init> (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;)V
+	public synthetic fun <init> (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDigest ()Lde/cmdjulian/kirc/model/Digest;
+	public final fun getPath ()Ljava/lang/String;
+	public final fun getRepository ()Lde/cmdjulian/kirc/model/Repository;
+	public final fun getTag ()Lde/cmdjulian/kirc/model/Tag;
+	public fun hashCode ()I
+	public static final fun isValid (Ljava/lang/String;)Z
+	public static final fun of (Lde/cmdjulian/kirc/model/Repository;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public static final fun of (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public static final fun of (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public static final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public fun toString ()Ljava/lang/String;
+	public final fun withDigest (Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun withRegistry (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun withTag (Lde/cmdjulian/kirc/model/Tag;)Lde/cmdjulian/kirc/model/RelativeReference;
+}
+
+public final class de/cmdjulian/kirc/model/RelativeReference$Companion {
+	public final fun isValid (Ljava/lang/String;)Z
+	public final fun of (Lde/cmdjulian/kirc/model/Repository;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun of (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun of (Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public static synthetic fun of$default (Lde/cmdjulian/kirc/model/RelativeReference$Companion;Lde/cmdjulian/kirc/model/Repository;Lde/cmdjulian/kirc/model/Tag;Lde/cmdjulian/kirc/model/Digest;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RelativeReference;
+	public final fun parseOrNull (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RelativeReference;
+}
+
+public final class de/cmdjulian/kirc/model/Repository {
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getComponents ()Ljava/util/List;
+	public final fun getPath ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/RepositoryRef {
+	public static final field Companion Lde/cmdjulian/kirc/model/RepositoryRef$Companion;
+	public fun <init> (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/model/Repository;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getRegistry ()Lde/cmdjulian/kirc/model/Registry;
+	public final fun getRepository ()Lde/cmdjulian/kirc/model/Repository;
+	public fun hashCode ()I
+	public static final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RepositoryRef;
+	public fun toString ()Ljava/lang/String;
+	public final fun withDigest (Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/ImageReference;
+	public final fun withTag (Lde/cmdjulian/kirc/model/Tag;)Lde/cmdjulian/kirc/model/ImageReference;
+}
+
+public final class de/cmdjulian/kirc/model/RepositoryRef$Companion {
+	public final fun parse (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RepositoryRef;
+}
+
+public final class de/cmdjulian/kirc/model/RootFs {
+	public static final field Companion Lde/cmdjulian/kirc/model/RootFs$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/util/List;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/util/List;
+	public final fun copy (Ljava/lang/String;Ljava/util/List;)Lde/cmdjulian/kirc/model/RootFs;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/model/RootFs;Ljava/lang/String;Ljava/util/List;ILjava/lang/Object;)Lde/cmdjulian/kirc/model/RootFs;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDiffIds ()Ljava/util/List;
+	public final fun getType ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final synthetic class de/cmdjulian/kirc/model/RootFs$$serializer : kotlinx/serialization/internal/GeneratedSerializer {
+	public static final field INSTANCE Lde/cmdjulian/kirc/model/RootFs$$serializer;
+	public final fun childSerializers ()[Lkotlinx/serialization/KSerializer;
+	public final fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Lde/cmdjulian/kirc/model/RootFs;
+	public synthetic fun deserialize (Lkotlinx/serialization/encoding/Decoder;)Ljava/lang/Object;
+	public final fun getDescriptor ()Lkotlinx/serialization/descriptors/SerialDescriptor;
+	public final fun serialize (Lkotlinx/serialization/encoding/Encoder;Lde/cmdjulian/kirc/model/RootFs;)V
+	public synthetic fun serialize (Lkotlinx/serialization/encoding/Encoder;Ljava/lang/Object;)V
+	public fun typeParametersSerializers ()[Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/RootFs$Companion {
+	public final fun serializer ()Lkotlinx/serialization/KSerializer;
+}
+
+public final class de/cmdjulian/kirc/model/Tag {
+	public static final field Companion Lde/cmdjulian/kirc/model/Tag$Companion;
+	public static final field LATEST Lde/cmdjulian/kirc/model/Tag;
+	public fun <init> (Ljava/lang/String;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/model/Tag$Companion {
+}
+
+public final class de/cmdjulian/kirc/transport/Headers {
+	public static final field Companion Lde/cmdjulian/kirc/transport/Headers$Companion;
+	public static final field EMPTY Lde/cmdjulian/kirc/transport/Headers;
+	public static final fun builder ()Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun contains (Ljava/lang/String;)Z
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun get (Ljava/lang/String;)Ljava/lang/String;
+	public final fun getNames ()Ljava/util/Set;
+	public fun hashCode ()I
+	public final fun isEmpty ()Z
+	public static final fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/transport/Headers;
+	public static final fun of ([Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers;
+	public final fun toBuilder ()Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun toMap ()Ljava/util/Map;
+	public fun toString ()Ljava/lang/String;
+	public final fun values (Ljava/lang/String;)Ljava/util/List;
+	public final fun with (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers;
+	public final fun without (Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers;
+}
+
+public final class de/cmdjulian/kirc/transport/Headers$Builder {
+	public final fun add (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun addAll (Lde/cmdjulian/kirc/transport/Headers;)Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun build ()Lde/cmdjulian/kirc/transport/Headers;
+	public final fun remove (Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun set (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers$Builder;
+}
+
+public final class de/cmdjulian/kirc/transport/Headers$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/transport/Headers$Builder;
+	public final fun of (Ljava/util/Map;)Lde/cmdjulian/kirc/transport/Headers;
+	public final fun of ([Ljava/lang/String;)Lde/cmdjulian/kirc/transport/Headers;
+}
+
+public final class de/cmdjulian/kirc/transport/HttpRequest {
+	public fun <init> (Ljava/lang/String;Ljava/net/URI;)V
+	public fun <init> (Ljava/lang/String;Ljava/net/URI;Lde/cmdjulian/kirc/transport/Headers;)V
+	public fun <init> (Ljava/lang/String;Ljava/net/URI;Lde/cmdjulian/kirc/transport/Headers;Lde/cmdjulian/kirc/transport/RequestBody;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/net/URI;Lde/cmdjulian/kirc/transport/Headers;Lde/cmdjulian/kirc/transport/RequestBody;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBody ()Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun getHeaders ()Lde/cmdjulian/kirc/transport/Headers;
+	public final fun getMethod ()Ljava/lang/String;
+	public final fun getUri ()Ljava/net/URI;
+	public fun toString ()Ljava/lang/String;
+	public final fun withHeaders (Lde/cmdjulian/kirc/transport/Headers;)Lde/cmdjulian/kirc/transport/HttpRequest;
+	public final fun withUri (Ljava/net/URI;)Lde/cmdjulian/kirc/transport/HttpRequest;
+}
+
+public final class de/cmdjulian/kirc/transport/HttpResponse : java/lang/AutoCloseable {
+	public fun <init> (ILde/cmdjulian/kirc/transport/Headers;Ljava/io/InputStream;)V
+	public fun close ()V
+	public final fun getBody ()Ljava/io/InputStream;
+	public final fun getHeaders ()Lde/cmdjulian/kirc/transport/Headers;
+	public final fun getStatus ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class de/cmdjulian/kirc/transport/HttpTransport : java/lang/AutoCloseable {
+	public abstract fun close ()V
+	public abstract fun execute (Lde/cmdjulian/kirc/transport/HttpRequest;)Lde/cmdjulian/kirc/transport/HttpResponse;
+}
+
+public abstract interface class de/cmdjulian/kirc/transport/InputStreamOpener {
+	public abstract fun open ()Ljava/io/InputStream;
+}
+
+public final class de/cmdjulian/kirc/transport/JdkHttpTransport : de/cmdjulian/kirc/transport/HttpTransport {
+	public static final field Companion Lde/cmdjulian/kirc/transport/JdkHttpTransport$Companion;
+	public static final fun builder ()Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public fun close ()V
+	public static final fun create ()Lde/cmdjulian/kirc/transport/JdkHttpTransport;
+	public fun execute (Lde/cmdjulian/kirc/transport/HttpRequest;)Lde/cmdjulian/kirc/transport/HttpResponse;
+}
+
+public final class de/cmdjulian/kirc/transport/JdkHttpTransport$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/transport/JdkHttpTransport;
+	public final fun clients (I)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun connectTimeout (Ljava/time/Duration;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun insecureRegistries (Lde/cmdjulian/kirc/transport/RegistryHosts;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun insecureSkipTlsVerify (Z)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun keyStore (Ljava/security/KeyStore;[C)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun proxy (Ljava/net/ProxySelector;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun proxyCredentials (Ljava/lang/String;[C)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun sslContext (Ljavax/net/ssl/SSLContext;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun trustStore (Ljava/security/KeyStore;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun trustedCertificates (Ljava/util/Collection;)Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+}
+
+public final class de/cmdjulian/kirc/transport/JdkHttpTransport$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/transport/JdkHttpTransport$Builder;
+	public final fun create ()Lde/cmdjulian/kirc/transport/JdkHttpTransport;
+}
+
+public final class de/cmdjulian/kirc/transport/RegistryHosts {
+	public static final field Companion Lde/cmdjulian/kirc/transport/RegistryHosts$Companion;
+	public static final field DEFAULT Lde/cmdjulian/kirc/transport/RegistryHosts;
+	public static final fun builder ()Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+	public final fun endpoints (Lde/cmdjulian/kirc/model/Registry;)Ljava/util/List;
+	public final fun isInsecure (Lde/cmdjulian/kirc/model/Registry;)Z
+}
+
+public final class de/cmdjulian/kirc/transport/RegistryHosts$Builder {
+	public final fun build ()Lde/cmdjulian/kirc/transport/RegistryHosts;
+	public final fun endpoint (Lde/cmdjulian/kirc/model/Registry;Ljava/net/URI;)Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+	public final fun endpoint (Ljava/lang/String;Ljava/net/URI;)Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+	public final fun insecure (Lde/cmdjulian/kirc/model/Registry;)Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+	public final fun insecure (Ljava/lang/String;)Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+}
+
+public final class de/cmdjulian/kirc/transport/RegistryHosts$Companion {
+	public final fun builder ()Lde/cmdjulian/kirc/transport/RegistryHosts$Builder;
+}
+
+public abstract interface class de/cmdjulian/kirc/transport/RequestBody {
+	public static final field Companion Lde/cmdjulian/kirc/transport/RequestBody$Companion;
+	public static fun bytes ([B)Lde/cmdjulian/kirc/transport/RequestBody;
+	public static fun bytes ([BLjava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public static fun empty ()Lde/cmdjulian/kirc/transport/RequestBody;
+	public static fun file (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public static fun file (Ljava/nio/file/Path;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public abstract fun getContentType ()Ljava/lang/String;
+	public abstract fun getLength ()Ljava/lang/Long;
+	public static fun stream (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public static fun stream (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+}
+
+public final class de/cmdjulian/kirc/transport/RequestBody$Bytes : de/cmdjulian/kirc/transport/RequestBody {
+	public fun <init> ([B)V
+	public fun <init> ([BLjava/lang/String;)V
+	public synthetic fun <init> ([BLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBytes ()[B
+	public fun getContentType ()Ljava/lang/String;
+	public fun getLength ()Ljava/lang/Long;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/transport/RequestBody$Companion {
+	public final fun bytes ([B)Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun bytes ([BLjava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun empty ()Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun file (Ljava/nio/file/Path;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun file (Ljava/nio/file/Path;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun stream (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;)Lde/cmdjulian/kirc/transport/RequestBody;
+	public final fun stream (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/String;)Lde/cmdjulian/kirc/transport/RequestBody;
+}
+
+public final class de/cmdjulian/kirc/transport/RequestBody$Empty : de/cmdjulian/kirc/transport/RequestBody {
+	public static final field INSTANCE Lde/cmdjulian/kirc/transport/RequestBody$Empty;
+	public fun equals (Ljava/lang/Object;)Z
+	public fun getContentType ()Ljava/lang/String;
+	public fun getLength ()Ljava/lang/Long;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/transport/RequestBody$File : de/cmdjulian/kirc/transport/RequestBody {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public fun <init> (Ljava/nio/file/Path;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/nio/file/Path;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getContentType ()Ljava/lang/String;
+	public fun getLength ()Ljava/lang/Long;
+	public final fun getPath ()Ljava/nio/file/Path;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/transport/RequestBody$Stream : de/cmdjulian/kirc/transport/RequestBody {
+	public fun <init> (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;)V
+	public fun <init> (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/Long;Lde/cmdjulian/kirc/transport/InputStreamOpener;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun getContentType ()Ljava/lang/String;
+	public fun getLength ()Ljava/lang/Long;
+	public final fun getOpener ()Lde/cmdjulian/kirc/transport/InputStreamOpener;
+	public fun toString ()Ljava/lang/String;
+}
+
