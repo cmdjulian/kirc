@@ -1,0 +1,10 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:DiveTui.kt:DiveTui$rows != null &amp;&amp; cols != null &amp;&amp; rows &gt; 0 &amp;&amp; cols &gt; 0</ID>
+    <ID>ComplexCondition:InspectCommand.kt:InspectCommand$kind != "cache" &amp;&amp; layer.size in 1..MAX_ATTESTATION_BYTES &amp;&amp; (media.contains("json") || media.contains("in-toto") || pred != null)</ID>
+    <ID>ComplexCondition:LoginCommand.kt:LoginCommand$username == null &amp;&amp; password == null &amp;&amp; !passwordStdin &amp;&amp; tryStored(registry, stored, effectiveQuiet)</ID>
+    <ID>MatchingDeclarationName:Main.kt:CliExecutionError : PrintMessage</ID>
+  </CurrentIssues>
+</SmellBaseline>

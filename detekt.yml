@@ -1,0 +1,46 @@
+# Detekt configuration (layered on top of default-detekt-config.yml).
+# Formatting is already enforced by ktlint; keep Detekt focused on correctness, complexity, and bug prevention.
+style:
+  MaxLineLength:
+    active: false
+  MagicNumber:
+    active: false
+  WildcardImport:
+    active: false
+  ReturnCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+  ThrowsCount:
+    active: false
+  UnusedParameter:
+    active: false
+  StringShouldBeRawString:
+    active: false
+  DestructuringDeclarationWithTooManyEntries:
+    active: false
+  ForbiddenMethodCall:
+    active: true
+    methods:
+      - reason: "Use ReentrantLock instead of synchronized to avoid virtual-thread pinning on older JVMs."
+        value: "kotlin.synchronized"
+
+complexity:
+  TooManyFunctions:
+    active: false
+  LongMethod:
+    active: false
+  LongParameterList:
+    active: false
+  CyclomaticComplexMethod:
+    active: false
+  NestedBlockDepth:
+    active: false
+  LargeClass:
+    active: false
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  SwallowedException:
+    active: false

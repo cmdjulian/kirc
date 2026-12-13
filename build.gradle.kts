@@ -1,5 +1,6 @@
 import com.adarshr.gradle.testlogger.TestLoggerExtension
 import com.adarshr.gradle.testlogger.theme.ThemeType
+import dev.detekt.gradle.extensions.DetektExtension
 import kotlinx.kover.gradle.plugin.dsl.KoverProjectExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMExtension
 import org.graalvm.buildtools.gradle.dsl.GraalVMReachabilityMetadataRepositoryExtension
@@ -17,6 +18,7 @@ plugins {
     alias(libs.plugins.sonarqube)
     alias(libs.plugins.owasp.dependencycheck)
     alias(libs.plugins.test.logger.gradle) apply false
+    alias(libs.plugins.detekt) apply false
 }
 
 val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor", "kirc-testing")
@@ -87,6 +89,16 @@ subprojects {
 
     pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
         apply(plugin = "com.adarshr.test-logger")
+        apply(plugin = "dev.detekt")
+        configure<DetektExtension> {
+            buildUponDefaultConfig = true
+            parallel = true
+            config.setFrom(rootProject.files("detekt.yml"))
+            val baselineFile = project.file("detekt-baseline.xml")
+            if (baselineFile.exists()) {
+                baseline.set(baselineFile)
+            }
+        }
         configure<TestLoggerExtension> {
             theme = ThemeType.MOCHA
             showSummary = true
