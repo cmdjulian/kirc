@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | su
 kirc dive eclipse-temurin:25
 ```
 
-![kirc dive: interactive layer explorer](docs/images/kirc-dive.png)
+![kirc dive: interactive layer explorer](docs/images/kirc-dive.gif)
 
 - **One binary instead of four:** `kirc` replaces `skopeo`, `crane`, `dive`, and most of `oras` — inspect, copy, sync, tag, mutate, and explore images in a ~48 MB native executable (no JVM, no daemon).
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
@@ -39,6 +39,23 @@ kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress 
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 ```
+
+<details>
+<summary>More CLI demos: <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
+
+**`kirc inspect` — manifest tree, layer waterfall, labels & annotations:**
+
+![kirc inspect demo](docs/images/kirc-inspect.gif)
+
+**`kirc ls --wide` — tags, platforms, digests & per-tag metadata:**
+
+![kirc ls --wide demo](docs/images/kirc-ls.gif)
+
+**`kirc copy` — parallel multi-blob transfer with live progress:**
+
+![kirc copy demo](docs/images/kirc-copy.gif)
+
+</details>
 
 ### Why kirc?
 
