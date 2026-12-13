@@ -39,6 +39,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     ).int().default(DEFAULT_PARALLELISM)
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
@@ -57,12 +58,17 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     override suspend fun run() {
         if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
         val filter = platform.toFilter(all)
-        ProgressRenderer(quiet).use { renderer ->
-            syncWithRenderer(filter, renderer)
+        val isJson = json || globalConfig().json
+        val effectiveQuiet = quiet || globalConfig().quiet || isJson
+        val receipt = ProgressRenderer(effectiveQuiet).use { renderer ->
+            syncWithRenderer(filter, renderer, isJson)
+        }
+        if (isJson) {
+            println(CliJson.encodeToString(SyncOutput.serializer(), receipt))
         }
     }
 
-    private suspend fun syncWithRenderer(filter: PlatformFilter?, renderer: ProgressRenderer) {
+    private suspend fun syncWithRenderer(filter: PlatformFilter?, renderer: ProgressRenderer, isJson: Boolean): SyncOutput {
         val srcRepo = parseRepo(sourceRaw.removePrefix("docker://"))
 
         createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
@@ -76,20 +82,28 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             val allTags = srcClient.tags(srcRepo)
             val tags = if (tagPattern != null) allTags.filter { tagPattern.containsMatchIn(it) } else allTags
             if (dryRun) {
-                for (tag in tags) {
-                    println("DRY-RUN: would sync ${srcRepo.withTag(Tag(tag))} -> $destinationRaw:$tag")
+                val entries = tags.map { tag ->
+                    val srcRef = srcRepo.withTag(Tag(tag)).toString()
+                    val destRef = "$destinationRaw:$tag"
+                    if (!isJson) {
+                        println("DRY-RUN: would sync $srcRef -> $destRef")
+                    }
+                    SyncTagEntry(tag = tag, source = srcRef, destination = destRef)
                 }
-                return
+                return SyncOutput(source = sourceRaw, destination = destinationRaw, dryRun = true, tags = entries)
             }
+            val synced = ArrayList<SyncTagEntry>(tags.size)
             when (destTransport) {
                 "docker" -> {
                     val destRepo = parseRepo(destinationRaw.removePrefix("docker://"))
                     createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
                         for (tagName in tags) {
                             val t = Tag(tagName)
+                            val srcRef = srcRepo.withTag(t)
+                            val destRef = destRepo.withTag(t)
                             val result = srcClient.images().copy(
-                                srcRepo.withTag(t),
-                                destRepo.withTag(t),
+                                srcRef,
+                                destRef,
                                 platforms = filter,
                                 parallelism = parallelism,
                                 referrers = includeReferrers,
@@ -97,6 +111,14 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
                                 progress = renderer::onEvent,
                             )
                             renderer.finish("synced $tagName", result)
+                            synced += SyncTagEntry(
+                                tag = tagName,
+                                source = srcRef.toString(),
+                                destination = destRef.toString(),
+                                manifests = result.manifests.size,
+                                blobs = result.blobs.size,
+                                transferredBytes = result.transferredBytes,
+                            )
                         }
                     }
                 }
@@ -105,19 +127,30 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
                     val baseDir = Path.of(destinationRaw)
                     for (tagName in tags) {
                         val t = Tag(tagName)
+                        val srcRef = srcRepo.withTag(t)
+                        val targetDir = baseDir.resolve(tagName)
                         val result = srcClient.images().pull(
-                            srcRepo.withTag(t),
-                            baseDir.resolve(tagName),
+                            srcRef,
+                            targetDir,
                             platforms = filter,
                             parallelism = parallelism,
                             progress = renderer::onEvent,
                         )
                         renderer.finish("synced $tagName", result)
+                        synced += SyncTagEntry(
+                            tag = tagName,
+                            source = srcRef.toString(),
+                            destination = targetDir.toString(),
+                            manifests = result.manifests.size,
+                            blobs = result.blobs.size,
+                            transferredBytes = result.transferredBytes,
+                        )
                     }
                 }
 
                 else -> throw UsageError("unsupported --dest transport: $destTransport")
             }
+            return SyncOutput(source = sourceRaw, destination = destinationRaw, dryRun = false, tags = synced)
         }
     }
 }

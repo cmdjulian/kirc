@@ -56,6 +56,66 @@ internal data class ReferrersOutput(val subject: String, val referrers: List<Ref
 @Serializable
 internal data class VersionOutput(val version: String, val kircVersion: String)
 
+@Serializable
+internal data class CliErrorOutput(val error: String, val message: String, val hint: String? = null, val exitCode: Int)
+
+@Serializable
+internal data class CopyOutput(
+    val source: String,
+    val destination: String,
+    val action: String,
+    val manifests: Int = 0,
+    val blobs: Int = 0,
+    val transferredBytes: Long = 0L,
+    val dryRun: Boolean = false,
+)
+
+@Serializable
+internal data class SyncTagEntry(
+    val tag: String,
+    val source: String,
+    val destination: String,
+    val manifests: Int = 0,
+    val blobs: Int = 0,
+    val transferredBytes: Long = 0L,
+)
+
+@Serializable
+internal data class SyncOutput(val source: String, val destination: String, val dryRun: Boolean = false, val tags: List<SyncTagEntry>)
+
+@Serializable
+internal data class TagOutput(val source: String, val destination: String, val digest: String? = null, val dryRun: Boolean = false)
+
+@Serializable
+internal data class MutateOutput(
+    val source: String,
+    val destination: String,
+    val digest: String? = null,
+    val platform: String? = null,
+    val platformDigest: String? = null,
+    val attachedDigest: String? = null,
+    val subjectDigest: String? = null,
+    val dryRun: Boolean = false,
+)
+
+@Serializable
+internal data class IndexCreateOutput(
+    val destination: String,
+    val sources: List<String>,
+    val digest: String? = null,
+    val manifestsCount: Int,
+    val dryRun: Boolean = false,
+)
+
+@Serializable
+internal data class DeleteOutput(val target: String, val transport: String, val deleted: Boolean, val dryRun: Boolean = false)
+
+@Serializable
+internal data class LoginOutput(val registry: String, val username: String, val authenticated: Boolean = true, val method: String? = null)
+
+@Serializable
+internal data class LogoutOutput(val registry: String? = null, val all: Boolean = false, val loggedOut: Boolean = true)
+
 internal fun buildInspectOutput(
     name: String,
     digest: Digest,

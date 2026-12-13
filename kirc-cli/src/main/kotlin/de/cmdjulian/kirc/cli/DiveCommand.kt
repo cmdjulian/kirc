@@ -71,19 +71,25 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
     """.trimMargin()
 
     override suspend fun run() {
+        val global = globalConfig()
+        val effectiveJson = jsonOutput || global.json
+        val effectiveQuiet = quiet || global.quiet || effectiveJson
         if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
-        if (ci && jsonOutput) throw UsageError("--ci and --json exclude each other")
+        if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
         if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
         if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
+        if (global.noInput && !ci && !effectiveJson) {
+            throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")
+        }
 
         val selectedPlatform = platform.selectedPlatform()
         val analysis = try {
-            loadAnalysis(selectedPlatform)
+            loadAnalysis(selectedPlatform, effectiveQuiet)
         } catch (e: DiveLimitExceededException) {
             throw CliExecutionError(e.message ?: "image exceeds kirc dive limits")
         }
 
-        if (jsonOutput) {
+        if (effectiveJson) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))
             return
         }
@@ -99,63 +105,64 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
 
     private val limits: DiveLimits by lazy { DiveLimits(maxEntries, maxPathLength) }
 
-    private suspend fun loadAnalysis(selectedPlatform: Platform?): DiveAnalysis = when (val target = parseImageLocation(targetRaw)) {
-        is ImageLocation.RegistryRefLoc -> {
-            withDiveTempDirectory { tempDir ->
-                val renderer = ProgressRenderer(quiet || jsonOutput)
-                createClient(auth, tls.verifyTls).use { client ->
-                    val resolved = if (selectedPlatform != null) {
-                        client.images().resolve(target.reference, selectedPlatform)
-                    } else {
-                        client.images().resolve(target.reference)
+    private suspend fun loadAnalysis(selectedPlatform: Platform?, effectiveQuiet: Boolean): DiveAnalysis =
+        when (val target = parseImageLocation(targetRaw)) {
+            is ImageLocation.RegistryRefLoc -> {
+                withDiveTempDirectory { tempDir ->
+                    val renderer = ProgressRenderer(effectiveQuiet)
+                    createClient(auth, tls.verifyTls).use { client ->
+                        val resolved = if (selectedPlatform != null) {
+                            client.images().resolve(target.reference, selectedPlatform)
+                        } else {
+                            client.images().resolve(target.reference)
+                        }
+                        // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
+                        // the image resolve() chose and no other platform's layers are downloaded
+                        val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
+                        val result = client.images().pull(
+                            digestRef,
+                            tempDir,
+                            platforms = PlatformFilter.all(),
+                            parallelism = parallelism,
+                            progress = renderer::onEvent,
+                        )
+                        renderer.finish("pulled", result)
                     }
-                    // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
-                    // the image resolve() chose and no other platform's layers are downloaded
-                    val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
-                    val result = client.images().pull(
-                        digestRef,
-                        tempDir,
-                        platforms = PlatformFilter.all(),
-                        parallelism = parallelism,
-                        progress = renderer::onEvent,
-                    )
-                    renderer.finish("pulled", result)
+                    analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
                 }
-                analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
             }
-        }
 
-        is ImageLocation.OciDir -> {
-            analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
-        }
+            is ImageLocation.OciDir -> {
+                analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
+            }
 
-        is ImageLocation.DirLoc -> {
-            analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
-        }
+            is ImageLocation.DirLoc -> {
+                analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
+            }
 
-        is ImageLocation.Archive -> {
-            loadArchiveAnalysis(target.path, target.tag, selectedPlatform)
-        }
+            is ImageLocation.Archive -> {
+                loadArchiveAnalysis(target.path, target.tag, selectedPlatform)
+            }
 
-        is ImageLocation.DockerDaemonLoc -> {
-            Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-daemon-", 0).factory())
-                .asCoroutineDispatcher()
-                .use { virtualDispatcher ->
-                    withContext(virtualDispatcher) {
-                        DockerDaemon.connect().use { daemon ->
-                            analyzeOwnedImageSource(
-                                targetRaw,
-                                daemon.source(target.reference),
-                                target.reference,
-                                selectedPlatform,
-                                parallelism,
-                                limits,
-                            )
+            is ImageLocation.DockerDaemonLoc -> {
+                Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-daemon-", 0).factory())
+                    .asCoroutineDispatcher()
+                    .use { virtualDispatcher ->
+                        withContext(virtualDispatcher) {
+                            DockerDaemon.connect().use { daemon ->
+                                analyzeOwnedImageSource(
+                                    targetRaw,
+                                    daemon.source(target.reference),
+                                    target.reference,
+                                    selectedPlatform,
+                                    parallelism,
+                                    limits,
+                                )
+                            }
                         }
                     }
-                }
+            }
         }
-    }
 
     private suspend fun loadArchiveAnalysis(path: Path, tag: String?, selectedPlatform: Platform?): DiveAnalysis {
         val archive = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-archive-", 0).factory())

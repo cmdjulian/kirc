@@ -41,7 +41,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     """.trimMargin()
 
     override suspend fun run() {
-        if (listOf(jsonOutput, plain, raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
+        val effectiveJson = jsonOutput || globalConfig().json
+        if (listOf(effectiveJson, plain, raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
             throw UsageError("--json, --plain, --raw, --config, --digest, and --referrers exclude each other")
         }
         val selected = platform.selectedPlatform()
@@ -115,7 +116,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 }
                 val manifest = resolved.manifest.parsed as ImageManifest
                 val config = resolved.config.parsed
-                if (jsonOutput) {
+                if (effectiveJson) {
                     val output = buildInspectOutput(
                         name = target.reference.repositoryRef.toString(),
                         digest = resolved.digest,
@@ -201,7 +202,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
                         configOnly -> println(meta.config.text())
 
-                        jsonOutput -> {
+                        effectiveJson -> {
                             val manifest = meta.imageManifest
                             val output = buildInspectOutput(
                                 name = image.reference?.repositoryRef?.toString() ?: path.toString(),

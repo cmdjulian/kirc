@@ -92,9 +92,12 @@ internal class UpdateCommand(
     ).flag()
     private val force: Boolean by option("--force", help = "Re-install even if already on the latest version").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
+    private val json: Boolean by option("--json", help = "Output JSON").flag()
     private val outputFormat: String by option("--output-format", help = "Output format (text, json)")
         .choice("text", "json")
         .default("text")
+
+    private fun isJsonOutput(): Boolean = json || outputFormat == "json" || globalConfig().json
 
     override fun help(context: Context): String =
         "Update the kirc CLI (native binary, fat JAR or kirc-jvm executable) in place from GitHub Releases."
@@ -155,7 +158,8 @@ internal class UpdateCommand(
             throw CliExecutionError(sudoPromptMessage(target))
         }
         val checksumAsset = release.assets.firstOrNull { it.name == "${target.assetName}.sha256" }
-        val showProgress = !quiet && outputFormat != "json"
+        val effectiveQuiet = quiet || globalConfig().quiet
+        val showProgress = !effectiveQuiet && !isJsonOutput()
 
         runInterruptible(Dispatchers.IO) {
             downloadAndReplace(http, asset, checksumAsset, target, currentVersion, showProgress, interactiveConsole)
@@ -175,7 +179,7 @@ internal class UpdateCommand(
     }
 
     private fun printResult(output: UpdateOutput, message: String) {
-        if (outputFormat == "json") {
+        if (isJsonOutput()) {
             println(CliJson.encodeToString(UpdateOutput.serializer(), output))
         } else {
             println(message)

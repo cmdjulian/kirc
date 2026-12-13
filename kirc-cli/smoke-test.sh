@@ -52,8 +52,12 @@ expect "completion" "$work/help.txt"
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
+"$kirc" version --json | grep -q '"kircVersion"' || fail "version --json"
 expect_code 2 "$kirc" frobnicate
 expect_code 2 "$kirc" copy
+"$kirc" frobnicate --json 2> "$work/err.json" && fail "expected frobnicate --json to fail" || true
+expect '"error": "usage_error"' "$work/err.json"
+expect '"exitCode": 2' "$work/err.json"
 
 step "build an OCI layout with shell tools"
 layout=$work/layout
@@ -85,7 +89,11 @@ expect "^1$" "$work/ls-tags.txt"
 "$kirc" list-tags "$R2/smoke/app" > "$work/tags.json"
 expect '"Repository":' "$work/tags.json"
 expect '"1"' "$work/tags.json"
-"$kirc" tag "$R2/smoke/app:1" v2 > /dev/null
+"$kirc" tag "$R2/smoke/app:1" v2 --json > "$work/tag.json"
+expect '"destination":' "$work/tag.json"
+expect '"digest": "sha256:' "$work/tag.json"
+"$kirc" tag --dry-run --json "$R2/smoke/app:1" v3 > "$work/tag-dry.json"
+expect '"dryRun": true' "$work/tag-dry.json"
 "$kirc" ls --plain "$R2/smoke/app" > "$work/ls-tags2.txt"
 expect "^v2$" "$work/ls-tags2.txt"
 "$kirc" ls --wide "$R2/smoke/app" > "$work/ls-table.txt"
@@ -93,7 +101,10 @@ expect "linux/amd64" "$work/ls-table.txt"
 "$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
 
 step "mutate (label, env, and attach referrer on registry:3) and index create"
-"$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" > /dev/null
+"$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" --json > "$work/mutate.json"
+expect '"digest": "sha256:' "$work/mutate.json"
+"$kirc" mutate --dry-run --json --label a=b "$R2/smoke/app:1" > "$work/mutate-dry.json"
+expect '"dryRun": true' "$work/mutate-dry.json"
 "$kirc" inspect --config "$R3/smoke/app:mutated" > "$work/mutated-cfg.json"
 expect '"org.example":"yes"' "$work/mutated-cfg.json"
 expect '"FOO=bar"' "$work/mutated-cfg.json"
@@ -101,7 +112,10 @@ echo "sbom-data" > "$work/sbom.json"
 "$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
 expect "application/spdx+json" "$work/referrers.json"
-"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" > /dev/null
+"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" --json > "$work/index.json"
+expect '"manifestsCount": 2' "$work/index.json"
+"$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
+expect '"dryRun": true' "$work/index-dry.json"
 
 step "inspect (table, --json, --raw, --config)"
 if command -v script > /dev/null; then
@@ -127,9 +141,12 @@ expect "application/vnd.oci.image.manifest.v1+json" "$work/raw.json"
 "$kirc" inspect --config "$R2/smoke/app:1" > "$work/cfg.json"
 expect "/hello.txt" "$work/cfg.json"
 
-step "copy across registries"
-"$kirc" copy "docker://$R2/smoke/app:1" "$R3/smoke/app:copied" 2> "$work/copy.txt"
-expect "1 manifests, 2 blobs" "$work/copy.txt"
+step "copy across registries (--json and --dry-run)"
+"$kirc" copy --dry-run --json "docker://$R2/smoke/app:1" "$R3/smoke/app:copied" > "$work/copy-dry.json"
+expect '"dryRun": true' "$work/copy-dry.json"
+"$kirc" -q copy --json "docker://$R2/smoke/app:1" "$R3/smoke/app:copied" > "$work/copy-receipt.json" 2> "$work/copy.txt"
+expect '"action": "transferred"' "$work/copy-receipt.json"
+[ ! -s "$work/copy.txt" ] || fail "expected -q to suppress stderr progress"
 
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
@@ -164,11 +181,17 @@ for archive in image.tar image.tar.gz image.tar.zst; do
 done
 case "$(head -c 4 "$work/image.tar.zst" | od -An -tx1 | tr -d ' ')" in 28b52ffd) ;; *) fail "image.tar.zst is not zstd" ;; esac
 
-step "sync and delete"
-"$kirc" sync --src docker --dest docker "$R2/smoke/app" "$R3/smoke/synced" 2> "$work/sync.txt"
+step "sync and delete (--json and --dry-run)"
+"$kirc" sync --dry-run --json --src docker --dest docker "$R2/smoke/app" "$R3/smoke/synced" > "$work/sync-dry.json"
+expect '"dryRun": true' "$work/sync-dry.json"
+"$kirc" sync --json --src docker --dest docker "$R2/smoke/app" "$R3/smoke/synced" > "$work/sync.json"
+expect '"dryRun": false' "$work/sync.json"
 "$kirc" list-tags "$R3/smoke/synced" > "$work/synced-tags.json"
 expect '"1"' "$work/synced-tags.json"
-"$kirc" delete "$R3/smoke/synced:1"
+"$kirc" delete --dry-run --json "$R3/smoke/synced:1" > "$work/delete-dry.json"
+expect '"dryRun": true' "$work/delete-dry.json"
+"$kirc" delete --json "$R3/smoke/synced:1" > "$work/delete.json"
+expect '"deleted": true' "$work/delete.json"
 
 step "login and logout with authfile"
 authfile=$work/auth.json

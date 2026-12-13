@@ -54,6 +54,8 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         help = "Maximum parallel blob transfers",
     ).int().default(DEFAULT_PARALLELISM)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
+    private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val sourceRaw: String by argument("SOURCE", help = "Source image location")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination image location")
 
@@ -84,15 +86,37 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         val src = parseImageLocation(sourceRaw)
         val dest = parseImageLocation(destinationRaw, isDestination = true)
         val filter = platform.toFilter(all)
+        val isJson = json || globalConfig().json
+        val effectiveQuiet = quiet || globalConfig().quiet || isJson
+        if (isJson && dest is ImageLocation.Archive && dest.path == STDIN_STDOUT_PATH) {
+            throw UsageError("--json cannot be used when writing an archive to stdout ('-')")
+        }
+        val compression = resolveCompression()
+        val archiveFormat = resolveArchiveFormat()
+        if (dryRun) {
+            if (isJson) {
+                println(
+                    CliJson.encodeToString(
+                        CopyOutput.serializer(),
+                        CopyOutput(source = sourceRaw, destination = destinationRaw, action = "dry-run", dryRun = true),
+                    ),
+                )
+            } else {
+                println("DRY-RUN: would copy $sourceRaw -> $destinationRaw")
+            }
+            return
+        }
         val finalizingLabel = when (dest) {
             is ImageLocation.Archive -> "finalizing archive..."
             is ImageLocation.DockerDaemonLoc -> "loading into daemon..."
             is ImageLocation.RegistryRefLoc -> "writing manifest..."
             is ImageLocation.OciDir, is ImageLocation.DirLoc -> "writing layout..."
         }
-        val compression = resolveCompression()
-        ProgressRenderer(quiet, finalizingLabel = finalizingLabel).use { renderer ->
-            copyWithRenderer(src, dest, filter, compression, renderer)
+        val receipt = ProgressRenderer(effectiveQuiet, finalizingLabel = finalizingLabel).use { renderer ->
+            copyWithRenderer(src, dest, filter, compression, archiveFormat, renderer, effectiveQuiet)
+        }
+        if (isJson) {
+            println(CliJson.encodeToString(CopyOutput.serializer(), receipt))
         }
     }
 
@@ -101,8 +125,10 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         dest: ImageLocation,
         filter: PlatformFilter?,
         compression: Compression?,
+        archiveFormat: ArchiveFormat,
         renderer: ProgressRenderer,
-    ) {
+        effectiveQuiet: Boolean,
+    ): CopyOutput {
         when {
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.RegistryRefLoc -> {
                 createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
@@ -117,6 +143,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             progress = renderer::onEvent,
                         )
                         renderer.finish("transferred", result)
+                        return CopyOutput(
+                            source = sourceRaw,
+                            destination = destinationRaw,
+                            action = "transferred",
+                            manifests = result.manifests.size,
+                            blobs = result.blobs.size,
+                            transferredBytes = result.transferredBytes,
+                        )
                     }
                 }
             }
@@ -131,6 +165,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pulled", result)
+                    return CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "pulled",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
             }
 
@@ -144,11 +186,34 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pulled", result)
+                    return CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "pulled",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
             }
 
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.Archive -> {
-                exportArchive(src.reference, dest.path, resolveArchiveFormat(), filter, resolveCompression(dest.path), renderer)
+                val result = exportArchive(
+                    src.reference,
+                    dest.path,
+                    archiveFormat,
+                    filter,
+                    resolveCompression(dest.path),
+                    renderer,
+                )
+                return CopyOutput(
+                    source = sourceRaw,
+                    destination = destinationRaw,
+                    action = "exported",
+                    manifests = result.manifests.size,
+                    blobs = result.blobs.size,
+                    transferredBytes = result.transferredBytes,
+                )
             }
 
             src is ImageLocation.RegistryRefLoc && dest is ImageLocation.DockerDaemonLoc -> {
@@ -162,6 +227,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             progress = renderer::onEvent,
                         )
                         renderer.finish("loaded", result)
+                        return CopyOutput(
+                            source = sourceRaw,
+                            destination = destinationRaw,
+                            action = "loaded",
+                            manifests = result.manifests.size,
+                            blobs = result.blobs.size,
+                            transferredBytes = result.transferredBytes,
+                        )
                     }
                 }
             }
@@ -177,6 +250,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pushed", result)
+                    return CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "pushed",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
             }
 
@@ -191,12 +272,20 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("pushed", result)
+                    return CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "pushed",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
             }
 
             src is ImageLocation.Archive && dest is ImageLocation.RegistryRefLoc -> {
                 createClient(destAuth, destTls.verifyTls, authfile).use { client ->
-                    withArchive(src.path) { archive ->
+                    return withArchive(src.path) { archive ->
                         val image = if (src.tag != null) archive.image(src.tag) else archive.image()
                         val result = client.images().push(
                             dest.reference,
@@ -207,6 +296,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             progress = renderer::onEvent,
                         )
                         renderer.finish("pushed", result)
+                        CopyOutput(
+                            source = sourceRaw,
+                            destination = destinationRaw,
+                            action = "pushed",
+                            manifests = result.manifests.size,
+                            blobs = result.blobs.size,
+                            transferredBytes = result.transferredBytes,
+                        )
                     }
                 }
             }
@@ -224,6 +321,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                                 progress = renderer::onEvent,
                             )
                             renderer.finish("pushed", result)
+                            return CopyOutput(
+                                source = sourceRaw,
+                                destination = destinationRaw,
+                                action = "pushed",
+                                manifests = result.manifests.size,
+                                blobs = result.blobs.size,
+                                transferredBytes = result.transferredBytes,
+                            )
                         }
                     }
                 }
@@ -239,20 +344,28 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         }
                     }
                 }
-                if (!quiet) {
+                if (!effectiveQuiet) {
                     System.err.println("Loaded ${src.path} into Docker daemon")
                 }
+                return CopyOutput(source = sourceRaw, destination = destinationRaw, action = "loaded")
             }
 
             src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc -> {
-                copyLocal(src, dest, filter, renderer)
+                return copyLocal(src, dest, filter, archiveFormat, renderer)
             }
 
             else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
         }
     }
 
-    private suspend fun copyLocal(src: ImageLocation, dest: ImageLocation, filter: PlatformFilter?, renderer: ProgressRenderer) {
+    private suspend fun copyLocal(
+        src: ImageLocation,
+        dest: ImageLocation,
+        filter: PlatformFilter?,
+        archiveFormat: ArchiveFormat,
+        renderer: ProgressRenderer,
+    ): CopyOutput {
+        lateinit var receipt: CopyOutput
         withLocalSource(src) { source, ref ->
             when (dest) {
                 is ImageLocation.OciDir -> {
@@ -265,6 +378,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("copied", result)
+                    receipt = CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "copied",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
 
                 is ImageLocation.DirLoc -> {
@@ -277,6 +398,14 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         progress = renderer::onEvent,
                     )
                     renderer.finish("copied", result)
+                    receipt = CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "copied",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
 
                 is ImageLocation.Archive -> {
@@ -284,11 +413,19 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         source,
                         ref,
                         dest.path,
-                        resolveArchiveFormat(),
+                        archiveFormat,
                         filter,
                         renderer,
                     )
                     renderer.finish("exported", result)
+                    receipt = CopyOutput(
+                        source = sourceRaw,
+                        destination = destinationRaw,
+                        action = "exported",
+                        manifests = result.manifests.size,
+                        blobs = result.blobs.size,
+                        transferredBytes = result.transferredBytes,
+                    )
                 }
 
                 is ImageLocation.DockerDaemonLoc -> {
@@ -301,12 +438,21 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                             progress = renderer::onEvent,
                         )
                         renderer.finish("loaded", result)
+                        receipt = CopyOutput(
+                            source = sourceRaw,
+                            destination = destinationRaw,
+                            action = "loaded",
+                            manifests = result.manifests.size,
+                            blobs = result.blobs.size,
+                            transferredBytes = result.transferredBytes,
+                        )
                     }
                 }
 
                 is ImageLocation.RegistryRefLoc -> error("unreachable")
             }
         }
+        return receipt
     }
 
     private suspend fun withLocalSource(src: ImageLocation, block: suspend (ImageSource, ImageReference) -> Unit) {
@@ -385,32 +531,31 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         filter: PlatformFilter?,
         compression: Compression?,
         renderer: ProgressRenderer,
-    ) {
-        createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-            val result = if (target == STDIN_STDOUT_PATH) {
-                val stdout = stdoutArchiveSink()
-                client.images().export(
-                    reference,
-                    stdout,
-                    format = archiveFormat,
-                    compression = compression,
-                    platforms = filter,
-                    parallelism = parallelism,
-                    progress = renderer::onEvent,
-                ).also { stdout.flush() }
-            } else {
-                client.images().export(
-                    reference,
-                    target,
-                    format = archiveFormat,
-                    compression = compression,
-                    platforms = filter,
-                    parallelism = parallelism,
-                    progress = renderer::onEvent,
-                )
-            }
-            renderer.finish("exported", result)
+    ) = createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+        val result = if (target == STDIN_STDOUT_PATH) {
+            val stdout = stdoutArchiveSink()
+            client.images().export(
+                reference,
+                stdout,
+                format = archiveFormat,
+                compression = compression,
+                platforms = filter,
+                parallelism = parallelism,
+                progress = renderer::onEvent,
+            ).also { stdout.flush() }
+        } else {
+            client.images().export(
+                reference,
+                target,
+                format = archiveFormat,
+                compression = compression,
+                platforms = filter,
+                parallelism = parallelism,
+                progress = renderer::onEvent,
+            )
         }
+        renderer.finish("exported", result)
+        result
     }
 
     private fun resolveArchiveFormat(): ArchiveFormat = when (format) {
