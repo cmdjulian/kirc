@@ -1,0 +1,99 @@
+public final class de/cmdjulian/kirc/kotlin/CredentialsDsl {
+	public final fun anyRegistry (Lde/cmdjulian/kirc/auth/Credentials;)V
+	public final fun anyRegistry (Lkotlin/jvm/functions/Function1;)V
+	public final fun dockerConfig ()V
+	public final fun dockerConfig (Ljava/nio/file/Path;)V
+	public final fun provider (Lde/cmdjulian/kirc/auth/CredentialProvider;)V
+	public final fun registry (Lde/cmdjulian/kirc/model/Registry;Lde/cmdjulian/kirc/auth/Credentials;)V
+	public final fun registry (Lde/cmdjulian/kirc/model/Registry;Lkotlin/jvm/functions/Function1;)V
+	public final fun registry (Ljava/lang/String;Lde/cmdjulian/kirc/auth/Credentials;)V
+	public final fun registry (Ljava/lang/String;Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class de/cmdjulian/kirc/kotlin/CredentialsFactory {
+	public static final field INSTANCE Lde/cmdjulian/kirc/kotlin/CredentialsFactory;
+	public final fun anonymous ()Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun basic (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun identityToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun identityToken (Ljava/lang/String;Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+	public final fun registryToken (Ljava/lang/String;)Lde/cmdjulian/kirc/auth/Credentials;
+}
+
+public final class de/cmdjulian/kirc/kotlin/HostsDsl {
+	public final fun endpoint (Lde/cmdjulian/kirc/model/Registry;Ljava/net/URI;)V
+	public final fun endpoint (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun endpoint (Ljava/lang/String;Ljava/net/URI;)V
+	public final fun insecure (Lde/cmdjulian/kirc/model/Registry;)V
+	public final fun insecure (Ljava/lang/String;)V
+}
+
+public final class de/cmdjulian/kirc/kotlin/ImageArchiveExtensionsKt {
+	public static final fun open (Lde/cmdjulian/kirc/archive/ImageArchive$Companion;Ljava/io/InputStream;ZLjava/lang/Long;Ljava/lang/Long;Ljava/lang/Integer;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public static final fun open (Lde/cmdjulian/kirc/archive/ImageArchive$Companion;Ljava/nio/file/Path;ZLjava/lang/Long;Ljava/lang/Long;Ljava/lang/Integer;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public static synthetic fun open$default (Lde/cmdjulian/kirc/archive/ImageArchive$Companion;Ljava/io/InputStream;ZLjava/lang/Long;Ljava/lang/Long;Ljava/lang/Integer;ILjava/lang/Object;)Lde/cmdjulian/kirc/archive/ImageArchive;
+	public static synthetic fun open$default (Lde/cmdjulian/kirc/archive/ImageArchive$Companion;Ljava/nio/file/Path;ZLjava/lang/Long;Ljava/lang/Long;Ljava/lang/Integer;ILjava/lang/Object;)Lde/cmdjulian/kirc/archive/ImageArchive;
+}
+
+public final class de/cmdjulian/kirc/kotlin/ImageOperationsExtensionsKt {
+	public static final fun copy (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;ZZLde/cmdjulian/kirc/client/RegistryClient;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun copy$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;ZZLde/cmdjulian/kirc/client/RegistryClient;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Lde/cmdjulian/kirc/model/ImageReference;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;Lde/cmdjulian/kirc/model/RelativeReference;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Lde/cmdjulian/kirc/model/ImageReference;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/model/RelativeReference;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/util/List;Ljava/io/OutputStream;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Ljava/util/List;
+	public static final fun export (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/util/List;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Ljava/util/List;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Lde/cmdjulian/kirc/model/ImageReference;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;Lde/cmdjulian/kirc/model/RelativeReference;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Lde/cmdjulian/kirc/model/ImageReference;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/model/RelativeReference;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/util/List;Ljava/io/OutputStream;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Ljava/util/List;
+	public static synthetic fun export$default (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/util/List;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/ArchiveFormat;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Ljava/util/List;
+	public static final fun pull (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSink;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun pull (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun pull$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSink;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun pull$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun push (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun push (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static final fun push (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun push$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSource;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun push$default (Lde/cmdjulian/kirc/image/ImageOperations;Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+	public static synthetic fun push$default (Lde/cmdjulian/kirc/image/ImageOperations;Ljava/nio/file/Path;Lde/cmdjulian/kirc/image/PlatformFilter;Ljava/lang/Integer;Lde/cmdjulian/kirc/image/Compression;Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/image/ProgressListener;ILjava/lang/Object;)Lde/cmdjulian/kirc/image/TransferResult;
+}
+
+public abstract interface annotation class de/cmdjulian/kirc/kotlin/KircDsl : java/lang/annotation/Annotation {
+}
+
+public final class de/cmdjulian/kirc/kotlin/RegistryClientDsl {
+	public final fun credentials (Lkotlin/jvm/functions/Function1;)V
+	public final fun getMaxAttempts ()Ljava/lang/Integer;
+	public final fun getUserAgent ()Ljava/lang/String;
+	public final fun hosts (Lde/cmdjulian/kirc/transport/RegistryHosts;)V
+	public final fun hosts (Lkotlin/jvm/functions/Function1;)V
+	public final fun setMaxAttempts (Ljava/lang/Integer;)V
+	public final fun setUserAgent (Ljava/lang/String;)V
+	public final fun timeouts (Lkotlin/jvm/functions/Function1;)V
+	public final fun transfers (Lkotlin/jvm/functions/Function1;)V
+	public final fun transport (Lde/cmdjulian/kirc/transport/HttpTransport;)V
+}
+
+public final class de/cmdjulian/kirc/kotlin/RegistryClientDslKt {
+	public static final fun invoke (Lde/cmdjulian/kirc/client/RegistryClient$Companion;Lkotlin/jvm/functions/Function1;)Lde/cmdjulian/kirc/client/RegistryClient;
+}
+
+public final class de/cmdjulian/kirc/kotlin/TimeoutsDsl {
+	public final fun getConnect-FghU774 ()Lkotlin/time/Duration;
+	public final fun getIdle-FghU774 ()Lkotlin/time/Duration;
+	public final fun getResponse-FghU774 ()Lkotlin/time/Duration;
+	public final fun setConnect-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setIdle-BwNAW2A (Lkotlin/time/Duration;)V
+	public final fun setResponse-BwNAW2A (Lkotlin/time/Duration;)V
+}
+
+public final class de/cmdjulian/kirc/kotlin/TransfersDsl {
+	public final fun getChunkSize ()Ljava/lang/Long;
+	public final fun getMaxParallel ()Ljava/lang/Integer;
+	public final fun setChunkSize (Ljava/lang/Long;)V
+	public final fun setMaxParallel (Ljava/lang/Integer;)V
+}
+

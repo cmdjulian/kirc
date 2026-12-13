@@ -1,0 +1,99 @@
+public final class de/cmdjulian/kirc/reactor/KircReactor {
+	public static final fun reactive (Lde/cmdjulian/kirc/client/RegistryClient;)Lde/cmdjulian/kirc/reactor/ReactiveRegistryClient;
+}
+
+public final class de/cmdjulian/kirc/reactor/ReactiveImageArchive : java/lang/AutoCloseable {
+	public static final field Companion Lde/cmdjulian/kirc/reactor/ReactiveImageArchive$Companion;
+	public final fun blob (Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/client/BlobReader;)Lreactor/core/publisher/Mono;
+	public fun close ()V
+	public final fun getBlocking ()Lde/cmdjulian/kirc/archive/ImageArchive;
+	public final fun getCompression ()Lde/cmdjulian/kirc/image/Compression;
+	public final fun getFormat ()Lde/cmdjulian/kirc/image/ArchiveFormat;
+	public final fun image ()Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;
+	public final fun image (Ljava/lang/String;)Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;
+	public final fun images ()Ljava/util/List;
+	public final fun metadata ()Lreactor/core/publisher/Mono;
+	public final fun metadata (Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;)Lreactor/core/publisher/Mono;
+	public final fun metadata (Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;Lde/cmdjulian/kirc/model/Platform;)Lreactor/core/publisher/Mono;
+	public final fun metadata (Lde/cmdjulian/kirc/archive/ImageArchive$ArchiveImage;Lde/cmdjulian/kirc/model/PlatformMatcher;)Lreactor/core/publisher/Mono;
+	public final fun metadata (Lde/cmdjulian/kirc/model/Platform;)Lreactor/core/publisher/Mono;
+	public final fun metadata (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lreactor/core/publisher/Mono;
+	public static final fun open (Ljava/io/InputStream;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lreactor/core/publisher/Mono;
+	public static final fun open (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lreactor/core/publisher/Mono;
+	public final fun repoTags ()Ljava/util/List;
+	public final fun source ()Lde/cmdjulian/kirc/image/ImageSource;
+	public fun toString ()Ljava/lang/String;
+	public final fun verify ()Lreactor/core/publisher/Mono;
+}
+
+public final class de/cmdjulian/kirc/reactor/ReactiveImageArchive$Companion {
+	public final fun open (Ljava/io/InputStream;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lreactor/core/publisher/Mono;
+	public final fun open (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/archive/ArchiveOption;)Lreactor/core/publisher/Mono;
+}
+
+public final class de/cmdjulian/kirc/reactor/ReactiveImageOperations {
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/Platform;)Lreactor/core/publisher/Mono;
+	public final fun config (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/PlatformMatcher;)Lreactor/core/publisher/Mono;
+	public final fun copy (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ImageReference;[Lde/cmdjulian/kirc/image/CopyOption;)Lreactor/core/publisher/Mono;
+	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun exists (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun export (Lde/cmdjulian/kirc/model/ImageReference;Ljava/io/OutputStream;[Lde/cmdjulian/kirc/image/ExportOption;)Lreactor/core/publisher/Mono;
+	public final fun export (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/ExportOption;)Lreactor/core/publisher/Mono;
+	public final fun export (Ljava/util/List;Ljava/io/OutputStream;[Lde/cmdjulian/kirc/image/ExportOption;)Lreactor/core/publisher/Mono;
+	public final fun export (Ljava/util/List;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/ExportOption;)Lreactor/core/publisher/Mono;
+	public final fun getBlocking ()Lde/cmdjulian/kirc/image/ImageOperations;
+	public final fun manifestDigest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun pull (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSink;[Lde/cmdjulian/kirc/image/PullOption;)Lreactor/core/publisher/Mono;
+	public final fun pull (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PullOption;)Lreactor/core/publisher/Mono;
+	public final fun push (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/image/ImageSource;[Lde/cmdjulian/kirc/image/PushOption;)Lreactor/core/publisher/Mono;
+	public final fun push (Lde/cmdjulian/kirc/model/ImageReference;Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PushOption;)Lreactor/core/publisher/Mono;
+	public final fun push (Ljava/nio/file/Path;[Lde/cmdjulian/kirc/image/PushOption;)Lreactor/core/publisher/Mono;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/Platform;)Lreactor/core/publisher/Mono;
+	public final fun resolve (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/PlatformMatcher;)Lreactor/core/publisher/Mono;
+	public final fun resolveAll (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class de/cmdjulian/kirc/reactor/ReactiveRegistryClient : java/lang/AutoCloseable {
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/client/BlobReader;)Lreactor/core/publisher/Mono;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/io/OutputStream;)Lreactor/core/publisher/Mono;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/nio/file/Path;)Lreactor/core/publisher/Mono;
+	public final fun cancelUpload (Lde/cmdjulian/kirc/client/UploadSession;)Lreactor/core/publisher/Mono;
+	public final fun catalog (Lde/cmdjulian/kirc/model/Registry;)Lreactor/core/publisher/Mono;
+	public final fun catalogPage (Lde/cmdjulian/kirc/model/Registry;I)Lreactor/core/publisher/Mono;
+	public final fun catalogPage (Lde/cmdjulian/kirc/model/Registry;ILjava/lang/String;)Lreactor/core/publisher/Mono;
+	public final fun catalogPages (Lde/cmdjulian/kirc/model/Registry;I)Lreactor/core/publisher/Flux;
+	public fun close ()V
+	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;
+	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/transport/RequestBody;)Lreactor/core/publisher/Mono;
+	public final fun deleteBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;
+	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun getBlocking ()Lde/cmdjulian/kirc/client/RegistryClient;
+	public final fun getMaxParallelTransfers ()I
+	public final fun headBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;
+	public final fun headManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun images ()Lde/cmdjulian/kirc/reactor/ReactiveImageOperations;
+	public final fun manifest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun mountBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/model/RepositoryRef;)Lreactor/core/publisher/Mono;
+	public final fun ping (Lde/cmdjulian/kirc/model/Registry;)Lreactor/core/publisher/Mono;
+	public final fun pushBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/client/BlobSource;)Lreactor/core/publisher/Mono;
+	public final fun pushBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/client/BlobSource;Lde/cmdjulian/kirc/model/RepositoryRef;)Lreactor/core/publisher/Mono;
+	public final fun putManifest (Lde/cmdjulian/kirc/model/ImageReference;Lde/cmdjulian/kirc/model/ManifestResponse;)Lreactor/core/publisher/Mono;
+	public final fun putManifest (Lde/cmdjulian/kirc/model/ImageReference;[BLjava/lang/String;)Lreactor/core/publisher/Mono;
+	public final fun referrers (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;
+	public final fun referrers (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/lang/String;)Lreactor/core/publisher/Mono;
+	public final fun startUpload (Lde/cmdjulian/kirc/model/RepositoryRef;)Lreactor/core/publisher/Mono;
+	public final fun tagPage (Lde/cmdjulian/kirc/model/RepositoryRef;I)Lreactor/core/publisher/Mono;
+	public final fun tagPage (Lde/cmdjulian/kirc/model/RepositoryRef;ILjava/lang/String;)Lreactor/core/publisher/Mono;
+	public final fun tagPages (Lde/cmdjulian/kirc/model/RepositoryRef;I)Lreactor/core/publisher/Flux;
+	public final fun tags (Lde/cmdjulian/kirc/model/RepositoryRef;)Lreactor/core/publisher/Mono;
+	public fun toString ()Ljava/lang/String;
+	public final fun uploadChunk (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/transport/RequestBody;)Lreactor/core/publisher/Mono;
+	public final fun uploadMonolithic (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/transport/RequestBody;)Lreactor/core/publisher/Mono;
+	public final fun uploadStatus (Lde/cmdjulian/kirc/client/UploadSession;)Lreactor/core/publisher/Mono;
+	public final fun uploadStream (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/transport/RequestBody;)Lreactor/core/publisher/Mono;
+	public final fun verifyCredentials (Lde/cmdjulian/kirc/model/Registry;)Lreactor/core/publisher/Mono;
+}
+
