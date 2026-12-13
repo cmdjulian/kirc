@@ -319,14 +319,17 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         val pred = layer.annotations["in-toto.io/predicate-type"]
         val media = layer.mediaType.orEmpty()
         val kind = classifyAttestation(pred, media, manifest.artifactType)
-        val jsonContent = if (kind != "cache" && layer.size in 1..MAX_ATTESTATION_BYTES &&
-            (media.contains("json") || media.contains("in-toto") || pred != null)
-        ) {
+        val jsonContent = if (isJsonAttestationBlob(kind, layer.size, media, pred)) {
             fetchTextBlob(client, repo, layer.digest)
         } else {
             null
         }
         AttestationBlob(kind = kind, mediaType = media, predicateType = pred, digest = layer.digest.toString(), jsonContent = jsonContent)
+    }
+
+    private fun isJsonAttestationBlob(kind: String, layerSize: Long, media: String, predicateType: String?): Boolean {
+        if (kind == "cache" || layerSize !in 1..MAX_ATTESTATION_BYTES) return false
+        return media.contains("json") || media.contains("in-toto") || predicateType != null
     }
 
     private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest): String? = runCatching {

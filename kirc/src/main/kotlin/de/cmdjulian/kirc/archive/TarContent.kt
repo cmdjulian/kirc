@@ -129,10 +129,8 @@ internal class TarContent private constructor(
             cursor.also { cursor = null }
         }
         val pass = try {
-            if (previous != null &&
-                (previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset))
-            ) {
-                previous
+            if (canReusePass(previous, entry, offset)) {
+                previous!!
             } else {
                 // the wanted data is behind the cursor: start over
                 previous?.close()
@@ -203,7 +201,7 @@ internal class TarContent private constructor(
                     val entry = tar.nextEntry ?: break
                     val dataOffset = raw.count
                     val name = normalize(entry.name)
-                    if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
+                    if (exceedsEntryLimit(entry)) tooManyEntries()
                     when {
                         entry.isSymbolicLink || entry.isLink -> entries[name] =
                             TarEntry(name, 0, ordinal, -1, linkTarget(entry, name), EMPTY)
@@ -233,7 +231,7 @@ internal class TarContent private constructor(
             while (true) {
                 val entry = pass.next() ?: break
                 val name = normalize(entry.name)
-                if (entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)) tooManyEntries()
+                if (exceedsEntryLimit(entry)) tooManyEntries()
                 // a name written again (tar append semantics) means its last entry: drop what an earlier one kept
                 if (entry.isFile || entry.isLink || entry.isSymbolicLink) metadata.remove(name)?.let { kept -= it.size }
                 when {
@@ -271,6 +269,14 @@ internal class TarContent private constructor(
      */
     private fun sparseEntry(name: String, entry: TarArchiveEntry, ordinal: Int) =
         TarEntry(name, entry.realSize, ordinal, -1, null, EMPTY, sparse = true)
+
+    private fun canReusePass(previous: Pass?, entry: TarEntry, offset: Long): Boolean {
+        if (previous == null) return false
+        return previous.ordinal < entry.ordinal || (previous.ordinal == entry.ordinal && previous.position <= offset)
+    }
+
+    private fun exceedsEntryLimit(entry: TarArchiveEntry): Boolean =
+        entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)
 
     private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
 

@@ -17,9 +17,6 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.NoSuchFileException
 import kotlin.system.exitProcess
 
-internal class CliExecutionError(message: String, statusCode: Int = 1) :
-    PrintMessage("kirc: $message", statusCode = statusCode, printError = true)
-
 /**
  * `kirc`, a Skopeo/crane-style registry CLI built on `kirc`, `kirc-kotlin`, `kirc-coroutines`, and Clikt.
  */

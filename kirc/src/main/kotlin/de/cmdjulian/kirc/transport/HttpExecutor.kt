@@ -102,7 +102,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             }
             val response = executeWithRetries(toSend, retryPostSend)
 
-            if (response.status == 401 && auth != null && sameOrigin && !authRetried) {
+            if (auth != null && shouldHandleUnauthorized(response.status, sameOrigin, authRetried)) {
                 val retryScopes = try {
                     auth.authorizer.unauthorized(toSend, response, auth.registry, scopes)
                 } catch (e: Throwable) {
@@ -174,6 +174,9 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             else -> UnexpectedStatusException(message, status, errors)
         }
     }
+
+    private fun shouldHandleUnauthorized(status: Int, sameOrigin: Boolean, authRetried: Boolean): Boolean =
+        status == 401 && sameOrigin && !authRetried
 
     private fun executeWithRetries(request: HttpRequest, retryPostSend: Boolean): HttpResponse {
         var attempt = 1

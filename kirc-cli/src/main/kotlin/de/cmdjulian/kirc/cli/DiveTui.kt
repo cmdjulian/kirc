@@ -761,8 +761,8 @@ internal object DiveTui {
             if (parts.size == 2) {
                 val rows = parts[0].toIntOrNull()
                 val cols = parts[1].toIntOrNull()
-                if (rows != null && cols != null && rows > 0 && cols > 0) {
-                    return cols to rows
+                if ((rows ?: 0) > 0 && (cols ?: 0) > 0) {
+                    return cols!! to rows!!
                 }
             }
         }

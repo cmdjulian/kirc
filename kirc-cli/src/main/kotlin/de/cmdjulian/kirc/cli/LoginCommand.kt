@@ -93,7 +93,7 @@ internal class LoginCommand(
         }
 
         val stored = storedCredentials(config, registry, helperName)
-        if (username == null && password == null && !passwordStdin && tryStored(registry, stored, effectiveQuiet)) {
+        if (hasNoExplicitCredentials() && tryStored(registry, stored, effectiveQuiet)) {
             val storedUser = when (stored) {
                 is Credentials.Basic -> stored.username
                 is Credentials.IdentityToken -> stored.username.orEmpty()
@@ -139,6 +139,8 @@ internal class LoginCommand(
     }
 
     /** Whether the registry accepts the [stored] credentials; rejected ones fall back to asking, like Docker. */
+    private fun hasNoExplicitCredentials(): Boolean = username == null && password == null && !passwordStdin
+
     private suspend fun tryStored(registry: Registry, stored: Credentials, effectiveQuiet: Boolean): Boolean {
         val user = when (stored) {
             is Credentials.Basic -> stored.username

@@ -216,8 +216,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val digest = response.headers["Docker-Content-Digest"]?.let { Digest.parseOrNull(it.trim()) }
         val mediaType = Protocol.mediaType(response.headers["Content-Type"])
         val size = response.headers["Content-Length"]?.toLongOrNull()
-        if (digest != null && reference.digest != null && digest.algorithm == reference.digest.algorithm && digest != reference.digest) {
-            throw DigestMismatchException(reference.digest, digest)
+        if (isMismatchedExpectedDigest(digest, reference.digest)) {
+            throw DigestMismatchException(reference.digest!!, digest!!)
         }
         if (digest != null && mediaType != null && size != null) return Descriptor(mediaType, reference.digest ?: digest, size)
         return try {
@@ -227,6 +227,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             null
         }
     }
+
+    private fun isMismatchedExpectedDigest(actual: Digest?, expected: Digest?): Boolean =
+        actual != null && expected != null && actual.algorithm == expected.algorithm && actual != expected
 
     /**
      * Fetches the manifest [reference] points to (by digest if it has one, else by tag), accepting Docker and OCI

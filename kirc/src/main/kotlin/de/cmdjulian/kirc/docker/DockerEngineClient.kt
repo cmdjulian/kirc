@@ -327,6 +327,9 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
 
     override fun read(): Int = if (read(single, 0, 1) == -1) -1 else single[0].toInt() and 0xFF
 
+    private fun isHexSizeField(sizeField: String): Boolean =
+        sizeField.isNotEmpty() && sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+
     override fun read(b: ByteArray, off: Int, len: Int): Int {
         if (len == 0) return 0
         if (eof) return -1
@@ -335,7 +338,7 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
             val sizeField = sizeLine.substringBefore(';').trim()
             // toInt(16) alone accepts a leading sign; a negative size would later blow up as an
             // IndexOutOfBoundsException in read(), escaping every IOException mapping.
-            if (sizeField.isEmpty() || !sizeField.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            if (!isHexSizeField(sizeField)) {
                 throw IOException("malformed chunk size: $sizeLine")
             }
             val size = try {

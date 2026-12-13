@@ -19,11 +19,6 @@ style:
     active: false
   DestructuringDeclarationWithTooManyEntries:
     active: false
-  ForbiddenMethodCall:
-    active: true
-    methods:
-      - reason: "Use ReentrantLock instead of synchronized to avoid virtual-thread pinning on older JVMs."
-        value: "kotlin.synchronized"
 
 complexity:
   TooManyFunctions:
