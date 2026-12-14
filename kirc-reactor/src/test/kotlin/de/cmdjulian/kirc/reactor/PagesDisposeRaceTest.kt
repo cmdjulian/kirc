@@ -9,8 +9,8 @@ import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
 import io.kotest.assertions.withClue
-import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
