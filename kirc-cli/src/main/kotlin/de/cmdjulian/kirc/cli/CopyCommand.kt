@@ -131,7 +131,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         dest is ImageLocation.RegistryRefLoc ->
             pushToRegistry(src, dest, settings)
 
-        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
+        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc && loadsArchiveAsIs(src, dest) ->
             loadArchiveToDaemon(src, settings.quiet)
 
         src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc ->
@@ -266,14 +266,26 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             copyReceipt("pushed", result)
         }
 
+    /**
+     * Whether the archive file can be sent to the daemon unchanged: no image selector, no `--platform` / `--all`, and
+     * its only image already carries exactly the destination name. Anything else (and stdin or a pipe, which can be
+     * read only once) goes through [copyLocal], which loads the selected image and platforms under `dest.reference`.
+     */
+    private suspend fun loadsArchiveAsIs(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): Boolean {
+        val selects = src.tag != null || platform.platforms.isNotEmpty() || all
+        if (selects || isOnePassPath(src.path)) return false
+        return withArchive(src.path) { archive ->
+            val image = archive.images().singleOrNull()
+            image != null &&
+                image.reference == dest.reference &&
+                image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
+        }
+    }
+
     private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
         connectDaemon().use { daemon ->
-            if (src.path == STDIN_STDOUT_PATH) {
-                daemon.load(System.`in`)
-            } else {
-                Files.newInputStream(src.path).use { input ->
-                    daemon.load(input)
-                }
+            Files.newInputStream(src.path).use { input ->
+                daemon.load(input)
             }
         }
         if (!effectiveQuiet) {

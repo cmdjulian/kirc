@@ -247,6 +247,11 @@ DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/rena
 expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
 "$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
 expect '"Architecture": "amd64"' "$work/dind-inspect.json"
+# an archive is loaded under the destination name too, not under the name stored in it
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$work/image.tar" "docker-daemon:smoke/from-archive:1" 2> "$work/dind-archive.txt"
+expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
+expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
 
 step "completion"
 "$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
