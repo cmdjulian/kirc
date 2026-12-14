@@ -167,14 +167,15 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         val status = response.status
         val message = buildString {
             append(request).append(": ").append(status)
+            // the registry's text is untrusted: strip control characters (terminal escapes, forged log lines) and cap it
             if (errors.isNotEmpty()) {
                 append(": ").append(
-                    errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() },
+                    errorSummary(errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() }),
                 )
             } else if (redact) {
                 oauthErrorCode(body)?.let { append(": ").append(it) }
             } else if (body.isNotEmpty()) {
-                append(": ").append(body.decodeToString().take(200).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim())
+                append(": ").append(errorSummary(body.decodeToString()))
             }
         }
         return when (status) {
@@ -184,6 +185,11 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             429 -> RateLimitedException(message, status, errors, retryAfter(response.headers))
             else -> UnexpectedStatusException(message, status, errors)
         }
+    }
+
+    private fun errorSummary(text: String): String {
+        val clean = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+        return if (clean.length > ERROR_SUMMARY_LIMIT) clean.take(ERROR_SUMMARY_LIMIT).trimEnd() + "…" else clean
     }
 
     private fun shouldHandleUnauthorized(status: Int, sameOrigin: Boolean, authRetried: Boolean): Boolean =
@@ -505,6 +511,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private const val DISCARD_LIMIT = 64 * 1024
         private const val BYTES_TRACKING_THRESHOLD = 64 * 1024
+        private const val ERROR_SUMMARY_LIMIT = 200
 
         /** Reads a little of the body so the connection can be reused, then closes it. */
         fun discard(response: HttpResponse) {
