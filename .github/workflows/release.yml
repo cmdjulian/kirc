@@ -70,8 +70,14 @@ jobs:
           # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Build native CLI
-        # -O3, -march and the libc are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level and the libc
-        run: ./gradlew :kirc-cli:nativeCompile -PnativeMarch=${{ matrix.march }} -PnativeLibc=${{ matrix.libc }}
+        # -O3, -march and the libc are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level and the libc.
+        # A release passes its tag's version: git describe picks the older tag when two tags share a commit
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        run: |
+          ./gradlew :kirc-cli:nativeCompile -PnativeMarch=${{ matrix.march }} -PnativeLibc=${{ matrix.libc }} \
+            ${RELEASE_TAG:+-Pversion="${RELEASE_TAG#v}"}
       - name: Stage binary artifact
         shell: bash
         run: cp "${{ matrix.binary }}" "${{ matrix.asset }}"
@@ -110,7 +116,9 @@ jobs:
           # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Build fat JAR and executable JVM binary
-        run: ./gradlew :kirc-cli:fatJar :kirc-cli:executableJar
+        env:
+          RELEASE_TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        run: ./gradlew :kirc-cli:fatJar :kirc-cli:executableJar ${RELEASE_TAG:+-Pversion="${RELEASE_TAG#v}"}
       - name: Stage fat JAR artifacts
         shell: bash
         run: |
