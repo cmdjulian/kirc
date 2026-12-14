@@ -240,13 +240,14 @@ internal interface LoginIo {
 /**
  * The registry of a `login` / `logout` argument, accepting what `docker login` accepts: a registry name, `docker://`
  * references, and URLs like `https://ghcr.io` or `https://index.docker.io/v1/` (scheme and path stripped like Docker's
- * `ConvertToHostname`).
+ * `ConvertToHostname`). Every Docker Hub host name (`docker.io`, `index.docker.io`, `registry-1.docker.io`, any case)
+ * is [Registry.DOCKER_HUB], so login, logout and the lookups all use the Docker Hub key.
  *
  * @throws IllegalArgumentException if the argument names no valid registry
  */
 internal fun registryArgument(raw: String): Registry {
-    val host = raw.removePrefix("docker://").removePrefix("https://").removePrefix("http://").substringBefore('/')
-    return Registry(host)
+    val key = DockerConfig.normalizeKey(raw.removePrefix("docker://"))
+    return if (key == DockerConfig.DOCKER_HUB_KEY) Registry.DOCKER_HUB else Registry(key)
 }
 
 private suspend fun verifyAgainstRegistry(registry: Registry, creds: Credentials, insecure: Boolean) {

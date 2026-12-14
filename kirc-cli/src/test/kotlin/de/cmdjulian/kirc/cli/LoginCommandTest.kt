@@ -210,6 +210,21 @@ class LoginCommandTest {
         DockerConfig.load(file).auths.keys.toList() shouldContainExactlyInAnyOrder listOf(DockerConfig.DOCKER_HUB_KEY, "reg.example")
     }
 
+    // V128: Docker Hub aliases were stored under the Hub key, but looked up under their own name.
+    @Test
+    fun `Docker Hub aliases log in to Docker Hub`(@TempDir dir: Path) {
+        val file = authfile(dir)
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "registry-1.docker.io")
+        val io = FakeIo()
+
+        login(io, registry, "--authfile", file.toString(), "Docker.io")
+
+        io.prompts.shouldBeEmpty()
+        io.stdout.shouldContainExactly("Authenticating with existing credentials... [Username: bob]", "Login Succeeded")
+        DockerConfig.load(file).auths.keys.toList().shouldContainExactly(DockerConfig.DOCKER_HUB_KEY)
+    }
+
     private fun writeHelper(dir: Path): Path {
         val bin = Files.createDirectories(dir.resolve("bin"))
         val script = bin.resolve("docker-credential-fake")
