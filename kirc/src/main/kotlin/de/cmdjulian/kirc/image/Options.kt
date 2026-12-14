@@ -115,6 +115,9 @@ public sealed interface ExportOption {
         /**
          * Writes [reference] into the archive's `manifest.json` (`RepoTags`), `repositories`, and `index.json`
          * annotations while still pulling from the source reference. Only valid when exporting a single image.
+         *
+         * @throws IllegalArgumentException if [reference]'s name does not parse back to it (a registry like `registry`,
+         *   see [ImageReference])
          */
         @JvmStatic
         public fun savedAs(reference: ImageReference): ExportOption = SavedAs(reference)
@@ -189,7 +192,9 @@ internal class DestinationClient(val client: RegistryClient) : CopyOption {
 }
 
 internal class SavedAs private constructor(val familiarName: String, val fullName: String, val tag: Tag?) : ExportOption {
-    constructor(reference: ImageReference) : this(reference.familiarName, reference.toString(), reference.tag)
+    constructor(reference: ImageReference) : this(reference.familiarName, reference.toString(), reference.tag) {
+        reference.requireSavableName()
+    }
 
     // like `docker save` of a local image: Docker files a registry-less name under Docker Hub, and the containerd image
     // store names the image after the fully qualified `io.containerd.image.name`, so it is written qualified

@@ -53,6 +53,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     @Throws(IOException::class, InterruptedException::class)
     public fun source(image: ImageReference): DaemonImageSource {
         checkOpen()
+        image.requireSavableName()
         val path = "/images/${encode(image.familiarString)}/get"
         val response = engine.request("GET", path)
         return response.use { res ->
@@ -247,6 +248,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     @Throws(InterruptedException::class)
     public fun exists(image: ImageReference): Boolean {
         checkOpen()
+        image.requireSavableName()
         val path = "/images/${encode(image.familiarString)}/json"
         return engine.request("GET", path).use { res ->
             when (res.status) {
@@ -265,6 +267,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
     @Throws(InterruptedException::class)
     public fun remove(image: ImageReference, force: Boolean = false) {
         checkOpen()
+        image.requireSavableName()
         val path = "/images/${encode(image.familiarString)}?force=$force"
         engine.request("DELETE", path).use { res ->
             if (res.status !in 200..299) throw engine.errorOf("DELETE", path, res)

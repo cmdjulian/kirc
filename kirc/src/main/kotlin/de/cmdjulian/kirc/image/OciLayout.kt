@@ -173,6 +173,7 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
     }
 
     override fun finish(reference: ImageReference, root: Descriptor) {
+        reference.requireSavableName()
         createLayout()
         withDirectoryLock(directory) {
             val indexFile = directory.resolve(OciLayout.INDEX_FILE)

@@ -66,6 +66,8 @@ internal class ArchiveWriter(
      * @throws IllegalArgumentException in the LEGACY format if an image has no container image, before anything is written
      */
     fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
+        // the archive names the images after their references, unless saved under another name (checked by SavedAs)
+        if (options.savedAs == null) images.forEach { it.reference.requireSavableName() }
         val platformImages = images.associateWith { platformImages(it) }
         if (options.format == ArchiveFormat.LEGACY) {
             platformImages.entries.firstOrNull { it.value.isEmpty() }?.let { (image, _) ->

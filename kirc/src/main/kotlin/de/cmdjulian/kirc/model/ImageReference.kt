@@ -18,7 +18,11 @@ import de.cmdjulian.kirc.InvalidReferenceException
  * `docker.io/library/ubuntu@sha256:…` like Docker's `WithDigest`, not `…:latest@sha256:…`.
  *
  * [toString] returns the fully qualified form, which parses back to an equal reference. [familiarName] and
- * [familiarString] return the short forms the Docker CLI prints.
+ * [familiarString] return the short forms the Docker CLI prints. The one exception is a registry that is a single
+ * lowercase label other than `localhost` (e.g. an in-cluster `registry`): no string form names it, so
+ * `registry/team/app:1` parses as `docker.io/registry/team/app:1`. kirc therefore refuses to save such a reference by
+ * name (into an OCI layout or archive, or for the Docker daemon) with an [IllegalArgumentException]; give the registry
+ * a `.` or a port instead (`registry.local`, `registry:443`).
  *
  * The `(String)` constructor and the static [parse] make the class bindable by Spring and Jackson.
  *
@@ -104,6 +108,20 @@ public class ImageReference private constructor(parts: Parts) {
 
     /** The fully qualified reference, e.g. `docker.io/library/ubuntu:22.04`. */
     override fun toString(): String = name + suffix()
+
+    /**
+     * Throws [IllegalArgumentException] unless [toString] and [familiarString] parse back to this reference, so it can
+     * be saved by name (OCI layout, archive, Docker daemon) and read back as the same image.
+     */
+    internal fun requireSavableName() {
+        for (form in listOf(toString(), familiarString)) {
+            val back = parseOrNull(form)
+            require(back == this) {
+                "$this cannot be saved by name: $form reads back as ${back ?: "an invalid reference"}; " +
+                    "name the registry with a '.' or a port (e.g. registry.local or registry:443)"
+            }
+        }
+    }
 
     private fun suffix(): String = (if (tag != null) ":$tag" else "") + (if (digest != null) "@$digest" else "")
 
