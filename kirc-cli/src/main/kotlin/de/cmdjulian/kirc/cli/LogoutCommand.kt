@@ -22,10 +22,16 @@ import java.nio.file.Path
  * could not be erased are reported and the command fails instead of claiming success; the entries of the auth file are
  * removed anyway, also for a single registry.
  *
+ * A registry without credentials in the auth file and without a credential helper is reported as not logged in
+ * (`loggedOut: false`), and the auth file is not written.
+ *
+ * @param out prints a line of output (replaceable in tests)
  * @param credentialHelper creates the [CredentialHelper] of a helper name (replaceable in tests)
  */
-internal class LogoutCommand(private val credentialHelper: (String) -> CredentialHelper = CredentialHelper::of) :
-    CoreSuspendingCliktCommand(name = "logout") {
+internal class LogoutCommand(
+    private val out: (String) -> Unit = ::println,
+    private val credentialHelper: (String) -> CredentialHelper = CredentialHelper::of,
+) : CoreSuspendingCliktCommand(name = "logout") {
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val all: Boolean by option("-a", "--all", help = "Remove credentials for all registries").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
@@ -60,17 +66,24 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
                 e
             }
         }
-        config.toBuilder().removeAuth(key).build().write(targetFile)
+        val updated = config.toBuilder().removeAuth(key).build()
+        val removedFromFile = updated != config
+        if (removedFromFile) updated.write(targetFile)
         if (helperFailure != null) {
-            throw CliExecutionError(
-                "removed the credentials of ${registry.value} in $targetFile, but these credentials could not be removed:\n" +
-                    "  $key: ${helperFailure.message}",
-            )
+            val removed = if (removedFromFile) "removed the credentials of ${registry.value} in $targetFile, but " else ""
+            throw CliExecutionError("${removed}these credentials could not be removed:\n  $key: ${helperFailure.message}")
         }
+        // A helper cannot tell whether it held credentials (erase ignores missing ones), so an erase counts.
+        val loggedOut = removedFromFile || helperName != null
         if (isJson) {
-            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = registry.value, all = false)))
+            out(
+                CliJson.encodeToString(
+                    LogoutOutput.serializer(),
+                    LogoutOutput(registry = registry.value, all = false, loggedOut = loggedOut),
+                ),
+            )
         } else if (!effectiveQuiet) {
-            println("Removing login credentials for ${registry.value}")
+            out(if (loggedOut) "Removing login credentials for ${registry.value}" else "Not logged in to ${registry.value}")
         }
     }
 
@@ -113,9 +126,9 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
             )
         }
         if (isJson) {
-            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = null, all = true)))
+            out(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = null, all = true)))
         } else if (!effectiveQuiet) {
-            println("Removed login credentials for all registries")
+            out("Removed login credentials for all registries")
         }
     }
 

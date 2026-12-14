@@ -5,9 +5,11 @@ import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -116,6 +118,28 @@ class LogoutCommandTest {
         error.message shouldContain "ghcr.io"
         error.message shouldContain "docker-credential-missing"
         DockerConfig.load(authfile).auths.keys shouldContainExactlyInAnyOrder listOf("quay.io")
+    }
+
+    // V107: logout of a registry without stored credentials created or rewrote the file and reported loggedOut=true.
+    @Test
+    fun `logout of a registry without credentials neither writes the file nor claims success`(@TempDir dir: Path): Unit = runBlocking {
+        val missing = dir.resolve("absent/config.json")
+        val lines = mutableListOf<String>()
+
+        LogoutCommand(out = { lines += it }).parse(listOf("--json", "--authfile", missing.toString(), "ghcr.io"))
+
+        Files.exists(missing.parent).shouldBeFalse()
+        CliJson.decodeFromString(LogoutOutput.serializer(), lines.single()) shouldBe LogoutOutput("ghcr.io", all = false, loggedOut = false)
+
+        val existing = dir.resolve("config.json")
+        val content = """{ "auths": { "https://quay.io": {"auth": "dTpw"} } }"""
+        Files.writeString(existing, content)
+        lines.clear()
+
+        LogoutCommand(out = { lines += it }).parse(listOf("--authfile", existing.toString(), "ghcr.io"))
+
+        Files.readString(existing) shouldBe content
+        lines.single() shouldBe "Not logged in to ghcr.io"
     }
 
     private fun erased(bin: Path, name: String): List<String> =
