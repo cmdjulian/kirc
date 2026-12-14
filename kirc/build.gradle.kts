@@ -179,6 +179,21 @@ dependencies {
     "resourceTestImplementation"(sourceSets.test.get().output)
 }
 
+// The BlockHound session listener of the facade modules' blockingTest task (see blockingGuard in the root build).
+// A source set of its own: test and nativeTest must not load it, and only blockingTest has BlockHound.
+val blockingTestSourceSet: SourceSet = sourceSets.create("blockingTest")
+idea {
+    module {
+        testSources.from(kotlin.sourceSets["blockingTest"].kotlin.srcDirs)
+        testResources.from(blockingTestSourceSet.resources.srcDirs)
+    }
+}
+dependencies {
+    "blockingTestImplementation"(libs.blockhound)
+    "blockingTestImplementation"(platform(libs.junit.bom))
+    "blockingTestImplementation"(libs.junit.platform.launcher)
+}
+
 // -Pkirc.resource.divisor=N divides the resource tests' layer sizes (CI: the registries keep ~25 GiB in memory otherwise)
 val resourceDivisor = providers.gradleProperty("kirc.resource.divisor").getOrElse("1")
 

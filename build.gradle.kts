@@ -26,6 +26,8 @@ val publishedModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-rea
 
 // Modules whose main code must run in a native image without reachability metadata (docs/v2-plan.md, "GraalVM").
 val nativeModules = setOf("kirc", "kirc-kotlin", "kirc-coroutines", "kirc-reactor")
+// the facades whose tests run a second time under BlockHound (blockingTest, see blockingGuard)
+val blockingGuardModules = setOf("kirc-coroutines", "kirc-reactor")
 
 // JitPack serves the modules as com.github.cmdjulian.kirc:<module>; publishing them with that group on JitPack keeps the
 // dependencies between the modules' POMs resolvable there.
@@ -188,6 +190,12 @@ subprojects {
     if (name in nativeModules) {
         pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
             reflectionGuard()
+        }
+    }
+
+    if (name in blockingGuardModules) {
+        pluginManager.withPlugin("org.jetbrains.kotlin.jvm") {
+            blockingGuard()
         }
     }
 
@@ -380,6 +388,54 @@ tasks.register("buildChecksTest") {
 fun Project.testTmpDir(task: String): File {
     val checkout = Integer.toHexString(rootDir.absolutePath.hashCode())
     return File(System.getProperty("java.io.tmpdir"), "kirc-test-$checkout/$name/$task")
+}
+
+/**
+ * Blocking guard: `blockingTest` runs the facade module's tests a second time with BlockHound installed (JVM only, a
+ * Java agent; the listener is kirc's `blockingTest` source set). The test thread counts as a thread that must not block,
+ * like the worker threads of `Dispatchers.Default` (kotlinx-coroutines-debug's integration) and Reactor's non-blocking
+ * schedulers, and the run fails when kirc's main code blocks one of them, for example a `close()` or a cleanup on cancel
+ * that waits on the caller's thread instead of a virtual thread. Blocking calls of the tests themselves are ignored.
+ */
+fun Project.blockingGuard() {
+    val test = tasks.named<Test>("test")
+    val kircProject = project(":kirc")
+    // kirc's blockingTest source set, by path: this runs before the facade's build script has evaluated kirc
+    val kircBuild = kircProject.layout.buildDirectory
+    val listener = files(kircBuild.dir("classes/kotlin/blockingTest"), kircBuild.dir("resources/blockingTest"))
+        .builtBy(":kirc:blockingTestClasses")
+    val blockingRuntime = configurations.create("blockingTestRuntime") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+    }
+    dependencies {
+        blockingRuntime.name(rootProject.libs.blockhound)
+        blockingRuntime.name(rootProject.libs.kotlinx.coroutines.debug)
+    }
+    // the test classes of this module and of kirc (the facades' tests use kirc's test helpers), and the listener
+    val testClassDirs = listOf(project, kircProject).flatMap { p ->
+        listOf("kotlin", "java").map { p.layout.buildDirectory.dir("classes/$it/test").get().asFile }
+    } + kircBuild.dir("classes/kotlin/blockingTest").get().asFile
+    val blockingTest = tasks.register<Test>("blockingTest") {
+        group = "verification"
+        description = "Runs the tests with BlockHound: fails if kirc blocks a thread that must not block (see blockingGuard)."
+        testClassesDirs = test.get().testClassesDirs
+        classpath = test.get().classpath + listener + blockingRuntime
+        // not the temporary directory of test, which runs next to it: blockingTest has its own (see subprojects)
+        systemProperties(test.get().systemProperties.filterKeys { it != "java.io.tmpdir" })
+        systemProperty("kirc.blockhound", "true")
+        systemProperty("kirc.blockhound.testClassDirs", testClassDirs.joinToString(File.pathSeparator) { it.absolutePath })
+        // BlockHound instruments JDK classes through a dynamically loaded agent (ByteBuddy)
+        jvmArgs("-XX:+AllowRedefinitionToAddDeleteMethods", "-XX:+EnableDynamicAgentLoading")
+        shouldRunAfter(test)
+    }
+    // coverage comes from test; the instrumented classes would not change it
+    pluginManager.withPlugin("org.jetbrains.kotlinx.kover") {
+        configure<KoverProjectExtension> {
+            currentProject { instrumentation { disabledForTestTasks.add("blockingTest") } }
+        }
+    }
+    tasks.named("check") { dependsOn(blockingTest) }
 }
 
 /**

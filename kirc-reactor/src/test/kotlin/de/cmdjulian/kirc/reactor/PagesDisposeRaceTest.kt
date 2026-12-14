@@ -15,6 +15,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty
 import org.reactivestreams.Subscription
 import reactor.core.publisher.BaseSubscriber
 import reactor.core.publisher.Hooks
@@ -56,7 +57,10 @@ class PagesDisposeRaceTest {
         }
     }
 
+    // its schedule hook runs the facade's virtual-thread task inline on the test thread, which the BlockHound run treats
+// as a thread that must not block
     @Test
+    @DisabledIfSystemProperty(named = "kirc.blockhound", matches = "true")
     fun `cancelling tagPages aborts the running fetch of the next page even if the first fetch finished early`() {
         val page2Started = CountDownLatch(1)
         val page2Aborted = CountDownLatch(1)
