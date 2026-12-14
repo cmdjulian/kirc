@@ -5,6 +5,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.DisabledInNativeImage
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
@@ -17,6 +18,7 @@ import java.util.concurrent.TimeUnit
  */
 class ProgressRendererTtyTest {
     @Test
+    @DisabledInNativeImage // starts a JVM with the test classpath
     fun `progress written to a redirected stderr is plain although stdin and stdout are a terminal`(@TempDir dir: Path) {
         val log = dir.resolve("progress.log")
 
@@ -29,6 +31,7 @@ class ProgressRendererTtyTest {
     }
 
     @Test
+    @DisabledInNativeImage // starts a JVM with the test classpath
     fun `live progress lines are clipped to a narrow terminal so redraws do not wrap`() {
         val output = runInTerminal("stty cols 40 rows 24; exec ${javaCommand()}")
 

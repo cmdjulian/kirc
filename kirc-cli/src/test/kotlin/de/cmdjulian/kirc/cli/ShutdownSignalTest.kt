@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.condition.DisabledInNativeImage
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.io.TempDir
@@ -18,6 +19,7 @@ import java.util.concurrent.TimeUnit
 
 /** Runs the CLI's `main` in its own JVM and stops it with a real signal, as `docker stop`, `timeout` or Ctrl+C do. */
 @EnabledOnOs(OS.LINUX, OS.MAC)
+@DisabledInNativeImage // starts a JVM with the test classpath
 class ShutdownSignalTest {
     @ParameterizedTest(name = "SIG{0} exits {1} with an interrupted JSON error")
     @CsvSource("INT, 130", "TERM, 143")
