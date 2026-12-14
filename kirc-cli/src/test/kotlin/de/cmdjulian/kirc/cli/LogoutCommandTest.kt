@@ -101,6 +101,23 @@ class LogoutCommandTest {
         DockerConfig.load(authfile).auths.shouldBeEmpty()
     }
 
+    // V106: a failing helper erase aborted single-registry logout before the plaintext entry was removed.
+    @Test
+    fun `logout removes the plaintext entry even if the helper cannot erase`(@TempDir dir: Path): Unit = runBlocking {
+        val bin = Files.createDirectories(dir.resolve("bin"))
+        val authfile = dir.resolve("config.json")
+        Files.writeString(authfile, """{"auths": {"ghcr.io": {"auth": "dTpw"}, "quay.io": {"auth": "dTpw"}}, "credsStore": "missing"}""")
+
+        val error = shouldThrow<CliExecutionError> {
+            LogoutCommand { CredentialHelper.builder(it).searchPath(bin.toString()).build() }
+                .parse(listOf("--authfile", authfile.toString(), "ghcr.io"))
+        }
+
+        error.message shouldContain "ghcr.io"
+        error.message shouldContain "docker-credential-missing"
+        DockerConfig.load(authfile).auths.keys shouldContainExactlyInAnyOrder listOf("quay.io")
+    }
+
     private fun erased(bin: Path, name: String): List<String> =
         bin.resolve("$name.erased").let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }
 

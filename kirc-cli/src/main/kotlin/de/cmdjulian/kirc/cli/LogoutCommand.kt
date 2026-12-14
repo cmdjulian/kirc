@@ -19,7 +19,8 @@ import java.nio.file.Path
  *
  * With `--all`, every registry key in `auths` and `credHelpers` is erased from its helper, and every server URL the
  * `credsStore` helper [lists][CredentialHelper.list] is erased from it, like `podman logout --all`. Credentials that
- * could not be erased are reported and the command fails instead of claiming success.
+ * could not be erased are reported and the command fails instead of claiming success; the entries of the auth file are
+ * removed anyway, also for a single registry.
  *
  * @param credentialHelper creates the [CredentialHelper] of a helper name (replaceable in tests)
  */
@@ -46,11 +47,26 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
         }
         val raw = registryRaw ?: throw UsageError("specify REGISTRY or --all")
         val registry = registryArgument(raw)
+        val key = DockerConfig.registryKey(registry)
         val helperName = config.credentialHelper(registry)
-        if (helperName != null) {
-            credentialHelper(helperName).erase(DockerConfig.registryKey(registry))
+        // The file entry is removed even if the helper fails, so no plaintext password stays behind.
+        val helperFailure = if (helperName == null) {
+            null
+        } else {
+            try {
+                credentialHelper(helperName).erase(key)
+                null
+            } catch (e: CredentialsException) {
+                e
+            }
         }
-        config.toBuilder().removeAuth(DockerConfig.registryKey(registry)).build().write(targetFile)
+        config.toBuilder().removeAuth(key).build().write(targetFile)
+        if (helperFailure != null) {
+            throw CliExecutionError(
+                "removed the credentials of ${registry.value} in $targetFile, but these credentials could not be removed:\n" +
+                    "  $key: ${helperFailure.message}",
+            )
+        }
         if (isJson) {
             println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = registry.value, all = false)))
         } else if (!effectiveQuiet) {
