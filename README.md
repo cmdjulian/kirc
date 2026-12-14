@@ -399,7 +399,8 @@ kirc requires **no reachability metadata** (explicit `kotlinx-serialization` ser
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.
-- Bounded zstd decoder window (`ArchiveOption.maxZstdWindow`, default 128 MiB) and at most 2 concurrent zstd encoders on push.
+- Bounded zstd decoder window (`ArchiveOption.maxZstdWindow`, default 128 MiB; frames announcing a window above
+  8 MiB, as `zstd --long` writes them, are not supported) and at most 2 concurrent zstd encoders on push.
 - Transfers run on virtual threads; the HTTP transport uses a small on-demand `HttpClient` pool.
 - Verified by `resourceTest` / `nativeResourceTest` (2.75 GiB image in a 48 MiB heap with zero leaked files, descriptors, or threads).
 

@@ -7,7 +7,8 @@ import java.io.InputStream
 /**
  * Follows the frame structure of a zstd stream as it passes (RFC 8878: frame headers, block headers, checksums and
  * skippable frames) and throws [CorruptArchiveException] as soon as a frame header announces a window larger than
- * [maxWindow], before the decoder sees it and allocates the window. Skippable frames (e.g. the table of contents of
+ * [maxWindow], before the decoder sees it and allocates the window, and as soon as a compressed block follows a window
+ * descriptor above the 8 MiB the decoder supports. Skippable frames (e.g. the table of contents of
  * `zstd:chunked` layers) are dropped, because the decoder does not support them. Streams it cannot follow pass
  * unchanged; the decoder rejects them.
  */
@@ -22,6 +23,9 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
     private var afterSkip = State.MAGIC
     private var descriptor = 0
     private var checksum = false
+
+    /** The window of the current frame if the decoder cannot decode its compressed blocks, else 0. */
+    private var unsupportedWindow = 0L
 
     private val chunk = ByteArray(Compression.BUFFER_SIZE)
     private val output = ByteArray(Compression.BUFFER_SIZE + 4)
@@ -149,21 +153,7 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
 
             State.HEADER -> frameHeader()
 
-            State.BLOCK -> {
-                val block = le(0, 3).toInt()
-                val last = block and 1 != 0
-                val size = (block ushr 3).toLong()
-                val content = when ((block ushr 1) and 3) {
-                    0, 2 -> size
-                    1 -> 1L
-                    else -> return next(State.PASS)
-                }
-                when {
-                    !last -> skipThen(content, false, State.BLOCK, 3)
-                    checksum -> skipThen(content, false, State.CHECKSUM, 4)
-                    else -> skipThen(content, false, State.MAGIC, 4)
-                }
-            }
+            State.BLOCK -> blockHeader()
 
             State.CHECKSUM -> next(State.MAGIC, 4)
 
@@ -171,9 +161,35 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
         }
     }
 
+    /** A block header is complete (in [header]): steps over the block, or fails for a window the decoder rejects. */
+    private fun blockHeader() {
+        val block = le(0, 3).toInt()
+        val last = block and 1 != 0
+        val size = (block ushr 3).toLong()
+        val type = (block ushr 1) and 3
+        if (type == COMPRESSED_BLOCK && unsupportedWindow > 0) {
+            // what `zstd --long` and `--ultra` write
+            throw CorruptArchiveException(
+                "zstd window of ${unsupportedWindow shr 20} MiB is not supported, at most ${MAX_DECODER_WINDOW shr 20} MiB " +
+                    "(compressed with zstd --long or --ultra?)",
+            )
+        }
+        val content = when (type) {
+            0, 2 -> size
+            1 -> 1L
+            else -> return next(State.PASS)
+        }
+        when {
+            !last -> skipThen(content, false, State.BLOCK, 3)
+            checksum -> skipThen(content, false, State.CHECKSUM, 4)
+            else -> skipThen(content, false, State.MAGIC, 4)
+        }
+    }
+
     /** The frame header is complete (in [header], after the descriptor byte): checks its window. */
     private fun frameHeader() {
-        val window = if (descriptor and 0x20 != 0) {
+        val singleSegment = descriptor and 0x20 != 0
+        val window = if (singleSegment) {
             // single segment: the window is the content size
             val dictionary = DICTIONARY_SIZES[descriptor and 0x03]
             when (descriptor ushr 6) {
@@ -190,6 +206,8 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
         if (window !in 0..maxWindow) {
             throw CorruptArchiveException("zstd window of ${window shr 20} MiB exceeds the limit of ${maxWindow shr 20} MiB")
         }
+        // the decoder rejects compressed blocks of larger window descriptors (a single segment has none)
+        unsupportedWindow = if (!singleSegment && window > MAX_DECODER_WINDOW) window else 0
         next(State.BLOCK, 3)
     }
 
@@ -203,5 +221,9 @@ internal class ZstdWindowGuard(private val input: InputStream, private val maxWi
         const val ZSTD_MAGIC = 0xFD2FB528L
         const val SKIPPABLE_MAGIC = 0x184D2A50L
         val DICTIONARY_SIZES = intArrayOf(0, 1, 2, 4)
+
+        /** The largest window descriptor the decoder supports (aircompressor's `MAX_WINDOW_SIZE`). */
+        const val MAX_DECODER_WINDOW = 8L shl 20
+        const val COMPRESSED_BLOCK = 2
     }
 }

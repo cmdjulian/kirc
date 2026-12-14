@@ -18,6 +18,10 @@ public sealed interface ArchiveOption {
         /**
          * The largest zstd window ([bytes], at least 1 KiB) accepted when decompressing the archive or a layer; a
          * frame asking for more is rejected before memory is allocated for it. Default 128 MiB, like `zstd -d`.
+         * Independent of this limit, the decoder decodes compressed blocks only for a frame window descriptor of at
+         * most 8 MiB: frames that announce more (`zstd --long`, `--ultra`) fail with a
+         * [de.cmdjulian.kirc.CorruptArchiveException] saying so. Single-segment frames, whose window is their content
+         * size, are not affected.
          */
         @JvmStatic
         public fun maxZstdWindow(bytes: Long): ArchiveOption {
