@@ -380,7 +380,7 @@ Like Docker, `localhost`, `127.0.0.0/8`, `::1`, and insecure registries try HTTP
 | `copy(src, dst, CopyOption...)` | Streams registry-to-registry with cross-repo blob mounting (`destinationClient`, `INCLUDE_REFERRERS`, `NO_MOUNT`) |
 | `export(ref(s), OutputStream \| Path, ExportOption...)` | Exports one or more deduplicated images to an archive (`DOCKER_25`, `OCI`, `LEGACY`) |
 
-Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans up partial downloads, and aborts all parallel transfers/upload sessions on failure or cancellation.
+Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans up partial downloads, and aborts all parallel transfers on failure or cancellation. Upload sessions of a failed push are cancelled; those of a cancelled (interrupted) push are left to the registry's upload expiry.
 
 For 1:1 OCI Distribution API calls (`ping`, `catalog`, `tags`, `headManifest`, `manifest`, `putManifest`, `deleteManifest`, `blob`, `blobRange`, `mountBlob`, `pushBlob`, `referrers`), call methods directly on `RegistryClient`.
 
