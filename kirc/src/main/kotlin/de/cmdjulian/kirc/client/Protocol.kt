@@ -111,9 +111,9 @@ internal object Protocol {
     fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
 
     /**
-     * The upload offset a `Range: 0-<end>` header of an upload response confirms: `end + 1`. `0-0` is ambiguous
-     * (distribution sends it for empty uploads too), it means 0 unless [atLeast] says the registry has at least one
-     * byte. Returns `null` if the header is missing or malformed.
+     * The upload offset a `Range: 0-<end>` header of an upload response confirms: `end + 1`, saturated at
+     * [Long.MAX_VALUE]. `0-0` is ambiguous (distribution sends it for empty uploads too), it means 0 unless [atLeast]
+     * says the registry has at least one byte. Returns `null` if the header is missing or malformed.
      */
     fun uploadOffset(range: String?, atLeast: Long): Long? {
         val value = range?.trim()?.removePrefix("bytes=") ?: return null
@@ -122,7 +122,8 @@ internal object Protocol {
         val end = value.substring(separator + 1).toLongOrNull() ?: return null
         if (end < 0) return 0
         if (end == 0L && atLeast <= 0) return 0
-        return end + 1
+        // saturates instead of overflowing to a negative offset; callers reject an offset beyond the blob
+        return if (end == Long.MAX_VALUE) Long.MAX_VALUE else end + 1
     }
 
     /** The media type of a `Content-Type` header without parameters, `null` if absent or empty. */
