@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -289,7 +290,7 @@ internal fun fetchTargetRelease(http: HttpClient, apiBase: String, currentVersio
         val latestUrl = "$base/repos/$GITHUB_REPO/releases/latest"
         val res = sendGet(http, latestUrl, currentVersion)
         if (res.statusCode() == 200) {
-            return UpdateJson.decodeFromString(GitHubRelease.serializer(), res.body())
+            return decodeRelease(latestUrl) { UpdateJson.decodeFromString(GitHubRelease.serializer(), res.body()) }
         }
         if (res.statusCode() != 404) {
             throw releaseApiError(res.statusCode(), latestUrl)
@@ -301,12 +302,23 @@ internal fun fetchTargetRelease(http: HttpClient, apiBase: String, currentVersio
     if (res.statusCode() != 200) {
         throw releaseApiError(res.statusCode(), listUrl)
     }
-    val releases = UpdateJson.decodeFromString(ListSerializer(GitHubRelease.serializer()), res.body())
+    val releases = decodeRelease(listUrl) { UpdateJson.decodeFromString(ListSerializer(GitHubRelease.serializer()), res.body()) }
         .filter { !it.draft && (includePrereleases || !it.prerelease) }
 
     return releases.maxWithOrNull { a, b ->
         compareVersions(a.tagName, b.tagName)
     } ?: throw CliExecutionError("no matching GitHub releases found for $GITHUB_REPO")
+}
+
+/**
+ * [decode] of a GitHub response from [url]; a body that is no release JSON (a proxy or captive portal answering
+ * with HTML, for example) is a failed request, not a usage error.
+ */
+@Suppress("SwallowedException") // CliExecutionError carries no cause, the message keeps the parser's
+private inline fun <T> decodeRelease(url: String, decode: () -> T): T = try {
+    decode()
+} catch (e: SerializationException) {
+    throw CliExecutionError("unexpected response from $url (no GitHub release JSON): ${e.message}")
 }
 
 private fun sendGet(http: HttpClient, url: String, currentVersion: String): HttpResponse<String> {

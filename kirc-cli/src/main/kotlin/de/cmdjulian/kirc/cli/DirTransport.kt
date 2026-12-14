@@ -27,10 +27,15 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
     }
 
     private val rootDescriptor: Descriptor by lazy {
-        val json = Json.parseToJsonElement(rootBytes.decodeToString()) as? JsonObject
-            ?: throw IOException("invalid manifest.json in $directory")
-        val mediaType = json["mediaType"]?.jsonPrimitive?.contentOrNull
-            ?: if ("manifests" in json) MediaTypes.OCI_INDEX else MediaTypes.OCI_MANIFEST
+        // a corrupt file is bad data, not bad usage: kotlinx reports it as an IllegalArgumentException
+        val mediaType = try {
+            val json = Json.parseToJsonElement(rootBytes.decodeToString()) as? JsonObject
+                ?: throw IOException("invalid manifest.json in $directory")
+            json["mediaType"]?.jsonPrimitive?.contentOrNull
+                ?: if ("manifests" in json) MediaTypes.OCI_INDEX else MediaTypes.OCI_MANIFEST
+        } catch (e: IllegalArgumentException) {
+            throw IOException("invalid manifest.json in $directory: ${e.message}", e)
+        }
         Descriptor(mediaType, Digest.of(rootBytes), rootBytes.size.toLong())
     }
 

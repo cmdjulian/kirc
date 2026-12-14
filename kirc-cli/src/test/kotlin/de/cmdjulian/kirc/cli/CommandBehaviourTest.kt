@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.UsageError
+import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
@@ -108,6 +111,44 @@ class CommandBehaviourTest {
             shouldThrow<UsageError> {
                 InspectCommand().parse(listOf("--referrers", archive.toString()))
             }.message shouldContain "--referrers"
+        }
+    }
+
+    @Test
+    fun `a corrupt dir manifest is an I-O error, not a usage error`(@TempDir dir: Path): Unit = runBlocking {
+        val broken = Files.createDirectories(dir.resolve("broken"))
+        Files.writeString(broken.resolve("manifest.json"), """{"schemaVersion": 2, "mediaType": "application/vnd.oci""")
+
+        val errBuf = ByteArrayOutputStream()
+        val code = runCli(
+            arrayOf("--json", "copy", "dir:$broken", "oci:${dir.resolve("out")}"),
+            PrintStream(errBuf, true, StandardCharsets.UTF_8),
+        )
+
+        val error = CliJson.decodeFromString(CliErrorOutput.serializer(), errBuf.toString(StandardCharsets.UTF_8).trim())
+        error.error shouldBe "io_error"
+        error.message shouldContain "manifest.json"
+        code shouldBe 1
+    }
+
+    @Test
+    fun `update reports a non-JSON release response as an execution error`(@TempDir dir: Path): Unit = runBlocking {
+        val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        server.createContext("/") { exchange ->
+            val body = "<html>captive portal</html>".encodeToByteArray()
+            exchange.sendResponseHeaders(200, body.size.toLong())
+            exchange.responseBody.use { it.write(body) }
+        }
+        server.start()
+        try {
+            val command = UpdateCommand(
+                githubApiBase = "http://127.0.0.1:${server.address.port}",
+                currentVersionProvider = { "2.0.0" },
+                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = dir.resolve("kirc.jar")) },
+            )
+            shouldThrow<CliExecutionError> { command.parse(listOf("--check")) }.message shouldContain "unexpected response"
+        } finally {
+            server.stop(0)
         }
     }
 
