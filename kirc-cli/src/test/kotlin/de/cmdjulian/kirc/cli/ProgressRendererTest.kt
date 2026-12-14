@@ -142,4 +142,27 @@ class ProgressRendererTest {
         renderer.close()
         buffer.toString(Charsets.UTF_8) shouldContain "\u001B[?25h"
     }
+
+    @Test
+    fun `console lines, the more line and the footer are clipped to the terminal width`() {
+        val buffer = ByteArrayOutputStream()
+        val renderer = ProgressRenderer(
+            quiet = false,
+            console = true,
+            out = PrintStream(buffer, true, Charsets.UTF_8),
+            maxLiveLines = 4,
+            spinnerIntervalMs = 0L,
+            terminalWidth = { 20 },
+        )
+        (0 until 5).forEach { renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "blob%08d".format(Locale.ROOT, it), 0, 1024) }
+        renderer.finish("SUMMARY")
+
+        val rows = buffer.toString(Charsets.UTF_8)
+            .replace(Regex("\u001B\\[[?0-9;]*[A-Za-z]"), "")
+            .split('\n')
+            .map { it.replace("\r", "") }
+        rows.filter { it.length > 19 } shouldBe emptyList()
+        ("  blob00000000: Dow" in rows) shouldBe true
+        ("  ... 2 more" in rows) shouldBe true
+    }
 }

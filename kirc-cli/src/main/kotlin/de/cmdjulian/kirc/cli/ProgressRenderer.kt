@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
 import java.io.File
@@ -29,6 +30,7 @@ internal class ProgressRenderer(
     private val transferringLabel: String = "transferring...",
     private val finalizingLabel: String = "finalizing...",
     private val spinnerIntervalMs: Long = DEFAULT_SPINNER_INTERVAL_MS,
+    private val terminalWidth: () -> Int = ::detectTerminalWidth,
 ) : AutoCloseable {
     init {
         require(maxLiveLines >= 1) { "maxLiveLines must be at least 1" }
@@ -228,6 +230,9 @@ internal class ProgressRenderer(
             cursorHidden = true
             ensureShutdownHookLocked()
         }
+        // a line wider than the terminal wraps into two rows, and the cursor-up below would then not reach the top
+        // of the previous frame: clip every line to the width minus one column
+        val maxColumns = terminalWidth().let { if (it > 1) it - 1 else Int.MAX_VALUE }
         val prev = drawnLines.get()
         if (prev > 0) {
             frame.append("\u001B[${prev}A\r")
@@ -238,16 +243,16 @@ internal class ProgressRenderer(
         val shown = if (entries.size <= liveBudget) entries.size else (liveBudget - 1).coerceAtLeast(0)
         var lines = 0
         for (state in entries.take(shown)) {
-            frame.append(formatLine(state)).append("\u001B[K\n")
+            frame.append(clip(formatLine(state), maxColumns)).append("\u001B[K\n")
             lines++
         }
         if (shown < entries.size) {
-            frame.append("  ... ").append(entries.size - shown).append(" more\u001B[K\n")
+            frame.append(clip("  ... ${entries.size - shown} more", maxColumns)).append("\u001B[K\n")
             lines++
         }
         if (footerLines > 0) {
             frame.append("\u001B[K\n")
-            frame.append(formatFooter(entries)).append("\u001B[K\n")
+            frame.append(clip(formatFooter(entries), maxColumns)).append("\u001B[K\n")
             lines += 2
         }
         if (lines < prev) {
@@ -300,6 +305,15 @@ internal class ProgressRenderer(
             }
             error("unreachable")
         }
+
+        /** [line] cut to at most [maxColumns] code points (every character the renderer prints is one column wide). */
+        private fun clip(line: String, maxColumns: Int): String =
+            if (line.codePointCount(0, line.length) <= maxColumns) line else line.substring(0, line.offsetByCodePoints(0, maxColumns))
+
+        private val sizeTerminal: Terminal? by lazy { runCatching { Terminal() }.getOrNull() }
+
+        /** The width of the terminal (Mordant's detection: the terminal size, else `COLUMNS`, else 79 columns). */
+        private fun detectTerminalWidth(): Int = runCatching { sizeTerminal?.updateSize()?.width ?: 0 }.getOrDefault(0)
 
         private fun formatLine(state: BlobProgress): String {
             val status = state.status

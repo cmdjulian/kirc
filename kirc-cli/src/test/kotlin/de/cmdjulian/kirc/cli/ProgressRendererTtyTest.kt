@@ -29,6 +29,21 @@ class ProgressRendererTtyTest {
     }
 
     @Test
+    fun `live progress lines are clipped to a narrow terminal so redraws do not wrap`() {
+        val output = runInTerminal("stty cols 40 rows 24; exec ${javaCommand()}")
+
+        output shouldContain "\u001B[?25l"
+        val rows = output
+            .replace(Regex("\u001B\\[[?0-9;]*[A-Za-z]"), "")
+            .split('\n')
+            .map { it.replace("\r", "") }
+            // the summary is printed once below the live area and never redrawn, so wrapping it is harmless
+            .filterNot { "manifests" in it }
+        rows.filter { it.codePointCount(0, it.length) >= 40 } shouldBe emptyList()
+        rows.any { it.startsWith("  aaaaaaaaaaaa: Download") } shouldBe true
+    }
+
+    @Test
     fun `stderr captured by the test runner is not a terminal`() {
         isStderrTerminal() shouldBe false
     }
