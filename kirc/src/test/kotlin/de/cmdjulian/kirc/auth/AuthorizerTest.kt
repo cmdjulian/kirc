@@ -392,9 +392,15 @@ class AuthorizerTest {
             }
         }
 
-        shouldThrow<UnauthorizedException> {
+        val error = shouldThrow<UnauthorizedException> {
             authorizer(Credentials.IdentityToken("refresh-secret")).get("/v2/a/manifests/latest", Scope.pull("a"))
-        }.statusCode shouldBe 400
+        }
+
+        error.statusCode shouldBe 400
+        // only the OAuth2 error code, never the body that echoes the secret
+        error.message shouldContain "invalid_grant"
+        error.toString() shouldNotContain "refresh-secret"
+        error.errors.toString() shouldNotContain "refresh-secret"
 
         // the rejected credentials are asked for again and the exchange is retried once
         server.requests.map { it.method + " " + it.path }
@@ -468,6 +474,24 @@ class AuthorizerTest {
 
         mock.tokenRequests.map { it.method }.shouldContainExactly("POST", "POST", "GET", "POST")
         mock.tokenForms.mapNotNull { it["refresh_token"]?.single() }.shouldContainExactly("refresh-secret", "rotated-1", "refresh-secret")
+    }
+
+    @Test
+    fun `OCI error messages of the token service are not part of the exception`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, _, _ ->
+            exchange.json(401, """{"errors":[{"code":"UNAUTHORIZED","message":"password s3cr3t is wrong","detail":"s3cr3t"}]}""")
+        }
+
+        val error = shouldThrow<UnauthorizedException> {
+            authorizer(Credentials.Basic("user", "s3cr3t")).get("/v2/a/manifests/latest", Scope.pull("a"))
+        }
+
+        error.statusCode shouldBe 401
+        error.message shouldContain "UNAUTHORIZED"
+        error.toString() shouldNotContain "s3cr3t"
+        error.errors.toString() shouldNotContain "s3cr3t"
+        mock.tokenRequests shouldHaveSize 2
     }
 
     @Test

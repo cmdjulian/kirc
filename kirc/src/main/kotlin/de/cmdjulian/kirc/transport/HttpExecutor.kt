@@ -12,9 +12,14 @@ import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.kircLogger
+import de.cmdjulian.kirc.model.ErrorDetail
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
 import io.github.oshai.kotlinlogging.KLogger
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
@@ -143,8 +148,11 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     /**
      * Maps an error [response] to the matching [RegistryException], reading at most [HttpSettings.errorBodyLimit]
      * bytes of its body for the OCI error codes. Closes [response].
+     *
+     * @param redact keep only error codes (OCI codes or the OAuth2 `error` code), never the messages or the raw body:
+     *   for services that may echo the submitted secrets, like a token service
      */
-    fun errorOf(request: HttpRequest, response: HttpResponse): RegistryException {
+    fun errorOf(request: HttpRequest, response: HttpResponse, redact: Boolean = false): RegistryException {
         val body = response.use {
             try {
                 it.body.readNBytes(settings.errorBodyLimit)
@@ -154,7 +162,8 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 ByteArray(0)
             }
         }
-        val errors = ErrorResponse.parseOrNull(body)?.errors.orEmpty()
+        val parsed = ErrorResponse.parseOrNull(body)?.errors.orEmpty()
+        val errors = if (redact) parsed.map { ErrorDetail(it.code) } else parsed
         val status = response.status
         val message = buildString {
             append(request).append(": ").append(status)
@@ -162,6 +171,8 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 append(": ").append(
                     errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() },
                 )
+            } else if (redact) {
+                oauthErrorCode(body)?.let { append(": ").append(it) }
             } else if (body.isNotEmpty()) {
                 append(": ").append(body.decodeToString().take(200).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim())
             }
@@ -464,6 +475,19 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     internal companion object {
+        private val OAUTH_ERROR_CODE = Regex("[A-Za-z0-9_.-]{1,64}")
+
+        /** The OAuth2 `error` code of an error [body] (RFC 6749 section 5.2), if it has a plain one. */
+        private fun oauthErrorCode(body: ByteArray): String? {
+            val json = try {
+                Json.parseToJsonElement(body.decodeToString()) as? JsonObject
+            } catch (_: SerializationException) {
+                null
+            }
+            val error = json?.get("error") as? JsonPrimitive
+            return error?.takeIf { it.isString }?.content?.takeIf(OAUTH_ERROR_CODE::matches)
+        }
+
         private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
             block()
         } catch (e: InterruptedIOException) {

@@ -285,10 +285,12 @@ internal class Authorizer(
 
     /**
      * The token service rejecting a request with 400 (e.g. OAuth2 `invalid_grant`) means the credentials are bad; a
-     * 400, 401 or 403 is thrown as [TokenRejected], so the credentials can be asked for again.
+     * 400, 401 or 403 is thrown as [TokenRejected], so the credentials can be asked for again. The message carries
+     * only the error codes, never the body.
      */
     private fun tokenError(request: HttpRequest, response: HttpResponse): RuntimeException {
-        val error = http.errorOf(request, response)
+        // the token service may echo the submitted secrets in its error body: keep only the error codes
+        val error = http.errorOf(request, response, redact = true)
         return when (error.statusCode) {
             400 -> TokenRejected(UnauthorizedException(error.message, 400, error.errors))
             401, 403 -> TokenRejected(error)
