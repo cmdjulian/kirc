@@ -41,9 +41,8 @@ fun main(args: Array<String>) {
     if (status != 0) exitProcess(status)
 }
 
-internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.err): Int {
-    val globalConfig = GlobalCliConfig()
-    val cli = KircCli(globalConfig)
+internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.err, cli: KircCli = KircCli()): Int {
+    val globalConfig = cli.globalConfig
     val jsonMode = { isJsonRequested(args, globalConfig) }
     return try {
         cli.parse(args)
@@ -110,7 +109,8 @@ private fun reportExecutionError(
     if (jsonMode) {
         emitJsonError(errOut, CliErrorOutput(errorType, message, hint, statusCode))
     } else {
-        val text = if (hint != null) "$message\nhint: $hint" else message
+        // messages carry registry, archive and layout text: escape control characters before they reach the terminal
+        val text = sanitizeForTerminal(if (hint != null) "$message\nhint: $hint" else message, keepTabs = true, keepNewlines = true)
         cli.echoFormattedHelp(CliExecutionError(text, statusCode = statusCode))
     }
     return statusCode

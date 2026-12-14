@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.core.context
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.KircVersion
@@ -338,6 +339,21 @@ class AgentReadinessTest {
         errOut.message shouldContain "--no-input"
     }
 
+    @Test
+    fun `runCli escapes control characters in error messages printed to the terminal`(@TempDir dir: Path): Unit = runBlocking {
+        val layout = createMinimalOciLayout(dir.resolve("layout"), refName = "1\u001b]0;PWNED\u0007\u009b2J\rforged")
+        val echoed = StringBuilder()
+        val cli = KircCli().apply { context { echoMessage = { _, message, _, _ -> echoed.appendLine(message) } } }
+
+        val code = runCli(arrayOf("copy", "oci:$layout:missing", "dir:${dir.resolve("out")}"), cli = cli)
+
+        code shouldBe 2
+        val text = echoed.toString()
+        text shouldContain "no image named missing"
+        text.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+        text shouldContain "1\\x1b]0;PWNED\\x07\\x9b2J\\x0dforged"
+    }
+
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
         val prev = System.out
@@ -350,7 +366,7 @@ class AgentReadinessTest {
         return buf.toString(StandardCharsets.UTF_8).trim()
     }
 
-    private fun createMinimalOciLayout(dir: Path): Path {
+    private fun createMinimalOciLayout(dir: Path, refName: String = "1"): Path {
         val blobsDir = dir.resolve("blobs/sha256")
         Files.createDirectories(blobsDir)
         val layerBytes = ByteArrayOutputStream().also { raw ->
@@ -379,7 +395,7 @@ class AgentReadinessTest {
                     MediaTypes.OCI_MANIFEST,
                     manifestDigest,
                     manifestBytes.size.toLong(),
-                    annotations = mapOf("org.opencontainers.image.ref.name" to "1"),
+                    annotations = mapOf("org.opencontainers.image.ref.name" to refName),
                 ),
             ),
         ).encode()
