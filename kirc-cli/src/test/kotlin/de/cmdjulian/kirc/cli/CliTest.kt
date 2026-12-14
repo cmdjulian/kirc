@@ -179,6 +179,23 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation keeps a Windows drive in archive and oci paths`() {
+        val archive = parseImageLocation("archive:C:\\out\\alpine.tar", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.Archive>()
+        archive.path shouldBe Path.of("C:\\out\\alpine.tar")
+        archive.tag shouldBe null
+
+        val tagged = parseImageLocation("archive:D:/out/alpine.tar:alpine:3.21", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.Archive>()
+        tagged.path shouldBe Path.of("D:/out/alpine.tar")
+        tagged.tag shouldBe "alpine:3.21"
+
+        val oci = parseImageLocation("oci:C:\\layouts\\alpine:v1", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+        oci.path shouldBe Path.of("C:\\layouts\\alpine")
+        oci.tag?.value shouldBe "v1"
+    }
+
+    @Test
     fun `buildInspectOutput produces Skopeo JSON fields`() {
         val digest = Digest.parse("sha256:" + "a".repeat(64))
         val layerDigest = Digest.parse("sha256:" + "b".repeat(64))

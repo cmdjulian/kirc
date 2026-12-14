@@ -204,7 +204,9 @@ private fun parseTag(value: String): Tag = try {
 
 private fun splitPathAndTag(rest: String): Pair<String, String?> {
     if (rest.isEmpty()) throw UsageError("missing path after transport prefix")
-    val colon = rest.indexOf(':')
+    // the colon of a Windows drive (`C:\out`) belongs to the path, the tag separator comes after it
+    val pathStart = if (WINDOWS_DRIVE_PREFIX.containsMatchIn(rest)) 2 else 0
+    val colon = rest.indexOf(':', pathStart)
     return if (colon == -1) {
         rest to null
     } else {
