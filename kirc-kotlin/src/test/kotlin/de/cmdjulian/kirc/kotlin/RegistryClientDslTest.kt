@@ -22,6 +22,7 @@ import io.kotest.matchers.collections.shouldNotBeEmpty
 import io.kotest.matchers.comparables.shouldBeLessThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -236,6 +237,16 @@ class RegistryClientDslTest {
                 }
             }
         }.message shouldContain "twice"
+    }
+
+    // V69: a base URI that is no URI is an IllegalArgumentException like any other invalid value, without the secret
+    @Test
+    fun `a base URI string that does not parse is rejected without echoing its user info`() {
+        val error = shouldThrow<IllegalArgumentException> {
+            RegistryClient { hosts { endpoint("registry.example.com", "https://bot:s3cr3t@mirror .example.com") } }
+        }
+        error.message shouldNotContain "s3cr3t"
+        error.cause?.message.orEmpty() shouldNotContain "s3cr3t"
     }
 
     @Test
