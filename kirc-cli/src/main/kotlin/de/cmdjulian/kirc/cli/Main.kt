@@ -138,13 +138,17 @@ private fun splitMessageAndHint(raw: String): Pair<String, String?> {
     }
 }
 
+/** The options of [KircCli] itself; none takes a value, so the first other argument is the subcommand. */
+private val GLOBAL_FLAGS = setOf("--debug", "-q", "--quiet", "--no-input", "--json")
+
 internal fun isJsonRequested(args: Array<String>, globalConfig: GlobalCliConfig): Boolean {
     if (globalConfig.json) return true
+    // `list-tags` expands to `ls --json` wherever the subcommand stands, also after global options
+    if (args.firstOrNull { it !in GLOBAL_FLAGS } == "list-tags") return true
     for (i in args.indices) {
         val arg = args[i]
         if (arg == "--json" || arg == "--output-format=json") return true
         if (arg == "--output-format" && i + 1 < args.size && args[i + 1] == "json") return true
-        if (arg == "list-tags" && i == 0) return true
     }
     return false
 }

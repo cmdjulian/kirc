@@ -2,6 +2,8 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -27,6 +29,20 @@ class CommandBehaviourTest {
             val dryRun = captureStdout { TagCommand().parse(listOf("--dry-run", "--json", "${registry.authority}/app:v1@$digest", "v4")) }
             CliJson.decodeFromString(TagOutput.serializer(), dryRun).destination shouldBe "${registry.authority}/app:v4"
         }
+    }
+
+    @Test
+    fun `list-tags after global options reports errors as JSON like it prints its output`(): Unit = runBlocking {
+        isJsonRequested(arrayOf("-q", "list-tags", "ghcr.io/org/app"), GlobalCliConfig()).shouldBeTrue()
+        isJsonRequested(arrayOf("--debug", "--no-input", "list-tags", "ghcr.io/org/app"), GlobalCliConfig()).shouldBeTrue()
+        // a value named like the alias is no alias
+        isJsonRequested(arrayOf("inspect", "list-tags"), GlobalCliConfig()).shouldBeFalse()
+
+        val errBuf = ByteArrayOutputStream()
+        val code = runCli(arrayOf("--no-input", "list-tags", "Invalid//Repo"), PrintStream(errBuf, true, StandardCharsets.UTF_8))
+        code shouldBe 2
+        val error = CliJson.decodeFromString(CliErrorOutput.serializer(), errBuf.toString(StandardCharsets.UTF_8).trim())
+        error.error shouldBe "usage_error"
     }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {
