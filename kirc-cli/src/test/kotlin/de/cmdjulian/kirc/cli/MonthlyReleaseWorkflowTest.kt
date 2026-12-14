@@ -19,7 +19,7 @@ import kotlin.io.path.writeText
 
 /**
  * Runs the `check` step of `.github/workflows/monthly-release.yml` with bash in a scratch git repository and a stub
- * `gh` that records the release it would create, so the tag selection is tested without GitHub.
+ * `gh` that records the tag it would create, so the tag selection is tested without GitHub.
  */
 class MonthlyReleaseWorkflowTest {
     @TempDir
@@ -36,7 +36,7 @@ class MonthlyReleaseWorkflowTest {
         outcome.exitCode shouldBe 0
         outcome.githubOutput shouldContain "should_release=true"
         outcome.githubOutput shouldContain "tag_name=v2.1.6"
-        outcome.ghCalls shouldContain "release create v2.1.6"
+        outcome.ghCalls shouldContain "api repos/example/kirc/git/refs -f ref=refs/tags/v2.1.6 -f sha="
     }
 
     @Test
@@ -131,6 +131,7 @@ class MonthlyReleaseWorkflowTest {
                 environment()["GH_LOG"] = ghLog.toString()
                 environment()["GITHUB_OUTPUT"] = githubOutput.toString()
                 environment()["GH_TOKEN"] = "unused"
+                environment()["GITHUB_REPOSITORY"] = "example/kirc"
             }.start()
         val output = process.inputStream.bufferedReader().readText()
         process.waitFor(1, TimeUnit.MINUTES) shouldBe true
