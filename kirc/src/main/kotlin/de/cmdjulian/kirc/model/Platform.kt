@@ -55,7 +55,9 @@ public class Platform @JvmOverloads constructor(
 
     /**
      * Formats the platform including OS version and features, like containerd's `platforms.FormatAll`, e.g.
-     * `windows(10.0.17763+win32k)/amd64`. The result can be parsed back with [parse].
+     * `windows(10.0.17763+win32k)/amd64`. The result of a normalized platform with an os and an architecture can be
+     * parsed back with [parse]. Without an os it is `unknown`, which [parse] rejects; without an architecture it is
+     * just the os, and [parse] fills in the host's architecture.
      */
     public fun formatAll(): String {
         if (os.isEmpty()) return "unknown"

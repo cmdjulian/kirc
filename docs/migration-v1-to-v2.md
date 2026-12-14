@@ -270,7 +270,8 @@ class KircJacksonModule : SimpleModule("kirc") {
 ```
 
 The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`Digest.parse` / `toString`) and
-`Platform` (`Platform.parse` / `format()`).
+`Platform` (`Platform.parse` / `formatAll()`; `format()` drops the OS version and features, and a platform without an
+os or architecture does not round-trip, see `Platform.formatAll`).
 
 ## Common migration recipes
 
