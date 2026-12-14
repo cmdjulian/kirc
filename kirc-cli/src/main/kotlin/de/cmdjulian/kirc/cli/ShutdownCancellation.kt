@@ -1,9 +1,14 @@
 package de.cmdjulian.kirc.cli
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -54,4 +59,21 @@ internal inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> = 
     throw e
 } catch (e: Throwable) {
     Result.failure(e)
+}
+
+/**
+ * Runs blocking CLI work (file I/O, gzip) on [context] so that cancelling the command (a shutdown, see
+ * [cancelOnShutdown]) interrupts it, and its cleanup runs before the JVM halts. Code on the command's own thread is
+ * never interrupted. Whatever the interrupted [block] ends with (`InterruptedException`, the
+ * `ClosedByInterruptException` of a file channel, ...) is thrown as a [CancellationException] once the command is
+ * cancelled, so a cancel never turns into a failure.
+ */
+@Suppress("TooGenericExceptionCaught")
+internal suspend fun <T> runInterruptibly(context: CoroutineContext = Dispatchers.IO, block: () -> T): T = try {
+    runInterruptible(context, block)
+} catch (e: Throwable) {
+    if (e !is CancellationException && !currentCoroutineContext().isActive) {
+        throw CancellationException("cancelled", e)
+    }
+    throw e
 }

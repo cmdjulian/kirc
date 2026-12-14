@@ -23,8 +23,6 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -49,41 +47,15 @@ class InspectCancellationTest {
         val tagsRequested = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
-        private val proxy = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        private val frontend: PlainHttpFrontend
 
-        val authority: String get() = "127.0.0.1:${proxy.localPort}"
+        val authority: String get() = "127.0.0.1:${frontend.port}"
 
         init {
             server.executor = Executors.newVirtualThreadPerTaskExecutor()
             server.createContext("/") { exchange -> exchange.use { handle(it) } }
             server.start()
-            Thread.startVirtualThread {
-                while (!proxy.isClosed) {
-                    val client = runCatching { proxy.accept() }.getOrNull() ?: break
-                    Thread.startVirtualThread { forwardPlainHttp(client) }
-                }
-            }
-        }
-
-        /** Rejects the TLS ClientHello (0x16) at once, so kirc falls back to `http://` without waiting for a timeout. */
-        private fun forwardPlainHttp(client: Socket) {
-            client.use { c ->
-                val cin = c.getInputStream()
-                val first = cin.read()
-                if (first < 0 || first == 0x16) return
-                Socket(InetAddress.getLoopbackAddress(), server.address.port).use { upstream ->
-                    val uout = upstream.getOutputStream()
-                    uout.write(first)
-                    uout.flush()
-                    val forward = Thread.startVirtualThread {
-                        val _ = runCatching { cin.transferTo(uout) }
-                        val _ = runCatching { upstream.shutdownOutput() }
-                    }
-                    val _ = runCatching { upstream.getInputStream().transferTo(c.getOutputStream()) }
-                    val _ = runCatching { c.shutdownOutput() }
-                    forward.join(1000)
-                }
-            }
+            frontend = PlainHttpFrontend(server.address.port)
         }
 
         private fun handle(exchange: HttpExchange) {
@@ -119,7 +91,7 @@ class InspectCancellationTest {
 
         override fun close() {
             release.countDown()
-            proxy.close()
+            frontend.close()
             server.stop(0)
         }
     }

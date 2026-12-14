@@ -13,6 +13,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldHaveSize
@@ -21,20 +22,39 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.URLDecoder
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import kotlin.time.Duration.Companion.seconds
 
 class MutateCommandTest {
     @Test
@@ -81,11 +101,14 @@ class MutateCommandTest {
         private val blobs = ConcurrentHashMap<String, ByteArray>()
         private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
 
-        val authority: String get() = "127.0.0.1:${server.address.port}"
+        private val frontend: PlainHttpFrontend
+
+        val authority: String get() = "127.0.0.1:${frontend.port}"
 
         init {
             server.createContext("/") { exchange -> exchange.use { handle(it) } }
             server.start()
+            frontend = PlainHttpFrontend(server.address.port)
         }
 
         fun manifest(repository: String, reference: String): Pair<String, ByteArray>? = manifests["$repository/$reference"]
@@ -174,7 +197,73 @@ class MutateCommandTest {
             }
         }
 
-        override fun close() = server.stop(0)
+        override fun close() {
+            frontend.close()
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `cancelling mutate while it gzips an appended layer stops it and deletes the temp layer`(@TempDir dir: Path): Unit = runBlocking {
+        assumeTrue(File.separatorChar == '/', "needs mkfifo")
+        MiniRegistry().use { registry ->
+            val image = registry.image(Platform("linux", "amd64"))
+            val (mediaType, bytes) = registry.manifest("app", image.digest.toString()).shouldNotBeNull()
+            registry.putManifest("app", "latest", mediaType, bytes)
+            // a layer that never ends, so the gzip step runs until it is cancelled; opened for reading and writing,
+            // so the writer never fails with EPIPE while mutate reopens the pipe after sniffing the gzip magic
+            val layer = dir.resolve("layer.tar")
+            ProcessBuilder("mkfifo", layer.toString()).start().waitFor() shouldBe 0
+            val gzipping = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val drainerOpen = CountDownLatch(1)
+            val writer = Thread.ofVirtual().start {
+                FileChannel.open(layer, StandardOpenOption.READ, StandardOpenOption.WRITE).use { pipe ->
+                    pipe.write(ByteBuffer.wrap("xx".encodeToByteArray())) // read by the gzip sniff
+                    val chunk = ByteArray(64 * 1024)
+                    var written = 0L
+                    while (release.count > 0) {
+                        written += pipe.write(ByteBuffer.wrap(chunk))
+                        // far more than the pipe buffer holds: mutate is reading the layer into its temp file
+                        if (written >= 4 * 1024 * 1024) gzipping.countDown()
+                    }
+                    drainerOpen.await()
+                }
+            }
+            val tempLayers = { Files.list(tempDirectory).use { files -> files.filter(::isTempLayer).toList().toSet() } }
+            val before = tempLayers()
+            val failure = AtomicReference<Throwable?>()
+            val scope = CoroutineScope(Job() + Dispatchers.Default)
+            val job = scope.launch {
+                try {
+                    MutateCommand().parse(listOf("--append", layer.toString(), "${registry.authority}/app:latest"))
+                } catch (e: Throwable) {
+                    failure.set(e)
+                    throw e
+                }
+            }
+            try {
+                withContext(Dispatchers.IO) { gzipping.await(20, TimeUnit.SECONDS) }.shouldBeTrue()
+
+                job.cancel()
+                withClue("mutate did not stop on cancel") { withTimeout(20.seconds) { job.join() } }
+
+                failure.get().shouldBeInstanceOf<CancellationException>()
+                tempLayers() shouldBe before
+            } finally {
+                // stop the writer, which may be blocked on a full pipe, by draining the pipe until it closed its end
+                release.countDown()
+                withContext(Dispatchers.IO) {
+                    Files.newInputStream(layer).use { drain ->
+                        drainerOpen.countDown()
+                        drain.transferTo(OutputStream.nullOutputStream())
+                    }
+                    writer.join()
+                }
+                job.cancelAndJoin()
+                scope.cancel()
+            }
+        }
     }
 
     @Test
@@ -213,3 +302,7 @@ class MutateCommandTest {
         prepared.temporary.shouldBeFalse()
     }
 }
+
+private val tempDirectory: Path = Path.of(System.getProperty("java.io.tmpdir"))
+
+private fun isTempLayer(file: Path): Boolean = file.fileName.toString().let { it.startsWith("kirc-layer-") && it.endsWith(".tar.gz") }
