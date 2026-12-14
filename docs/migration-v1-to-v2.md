@@ -162,7 +162,10 @@ The registry comes from the reference. To reach a registry at a different addres
 with `http://`), configure `RegistryHosts`: `RegistryHosts.builder().endpoint("registry.example.com",
 URI("http://10.0.0.5:5000"))` or `.insecure("registry.example.com")` (https without verification, then http, like the
 Docker daemon; `localhost` and `127.0.0.1` are insecure by default). `tmpPath` is gone: pulls write into the target,
-exports stream, and only `ImageArchive.open(InputStream)` spools to `java.io.tmpdir`.
+and temporary files go to `java.io.tmpdir`. Exports with parallelism above 1 (the default, 3) prefetch up to 512 MiB of
+blobs into owner-only spool files there; `TransferOption.parallelism(1)` streams every blob without temporary files.
+`ImageArchive.open(InputStream)` and images streamed from the Docker daemon spool the archive there too. To use another
+volume, set `java.io.tmpdir`.
 
 ## Behavioural changes
 
