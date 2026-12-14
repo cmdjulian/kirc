@@ -104,6 +104,17 @@ if [ "$ASSET" = "kirc-darwin-amd64" ]; then
   exit 1
 fi
 
+# GraalVM builds musl binaries for amd64 only: kirc-linux-arm64 needs glibc (2.34+) and cannot start on Alpine & co.
+is_musl() {
+  [ -e /lib/ld-musl-aarch64.so.1 ] && return 0
+  command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl
+}
+
+if [ "$ASSET" = "kirc-linux-arm64" ] && is_musl; then
+  echo "kirc install: the linux-arm64 native binary needs glibc and does not run on musl (e.g. Alpine); use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
+  exit 1
+fi
+
 # root and writable /usr/local/bin (Intel Homebrew Macs, for example): system-wide; otherwise the per-user bin directory
 if [ -z "$INSTALL_DIR" ]; then
   if [ "$(id -u)" = "0" ] || [ -w /usr/local/bin ]; then
@@ -242,7 +253,10 @@ chmod 0755 "$BIN_TMP"
 mv -f "$BIN_TMP" "$DEST"
 
 echo "Installed kirc to $DEST"
-"$DEST" version || true
+if ! "$DEST" version; then
+  echo "kirc install: $DEST does not run on this system (see the error above); use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
+  exit 1
+fi
 
 case ":${PATH:-}:" in
   *":$INSTALL_DIR:"*) ;;

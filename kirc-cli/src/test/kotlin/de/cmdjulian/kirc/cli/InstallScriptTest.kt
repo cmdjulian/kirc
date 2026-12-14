@@ -166,4 +166,43 @@ class InstallScriptTest {
         result.output shouldContain "not checked against its SHA-256"
         result.output shouldContain "Installed kirc to ${env.installed}"
     }
+
+    @Test
+    fun `refuses the glibc linux-arm64 binary on musl`(@TempDir root: Path) {
+        val env = env(root, arch = "aarch64")
+        // musl's ldd prints its version to stderr and exits 1
+        executable(env.bin.resolve("ldd"), "#!/bin/sh\necho 'musl libc (aarch64)' >&2\necho 'Version 1.2.5' >&2\nexit 1\n")
+        publish(env, "kirc-linux-arm64")
+
+        val result = run(env)
+
+        result.exitCode shouldNotBe 0
+        result.output shouldContain "musl"
+        result.output shouldContain "kirc.jar"
+        Files.exists(env.installed).shouldBeFalse()
+    }
+
+    @Test
+    fun `installs linux-arm64 on glibc`(@TempDir root: Path) {
+        val env = env(root, arch = "aarch64")
+        executable(env.bin.resolve("ldd"), "#!/bin/sh\necho 'ldd (GNU libc) 2.39'\n")
+        publish(env, "kirc-linux-arm64")
+
+        val result = run(env)
+
+        result.exitCode shouldBe 0
+        result.output shouldContain "kirc 9.9.9"
+    }
+
+    @Test
+    fun `fails when the installed binary does not run`(@TempDir root: Path) {
+        val env = env(root)
+        // what a shell reports for a binary whose loader is missing
+        publish(env, "kirc-linux-amd64", body = "echo 'kirc: not found' >&2; exit 127")
+
+        val result = run(env)
+
+        result.exitCode shouldNotBe 0
+        result.output shouldContain "does not run"
+    }
 }
