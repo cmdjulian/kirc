@@ -21,6 +21,13 @@
       "managerFilePatterns": ["/(^|/)smoke-test\\.sh$/"],
       "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./-]*):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
       "datasourceTemplate": "docker"
+    },
+    {
+      "description": "kirc-testing's RegistryImages: the images of the integration registries, written as name:tag@digest",
+      "customType": "regex",
+      "managerFilePatterns": ["/^kirc-testing/src/main/kotlin/de/cmdjulian/kirc/testing/RegistryImages\\.kt$/"],
+      "matchStrings": ["\"(?<depName>[a-z0-9./_-]+):(?<currentValue>[^@\"]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "datasourceTemplate": "docker"
     }
   ]
 }

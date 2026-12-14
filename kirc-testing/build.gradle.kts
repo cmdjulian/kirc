@@ -12,3 +12,10 @@ dependencies {
     // the Java tests (src/test/java) use AssertJ, the Kotlin tests kotest assertions
     testImplementation(libs.assertj)
 }
+
+// RegistryImagesTest compares RegistryImages with the integration registries
+tasks.test {
+    inputs.file(rootProject.layout.projectDirectory.file("integration/compose.yaml")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(layout.projectDirectory.file("src/main/kotlin/de/cmdjulian/kirc/testing/RegistryImages.kt"))
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
