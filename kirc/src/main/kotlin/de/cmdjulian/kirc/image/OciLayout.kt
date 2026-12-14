@@ -35,9 +35,21 @@ internal object OciLayout {
 
     fun blobPath(directory: Path, digest: Digest): Path = directory.resolve("blobs").resolve(digest.algorithm.value).resolve(digest.hex)
 
-    /** Writes [target] through a temporary file in the same directory that replaces it once [write] is done. */
+    /**
+     * Writes [target] through a temporary file in the same directory that replaces it once [write] is done. A
+     * [target] that exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such
+     * as `/dev/null`) is written directly: a temporary file would land in `/dev` and replace the pipe or device node.
+     */
     fun writeAtomically(target: Path, write: (OutputStream) -> Unit) {
         val absolute = target.toAbsolutePath()
+        if (isSpecialFile(absolute)) {
+            try {
+                Files.newOutputStream(absolute).use(write)
+            } catch (e: ClosedByInterruptException) {
+                throw InterruptedException(e.message).apply { initCause(e) }
+            }
+            return
+        }
         Files.createDirectories(absolute.parent)
         val existingPerms = existingPosixPermissions(absolute)
         val temp = createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
@@ -51,6 +63,9 @@ internal object OciLayout {
             Files.deleteIfExists(temp)
         }
     }
+
+    /** Whether [path] exists and is neither a regular file nor a directory (symbolic links followed). */
+    private fun isSpecialFile(path: Path): Boolean = Files.exists(path) && !Files.isRegularFile(path) && !Files.isDirectory(path)
 
     /** Creates an empty temporary file in [directory] honoring the process umask. */
     fun createUmaskTempFile(directory: Path, prefix: String, suffix: String): Path {
