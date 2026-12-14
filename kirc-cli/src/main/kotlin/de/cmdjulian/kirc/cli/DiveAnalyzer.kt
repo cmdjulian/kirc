@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -546,7 +547,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
                 index = index,
                 digest = layerDesc.digest.toString(),
                 sizeBytes = layerDesc.size,
-                command = nonEmptyCommands.getOrNull(index) ?: "(layer $index)",
+                command = layerCommand(layerDesc, nonEmptyCommands, index),
                 entries = layerEntries[layerDesc.digest].orEmpty(),
             )
         }
@@ -560,6 +561,14 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
         )
     }
 }
+
+/** The command shown for layer [index]: from the config history, or a note for a foreign layer, which is never downloaded. */
+private fun layerCommand(layer: Descriptor, nonEmptyCommands: List<String>, index: Int): String = when {
+    MediaTypes.isNonDistributable(layer.mediaType) -> FOREIGN_LAYER_COMMAND
+    else -> nonEmptyCommands.getOrNull(index) ?: "(layer $index)"
+}
+
+private const val FOREIGN_LAYER_COMMAND = "(foreign layer, not downloaded)"
 
 private fun drainQuietly(input: InputStream) {
     val buf = ByteArray(8192)
@@ -638,12 +647,18 @@ private suspend fun analyzeLayersFromFiles(
             manifest.layers.mapIndexed { index, layerDesc ->
                 async(virtualDispatcher) {
                     gate.withPermit {
-                        val entries = openLayer(layerDesc).use { raw ->
-                            decompressLayerStream(raw).use { decompressed ->
-                                readTarEntries(decompressed, limits)
+                        // a foreign layer is never downloaded (the library leaves it out), so there is nothing to open
+                        val foreign = MediaTypes.isNonDistributable(layerDesc.mediaType)
+                        val entries = if (foreign) {
+                            emptyList()
+                        } else {
+                            openLayer(layerDesc).use { raw ->
+                                decompressLayerStream(raw).use { decompressed ->
+                                    readTarEntries(decompressed, limits)
+                                }
                             }
                         }
-                        val command = nonEmptyCommands.getOrNull(index) ?: "(layer $index)"
+                        val command = layerCommand(layerDesc, nonEmptyCommands, index)
                         LayerInput(
                             index = index,
                             digest = layerDesc.digest.toString(),
