@@ -26,6 +26,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.UnknownHostException
@@ -494,13 +495,20 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             return error?.takeIf { it.isString }?.content?.takeIf(OAUTH_ERROR_CODE::matches)
         }
 
+        // a SocketTimeoutException is an InterruptedIOException but no cancel: it is the source's own failure
         private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
             block()
-        } catch (e: InterruptedIOException) {
-            throw e
         } catch (e: ClosedByInterruptException) {
             throw e
+        } catch (e: SocketTimeoutException) {
+            record(failure, e)
+        } catch (e: InterruptedIOException) {
+            throw e
         } catch (e: IOException) {
+            record(failure, e)
+        }
+
+        private fun record(failure: AtomicReference<IOException>, e: IOException): Nothing {
             if (!Thread.currentThread().isInterrupted) failure.compareAndSet(null, e)
             throw e
         }

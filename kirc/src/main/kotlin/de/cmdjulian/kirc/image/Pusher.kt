@@ -20,6 +20,7 @@ import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicLong
@@ -107,12 +108,8 @@ internal class Pusher(
                 sourceFailure.set(null)
                 val stream = try {
                     conversion.open { blobProgress.track(it) }
-                } catch (e: InterruptedException) {
-                    throw e
-                } catch (e: InterruptedIOException) {
-                    throw e
                 } catch (e: Exception) {
-                    sourceFailure.compareAndSet(null, e)
+                    if (!e.isCancel()) sourceFailure.compareAndSet(null, e)
                     throw e
                 }
                 SourceFailures(stream, sourceFailure)
@@ -125,12 +122,8 @@ internal class Pusher(
                     sourceFailure.set(null)
                     val stream = try {
                         source.open(offset, length)
-                    } catch (e: InterruptedException) {
-                        throw e
-                    } catch (e: InterruptedIOException) {
-                        throw e
                     } catch (e: Exception) {
-                        sourceFailure.compareAndSet(null, e)
+                        if (!e.isCancel()) sourceFailure.compareAndSet(null, e)
                         throw e
                     }
                     SourceFailures(blobProgress.track(stream, offset), sourceFailure)
@@ -224,12 +217,12 @@ private class SourceFailures(input: InputStream, private val failure: AtomicRefe
 
     private inline fun <T> recorded(block: () -> T): T = try {
         block()
-    } catch (e: InterruptedException) {
-        throw e
-    } catch (e: InterruptedIOException) {
-        throw e
     } catch (e: Exception) {
-        failure.compareAndSet(null, e)
+        if (!e.isCancel()) failure.compareAndSet(null, e)
         throw e
     }
 }
+
+/** An interrupt is a cancel, not a source failure; a [SocketTimeoutException] is an [InterruptedIOException] but no cancel. */
+private fun Exception.isCancel(): Boolean =
+    this is InterruptedException || (this is InterruptedIOException && this !is SocketTimeoutException)
