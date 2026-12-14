@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ResolvedImage
@@ -20,6 +21,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
@@ -365,7 +367,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         val media = layer.mediaType
         val kind = classifyAttestation(pred, media, manifest.artifactType)
         val jsonContent = if (isJsonAttestationBlob(kind, layer.size, media, pred)) {
-            fetchTextBlob(client, repo, layer.digest)
+            fetchTextBlob(client, repo, layer.digest, layer.size)
         } else {
             null
         }
@@ -377,13 +379,31 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         return media.contains("json") || media.contains("in-toto") || predicateType != null
     }
 
-    private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest): String? =
-        runCatchingUnlessCancelled {
-            val out = ByteArrayOutputStream()
-            client.blob(repo, digest, out)
-            val text = out.toByteArray().decodeToString().trim()
-            text.takeIf { it.startsWith("{") || it.startsWith("[") }
-        }.getOrNull()
+    /**
+     * The JSON text of blob [digest], read only up to [size] (the descriptor's size, at most [MAX_ATTESTATION_BYTES]):
+     * a blob that turns out longer is abandoned, not buffered, and `null` is returned, as for unreadable or non-JSON
+     * blobs. Cancellation and errors propagate.
+     */
+    private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest, size: Long): String? {
+        val bytes = try {
+            client.blob(repo, digest) { input ->
+                val head = input.readNBytes(Math.toIntExact(size) + 1)
+                // throwing aborts the download instead of reading and verifying the rest
+                if (head.size > size) throw AttestationTooLargeException()
+                head
+            }
+        } catch (_: KircException) {
+            return null
+        } catch (_: IOException) {
+            // also the AttestationTooLargeException thrown above
+            return null
+        }
+        val text = bytes.decodeToString().trim()
+        return text.takeIf { it.startsWith("{") || it.startsWith("[") }
+    }
+
+    /** An attestation blob is longer than its descriptor claims. */
+    private class AttestationTooLargeException : IOException("attestation blob is larger than its descriptor")
 
     private companion object {
         private const val MAX_ATTESTATION_BYTES = 512L * 1024L
