@@ -79,7 +79,7 @@ public class RelativeReference @JvmOverloads public constructor(
                 fail(input, "repository name ($remote) must be lowercase")
             }
             val match = ReferenceGrammar.reference.matchEntire(input) ?: failFormat(input)
-            val name = match.groups["name"]!!.value
+            val name = checkNotNull(match.groups["name"]).value
             if (!ReferenceGrammar.anchoredPath.matches(name)) {
                 fail(input, "invalid reference format")
             }

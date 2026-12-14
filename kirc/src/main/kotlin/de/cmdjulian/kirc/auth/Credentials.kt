@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.auth
 /**
  * Credentials for a registry, as found in Docker's `config.json`. [toString] never shows secrets.
  */
+@Suppress("AbstractClassCanBeInterface") // public API: a sealed interface would change the ABI
 public sealed class Credentials {
     /** No credentials: anonymous access, anonymous tokens are still requested where the registry wants them. */
     public data object Anonymous : Credentials() {

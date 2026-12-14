@@ -179,7 +179,7 @@ public class ImageReference private constructor(parts: Parts) {
 
         private fun matchReference(reference: String): ReferenceMatch {
             val match = ReferenceGrammar.reference.matchEntire(reference) ?: failFormat(reference)
-            return ReferenceMatch(match.group("name")!!, match.group("tag"), match.group("digest"))
+            return ReferenceMatch(checkNotNull(match.group("name")), match.group("tag"), match.group("digest"))
         }
 
         /** `Parse` tells a reference that would match if it were lowercase apart from other malformed ones. */
@@ -191,7 +191,7 @@ public class ImageReference private constructor(parts: Parts) {
 
         private fun matchName(name: String): NameMatch {
             val match = checkNotNull(ReferenceGrammar.anchoredName.matchEntire(name))
-            val path = match.group("path")!!
+            val path = checkNotNull(match.group("path"))
             if (path.length > ReferenceGrammar.NAME_TOTAL_LENGTH_MAX) {
                 fail("repository name must not be more than ${ReferenceGrammar.NAME_TOTAL_LENGTH_MAX} characters")
             }

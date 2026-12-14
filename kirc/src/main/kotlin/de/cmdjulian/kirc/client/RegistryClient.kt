@@ -39,10 +39,8 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
 import java.nio.channels.ClosedByInterruptException
-import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -91,7 +89,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         } else {
             null
         }
-        executor = HttpExecutor(transport ?: ownedTransport!!, builder.settings)
+        executor = HttpExecutor(transport ?: checkNotNull(ownedTransport), builder.settings)
         http = RegistryHttp(executor, Authorizer(executor, builder.credentials), builder.hosts)
         pager = ListPager(http)
         referrersLister = ReferrersLister(this, http)
@@ -217,7 +215,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val mediaType = Protocol.mediaType(response.headers["Content-Type"])
         val size = response.headers["Content-Length"]?.toLongOrNull()
         if (isMismatchedExpectedDigest(digest, reference.digest)) {
-            throw DigestMismatchException(reference.digest!!, digest!!)
+            throw DigestMismatchException(checkNotNull(reference.digest), checkNotNull(digest))
         }
         if (digest != null && mediaType != null && size != null) return Descriptor(mediaType, reference.digest ?: digest, size)
         return try {
@@ -297,7 +295,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(InterruptedException::class)
     public fun deleteManifest(reference: ImageReference) {
         val digest = reference.digest ?: headManifest(reference)?.digest
-            ?: throw NotFoundException("manifest $reference not found", 404, listOf())
+            ?: throw NotFoundException("manifest $reference not found", 404, emptyList())
         delete(reference.repositoryRef, "manifests/$digest", "manifests")
     }
 
@@ -470,7 +468,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val description = "GET ${http.endpoint(repository.registry)}/v2/${repository.path}/blobs/$digest"
         val stream = BlobInputStream(description, start, end, executor.settings.maxAttempts - 1) { offset ->
             val headers = if (offset > 0 || end != null) {
-                Headers.of("Range", "bytes=$offset-" + (end?.let { (it - 1).toString() } ?: ""))
+                Headers.of("Range", "bytes=$offset-" + end?.let { (it - 1).toString() }.orEmpty())
             } else {
                 Headers.EMPTY
             }
@@ -741,6 +739,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * `Range` header, [offset] if there is none. [atLeast] resolves the ambiguous `Range: 0-0` (see
      * [Protocol.uploadOffset]). Without a `Location`, [previous] is continued.
      */
+    @Suppress("LongParameterList") // the exchange that answered, and where the upload stands; two have defaults
     private fun session(
         repository: RepositoryRef,
         request: HttpRequest,

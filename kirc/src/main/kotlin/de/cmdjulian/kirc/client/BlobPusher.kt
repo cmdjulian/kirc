@@ -113,9 +113,9 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
             val sent = latest.get()
             val size = source.size
             if (!isTruncatedOrOversizedUpload(sent, size)) throw e
-            throw sizeMismatch(sent!!, size!!, known).apply { addSuppressed(e) }
+            throw sizeMismatch(checkNotNull(sent), checkNotNull(size), known).apply { addSuppressed(e) }
         }
-        val digesting = latest.get() ?: throw IllegalStateException("the transport did not read the blob")
+        val digesting = latest.get() ?: error("the transport did not read the blob")
         if (source.size != null && digesting.bytesRead != source.size) throw sizeMismatch(digesting, source.size, known)
         val actual = digesting.currentDigest()
         if (known != null && actual != known) throw DigestMismatchException(known, actual)

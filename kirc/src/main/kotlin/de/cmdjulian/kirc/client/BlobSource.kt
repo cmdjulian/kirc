@@ -45,7 +45,7 @@ public class BlobSource private constructor(
         // caller thread outside the transport, where a ClosedByInterruptException would escape as an IOException
         // instead of the documented InterruptedException; the skip seeks the underlying channel
         else -> {
-            val input = if (path != null) Files.newInputStream(path) else opener!!.open()
+            val input = if (path != null) Files.newInputStream(path) else checkNotNull(opener).open()
             try {
                 input.skipNBytes(offset)
             } catch (e: Throwable) {
@@ -63,7 +63,7 @@ public class BlobSource private constructor(
                 bytes != null -> RequestBody.Bytes(bytes, OCTET_STREAM)
                 path != null -> RequestBody.File(path, OCTET_STREAM)
                 ranged != null -> RequestBody.Stream(size, { ranged.open(0, null) }, OCTET_STREAM)
-                else -> RequestBody.Stream(size, opener!!, OCTET_STREAM)
+                else -> RequestBody.Stream(size, checkNotNull(opener), OCTET_STREAM)
             }
         }
         return RequestBody.Stream(

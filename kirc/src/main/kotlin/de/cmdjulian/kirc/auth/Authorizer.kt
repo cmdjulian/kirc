@@ -155,7 +155,7 @@ internal class Authorizer(
             ?: challenges.firstOrNull { it.scheme == BASIC }
 
     private fun token(registry: Registry, challenge: AuthChallenge, scopes: Set<Scope>, credentials: Credentials): String {
-        val realm = challenge.realm!!
+        val realm = checkNotNull(challenge.realm) { "bearer challenge without realm" }
         val sortedScopes = Scope.merge(scopes).map(Scope::toString)
         val key = TokenKey(registry, realm, challenge.service, sortedScopes)
         val token = coalesce(tokens, key, valid = { clock.instant() < it.refreshAt }, keep = { true }) {
@@ -234,6 +234,7 @@ internal class Authorizer(
     }
 
     /** containerd's `FetchTokenWithOAuth`, falling back to [getToken] if the realm does not support OAuth2. */
+    @Suppress("LongParameterList") // the token request's fields, as containerd passes them
     private fun oauthWithFallback(
         realm: URI,
         service: String?,

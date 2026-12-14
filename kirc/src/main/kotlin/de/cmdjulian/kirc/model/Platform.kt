@@ -147,7 +147,7 @@ public class Platform @JvmOverloads constructor(
             }
             val features = match.groups["features"]?.value.orEmpty()
             return OsComponent(
-                PlatformNormalization.normalizeOs(match.groups["os"]!!.value),
+                PlatformNormalization.normalizeOs(checkNotNull(match.groups["os"]).value),
                 decodeOsOption(match.groups["version"]?.value.orEmpty(), specifier),
                 if (features.isEmpty()) emptyList() else parseOsFeatures(features.substring(1), specifier),
             )

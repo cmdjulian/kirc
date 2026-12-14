@@ -389,6 +389,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         pusher.push(graph, SourceStreams(client, repository, resolver))
 
     /** Copies the referrers of every manifest of [graph], and theirs, to the repository of [destination]. */
+    @Suppress("LongParameterList") // the copy's settings, passed down from copy()
     private fun copyReferrers(
         graph: ImageGraph,
         repository: RepositoryRef,
@@ -529,6 +530,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             }
         }
 
+        @Suppress("LongParameterList") // the pull's settings, shared by pull() and copy()
         private fun pullGraph(
             reference: ImageReference,
             graph: ImageGraph,

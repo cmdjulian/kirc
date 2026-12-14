@@ -90,7 +90,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         val original = request.withHeaders(request.headers.with("User-Agent", settings.userAgent))
         val origin = Origin.of(original.uri)
         var hop = original
-        var scopes = auth?.scopes ?: emptySet()
+        var scopes = auth?.scopes.orEmpty()
         var authRetried = false
         var redirects = 0
         while (true) {
@@ -160,7 +160,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             append(request).append(": ").append(status)
             if (errors.isNotEmpty()) {
                 append(": ").append(
-                    errors.joinToString("; ") { err -> err.code.value + (err.message?.let { ": $it" } ?: "") },
+                    errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() },
                 )
             } else if (body.isNotEmpty()) {
                 append(": ").append(body.decodeToString().take(200).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim())
@@ -293,7 +293,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * @throws InterruptedException if the calling thread is interrupted
      */
     private fun pause(delay: Duration) {
-        if (closing.await(delay.toNanos(), TimeUnit.NANOSECONDS)) throw IllegalStateException("client is closed")
+        check(!closing.await(delay.toNanos(), TimeUnit.NANOSECONDS)) { "client is closed" }
     }
 
     /** Reads [delegate], recording the first source [IOException] (but an interrupt) in [failure]. */
@@ -421,7 +421,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         // close() may have run between the add and here; it either aborted the body already or we do it now
         if (closed.get()) {
             body.abort()
-            throw IllegalStateException("client is closed")
+            error("client is closed")
         }
         return HttpResponse(response.status, response.headers, body)
     }
@@ -466,10 +466,12 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     internal companion object {
         private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
             block()
+        } catch (e: InterruptedIOException) {
+            throw e
+        } catch (e: ClosedByInterruptException) {
+            throw e
         } catch (e: IOException) {
-            if (e !is InterruptedIOException && e !is ClosedByInterruptException && !Thread.currentThread().isInterrupted) {
-                failure.compareAndSet(null, e)
-            }
+            if (!Thread.currentThread().isInterrupted) failure.compareAndSet(null, e)
             throw e
         }
 
@@ -517,7 +519,7 @@ internal fun describeNetworkFailure(uri: URI, e: IOException): String {
     val reason = chain.firstNotNullOfOrNull { it.message?.takeIf(String::isNotBlank) }
     return when {
         chain.any { it is UnresolvedAddressException || it is UnknownHostException } -> "unknown host ${uri.host}"
-        chain.any { it is ConnectException } -> "cannot connect to $endpoint" + (reason?.let { ": $it" } ?: "")
+        chain.any { it is ConnectException } -> "cannot connect to $endpoint" + reason?.let { ": $it" }.orEmpty()
         else -> reason ?: e.javaClass.simpleName
     }
 }

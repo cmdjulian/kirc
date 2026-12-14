@@ -72,9 +72,12 @@ internal class Pusher(
                     }
                 },
             )
+        } catch (e: InterruptedException) {
+            // an interrupted caller leaves the sessions of the cancelled uploads to expire
+            throw e
         } catch (e: Throwable) {
-            // sessions of cancelled uploads; an interrupted caller leaves them to expire
-            if (e !is InterruptedException && !Thread.currentThread().isInterrupted) abandoned.forEach(::cancelQuietly)
+            // sessions of cancelled uploads
+            if (!Thread.currentThread().isInterrupted) abandoned.forEach(::cancelQuietly)
             throw e
         }
         val pushed = if (converted.isEmpty()) graph else ManifestRewriter.rewrite(graph, converted)
@@ -104,8 +107,12 @@ internal class Pusher(
                 sourceFailure.set(null)
                 val stream = try {
                     conversion.open { blobProgress.track(it) }
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (e: InterruptedIOException) {
+                    throw e
                 } catch (e: Exception) {
-                    if (e !is InterruptedException && e !is InterruptedIOException) sourceFailure.compareAndSet(null, e)
+                    sourceFailure.compareAndSet(null, e)
                     throw e
                 }
                 SourceFailures(stream, sourceFailure)
@@ -118,8 +125,12 @@ internal class Pusher(
                     sourceFailure.set(null)
                     val stream = try {
                         source.open(offset, length)
+                    } catch (e: InterruptedException) {
+                        throw e
+                    } catch (e: InterruptedIOException) {
+                        throw e
                     } catch (e: Exception) {
-                        if (e !is InterruptedException && e !is InterruptedIOException) sourceFailure.compareAndSet(null, e)
+                        sourceFailure.compareAndSet(null, e)
                         throw e
                     }
                     SourceFailures(blobProgress.track(stream, offset), sourceFailure)
@@ -128,18 +139,26 @@ internal class Pusher(
                 descriptor.digest,
             )
         }
+
+        // a mount the credentials do not allow (no pull on the source) falls back to an upload, like docker
+        fun uploadInstead(denied: KircException): PushedBlob {
+            if (mountFrom == null) throw denied
+            return client.pushBlob(repository, tracked, null, abandoned::add)
+        }
         val pushed = try {
             try {
                 client.pushBlob(repository, tracked, mountFrom, abandoned::add)
-            } catch (e: KircException) {
-                // a mount the credentials do not allow (no pull on the source) falls back to an upload, like docker
-                if (mountFrom == null || (e !is DeniedException && e !is UnauthorizedException)) throw e
-                client.pushBlob(repository, tracked, null, abandoned::add)
+            } catch (e: DeniedException) {
+                uploadInstead(e)
+            } catch (e: UnauthorizedException) {
+                uploadInstead(e)
             }
+        } catch (e: InterruptedException) {
+            throw e
         } catch (e: Exception) {
             // the transport reports a failing body read (e.g. a digest mismatch of the source) as a network error
             val cause = sourceFailure.get()
-            if (cause == null || cause === e || e is InterruptedException) throw e
+            if (cause == null || cause === e) throw e
             throw cause.apply { addSuppressed(e) }
         }
         blobProgress.finished(
@@ -205,8 +224,12 @@ private class SourceFailures(input: InputStream, private val failure: AtomicRefe
 
     private inline fun <T> recorded(block: () -> T): T = try {
         block()
+    } catch (e: InterruptedException) {
+        throw e
+    } catch (e: InterruptedIOException) {
+        throw e
     } catch (e: Exception) {
-        if (e !is InterruptedException && e !is InterruptedIOException) failure.compareAndSet(null, e)
+        failure.compareAndSet(null, e)
         throw e
     }
 }

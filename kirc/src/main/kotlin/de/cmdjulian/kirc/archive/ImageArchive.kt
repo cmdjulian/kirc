@@ -410,15 +410,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 content.entry(path) ?: ArchiveErrors.corrupt("layer $path of $MANIFEST_JSON missing in $file")
             }
         }
-        val compressions = layerEntries.map { it?.let { Compression.sniff(it.head) } }
+        val compressions = layerEntries.map { layerEntry -> layerEntry?.let { Compression.sniff(it.head) } }
         // Docker schema 2 has no zstd media type: like containerd, such an image gets an OCI manifest
         val docker = Compression.ZSTD !in compressions
         val layers = layerEntries.mapIndexed { i, layer ->
             val diffId = diffIds[i]
             val source = entry.layerSources?.get(diffId)
             if (source != null && MediaTypes.isNonDistributable(source.mediaType)) return@mapIndexed source
-            layer!!
-            val compression = compressions[i]!!
+            checkNotNull(layer) { "layer ${i + 1} of $MANIFEST_JSON has no entry" }
+            val compression = checkNotNull(compressions[i]) { "layer ${i + 1} of $MANIFEST_JSON has no compression" }
             val digest = when {
                 // written by Docker 25+ and kirc: the descriptor of the file
                 source != null && source.size == layer.size && Compression.ofLayer(source.mediaType) == compression -> source.digest
@@ -657,6 +657,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: ClosedByInterruptException) {
                     throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
+                    // a bare interrupt, not a timeout: type and message together, which catch blocks cannot express
+                    @Suppress("InstanceOfCheckForException")
                     val interruptedIo = e is InterruptedIOException &&
                         e !is SocketTimeoutException &&
                         (e.message == null || e.message.equals("interrupted", ignoreCase = true))

@@ -164,7 +164,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
     }
 
     private fun viaProxy(request: HttpRequest): Boolean = try {
-        proxy!!.select(request.uri).any { it.type() != Proxy.Type.DIRECT }
+        checkNotNull(proxy).select(request.uri).any { it.type() != Proxy.Type.DIRECT }
     } catch (_: IllegalArgumentException) {
         false
     }
@@ -265,8 +265,10 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                 if (closed.get()) throw IOException("request body closed: the exchange ended")
                 if (caller.isInterrupted) throw InterruptedIOException("request cancelled: the calling thread was interrupted")
                 return block()
+            } catch (e: IOException) {
+                throw e
             } catch (e: Throwable) {
-                if (e !is IOException) failure.compareAndSet(null, e)
+                failure.compareAndSet(null, e)
                 throw e
             } finally {
                 if (inFlight.decrementAndGet() == 0 && closed.get()) {

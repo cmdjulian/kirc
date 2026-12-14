@@ -93,7 +93,7 @@ internal class Resolver(private val reader: ContentReader) {
 
     /** The candidate of [candidates] [filter] prefers; throws [PlatformNotFoundException] if none matches. */
     fun select(candidates: List<Candidate>, filter: PlatformFilter): Candidate {
-        val matcher = filter.matcher!!
+        val matcher = checkNotNull(filter.matcher) { "no platform matcher" }
         val best =
             matcher.select(candidates.map { it.platform }) ?: throw notFound(filter, candidates.map { it.platform })
         return candidates.first { it.platform == best }
@@ -144,7 +144,7 @@ internal class Resolver(private val reader: ContentReader) {
         }
         val attestations = ArrayList<Descriptor>()
         val all = ArrayList<Candidate>().also { collect(root, 0, it, attestations) }
-        val matcher = filter.matcher!!
+        val matcher = checkNotNull(filter.matcher) { "no platform matcher" }
         val selected = all.filter { matcher.matches(it.platform) }
         if (selected.isEmpty()) throw notFound(filter, all.map { it.platform })
         if (selected.size == all.size) {
@@ -228,7 +228,7 @@ internal class Resolver(private val reader: ContentReader) {
         fun notFound(filter: PlatformFilter, available: List<Platform>): PlatformNotFoundException = PlatformNotFoundException(
             filter.requested,
             available,
-            platformNotFound(filter.requested ?: filter.matcher!!, available),
+            platformNotFound(filter.requested ?: checkNotNull(filter.matcher), available),
         )
     }
 }

@@ -42,7 +42,7 @@ internal fun URI.redacted(): String = buildString {
         if (port >= 0) append(':').append(port)
     } else {
         // not parsed as server-based (e.g. `foo.123:5000`): the authority without user info
-        append(rawAuthority?.substringAfterLast('@') ?: "")
+        append(rawAuthority?.substringAfterLast('@').orEmpty())
     }
     append(rawPath ?: "")
 }

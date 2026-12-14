@@ -63,10 +63,10 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
 
                 private inline fun <T> mapped(block: () -> T): T = try {
                     block()
+                } catch (e: ClosedByInterruptException) {
+                    throw InterruptedException(e.message).apply { initCause(e) }
                 } catch (e: IOException) {
-                    if (e is ClosedByInterruptException || Thread.interrupted()) {
-                        throw InterruptedException(e.message).apply { initCause(e) }
-                    }
+                    if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
                     throw NetworkException("docker daemon GET $path: ${e.message}", e)
                 }
             }
@@ -100,10 +100,10 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
             if (res.status !in 200..299) throw engine.errorOf("POST", path, res)
             val body = try {
                 res.body.readAllBytes().decodeToString()
+            } catch (e: ClosedByInterruptException) {
+                throw InterruptedException(e.message).apply { initCause(e) }
             } catch (e: IOException) {
-                if (e is ClosedByInterruptException || Thread.interrupted()) {
-                    throw InterruptedException(e.message).apply { initCause(e) }
-                }
+                if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
                 throw NetworkException("docker daemon POST $path: ${e.message}", e)
             }
             checkLoadErrors(res.status, body)
@@ -167,10 +167,12 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
                 exportError.get()?.let { throw IOException("export failed", it) }
                 val n = try {
                     block()
+                } catch (e: SocketTimeoutException) {
+                    throw e
                 } catch (e: InterruptedIOException) {
                     // PipedInputStream turns an interrupt into a bare InterruptedIOException and clears the flag;
                     // restore it so DockerEngineClient.request maps the cancel to InterruptedException.
-                    if (e !is SocketTimeoutException) Thread.currentThread().interrupt()
+                    Thread.currentThread().interrupt()
                     throw e
                 }
                 if (n < 0) {
@@ -186,6 +188,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
                 return n
             }
         }
+        @Suppress("InstanceOfCheckForException") // one cleanup for every failure; only what is rethrown depends on the type
         try {
             wrappedIn.use { input -> load(input) }
         } catch (t: Throwable) {

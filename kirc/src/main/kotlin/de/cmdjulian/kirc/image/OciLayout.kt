@@ -179,9 +179,11 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
 
         internal fun <T> withDirectoryLock(directory: Path, block: () -> T): T {
             val key = realKey(directory)
-            val entry = locks.compute(key) { _, existing ->
-                (existing ?: LockEntry()).also { it.refs++ }
-            }!!
+            val entry = checkNotNull(
+                locks.compute(key) { _, existing ->
+                    (existing ?: LockEntry()).also { it.refs++ }
+                },
+            )
             try {
                 return entry.lock.withLock(block)
             } finally {
@@ -244,7 +246,7 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
         }
     }
 
-    override fun toString(): String = "OciLayoutSource($directory${name?.let { ", $it" } ?: ""})"
+    override fun toString(): String = "OciLayoutSource($directory${name?.let { ", $it" }.orEmpty()})"
 }
 
 /** Throws a [CorruptArchiveException] with [message] and [cause]. */

@@ -95,8 +95,10 @@ internal class DockerEngineClient private constructor(
                     body(chunked)
                     chunked.finish()
                     trackedOut.flush()
+                } catch (e: ClosedByInterruptException) {
+                    throw e
                 } catch (e: IOException) {
-                    if (!writeFailed || e is ClosedByInterruptException || Thread.currentThread().isInterrupted) throw e
+                    if (!writeFailed || Thread.currentThread().isInterrupted) throw e
                     socketWriteFailure = e
                 }
             } else {
@@ -122,11 +124,12 @@ internal class DockerEngineClient private constructor(
                 else -> input
             }
             return Response(status, headers, responseStream, conn.closeable)
+        } catch (e: ClosedByInterruptException) {
+            closeQuietly(conn.closeable)
+            throw InterruptedException(e.message).apply { initCause(e) }
         } catch (e: IOException) {
             closeQuietly(conn.closeable)
-            if (e is ClosedByInterruptException || Thread.interrupted()) {
-                throw InterruptedException(e.message).apply { initCause(e) }
-            }
+            if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
             throw NetworkException("docker daemon $method $path ($display): ${e.message}", e)
         } catch (t: Throwable) {
             closeQuietly(conn.closeable)
@@ -137,10 +140,10 @@ internal class DockerEngineClient private constructor(
     fun errorOf(method: String, path: String, response: Response): RuntimeException {
         val message = try {
             response.body.readNBytes(ERROR_BODY_LIMIT).decodeToString().trim()
+        } catch (e: ClosedByInterruptException) {
+            throw InterruptedException(e.message).apply { initCause(e) }
         } catch (e: IOException) {
-            if (e is ClosedByInterruptException || Thread.interrupted()) {
-                throw InterruptedException(e.message).apply { initCause(e) }
-            }
+            if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
             ""
         }
         val detail = if (message.isEmpty()) "HTTP ${response.status}" else "HTTP ${response.status}: $message"
@@ -157,8 +160,10 @@ internal class DockerEngineClient private constructor(
         } else {
             openPlainConnection()
         }
+    } catch (e: ClosedByInterruptException) {
+        throw InterruptedException(e.message).apply { initCause(e) }
     } catch (e: IOException) {
-        if (e is ClosedByInterruptException || Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
+        if (Thread.interrupted()) throw InterruptedException(e.message).apply { initCause(e) }
         throw NetworkException("cannot connect to docker daemon at $display: ${e.message}", e)
     }
 
