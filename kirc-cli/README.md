@@ -45,6 +45,8 @@ workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
 gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 ```
 
+`install.sh` runs this check itself when `gh` is installed and logged in.
+
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
 `.sha256`.
 
@@ -54,11 +56,18 @@ The `cmdjulian/kirc` image on Docker Hub (linux/amd64 and linux/arm64, tags `<ve
 binary on a distroless base as a non-root user (`/home/nonroot`); `ghcr.io/cmdjulian/kirc` is the same image. Update by
 pulling a newer tag instead of `kirc update`.
 
-From 2.1.5 on, the image carries a build provenance (in both registries) and an SBOM:
+From 2.1.5 on, the image carries a signed build provenance in both registries, plus BuildKit provenance and an SBOM
+(listed on Docker Hub and by Docker Scout):
 
 ```shell
-gh attestation verify oci://docker.io/cmdjulian/kirc:<version> --repo cmdjulian/kirc
-docker buildx imagetools inspect cmdjulian/kirc:<version> --format '{{json .SBOM}}'
+# Docker Hub
+gh attestation verify oci://docker.io/cmdjulian/kirc:2.1.5 --repo cmdjulian/kirc
+docker buildx imagetools inspect cmdjulian/kirc:2.1.5 --format '{{json .Provenance}}'
+docker buildx imagetools inspect cmdjulian/kirc:2.1.5 --format '{{json .SBOM}}'
+docker scout sbom cmdjulian/kirc:2.1.5
+
+# ghcr.io
+gh attestation verify oci://ghcr.io/cmdjulian/kirc:2.1.5 --repo cmdjulian/kirc
 ```
 
 ```shell

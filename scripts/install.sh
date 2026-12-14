@@ -10,6 +10,9 @@ usage() {
   cat <<'EOF'
 Install the kirc CLI binary into /usr/local/bin/kirc.
 
+The download is checked against its .sha256 and, when the GitHub CLI (gh) is installed and logged in, against its
+signed build provenance (releases from v2.1.5 on).
+
 Usage:
   curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh
 
@@ -105,6 +108,24 @@ if [ ! -w "$INSTALL_DIR" ]; then
   exit 1
 fi
 
+# releases from v2.1.5 on carry a signed build provenance; older ones have none to verify
+has_provenance() {
+  v="${1#v}"
+  v="${v%%-*}"
+  major="${v%%.*}"
+  rest="${v#*.}"
+  minor="${rest%%.*}"
+  patch="${rest#*.}"
+  case "$major$minor$patch" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 2 ] && return 0
+  [ "$major" -lt 2 ] && return 1
+  [ "$minor" -gt 1 ] && return 0
+  [ "$minor" -lt 1 ] && return 1
+  [ "$patch" -ge 5 ]
+}
+
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
 
@@ -162,6 +183,24 @@ if curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
   if [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
     echo "kirc install: SHA-256 mismatch (expected $expected, got $actual)" >&2
     exit 1
+  fi
+fi
+
+TAG="${URL%/*}"
+TAG="${TAG##*/}"
+if command -v gh >/dev/null 2>&1 && has_provenance "$TAG"; then
+  if gh auth status >/dev/null 2>&1; then
+    echo "Verifying build provenance..."
+    # signed by the release workflow of this repository, nothing else
+    if ! gh attestation verify "$BIN_TMP" --repo "$REPO" \
+      --signer-workflow "$REPO/.github/workflows/release.yml" >/dev/null; then
+      echo "kirc install: build provenance of $ASSET could not be verified" >&2
+      exit 1
+    fi
+    echo "Build provenance verified"
+  else
+    # under sudo, gh runs as root and usually has no login
+    echo "kirc install: gh is not logged in, skipping the build provenance check" >&2
   fi
 fi
 
