@@ -41,3 +41,17 @@ internal fun cancelAndAwait(job: Job, gracePeriod: Duration): Boolean {
         false
     }
 }
+
+/**
+ * Like [runCatching], but rethrows a [CancellationException]: a fallback for an optional part of a command's result
+ * (e.g. the tags of `inspect`) must not swallow the cancel of a shutdown (Ctrl+C, SIGTERM) and go on to print a
+ * complete-looking result after the user cancelled.
+ */
+@Suppress("TooGenericExceptionCaught")
+internal inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    Result.failure(e)
+}

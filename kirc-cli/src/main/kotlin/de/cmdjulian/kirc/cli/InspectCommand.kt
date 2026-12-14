@@ -61,7 +61,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private suspend fun inspectRegistry(target: ImageLocation.RegistryRefLoc, selected: Platform?, effectiveJson: Boolean) {
         createClient(auth, tls.verifyTls).use { client ->
             val directManifest = if (target.reference.digest != null) {
-                runCatching { client.manifest(target.reference) }.getOrNull()
+                runCatchingUnlessCancelled { client.manifest(target.reference) }.getOrNull()
             } else {
                 null
             }
@@ -80,7 +80,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             val tags = if (noTags) {
                 emptyList()
             } else {
-                runCatching { sortTagsNewestFirst(client.tags(target.reference.repositoryRef)) }.getOrDefault(emptyList())
+                runCatchingUnlessCancelled { sortTagsNewestFirst(client.tags(target.reference.repositoryRef)) }.getOrDefault(emptyList())
             }
             val manifest = resolved.manifest.parsed as ImageManifest
             val config = resolved.config.parsed
@@ -95,7 +95,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 println(CliJson.encodeToString(InspectOutput.serializer(), output))
                 return
             }
-            val topLevel = directManifest ?: runCatching { client.manifest(target.reference) }.getOrNull()
+            val topLevel = directManifest ?: runCatchingUnlessCancelled { client.manifest(target.reference) }.getOrNull()
             val index = topLevel?.parsed as? ImageIndex
             val platformRows = index?.manifests.orEmpty().map { desc -> buildPlatformRow(client, target.reference, desc) }
             val annotations = (index?.annotations.orEmpty()) + manifest.annotations
@@ -186,7 +186,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
         }
         val media = if (isAttestation) {
-            val attManifest = runCatching {
+            val attManifest = runCatchingUnlessCancelled {
                 client.manifest(reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
             }.getOrNull()
             if (attManifest != null) {
@@ -342,12 +342,13 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         return media.contains("json") || media.contains("in-toto") || predicateType != null
     }
 
-    private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest): String? = runCatching {
-        val out = ByteArrayOutputStream()
-        client.blob(repo, digest, out)
-        val text = out.toByteArray().decodeToString().trim()
-        text.takeIf { it.startsWith("{") || it.startsWith("[") }
-    }.getOrNull()
+    private suspend fun fetchTextBlob(client: SuspendingRegistryClient, repo: RepositoryRef, digest: Digest): String? =
+        runCatchingUnlessCancelled {
+            val out = ByteArrayOutputStream()
+            client.blob(repo, digest, out)
+            val text = out.toByteArray().decodeToString().trim()
+            text.takeIf { it.startsWith("{") || it.startsWith("[") }
+        }.getOrNull()
 
     private companion object {
         private const val MAX_ATTESTATION_BYTES = 512L * 1024L
