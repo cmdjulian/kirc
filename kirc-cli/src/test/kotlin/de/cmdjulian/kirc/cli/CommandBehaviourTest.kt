@@ -152,6 +152,32 @@ class CommandBehaviourTest {
         }
     }
 
+    @Test
+    fun `sync --dry-run reports the destinations a real sync writes`(@TempDir dir: Path): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val source = "${registry.authority}/app"
+            val mirror = dir.resolve("mirror")
+
+            fun sync(vararg args: String): SyncOutput = runBlocking {
+                CliJson.decodeFromString(
+                    SyncOutput.serializer(),
+                    captureStdout { SyncCommand().parse(listOf("--json", "--src-insecure", "--dest-insecure", *args)) },
+                )
+            }
+
+            val dryOci = sync("--dry-run", "--dest", "oci", source, mirror.toString()).tags.single()
+            val realOci = sync("--dest", "oci", source, mirror.toString()).tags.single()
+            dryOci.destination shouldBe mirror.resolve("v1").toString()
+            dryOci.destination shouldBe realOci.destination
+
+            val dryDocker = sync("--dry-run", source, "docker://${registry.authority}/mirror").tags.single()
+            val realDocker = sync(source, "docker://${registry.authority}/mirror").tags.single()
+            dryDocker.destination shouldBe "${registry.authority}/mirror:v1"
+            dryDocker.destination shouldBe realDocker.destination
+        }
+    }
+
     private suspend fun copy(vararg args: String) {
         val _ = captureStdout { CopyCommand().parse(listOf("-q", *args)) }
     }
