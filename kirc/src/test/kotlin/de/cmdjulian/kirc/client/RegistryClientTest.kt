@@ -524,6 +524,27 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a blob range longer than the rest of the blob reads to its end`() {
+        // like registry:2 / S3 storage: a malformed range is answered with 416
+        route("GET", blobPath(blobDigest)) { exchange ->
+            val match = Regex("bytes=(\\d+)-(\\d*)").matchEntire(exchange.requestHeaders.getFirst("Range").orEmpty())
+            if (match == null) {
+                exchange.respond(416, "", "Content-Range" to "bytes */${blobContent.size}")
+            } else {
+                val start = match.groupValues[1].toInt()
+                val last = match.groupValues[2].toLongOrNull()?.coerceAtMost(blobContent.size - 1L)?.toInt() ?: (blobContent.size - 1)
+                exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
+                exchange.respond(206, blobContent.copyOfRange(start, last + 1))
+            }
+        }
+
+        client.blobRange(repository, blobDigest, 10, Long.MAX_VALUE).use { it.readAllBytes() } shouldBe
+            blobContent.copyOfRange(10, blobContent.size)
+        client.blobRange(repository, blobDigest, 0, Long.MAX_VALUE).use { it.readAllBytes() } shouldBe blobContent
+        requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=10-", "bytes=0-${Long.MAX_VALUE - 1}")
+    }
+
+    @Test
     fun `an empty blob range is empty without a request`() {
         // like registry:2 / S3 storage: a malformed or unsatisfiable range is answered with 416
         route("GET", blobPath(blobDigest)) { exchange ->
