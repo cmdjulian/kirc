@@ -94,18 +94,25 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         parsedAnnotations: Map<String, String>,
         isJson: Boolean,
     ) {
+        attachFile?.let { file ->
+            // without --platform the artifact refers to what the tag points to (an index as a whole), with
+            // --platform to that platform's image manifest
+            val subject = if (selected != null) {
+                srcClient.images().resolve(src, selected).descriptor.copy(platform = null)
+            } else {
+                srcClient.manifest(src).let { Descriptor(it.mediaType, it.digest, it.size.toLong()) }
+            }
+            attachArtifact(client, src, dest, subject, file, isJson)
+            return
+        }
+
         val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
-        if (src.repositoryRef != dest.repositoryRef && attachFile == null) {
+        if (src.repositoryRef != dest.repositoryRef) {
             srcClient.images().copy(
                 src.withDigest(resolved.digest),
                 dest.repositoryRef.withDigest(resolved.digest),
                 destinationClient = client,
             )
-        }
-
-        attachFile?.let { file ->
-            attachArtifact(client, src, dest, resolved, file, isJson)
-            return
         }
 
         resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
@@ -166,18 +173,17 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
     }
 
-    @Suppress("LongParameterList") // source, destination and the resolved image of the command
+    @Suppress("LongParameterList") // source, destination and the subject of the command
     private suspend fun attachArtifact(
         client: SuspendingRegistryClient,
         src: ImageReference,
         dest: ImageReference,
-        resolved: ResolvedImage,
+        subject: Descriptor,
         file: Path,
         isJson: Boolean,
     ) {
         val blob = client.pushBlob(dest.repositoryRef, BlobSource.of(file))
         val cfgBlob = client.pushBlob(dest.repositoryRef, BlobSource.of("{}".encodeToByteArray()))
-        val subject = Descriptor(resolved.manifest.mediaType, resolved.digest, resolved.manifest.size.toLong())
         val artifactManifest = ImageManifest(
             schemaVersion = 2,
             mediaType = MediaTypes.OCI_MANIFEST,
@@ -196,7 +202,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 MediaTypes.OCI_MANIFEST,
             )
         if (pushed.subject == null) {
-            val existing = client.referrers(dest.repositoryRef, resolved.digest)
+            val existing = client.referrers(dest.repositoryRef, subject.digest)
             val entry = Descriptor(
                 mediaType = MediaTypes.OCI_MANIFEST,
                 digest = pushed.digest,
@@ -207,7 +213,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val updated = existing.filterNot { it.digest == pushed.digest } + entry
             val fallbackIndex = ImageIndex(MediaTypes.OCI_INDEX, updated).encode()
             client.putManifest(
-                dest.repositoryRef.withTag(Tag("sha256-${resolved.digest.hex}")),
+                dest.repositoryRef.withTag(Tag("sha256-${subject.digest.hex}")),
                 fallbackIndex,
                 MediaTypes.OCI_INDEX,
             )
@@ -220,7 +226,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                         source = src.toString(),
                         destination = dest.toString(),
                         attachedDigest = pushed.digest.toString(),
-                        subjectDigest = resolved.digest.toString(),
+                        subjectDigest = subject.digest.toString(),
                     ),
                 ),
             )

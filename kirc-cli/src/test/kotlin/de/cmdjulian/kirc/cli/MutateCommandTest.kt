@@ -165,6 +165,52 @@ class MutateCommandTest {
     }
 
     @Test
+    fun `attach to a multi-platform tag without --platform uses the index as subject`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val current = registry.image(Platform.current())
+            val other = registry.image(Platform("linux", "s390x"))
+            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(current, other)).encode()
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            MutateCommand().parse(listOf("--attach", sbom.toString(), "${registry.authority}/app:latest"))
+
+            val subject = attachedSubject(registry, Digest.of(index))
+            subject.mediaType shouldBe MediaTypes.OCI_INDEX
+            subject.digest shouldBe Digest.of(index)
+            subject.size shouldBe index.size.toLong()
+        }
+    }
+
+    @Test
+    fun `attach with --platform uses the platform manifest as subject`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val amd64 = registry.image(Platform("linux", "amd64"))
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode()
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            MutateCommand().parse(listOf("--platform", "linux/arm64", "--attach", sbom.toString(), "${registry.authority}/app:latest"))
+
+            val subject = attachedSubject(registry, arm64.digest)
+            subject.mediaType shouldBe arm64.mediaType
+            subject.digest shouldBe arm64.digest
+            subject.size shouldBe arm64.size
+            registry.manifest("app", "sha256-${Digest.of(index).hex}") shouldBe null
+        }
+    }
+
+    /** The subject of the single artifact in the referrers fallback tag of [subject]. */
+    private fun attachedSubject(registry: MiniRegistry, subject: Digest): Descriptor {
+        val (fallbackType, fallbackBytes) = registry.manifest("app", "sha256-${subject.hex}").shouldNotBeNull()
+        val referrers = Manifest.parse(fallbackBytes, fallbackType).shouldBeInstanceOf<ImageIndex>().manifests
+        referrers shouldHaveSize 1
+        val (type, bytes) = registry.manifest("app", referrers.single().digest.toString()).shouldNotBeNull()
+        return Manifest.parse(bytes, type).shouldBeInstanceOf<ImageManifest>().subject.shouldNotBeNull()
+    }
+
+    @Test
     fun `prepareAppendedLayer gzips a plain tar and digests the uncompressed content`(@TempDir dir: Path) {
         val content = "plain layer content".repeat(1000).encodeToByteArray()
         val layer = Files.write(dir.resolve("layer.tar"), content)
