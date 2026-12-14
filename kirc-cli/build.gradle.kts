@@ -12,6 +12,10 @@ plugins {
     application
 }
 
+// -Pversion=... (the release builds pass the tag's version) wins over git describe: with two tags on one commit (v2.1.3
+// and v2.1.4) describe picks the older one, and the v2.1.4 binaries reported 2.1.3
+val explicitVersion: String? = gradle.startParameter.projectProperties["version"]
+
 gitProperties {
     failOnNoGitDirectory = false
     keys = listOf(
@@ -21,11 +25,13 @@ gitProperties {
         "git.build.version",
         "git.dirty",
     )
-    val closestTag = providers.exec {
+    val closestTag = explicitVersion ?: providers.exec {
         commandLine("git", "describe", "--tags", "--abbrev=0")
         isIgnoreExitValue = true
     }.standardOutput.asText.get().trim()
-    val closestTagCount = if (closestTag.isEmpty()) {
+    val closestTagCount = if (explicitVersion != null) {
+        "0"
+    } else if (closestTag.isEmpty()) {
         ""
     } else {
         providers.exec {
@@ -108,7 +114,11 @@ val gitDescribe = providers.exec {
 val projectVersion = version.toString()
 val fatJarVersion = gitDescribe.result.zip(gitDescribe.standardOutput.asText) { result, out ->
     val tag = out.trim().removePrefix("v").removePrefix("V")
-    if (result.exitValue == 0 && tag.isNotEmpty()) tag else projectVersion
+    when {
+        explicitVersion != null -> projectVersion
+        result.exitValue == 0 && tag.isNotEmpty() -> tag
+        else -> projectVersion
+    }
 }
 
 // for the fat JAR's zipTree of the runtime classpath without capturing the script (configuration cache)
