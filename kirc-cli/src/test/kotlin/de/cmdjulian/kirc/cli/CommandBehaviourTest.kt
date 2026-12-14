@@ -1,15 +1,23 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
+import de.cmdjulian.kirc.model.Annotations
+import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
 
 class CommandBehaviourTest {
     @Test
@@ -44,6 +52,54 @@ class CommandBehaviourTest {
         val error = CliJson.decodeFromString(CliErrorOutput.serializer(), errBuf.toString(StandardCharsets.UTF_8).trim())
         error.error shouldBe "usage_error"
     }
+
+    @Test
+    fun `copy names the image after the tag of an oci or archive destination`(@TempDir dir: Path): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val source = "${registry.authority}/app:v1"
+
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", source, "oci:$layout:app")
+            refNames(layout) shouldBe listOf("app")
+
+            val archive = dir.resolve("app.tar")
+            copy("--src-insecure", source, "archive:$archive:app:1")
+            SuspendingImageArchive.open(archive).use { it.repoTags() shouldBe listOf("app:1") }
+
+            // local copies, from the layout written above
+            val renamed = dir.resolve("renamed")
+            copy("oci:$layout:app", "oci:$renamed:other")
+            refNames(renamed) shouldBe listOf("other")
+
+            val localArchive = dir.resolve("local.tar")
+            copy("oci:$layout:app", "archive:$localArchive:local:2")
+            SuspendingImageArchive.open(localArchive).use { it.repoTags() shouldBe listOf("local:2") }
+        }
+    }
+
+    @Test
+    fun `copy pushes the image named by the tag of an oci source`(@TempDir dir: Path): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val v2 = registry.seedImage("app", "v2", Platform("linux", "arm64"))
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", "--all", "${registry.authority}/app:v1", "oci:$layout")
+            copy("--src-insecure", "--all", "${registry.authority}/app:v2", "oci:$layout")
+            refNames(layout) shouldBe listOf("v1", "v2")
+
+            copy("--dest-insecure", "--all", "oci:$layout:v2", "${registry.authority}/pushed:latest")
+
+            Digest.of(registry.manifest("pushed", "latest").shouldNotBeNull().second) shouldBe v2
+        }
+    }
+
+    private suspend fun copy(vararg args: String) {
+        val _ = captureStdout { CopyCommand().parse(listOf("-q", *args)) }
+    }
+
+    private fun refNames(layout: Path): List<String?> =
+        ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json"))).manifests.map { it.annotations[Annotations.REF_NAME] }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
