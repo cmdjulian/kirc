@@ -334,7 +334,10 @@ internal class Authorizer(
         val remaining = Duration.ofSeconds(expiresIn).minus(age)
         val refreshToken = field("refresh_token")?.contentOrNull?.takeIf { it.isNotEmpty() }
         // Refresh when 90 % of the lifetime has passed, so a token never expires in flight.
-        return Token(value, now.plus(remaining.minus(remaining.dividedBy(10))), refreshToken)
+        val lifetime = remaining.minus(remaining.dividedBy(10))
+        // an expires_in beyond Instant.MAX saturates there instead of throwing a DateTimeException
+        val refreshAt = if (lifetime >= Duration.between(now, Instant.MAX)) Instant.MAX else now.plus(lifetime)
+        return Token(value, refreshAt, refreshToken)
     }
 
     /**

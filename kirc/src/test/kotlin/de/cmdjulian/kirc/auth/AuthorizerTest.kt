@@ -342,6 +342,20 @@ class AuthorizerTest {
         mock.count.get() shouldBe 2
     }
 
+    // V06: the token service is untrusted; an expires_in beyond Instant.MAX must not escape as a DateTimeException
+    @Test
+    fun `a huge expires_in keeps the token practically forever`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ -> exchange.json(200, """{"token":"tok-$n","expires_in":${Long.MAX_VALUE}}""") }
+        val authorizer = authorizer()
+
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+        clock.advance(Duration.ofDays(365 * 1000L))
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+
+        mock.count.get() shouldBe 1
+    }
+
     @Test
     fun `issued_at ages the token`() {
         val mock = TokenRegistry()
