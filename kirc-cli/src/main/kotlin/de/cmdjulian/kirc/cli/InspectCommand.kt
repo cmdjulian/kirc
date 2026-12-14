@@ -208,6 +208,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     }
 
     private suspend fun inspectArchive(target: ImageLocation.Archive, selected: Platform?, effectiveJson: Boolean) {
+        // an archive has no registry to ask for referrers
+        if (referrersOnly) throw UsageError("--referrers needs a registry image, not an archive")
         val path = target.path
         val tag = target.tag
         val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
@@ -215,6 +217,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             val image = if (tag != null) opened.image(tag) else opened.image()
             val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
             when {
+                digestOnly -> println(meta.manifest.digest)
+
                 raw -> println(meta.manifest.text())
 
                 configOnly -> println(meta.config.text())

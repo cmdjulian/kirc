@@ -1,15 +1,18 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -91,6 +94,20 @@ class CommandBehaviourTest {
             copy("--dest-insecure", "--all", "oci:$layout:v2", "${registry.authority}/pushed:latest")
 
             Digest.of(registry.manifest("pushed", "latest").shouldNotBeNull().second) shouldBe v2
+        }
+    }
+
+    @Test
+    fun `inspect --digest prints only the digest of an archive and --referrers is rejected for it`(@TempDir dir: Path): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val digest = registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val archive = dir.resolve("app.tar")
+            copy("--src-insecure", "${registry.authority}/app:v1", archive.toString())
+
+            captureStdout { InspectCommand().parse(listOf("--digest", archive.toString())) } shouldBe digest.toString()
+            shouldThrow<UsageError> {
+                InspectCommand().parse(listOf("--referrers", archive.toString()))
+            }.message shouldContain "--referrers"
         }
     }
 
