@@ -229,7 +229,8 @@ expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
 
 step "docker-daemon via dind (tcp:// and http://)"
-dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:27-dind)
+# pinned by digest like every test container; Renovate updates it (customManagers in .github/renovate.json)
+dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:27.5.1-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce)
 dind_port=$(docker port "$dind_cid" 2375/tcp | tail -n 1 | sed 's/.*://')
 dind_ready=false
 for _ in $(seq 1 60); do

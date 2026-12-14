@@ -13,5 +13,14 @@
       "matchCurrentValue": "/^2\\./",
       "allowedVersions": "<3.0.0"
     }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Containers of the CLI smoke test, pinned by digest (image:tag@sha256:...)",
+      "managerFilePatterns": ["/(^|/)smoke-test\\.sh$/"],
+      "matchStrings": ["(?<depName>[a-z0-9][a-z0-9./-]*):(?<currentValue>[\\w.-]+)@(?<currentDigest>sha256:[a-f0-9]{64})"],
+      "datasourceTemplate": "docker"
+    }
   ]
 }

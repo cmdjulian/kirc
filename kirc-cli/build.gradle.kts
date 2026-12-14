@@ -206,9 +206,14 @@ tasks.register<Exec>("smokeTest") {
     smokeTest(layout.buildDirectory.file("install/kirc/bin/kirc"), "smoke-jvm")
 }
 
-// InstallScriptTest runs scripts/install.sh with a stubbed curl and uname
+// InstallScriptTest runs scripts/install.sh with a stubbed curl and uname; SmokeTestScriptTest checks the containers of
+// smoke-test.sh against the Renovate config
 tasks.test {
     val installScript = rootProject.layout.projectDirectory.file("scripts/install.sh")
     inputs.file(installScript).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("installScript")
     systemProperty("kirc.installScript", installScript.asFile.relativeTo(projectDir).path)
+    val renovateConfig = rootProject.layout.projectDirectory.file(".github/renovate.json")
+    inputs.files(smokeScript, renovateConfig).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("smokeTestScriptTest")
+    systemProperty("kirc.smokeScript", smokeScript.relativeTo(projectDir).path)
+    systemProperty("kirc.renovateConfig", renovateConfig.asFile.relativeTo(projectDir).path)
 }
