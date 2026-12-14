@@ -79,8 +79,16 @@ graalvmNative {
         // (-PnativeMarch=haswell). Only features of that level are used, crypto included: x86-64-v3 lacks AES/CLMUL, so
         // TLS runs in software there and costs about 25x the CPU; haswell is x86-64-v3 plus AES and CLMUL.
         buildArgs.add("-march=${providers.gradleProperty("nativeMarch").getOrElse("native")}")
+        // Linux: everything but libc is linked statically (--static-nolibc), so the binary needs glibc at run time.
+        // -PnativeLibc=musl (CI, linux-amd64 releases) links fully statically against musl instead: no libc dependency, so
+        // it also runs on Alpine, distroless and old glibc distributions. It needs a musl toolchain (x86_64-linux-musl-gcc
+        // on the PATH; setup-graalvm's native-image-musl) and GraalVM only supports it on amd64.
         if (System.getProperty("os.name").lowercase().contains("linux")) {
-            buildArgs.add("--static-nolibc")
+            when (val libc = providers.gradleProperty("nativeLibc").getOrElse("glibc")) {
+                "glibc" -> buildArgs.add("--static-nolibc")
+                "musl" -> buildArgs.addAll("--static", "--libc=musl")
+                else -> throw GradleException("nativeLibc must be glibc or musl, not '$libc'")
+            }
         }
         // Suppress JDK 25 sun.misc.Unsafe deprecation warnings (from aircompressor zstd) in the shipped native binary
         // so stderr and --json output stay clean for humans and agents.

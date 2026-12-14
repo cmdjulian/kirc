@@ -1,5 +1,8 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.input.KeyboardEvent
+import com.github.ajalt.mordant.input.RawModeScope
+import com.github.ajalt.mordant.input.enterRawModeOrNull
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
@@ -18,6 +21,8 @@ import java.io.PrintStream
 import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class FocusPane {
     LAYERS,
@@ -585,19 +590,165 @@ private fun readEscapeSequence(input: InputStream): DiveKey {
     }
 }
 
+/**
+ * Maps a Mordant [KeyboardEvent] to the [DiveKey] it stands for, or `null` for keys dive has no binding for (function
+ * keys, Delete, Shift+Tab, Alt combinations, other Ctrl combinations), which are then ignored. Arrow, Home/End and
+ * Page keys map regardless of Ctrl/Shift. Printable text maps to [DiveKey.Char] (or [DiveKey.Text] outside the BMP)
+ * like [readKey] does; control characters never reach the filter query.
+ */
+internal fun KeyboardEvent.toDiveKey(): DiveKey? {
+    if (alt) return null
+    return when (key) {
+        "ArrowUp" -> DiveKey.Up
+
+        "ArrowDown" -> DiveKey.Down
+
+        "ArrowLeft" -> DiveKey.Left
+
+        "ArrowRight" -> DiveKey.Right
+
+        "PageUp" -> DiveKey.PageUp
+
+        "PageDown" -> DiveKey.PageDown
+
+        "Home" -> DiveKey.Home
+
+        "End" -> DiveKey.End
+
+        "Tab" -> DiveKey.Tab.takeUnless { shift || ctrl }
+
+        "Enter" -> DiveKey.Enter.takeUnless { ctrl }
+
+        "Backspace" -> DiveKey.Backspace.takeUnless { ctrl }
+
+        "Escape" -> DiveKey.Escape
+
+        else if ctrl -> when (key) {
+            "c" -> DiveKey.CtrlC
+            "a" -> DiveKey.CtrlA
+            "u" -> DiveKey.CtrlU
+            "f" -> DiveKey.CtrlF
+            else -> null
+        }
+
+        " " -> DiveKey.Space
+
+        else -> printableKey(key)
+    }
+}
+
+/** [text] as a single printable code point, `null` for named keys ("Delete", "F1", ...) and control characters. */
+private fun printableKey(text: String): DiveKey? {
+    if (text.isEmpty()) return null
+    val codePoint = text.codePointAt(0)
+    if (Character.charCount(codePoint) != text.length || Character.isISOControl(codePoint)) return null
+    return if (Character.isBmpCodePoint(codePoint)) DiveKey.Char(text[0]) else DiveKey.Text(text)
+}
+
 internal object DiveTui {
-    private sealed interface InputEvent {
-        data class Key(val key: DiveKey) : InputEvent
-        data object Eof : InputEvent
+    /** One poll of the key source: a key, nothing within the poll interval, or the end of input. */
+    private sealed interface Polled {
+        data class Key(val key: DiveKey) : Polled
+        data object Nothing : Polled
+        data object Eof : Polled
+    }
+
+    /** Where dive reads keys and the terminal size from while the terminal is in raw mode. */
+    private interface KeySource : AutoCloseable {
+        /** Waits up to [POLL_INTERVAL] for the next key. */
+        fun poll(): Polled
+
+        /** The terminal's current width and height. */
+        fun size(): Pair<Int, Int>
+
+        /** Leaves raw mode; safe to call more than once (the shutdown hook and the normal exit both call it). */
+        override fun close()
+    }
+
+    /**
+     * The normal case, stdin is the terminal: Mordant switches it to raw mode and reads and decodes the keys natively
+     * (termios through its GraalVM FFI interface in the native image, FFM or JNA on the JVM), so no `stty` is needed.
+     */
+    private class MordantKeySource(private val terminal: Terminal, private val rawMode: RawModeScope) : KeySource {
+        private val closed = AtomicBoolean(false)
+
+        override fun poll(): Polled {
+            val event = rawMode.readKeyOrNull(POLL_INTERVAL) ?: return Polled.Nothing
+            return event.toDiveKey()?.let(Polled::Key) ?: Polled.Nothing
+        }
+
+        override fun size(): Pair<Int, Int> {
+            val size = terminal.updateSize()
+            return size.width.coerceAtLeast(MIN_WIDTH) to size.height.coerceAtLeast(MIN_HEIGHT)
+        }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                val _ = runCatching { rawMode.close() }
+            }
+        }
+    }
+
+    /**
+     * Stdin is not the terminal (e.g. the image archive is piped in: `cat img.tar | kirc dive oci-archive:-`): Mordant
+     * can only put stdin into raw mode, so the controlling terminal `/dev/tty` is switched with `stty` and read here.
+     */
+    private class SttyKeySource(private val terminal: Terminal, private val savedStty: String) : KeySource {
+        private val closed = AtomicBoolean(false)
+        private val tty = File("/dev/tty")
+        private val input: InputStream = if (tty.exists() && tty.canRead()) FileInputStream(tty) else System.`in`
+        private val events = LinkedBlockingQueue<Polled>()
+        private val readerThread = Thread.ofVirtual().name("kirc-dive-input").start {
+            try {
+                while (true) {
+                    val key = readKey(input)
+                    if (key == null) {
+                        events.put(Polled.Eof)
+                        break
+                    }
+                    events.put(Polled.Key(key))
+                }
+            } catch (_: Throwable) {
+                events.offer(Polled.Eof)
+            }
+        }
+
+        init {
+            runStty("raw", "-echo", "-ixon")
+        }
+
+        override fun poll(): Polled = events.poll(POLL_INTERVAL.inWholeMilliseconds, TimeUnit.MILLISECONDS) ?: Polled.Nothing
+
+        override fun size(): Pair<Int, Int> {
+            val sttySize = runStty("size")?.split(' ')?.mapNotNull(String::toIntOrNull)
+            if (sttySize != null && sttySize.size == 2 && sttySize.all { it > 0 }) {
+                val (rows, cols) = sttySize
+                return cols to rows
+            }
+            return terminal.size.width.coerceAtLeast(MIN_WIDTH) to terminal.size.height.coerceAtLeast(MIN_HEIGHT)
+        }
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                readerThread.interrupt()
+                runStty(savedStty)
+                if (input !== System.`in`) {
+                    val _ = runCatching { input.close() }
+                }
+            }
+        }
     }
 
     /**
      * Runs the interactive explorer for [analysis] until the user quits.
      *
-     * Frames are written to stdout while keys are read from the controlling TTY, so stdout must be a terminal:
-     * when [stdoutIsTerminal] reports otherwise (e.g. `kirc dive img > out.txt` or `kirc dive img | head`) this
-     * fails with a [CliExecutionError] before the TTY is switched to raw mode, instead of writing escape sequences
-     * into the file or pipe while the terminal sits in raw mode.
+     * Frames are written to stdout while keys are read from the terminal, so stdout must be a terminal: when
+     * [stdoutIsTerminal] reports otherwise (e.g. `kirc dive img > out.txt` or `kirc dive img | head`) this fails with a
+     * [CliExecutionError] before the terminal is switched to raw mode, instead of writing escape sequences into the
+     * file or pipe while the terminal sits in raw mode.
+     *
+     * Keys come from stdin through Mordant's raw mode ([MordantKeySource]); only when stdin is not the terminal (an
+     * archive piped in) does it fall back to `stty` on `/dev/tty` ([SttyKeySource]).
      */
     fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
         if (!stdoutIsTerminal()) {
@@ -610,36 +761,15 @@ internal object DiveTui {
         val state = DiveState(analysis)
         val out = System.out
 
-        val tty = File("/dev/tty")
-        val savedStty = runStty("-g")
+        val keys = openKeySource(terminal)
             ?: throw CliExecutionError(
-                "interactive 'kirc dive' requires a POSIX TTY with 'stty' (use --ci or --json, or run in WSL / Git Bash)",
+                "interactive 'kirc dive' needs a terminal on stdin, or 'stty' when stdin is redirected (use --ci or --json)",
                 statusCode = 2,
             )
-        val input: InputStream = if (tty.exists() && tty.canRead()) FileInputStream(tty) else System.`in`
-        val restoreHook = Thread {
-            restoreTerminal(out, savedStty)
-        }
+        val restoreHook = Thread { restoreTerminal(out, keys) }
         Runtime.getRuntime().addShutdownHook(restoreHook)
 
-        val events = LinkedBlockingQueue<InputEvent>()
-        val readerThread = Thread.ofVirtual().name("kirc-dive-input").start {
-            try {
-                while (true) {
-                    val key = readKey(input)
-                    if (key == null) {
-                        events.put(InputEvent.Eof)
-                        break
-                    }
-                    events.put(InputEvent.Key(key))
-                }
-            } catch (_: Throwable) {
-                events.offer(InputEvent.Eof)
-            }
-        }
-
         try {
-            runStty("raw", "-echo", "-ixon")
             out.print("\u001B[?1049h\u001B[?25l\u001B[?7l")
             out.flush()
 
@@ -648,7 +778,7 @@ internal object DiveTui {
             var needsRender = true
 
             while (true) {
-                val (width, height) = terminalSize(terminal)
+                val (width, height) = keys.size()
                 val resized = width != lastWidth || height != lastHeight
                 if (resized) {
                     lastWidth = width
@@ -680,44 +810,41 @@ internal object DiveTui {
                     needsRender = false
                 }
 
-                val event = events.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                when (event) {
-                    InputEvent.Eof -> break
+                when (val polled = keys.poll()) {
+                    Polled.Nothing -> continue
 
-                    is InputEvent.Key -> {
-                        if (!state.handleKey(event.key, filesPageSize, layersPageSize)) break
+                    Polled.Eof -> break
+
+                    is Polled.Key -> {
+                        if (!state.handleKey(polled.key, filesPageSize, layersPageSize)) break
                         needsRender = true
                     }
                 }
             }
         } finally {
-            readerThread.interrupt()
             val _ = runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
-            restoreTerminal(out, savedStty)
-            if (input !== System.`in`) {
-                val _ = runCatching { input.close() }
-            }
+            restoreTerminal(out, keys)
         }
     }
 
-    /**
-     * Whether this process's stdout is a terminal. Asks a child `sh` that inherits stdout (`[ -t 1 ]`), so a piped
-     * stdin (e.g. `oci-archive:-`) does not count against it; falls back to [System.console] when `sh` is unavailable.
-     */
-    internal fun isStdoutTerminal(): Boolean = runCatching {
-        ProcessBuilder("sh", "-c", "[ -t 1 ]")
-            .redirectOutput(ProcessBuilder.Redirect.INHERIT)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-            .waitFor() == 0
-    }.getOrElse { System.console() != null }
-
-    private fun restoreTerminal(out: PrintStream, savedStty: String?) {
-        if (savedStty != null) {
-            runStty(savedStty)
-        } else {
-            runStty("sane")
+    /** Mordant's raw mode when stdin is the terminal, else `stty` on `/dev/tty`; `null` when neither is available. */
+    private fun openKeySource(terminal: Terminal): KeySource? {
+        if (terminal.terminalInfo.inputInteractive) {
+            val rawMode = runCatching { terminal.enterRawModeOrNull() }.getOrNull()
+            if (rawMode != null) return MordantKeySource(terminal, rawMode)
         }
+        val savedStty = runStty("-g") ?: return null
+        return SttyKeySource(terminal, savedStty)
+    }
+
+    /**
+     * Whether this process's stdout is a terminal (`isatty(1)` through Mordant's terminal interface), so a piped stdin
+     * (e.g. `oci-archive:-`) does not count against it.
+     */
+    internal fun isStdoutTerminal(): Boolean = runCatching { Terminal().terminalInfo.outputInteractive }.getOrDefault(false)
+
+    private fun restoreTerminal(out: PrintStream, keys: KeySource) {
+        keys.close()
         out.print("\u001B[?7h\u001B[?25h\u001B[?1049l")
         out.flush()
     }
@@ -736,20 +863,9 @@ internal object DiveTui {
         if (exit == 0) output.ifEmpty { null } else null
     }.getOrNull()
 
-    private fun terminalSize(terminal: Terminal): Pair<Int, Int> {
-        val sttySize = runStty("size")
-        if (sttySize != null) {
-            val parts = sttySize.split(' ')
-            if (parts.size == 2) {
-                val rows = parts[0].toIntOrNull()
-                val cols = parts[1].toIntOrNull()
-                if ((rows ?: 0) > 0 && (cols ?: 0) > 0) {
-                    return cols!! to rows!!
-                }
-            }
-        }
-        return terminal.size.width.coerceAtLeast(80) to terminal.size.height.coerceAtLeast(24)
-    }
+    private val POLL_INTERVAL = 100.milliseconds
+    private const val MIN_WIDTH = 80
+    private const val MIN_HEIGHT = 24
 }
 
 private const val STACKED_LAYOUT_THRESHOLD = 110

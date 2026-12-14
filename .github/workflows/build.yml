@@ -153,7 +153,8 @@ jobs:
       # -Pkirc.ci.stable=true: a fixed version (0.0.0-ci) and no per-commit git.properties in the cache keys, so unchanged
       # modules restore FROM-CACHE on the next commit (build.gradle.kts). -PnativeMarch=haswell: a portable CPU level, as in
       # releases, so a binary restored from the cache never uses CPU features the current runner lacks (-march=native).
-      CI_GRADLE_FLAGS: -Pkirc.ci.stable=true -PnativeMarch=haswell
+      # -PnativeLibc=musl: the fully static binary the linux-amd64 release ships, so nativeSmokeTest runs that one.
+      CI_GRADLE_FLAGS: -Pkirc.ci.stable=true -PnativeMarch=haswell -PnativeLibc=musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -163,6 +164,8 @@ jobs:
           java-version: "25"
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
+          native-image-musl: true
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Native tests
         # nativeTest runs the JVM tests first (to list the tests for the native image); the Docker parity tests run on

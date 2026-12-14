@@ -15,6 +15,7 @@ no JVM, no daemon, and no runtime dependencies.
 brew install cmdjulian/tap/kirc                                                             # macOS / Linux (Homebrew)
 scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
 mise use -g ubi:cmdjulian/kirc                                                              # Linux / macOS / Windows (mise)
+docker run --rm cmdjulian/kirc inspect docker.io/library/alpine                             # container image (Docker Hub)
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh       # → /usr/local/bin/kirc
 kirc update                                                                                 # self-update later (sudo if needed)
 ```
@@ -23,11 +24,33 @@ Or grab a build from the [GitHub Releases page](https://github.com/cmdjulian/kir
 
 | Asset | Runs on |
 |---|---|
-| `kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe` | native binaries, nothing else needed |
+| `kirc-linux-amd64` | native binary, fully static (musl): any Linux, including Alpine and distroless |
+| `kirc-linux-arm64` | native binary, any Linux with glibc 2.34+ (not Alpine) |
+| `kirc-darwin-arm64`, `kirc-windows-amd64.exe` | native binaries, nothing else needed |
 | `kirc-jvm` | single-file executable for Linux/macOS, Java 25+ |
 | `kirc.jar` / `kirc-<version>.jar` | `java -jar kirc.jar …`, Java 25+ |
 
 Every asset has a `.sha256` checksum. `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR).
+
+### Container image
+
+The `cmdjulian/kirc` image on Docker Hub (linux/amd64 and linux/arm64, tags `<version>` and `latest`) runs the native
+binary on a distroless base as a non-root user (`/home/nonroot`); `ghcr.io/cmdjulian/kirc` is the same image. Update by
+pulling a newer tag instead of `kirc update`.
+
+```shell
+docker run --rm -it cmdjulian/kirc inspect docker.io/library/alpine             # -t: colored output, -i: prompts and dive
+docker run --rm -v ~/.docker/config.json:/home/nonroot/.docker/config.json:ro \
+  cmdjulian/kirc ls registry.example.com/team/app                               # reuse your registry logins
+docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+  cmdjulian/kirc copy docker.io/library/alpine alpine.tar                       # read/write files in the current directory
+docker run --rm --user root -v /var/run/docker.sock:/var/run/docker.sock \
+  cmdjulian/kirc copy docker.io/library/alpine docker-daemon:alpine:latest       # docker-daemon transport
+```
+
+Credential helpers (`credsStore`, for example Docker Desktop's keychain) are not in the image; in CI, pass credentials
+with `-e DOCKER_AUTH_CONFIG` (a `--rm` container forgets a `kirc login`). Colors default to 256 (`TERM=xterm-256color`); add
+`-e COLORTERM=truecolor` for full color, and leave out `-t` (or use `--json`) for plain output.
 
 ## Quick tour
 

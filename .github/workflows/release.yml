@@ -26,21 +26,27 @@ jobs:
             binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-linux-amd64
             march: haswell
+            # fully static (musl): runs on any Linux, Alpine and distroless included
+            libc: musl
           - target: linux-arm64
             os: ubuntu-24.04-arm
             binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-linux-arm64
             march: armv8-a
+            # GraalVM supports musl on amd64 only, so arm64 stays --static-nolibc (needs glibc at run time)
+            libc: glibc
           - target: darwin-arm64
             os: macos-latest
             binary: kirc-cli/build/native/nativeCompile/kirc
             asset: kirc-darwin-arm64
             march: native
+            libc: glibc # Linux only, ignored here
           - target: windows-amd64
             os: windows-latest
             binary: kirc-cli/build/native/nativeCompile/kirc.exe
             asset: kirc-windows-amd64.exe
             march: haswell
+            libc: glibc # Linux only, ignored here
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -51,6 +57,8 @@ jobs:
           java-version: "25"
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
+          # the musl toolchain (x86_64-linux-musl-gcc) for the fully static linux-amd64 binary
+          native-image-musl: ${{ matrix.libc == 'musl' }}
       # restores the newest main entry for this OS and CPU; only linux-amd64 has one (from the Build workflow), the other
       # targets start with an empty Gradle cache
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
@@ -59,8 +67,8 @@ jobs:
           # outputs never hit again, and the Build workflow keeps main's entries fresh
           cache-read-only: true
       - name: Build native CLI
-        # -O3 and -march are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level
-        run: ./gradlew :kirc-cli:nativeCompile -PnativeMarch=${{ matrix.march }}
+        # -O3, -march and the libc are set in kirc-cli/build.gradle.kts; this only picks the portable CPU level and the libc
+        run: ./gradlew :kirc-cli:nativeCompile -PnativeMarch=${{ matrix.march }} -PnativeLibc=${{ matrix.libc }}
       - name: Stage binary artifact
         shell: bash
         run: cp "${{ matrix.binary }}" "${{ matrix.asset }}"
@@ -148,8 +156,10 @@ jobs:
           VERSION="${TAG#v}"
           echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
           if [ "${{ github.event.release.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
-            echo "JRELEASER_PACKAGERS_BREW_ACTIVE=NEVER" >> "$GITHUB_ENV"
-            echo "JRELEASER_PACKAGERS_SCOOP_ACTIVE=NEVER" >> "$GITHUB_ENV"
+            # per distribution: jreleaser.yml sets packagers.brew/scoop.active, and a value set there wins over the
+            # JRELEASER_PACKAGERS_*_ACTIVE variables, so those never took effect; distributions.kirc.* is not set in the yml
+            echo "JRELEASER_DISTRIBUTIONS_KIRC_BREW_ACTIVE=NEVER" >> "$GITHUB_ENV"
+            echo "JRELEASER_DISTRIBUTIONS_KIRC_SCOOP_ACTIVE=NEVER" >> "$GITHUB_ENV"
           fi
       - name: Stage Maven publications
         run: ./gradlew publishAllPublicationsToStagingRepository -Pversion="${{ env.RELEASE_VERSION }}" -Pkirc.integration=false
@@ -176,3 +186,70 @@ jobs:
           JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
           JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
           JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
+
+  container:
+    # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables
+    # it, without buildx it builds one platform), so the image is built here from the binaries the build job uploaded.
+    name: Publish container image (ghcr.io & Docker Hub)
+    needs: [build, jreleaser]
+    if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # ghcr.io/cmdjulian/kirc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag_name || github.ref }}
+      - name: Download Linux binaries
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: kirc-linux-*
+          path: .github/container
+          merge-multiple: true
+      - name: Resolve image tags
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
+          echo "IMAGE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          # latest only for final releases
+          if [ "${{ github.event.release.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
+            echo "IMAGE_LATEST=false" >> "$GITHUB_ENV"
+          else
+            echo "IMAGE_LATEST=true" >> "$GITHUB_ENV"
+          fi
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to ghcr.io
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: cmdjulian
+          password: ${{ secrets.DOCKERHUB_TOKEN }} # Docker Hub personal access token, Read & Write
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ghcr.io/cmdjulian/kirc
+            docker.io/cmdjulian/kirc
+          flavor: latest=false
+          tags: |
+            type=raw,value=${{ env.IMAGE_VERSION }}
+            type=raw,value=latest,enable=${{ env.IMAGE_LATEST }}
+          labels: |
+            org.opencontainers.image.title=kirc
+            org.opencontainers.image.description=Fast, agent-ready container image CLI and OCI / Docker registry client
+            org.opencontainers.image.version=${{ env.IMAGE_VERSION }}
+      - name: Build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .github/container
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
