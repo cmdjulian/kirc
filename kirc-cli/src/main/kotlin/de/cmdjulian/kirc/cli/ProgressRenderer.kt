@@ -205,17 +205,29 @@ internal class ProgressRenderer(
                     if (!tickerRunning.get()) break
                 }
                 synchronized(lock) {
-                    if (!tickerRunning.get()) return@synchronized
-                    if (active.isNotEmpty()) {
-                        spinnerIndex = (spinnerIndex + 1) % SPINNER_FRAMES.size
-                        redraw(includeFooter = true)
-                    }
+                    if (tickerRunning.get()) tickLocked()
                 }
             }
         }, "kirc-progress-spinner")
         thread.isDaemon = true
         tickerThread = thread
         thread.start()
+    }
+
+    /**
+     * Advances the spinner and redraws the live area, as the spinner thread does every [spinnerIntervalMs] (tests
+     * without a spinner thread, `spinnerIntervalMs = 0`, call it to draw a frame deterministically).
+     */
+    internal fun tick() {
+        if (quiet || !console) return
+        synchronized(lock) { tickLocked() }
+    }
+
+    private fun tickLocked() {
+        if (active.isNotEmpty()) {
+            spinnerIndex = (spinnerIndex + 1) % SPINNER_FRAMES.size
+            redraw(includeFooter = true)
+        }
     }
 
     /**
