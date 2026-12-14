@@ -121,8 +121,26 @@ echo "sbom-data" > "$work/sbom.json"
 "$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
 expect "application/spdx+json" "$work/referrers.json"
-"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:v2" --json > "$work/index.json"
+# an arm64 variant of the same layer, so the index gets two platforms
+arm_layout=$work/layout-arm64
+mkdir -p "$arm_layout/blobs/sha256"
+cp "$work/layer.tar.gz" "$arm_layout/blobs/sha256/$layer"
+printf '{"architecture":"arm64","os":"linux","config":{"Cmd":["/hello.txt"]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "$diff_id" > "$work/config-arm64.json"
+arm_config=$(sha "$work/config-arm64.json")
+cp "$work/config-arm64.json" "$arm_layout/blobs/sha256/$arm_config"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar+gzip","digest":"sha256:%s","size":%d}]}' \
+  "$arm_config" "$(stat -c %s "$work/config-arm64.json")" "$layer" "$(stat -c %s "$work/layer.tar.gz")" > "$work/manifest-arm64.json"
+arm_manifest=$(sha "$work/manifest-arm64.json")
+cp "$work/manifest-arm64.json" "$arm_layout/blobs/sha256/$arm_manifest"
+echo '{"imageLayoutVersion":"1.0.0"}' > "$arm_layout/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"arm64"}}]}' \
+  "$arm_manifest" "$(stat -c %s "$work/manifest-arm64.json")" > "$arm_layout/index.json"
+"$kirc" copy -q "oci:$arm_layout" "$R2/smoke/app:arm64"
+"$kirc" index create "$R2/smoke/app:idx" "$R2/smoke/app:1" "$R2/smoke/app:arm64" --json > "$work/index.json"
 expect '"manifestsCount": 2' "$work/index.json"
+# app:v2 is another tag of app:1: the shared manifest is kept once
+"$kirc" index create "$R2/smoke/app:idx-dedup" "$R2/smoke/app:1" "$R2/smoke/app:v2" --json > "$work/index-dedup.json"
+expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
 

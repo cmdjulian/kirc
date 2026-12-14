@@ -114,12 +114,13 @@ class IndexCommandTest {
     }
 
     @Test
-    fun `index create rejects the same platform from two sources`(): Unit = runBlocking {
+    fun `index create rejects two different manifests of the same platform`(): Unit = runBlocking {
         MiniRegistry().use { registry ->
             val amd64 = registry.image(Platform("linux", "amd64"))
             val arm64 = registry.image(Platform("linux", "arm64"))
             registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode())
-            registry.putManifest("app", "amd64", amd64.mediaType, registry.manifest("app", amd64.digest.toString())!!.second)
+            val other = registry.image(Platform("linux", "amd64"), content = "-other")
+            registry.putManifest("app", "amd64", other.mediaType, registry.manifest("app", other.digest.toString())!!.second)
 
             val error = shouldThrow<UsageError> {
                 IndexCommand().parse(
@@ -134,6 +135,29 @@ class IndexCommandTest {
 
             error.message.shouldNotBeNull() shouldContain "linux/amd64"
             registry.manifest("app", "multi") shouldBe null
+        }
+    }
+
+    @Test
+    fun `index create keeps a manifest that two sources share once`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val amd64 = registry.image(Platform("linux", "amd64"))
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode())
+            registry.putManifest("app", "amd64", amd64.mediaType, registry.manifest("app", amd64.digest.toString())!!.second)
+            registry.putManifest("app", "also-amd64", amd64.mediaType, registry.manifest("app", amd64.digest.toString())!!.second)
+
+            IndexCommand().parse(
+                listOf(
+                    "create",
+                    "${registry.authority}/app:multi",
+                    "${registry.authority}/app:latest",
+                    "${registry.authority}/app:amd64",
+                    "${registry.authority}/app:also-amd64",
+                ),
+            )
+
+            createdIndex(registry).manifests shouldBe listOf(amd64, arm64)
         }
     }
 

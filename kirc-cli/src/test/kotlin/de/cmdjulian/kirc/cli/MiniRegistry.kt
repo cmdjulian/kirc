@@ -98,8 +98,8 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
     }
 
     /** Stores an image of [platform] in [repository] and returns its index descriptor. */
-    fun image(platform: Platform, repository: String = "app"): Descriptor {
-        val layer = "layer-${platform.architecture}".encodeToByteArray()
+    fun image(platform: Platform, repository: String = "app", content: String = ""): Descriptor {
+        val layer = "layer-${platform.architecture}$content".encodeToByteArray()
         blobs["$repository/${Digest.of(layer)}"] = layer
         val config = ImageConfig(architecture = platform.architecture, os = platform.os, config = ContainerConfig()).encode()
         blobs["$repository/${Digest.of(config)}"] = config

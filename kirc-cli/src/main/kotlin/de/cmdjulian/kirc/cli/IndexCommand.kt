@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
@@ -62,12 +63,21 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
         return images + attestations
     }
 
-    /** Records that the platform of [entry] comes from [src]; a platform from two sources is a usage error. */
-    private fun claimPlatform(origins: MutableMap<Platform, ImageReference>, entry: Descriptor, src: ImageReference) {
-        if (entry.isAttestation) return
-        val key = entry.platform?.normalize() ?: return
-        val previous = origins.putIfAbsent(key, src)
-        if (previous != null) throw UsageError("platform ${key.format()} is in both $previous and $src")
+    /**
+     * Records that the platform of [entry] comes from [src] and returns whether [entry] is new. The same manifest from
+     * two sources (for example two tags of one image) is kept once; two different manifests of one platform are a
+     * usage error.
+     */
+    private fun claimPlatform(
+        origins: MutableMap<Platform, Pair<ImageReference, Digest>>,
+        entry: Descriptor,
+        src: ImageReference,
+    ): Boolean {
+        if (entry.isAttestation) return true
+        val key = entry.platform?.normalize() ?: return true
+        val previous = origins.putIfAbsent(key, src to entry.digest) ?: return true
+        if (previous.second == entry.digest) return false
+        throw UsageError("platform ${key.format()} is in both ${previous.first} and $src")
     }
 
     override suspend fun run() {
@@ -113,10 +123,10 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
         isJson: Boolean,
     ) {
         val descriptors = ArrayList<Descriptor>()
-        val origins = HashMap<Platform, ImageReference>()
+        val origins = HashMap<Platform, Pair<ImageReference, Digest>>()
         for (src in sources) {
             for (entry in sourceEntries(srcClient, src, wanted)) {
-                claimPlatform(origins, entry, src)
+                if (!claimPlatform(origins, entry, src)) continue
                 if (src.repositoryRef != dest.repositoryRef) {
                     srcClient.images().copy(
                         src.withDigest(entry.digest),
