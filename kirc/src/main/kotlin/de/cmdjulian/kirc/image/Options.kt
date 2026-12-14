@@ -21,7 +21,7 @@ import de.cmdjulian.kirc.model.Tag
  * - [TransferOption.progress]: receives the progress of every blob
  *
  * ```kotlin
- * images.pull("busybox:1.37.0", target, PlatformFilter.all(), TransferOption.parallelism(4))
+ * images.pull(ImageReference.parse("busybox:1.37.0"), target, PlatformFilter.all(), TransferOption.parallelism(4))
  * ```
  */
 public sealed interface PullOption

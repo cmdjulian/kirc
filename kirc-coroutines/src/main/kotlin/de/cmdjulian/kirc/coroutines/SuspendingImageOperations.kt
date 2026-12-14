@@ -39,7 +39,7 @@ import java.nio.file.Path
  * progress as a trailing suspending lambda:
  *
  * ```kotlin
- * images.pull("alpine:3.20", Path("layout"), platforms = PlatformFilter.all()) { event -> println(event) }
+ * images.pull(ImageReference.parse("alpine:3.20"), Path("layout"), platforms = PlatformFilter.all()) { event -> println(event) }
  * ```
  *
  * **Progress:** the `progress` lambda runs in the caller's coroutine context (its dispatcher), one event at a time, so
