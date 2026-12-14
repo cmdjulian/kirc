@@ -38,4 +38,24 @@ class OciLayoutPermissionsTest {
 
         Files.getPosixFilePermissions(target) shouldBe mode
     }
+
+    @Test
+    fun `a target with a long valid file name is written through a temporary file that fits`() {
+        // V136: 250 bytes is a valid name (NAME_MAX 255), its temporary file must be too
+        val target = directory.resolve("a".repeat(246) + ".tar")
+
+        OciLayout.writeAtomically(target) { it.write(1) }
+
+        Files.readAllBytes(target) shouldBe byteArrayOf(1)
+        Files.list(directory).use { it.toList() } shouldBe listOf(target)
+    }
+
+    @Test
+    fun `the temporary file of a long name with multi-byte characters fits too`() {
+        val target = directory.resolve("ä".repeat(120) + ".tar")
+
+        OciLayout.writeAtomically(target) { it.write(2) }
+
+        Files.readAllBytes(target) shouldBe byteArrayOf(2)
+    }
 }

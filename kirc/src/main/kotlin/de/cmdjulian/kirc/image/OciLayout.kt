@@ -52,7 +52,7 @@ internal object OciLayout {
         }
         Files.createDirectories(absolute.parent)
         val existingPerms = existingPosixPermissions(absolute)
-        val temp = createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
+        val temp = createTempFileFor(absolute)
         try {
             Files.newOutputStream(temp).use(write)
             if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
@@ -66,6 +66,25 @@ internal object OciLayout {
 
     /** Whether [path] exists and is neither a regular file nor a directory (symbolic links followed). */
     private fun isSpecialFile(path: Path): Boolean = Files.exists(path) && !Files.isRegularFile(path) && !Files.isDirectory(path)
+
+    /**
+     * Creates the empty temporary file `.<name>.<token>.part` next to [target] honoring the process umask. `<name>` is
+     * the file name of [target] cut to [TEMP_NAME_BYTES] UTF-8 bytes, so the temporary name stays within the usual
+     * 255-byte limit whenever [target]'s is.
+     */
+    fun createTempFileFor(target: Path): Path {
+        val name = target.fileName.toString()
+        var end = 0
+        var bytes = 0
+        while (end < name.length) {
+            val codePoint = name.codePointAt(end)
+            val size = String(Character.toChars(codePoint)).encodeToByteArray().size
+            if (bytes + size > TEMP_NAME_BYTES) break
+            bytes += size
+            end += Character.charCount(codePoint)
+        }
+        return createUmaskTempFile(target.parent, ".${name.substring(0, end)}.", ".part")
+    }
 
     /** Creates an empty temporary file in [directory] honoring the process umask. */
     fun createUmaskTempFile(directory: Path, prefix: String, suffix: String): Path {
@@ -114,6 +133,9 @@ internal object OciLayout {
     }
 
     const val BUFFER_SIZE = 64 * 1024
+
+    /** The most bytes of a target's file name kept in the name of its temporary file. */
+    private const val TEMP_NAME_BYTES = 64
 }
 
 /**

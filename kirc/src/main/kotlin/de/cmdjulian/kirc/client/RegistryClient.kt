@@ -386,7 +386,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val existingPerms = OciLayout.existingPosixPermissions(absolute)
         val temp = try {
             Files.createDirectories(absolute.parent)
-            OciLayout.createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
+            OciLayout.createTempFileFor(absolute)
         } catch (e: Throwable) {
             input.abort()
             throw e

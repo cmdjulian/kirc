@@ -506,6 +506,17 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a blob is downloaded to a target with a long valid file name`(@TempDir dir: Path) {
+        // V136: 250 bytes is a valid name (NAME_MAX 255), its temporary file must be too
+        route("GET", blobPath(blobDigest)) { it.respond(200, blobContent) }
+        val target = dir.resolve("b".repeat(250))
+
+        client.blob(repository, blobDigest, target) shouldBe blobContent.size.toLong()
+
+        Files.readAllBytes(target) shouldBe blobContent
+    }
+
+    @Test
     fun `a negative expected blob size is treated as unknown`() {
         route("GET", blobPath(blobDigest)) { exchange ->
             // length 0 makes the server stream the body chunked, without Content-Length
