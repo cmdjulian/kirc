@@ -13,8 +13,8 @@ jobs:
     name: Create monthly patch release
     runs-on: ubuntu-latest
     permissions:
+      # git describe and creating the release; the release job below grants what release.yml needs
       contents: write
-      packages: write
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
       tag_name: ${{ steps.check.outputs.tag_name }}
