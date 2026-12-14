@@ -50,13 +50,20 @@ internal object Protocol {
     }
 
     /**
-     * Resolves a `Location` or `Link` target [value] against the URI of the request it answered.
+     * Resolves a `Location` or `Link` target [value] against the URI of the request it answered, by RFC 3986 rules:
+     * unlike [URI.resolve] (RFC 2396), a reference of only a query keeps the whole path of [base].
      *
      * @throws NetworkException if [value] is not a valid http(s) URI reference
      */
     fun resolve(base: URI, value: String): URI {
         val resolved = try {
-            base.resolve(URI(value.trim()))
+            val reference = URI(value.trim())
+            if (isQueryOnly(reference)) {
+                val fragment = reference.rawFragment?.let { "#$it" }.orEmpty()
+                URI("${base.scheme}://${base.rawAuthority}${base.rawPath.orEmpty()}?${reference.rawQuery}$fragment")
+            } else {
+                base.resolve(reference)
+            }
         } catch (e: URISyntaxException) {
             throw NetworkException("invalid location from ${base.host}: ${e.message}", e)
         } catch (e: IllegalArgumentException) {
@@ -67,6 +74,10 @@ internal object Protocol {
         }
         return resolved
     }
+
+    /** Whether [reference] is only a query (and maybe a fragment): no scheme, no authority, an empty path. */
+    private fun isQueryOnly(reference: URI): Boolean =
+        reference.scheme == null && reference.rawAuthority == null && reference.rawPath.isNullOrEmpty() && reference.rawQuery != null
 
     /** [uri] with `name=value` appended to its query, keeping all existing parameters. */
     fun withQueryParameter(uri: URI, name: String, value: String): URI {

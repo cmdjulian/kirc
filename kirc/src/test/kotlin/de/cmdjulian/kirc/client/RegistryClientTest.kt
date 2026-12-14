@@ -221,6 +221,22 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a query-only next link keeps the path of the page`() {
+        route("GET", "/v2/foo/bar/tags/list") { exchange ->
+            when (exchange.requestURI.rawQuery) {
+                null -> exchange.json(200, """{"name":"foo/bar","tags":["a"]}""", "Link" to "<?n=1&last=a>; rel=\"next\"")
+                "n=1&last=a" -> exchange.json(200, """{"name":"foo/bar","tags":["b"]}""")
+                else -> exchange.respond(400)
+            }
+        }
+
+        client.tags(repository).shouldContainExactly("a", "b")
+        Protocol.resolve(URI("https://h/v2/r/tags/list"), "?n=1&last=y") shouldBe URI("https://h/v2/r/tags/list?n=1&last=y")
+        Protocol.resolve(URI("https://h/v2/r/tags/list?n=1"), "?last=y#f") shouldBe URI("https://h/v2/r/tags/list?last=y#f")
+        Protocol.resolve(URI("https://h/v2/r/tags/list"), "list2?x=1") shouldBe URI("https://h/v2/r/tags/list2?x=1")
+    }
+
+    @Test
     fun `Link header parsing`() {
         Protocol.nextLink(listOf("</a>; rel=\"prev\", </b?x=1,2>; rel=\"next\"")) shouldBe "/b?x=1,2"
         Protocol.nextLink(listOf("</a>; rel=\"prev\"", "<https://h/b>;rel=next")) shouldBe "https://h/b"
