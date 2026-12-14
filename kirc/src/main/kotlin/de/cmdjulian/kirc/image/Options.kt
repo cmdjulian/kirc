@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
@@ -127,6 +128,9 @@ public sealed interface ExportOption {
          * pulling from the source reference: `RepoTags` and `repositories` get the familiar name (`team/app:1`, `app:1`),
          * the `index.json` annotation the name Docker loads it as (`docker.io/team/app:1`, `docker.io/library/app:1`).
          * Without tag and digest the tag is `latest`. Only valid when exporting a single image.
+         *
+         * @throws InvalidReferenceException if a single component [reference] is too long for Docker Hub's `library/`
+         *   prefix (more than 255 characters with it)
          */
         @JvmStatic
         public fun savedAs(reference: RelativeReference): ExportOption = SavedAs(reference)

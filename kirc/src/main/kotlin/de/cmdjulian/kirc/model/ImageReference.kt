@@ -48,6 +48,8 @@ public class ImageReference private constructor(parts: Parts) {
     /**
      * Creates a reference from its parts. Without [tag] and [digest] the tag is `latest`. On Docker Hub, a single
      * component repository gets the `library/` prefix.
+     *
+     * @throws InvalidReferenceException if the repository with that prefix is longer than 255 characters
      */
     @JvmOverloads
     public constructor(registry: Registry, repository: Repository, tag: Tag? = null, digest: Digest? = null) :
@@ -99,6 +101,8 @@ public class ImageReference private constructor(parts: Parts) {
 
     /**
      * Returns a copy on [registry]. Moving a single component repository to Docker Hub adds the `library/` prefix.
+     *
+     * @throws InvalidReferenceException if the repository with that prefix is longer than 255 characters
      */
     public fun withRegistry(registry: Registry): ImageReference =
         ImageReference(Parts.of(registry, repository, tag, digest).copy(tagDefaulted))
@@ -141,8 +145,7 @@ public class ImageReference private constructor(parts: Parts) {
 
         companion object {
             fun of(registry: Registry, repository: Repository, tag: Tag?, digest: Digest?): Parts {
-                val path = repository.path
-                val normalized = if (registry.isDockerHub && '/' !in path) Repository(OFFICIAL_REPO_PREFIX + path) else repository
+                val normalized = normalizedRepository(registry, repository)
                 val defaulted = tag == null && digest == null
                 return Parts(registry, normalized, if (defaulted) Tag.LATEST else tag, digest, defaulted)
             }

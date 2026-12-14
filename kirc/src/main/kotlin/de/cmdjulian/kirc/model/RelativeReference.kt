@@ -47,6 +47,8 @@ public class RelativeReference @JvmOverloads public constructor(
     /**
      * Attaches [registry] to produce an [ImageReference]. On Docker Hub, a single-component repository gets the
      * `library/` prefix; when both [tag] and [digest] are `null`, the tag defaults to `latest`.
+     *
+     * @throws InvalidReferenceException if the repository with that prefix is longer than 255 characters
      */
     public fun withRegistry(registry: Registry): ImageReference = ImageReference(registry, repository, tag, digest)
 
