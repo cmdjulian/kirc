@@ -267,20 +267,21 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val manifestBytes = newManifest.encode()
         val index = resolved.index
         if (index == null) {
-            val pushed = client.putManifest(dest, manifestBytes, mediaType)
+            val target = pushTarget(dest, manifestBytes)
+            val pushed = client.putManifest(target, manifestBytes, mediaType)
             if (isJson) {
                 println(
                     CliJson.encodeToString(
                         MutateOutput.serializer(),
                         MutateOutput(
                             source = src.toString(),
-                            destination = dest.toString(),
+                            destination = target.toString(),
                             digest = pushed.digest.toString(),
                         ),
                     ),
                 )
             } else {
-                println("$dest@${pushed.digest}")
+                println(printable(target, pushed.digest))
             }
             return
         }
@@ -294,14 +295,16 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
         )
         val indexMediaType = newIndex.mediaType ?: index.mediaType
-        val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+        val indexBytes = newIndex.encode()
+        val target = pushTarget(dest, indexBytes)
+        val pushed = client.putManifest(target, indexBytes, indexMediaType)
         if (isJson) {
             println(
                 CliJson.encodeToString(
                     MutateOutput.serializer(),
                     MutateOutput(
                         source = src.toString(),
-                        destination = dest.toString(),
+                        destination = target.toString(),
                         digest = pushed.digest.toString(),
                         platform = resolved.platform.toString(),
                         platformDigest = pushedManifest.digest.toString(),
@@ -309,9 +312,23 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 ),
             )
         } else {
-            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+            println("${printable(target, pushed.digest)} (${resolved.platform} -> ${pushedManifest.digest})")
         }
     }
+
+    /**
+     * Where the mutated manifest [bytes] go for [dest]: a digest names the image before the mutation, so a digest
+     * destination is pushed to its tag if it has one, otherwise by the digest of the new manifest.
+     */
+    private fun pushTarget(dest: ImageReference, bytes: ByteArray): ImageReference = when {
+        dest.digest == null -> dest
+        dest.tag != null -> ImageReference(dest.registry, dest.repository, dest.tag)
+        else -> dest.repositoryRef.withDigest(Digest.of(bytes))
+    }
+
+    /** [target] with the pushed [digest] appended once. */
+    private fun printable(target: ImageReference, digest: Digest): String =
+        if (target.digest != null) target.toString() else "$target@$digest"
 
     /**
      * [index] with its entry for [old] pointing to [replacement] instead (platform and annotations kept). BuildKit

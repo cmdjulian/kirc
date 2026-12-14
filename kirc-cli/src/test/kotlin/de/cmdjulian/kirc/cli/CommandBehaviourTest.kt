@@ -233,6 +233,54 @@ class CommandBehaviourTest {
         }
     }
 
+    @Test
+    fun `mutate of a digest reference pushes by the new digest, or to the tag it names`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val old = registry.seedImage("app", "v1", Platform("linux", "amd64"))
+
+            val byDigest = captureStdout {
+                MutateCommand().parse(listOf("--json", "--insecure", "-l", "team=a", "${registry.authority}/app@$old"))
+            }
+            val receipt = CliJson.decodeFromString(MutateOutput.serializer(), byDigest)
+            val newDigest = receipt.digest.shouldNotBeNull()
+            newDigest shouldNotBe old.toString()
+            receipt.destination shouldBe "${registry.authority}/app@$newDigest"
+            registry.manifest("app", newDigest).shouldNotBeNull()
+            Digest.of(registry.manifest("app", "v1").shouldNotBeNull().second) shouldBe old
+
+            val text = captureStdout {
+                MutateCommand().parse(listOf("--insecure", "-l", "team=b", "${registry.authority}/app:v1@$old"))
+            }
+            val tagged = Digest.of(registry.manifest("app", "v1").shouldNotBeNull().second)
+            tagged shouldNotBe old
+            text shouldBe "${registry.authority}/app:v1@$tagged"
+        }
+    }
+
+    @Test
+    fun `mutate of a multi-platform digest pushes the new index by its own digest`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val amd64 = registry.seedImage("app", "amd64", Platform("linux", "amd64"))
+            val (_, amd64Bytes) = registry.manifest("app", "amd64").shouldNotBeNull()
+            val entry = Descriptor(MediaTypes.OCI_MANIFEST, amd64, amd64Bytes.size.toLong(), platform = Platform("linux", "amd64"))
+            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(entry)).encode()
+            val old = registry.putManifest("app", MediaTypes.OCI_INDEX, index, tag = "latest")
+
+            val out = captureStdout {
+                MutateCommand().parse(
+                    listOf("--json", "--insecure", "--platform", "linux/amd64", "-l", "team=a", "${registry.authority}/app@$old"),
+                )
+            }
+
+            val receipt = CliJson.decodeFromString(MutateOutput.serializer(), out)
+            val newIndex = receipt.digest.shouldNotBeNull()
+            newIndex shouldNotBe old.toString()
+            receipt.destination shouldBe "${registry.authority}/app@$newIndex"
+            registry.manifest("app", newIndex).shouldNotBeNull().first shouldBe MediaTypes.OCI_INDEX
+            registry.manifest("app", "latest").shouldNotBeNull().second shouldBe index
+        }
+    }
+
     private suspend fun copy(vararg args: String) {
         val _ = captureStdout { CopyCommand().parse(listOf("-q", *args)) }
     }
