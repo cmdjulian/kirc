@@ -2,21 +2,26 @@
 set -eu
 
 REPO="cmdjulian/kirc"
-INSTALL_DIR="${KIRC_INSTALL_DIR:-/usr/local/bin}"
+INSTALL_DIR="${KIRC_INSTALL_DIR:-}"
 VERSION="${KIRC_VERSION:-}"
 INCLUDE_PRE="${KIRC_PRE:-0}"
 
 usage() {
   cat <<'EOF'
-Install the kirc CLI binary into /usr/local/bin/kirc.
+Install the kirc CLI binary: as root (sudo) or when /usr/local/bin is writable into /usr/local/bin/kirc, otherwise
+into ~/.local/bin/kirc (no sudo needed).
+
+The download is checked against its .sha256 and, when the GitHub CLI (gh) is installed and logged in, against its
+signed build provenance (releases from v2.1.5 on).
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh
+  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh
+  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh   # system-wide
 
 Options (pass via `sh -s -- ...`):
   -v, --version <tag>   Install a specific release tag (e.g. v2.0.0 or v2.0.0-RC3)
   -p, --pre             Include pre-release versions
-  -d, --dir <path>      Target directory (default: /usr/local/bin)
+  -d, --dir <path>      Target directory (default: /usr/local/bin, or ~/.local/bin if that is not writable)
   -h, --help            Show this help
 
 Environment variables:
@@ -91,19 +96,44 @@ if [ "$ASSET" = "kirc-darwin-amd64" ]; then
   exit 1
 fi
 
+# root and writable /usr/local/bin (Intel Homebrew Macs, for example): system-wide; otherwise the per-user bin directory
+if [ -z "$INSTALL_DIR" ]; then
+  if [ "$(id -u)" = "0" ] || [ -w /usr/local/bin ]; then
+    INSTALL_DIR="/usr/local/bin"
+  else
+    INSTALL_DIR="${HOME:?HOME is not set; pass --dir}/.local/bin"
+  fi
+fi
+
 if [ ! -d "$INSTALL_DIR" ]; then
   if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
-    echo "kirc install: cannot create $INSTALL_DIR; re-run with sudo:" >&2
-    echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo sh" >&2
+    echo "kirc install: cannot create $INSTALL_DIR; pick another directory with --dir or re-run with sudo" >&2
     exit 1
   fi
 fi
 
 if [ ! -w "$INSTALL_DIR" ]; then
-  echo "kirc install: $INSTALL_DIR is not writable; re-run with sudo:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo sh" >&2
+  echo "kirc install: $INSTALL_DIR is not writable; pick another directory with --dir or re-run with sudo" >&2
   exit 1
 fi
+
+# releases from v2.1.5 on carry a signed build provenance; older ones have none to verify
+has_provenance() {
+  v="${1#v}"
+  v="${v%%-*}"
+  major="${v%%.*}"
+  rest="${v#*.}"
+  minor="${rest%%.*}"
+  patch="${rest#*.}"
+  case "$major$minor$patch" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -gt 2 ] && return 0
+  [ "$major" -lt 2 ] && return 1
+  [ "$minor" -gt 1 ] && return 0
+  [ "$minor" -lt 1 ] && return 1
+  [ "$patch" -ge 5 ]
+}
 
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
@@ -159,9 +189,31 @@ if curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
   else
     actual=""
   fi
-  if [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
+  if [ -z "$actual" ]; then
+    echo "kirc install: warning: neither sha256sum nor shasum found, the download is not checked against its SHA-256" >&2
+  elif [ "$expected" != "$actual" ]; then
     echo "kirc install: SHA-256 mismatch (expected $expected, got $actual)" >&2
     exit 1
+  fi
+else
+  echo "kirc install: warning: $SHA_URL not found, the download is not checked against its SHA-256" >&2
+fi
+
+TAG="${URL%/*}"
+TAG="${TAG##*/}"
+if command -v gh >/dev/null 2>&1 && has_provenance "$TAG"; then
+  if gh auth status >/dev/null 2>&1; then
+    echo "Verifying build provenance..."
+    # signed by the release workflow of this repository, nothing else
+    if ! gh attestation verify "$BIN_TMP" --repo "$REPO" \
+      --signer-workflow "$REPO/.github/workflows/release.yml" >/dev/null; then
+      echo "kirc install: build provenance of $ASSET could not be verified" >&2
+      exit 1
+    fi
+    echo "Build provenance verified"
+  else
+    # under sudo, gh runs as root and usually has no login
+    echo "kirc install: gh is not logged in, skipping the build provenance check" >&2
   fi
 fi
 
@@ -170,3 +222,12 @@ mv -f "$BIN_TMP" "$DEST"
 
 echo "Installed kirc to $DEST"
 "$DEST" version || true
+
+case ":${PATH:-}:" in
+  *":$INSTALL_DIR:"*) ;;
+  *)
+    echo
+    echo "$INSTALL_DIR is not on your PATH; add it, e.g. in ~/.profile, ~/.bashrc or ~/.zshrc:"
+    echo "  export PATH=\"$INSTALL_DIR:\$PATH\""
+    ;;
+esac

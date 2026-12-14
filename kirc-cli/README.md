@@ -16,7 +16,7 @@ brew install cmdjulian/tap/kirc                                                 
 scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
 mise use -g ubi:cmdjulian/kirc                                                              # Linux / macOS / Windows (mise)
 docker run --rm cmdjulian/kirc inspect docker.io/library/alpine                             # container image (Docker Hub)
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh       # → /usr/local/bin/kirc
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh            # → ~/.local/bin/kirc (| sudo sh: /usr/local/bin/kirc)
 kirc update                                                                                 # self-update later (sudo if needed)
 ```
 
@@ -38,6 +38,15 @@ gpg --verify checksums_sha256.txt.asc checksums_sha256.txt
 sha256sum --check --ignore-missing checksums_sha256.txt
 ```
 
+From 2.1.5 on, every asset also carries a signed build provenance: it proves the file was built by kirc's release
+workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
+
+```shell
+gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
+```
+
+`install.sh` runs this check itself when `gh` is installed and logged in.
+
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
 `.sha256`.
 
@@ -46,6 +55,20 @@ sha256sum --check --ignore-missing checksums_sha256.txt
 The `cmdjulian/kirc` image on Docker Hub (linux/amd64 and linux/arm64, tags `<version>` and `latest`) runs the native
 binary on a distroless base as a non-root user (`/home/nonroot`); `ghcr.io/cmdjulian/kirc` is the same image. Update by
 pulling a newer tag instead of `kirc update`.
+
+From 2.1.5 on, the image carries a signed build provenance in both registries, plus BuildKit provenance and an SBOM
+(listed on Docker Hub and by Docker Scout):
+
+```shell
+# Docker Hub
+gh attestation verify oci://docker.io/cmdjulian/kirc:2.1.5 --repo cmdjulian/kirc
+docker buildx imagetools inspect cmdjulian/kirc:2.1.5 --format '{{json .Provenance}}'
+docker buildx imagetools inspect cmdjulian/kirc:2.1.5 --format '{{json .SBOM}}'
+docker scout sbom cmdjulian/kirc:2.1.5
+
+# ghcr.io
+gh attestation verify oci://ghcr.io/cmdjulian/kirc:2.1.5 --repo cmdjulian/kirc
+```
 
 ```shell
 docker run --rm -it cmdjulian/kirc inspect docker.io/library/alpine             # -t: colored output, -i: prompts and dive

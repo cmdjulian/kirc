@@ -13,7 +13,7 @@
 <br clear="left" />
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh
 kirc dive postgres:17
 ```
 
@@ -102,8 +102,8 @@ brew install cmdjulian/tap/kirc                                                 
 scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
 mise use -g ubi:cmdjulian/kirc                                                          # Linux / macOS / Windows (mise)
 docker run --rm cmdjulian/kirc inspect docker.io/library/alpine                         # container image (Docker Hub)
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
-sudo kirc update                                                                        # self-update from GitHub Releases
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh   # native binary → ~/.local/bin (sudo sh: /usr/local/bin)
+kirc update                                                                             # self-update from GitHub Releases (sudo if installed system-wide)
 ```
 
 Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the single-file JVM executable (`kirc-jvm`), and the fat JAR (`kirc.jar`, Java 25+) are on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**. To build from source: `./gradlew :kirc-cli:nativeCompile` (GraalVM 25) or `./gradlew :kirc-cli:fatJar`.
