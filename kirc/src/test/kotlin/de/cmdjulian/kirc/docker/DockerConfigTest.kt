@@ -53,14 +53,19 @@ class DockerConfigTest {
         "https://index.docker.io/v1, docker.io, true",
         "registry-1.docker.io, docker.io, true",
         "https://registry-1.docker.io/v2/, docker.io, true",
+        // a Docker Hub registry under any of its names, in any case, matches every Docker Hub key
+        "docker.io, registry-1.docker.io, true",
+        "https://index.docker.io/v1/, registry-1.docker.io, true",
+        "https://index.docker.io/v1/, Docker.io, true",
+        "docker.io, Index.Docker.io, true",
+        "registry-1.docker.io, REGISTRY-1.docker.io, true",
         // no match
         "https://index.docker.io/v1/, ghcr.io, false",
         "host:5000, host, false",
         "host, host:5000, false",
         "ftp://host:5000, host:5000, false",
         "ghcr.io, gcr.io, false",
-        "docker.io, registry-1.docker.io, false",
-        "https://index.docker.io/v1/, registry-1.docker.io, false",
+        "https://index.docker.io/v1/, docker.io.example.com, false",
     )
     fun `auths keys are matched exactly, then by host name`(key: String, registry: String, matches: Boolean) {
         val entry = configWithKey(key).authEntry(Registry(registry))
@@ -111,9 +116,28 @@ class DockerConfigTest {
     }
 
     @Test
+    fun `a login under any Docker Hub name is found and removed under every other one`() {
+        val names = listOf("docker.io", "Docker.io", "index.docker.io", "registry-1.docker.io", "https://index.docker.io/v1/")
+        val credentials = Credentials.Basic("user", "pass")
+
+        for (login in names) {
+            val config = DockerConfig.builder().auth(login, credentials).credHelper(login, "hub").build()
+            for (lookup in names.filterNot { it.startsWith("https://") }) {
+                config.authEntry(Registry(lookup))?.credentials() shouldBe credentials
+                config.credentialHelper(Registry(lookup)) shouldBe "hub"
+                val removed = config.toBuilder().removeAuth(lookup).build()
+                removed.authEntry(Registry(lookup)).shouldBeNull()
+                removed.auths.keys.shouldBeEmpty()
+            }
+        }
+    }
+
+    @Test
     fun `registry keys are like Docker's`() {
         DockerConfig.registryKey(Registry.DOCKER_HUB) shouldBe "https://index.docker.io/v1/"
         DockerConfig.registryKey(Registry("index.docker.io")) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("registry-1.docker.io")) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("Docker.io")) shouldBe "https://index.docker.io/v1/"
         DockerConfig.registryKey(Registry("localhost:5000")) shouldBe "localhost:5000"
         DockerConfig.registryKey(Registry("[::1]:5000")) shouldBe "[::1]:5000"
     }

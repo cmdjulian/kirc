@@ -162,8 +162,8 @@ public class DockerConfig private constructor(
     /**
      * The `auths` entry for [registry] like Docker's file store: the entry under [registryKey] exactly, otherwise the
      * first entry whose key's host name (scheme and path stripped, e.g. `http://host:5000/v2/` → `host:5000`) is the
-     * registry. Host names are compared ignoring case, and for Docker Hub every Hub host name matches (`docker.io` keys
-     * written by podman, `index.docker.io`, `registry-1.docker.io`), both beyond what Docker does. `null` if none.
+     * registry. Host names are compared ignoring case, and Docker Hub under any of its host names matches every Hub key
+     * (`docker.io` keys written by podman, `index.docker.io`, `registry-1.docker.io`), both beyond what Docker does. `null` if none.
      */
     public fun authEntry(registry: Registry): AuthEntry? =
         auths[registryKey(registry)] ?: auths.entries.firstOrNull { hostMatches(it.key, registry) }?.value
@@ -390,10 +390,14 @@ public class DockerConfig private constructor(
 
         /**
          * The key Docker uses for [registry] in `auths`, `credHelpers` and towards credential helpers: [DOCKER_HUB_KEY]
-         * for Docker Hub, the registry name (host and port) otherwise.
+         * for Docker Hub under any of its host names (`docker.io`, `index.docker.io`, `registry-1.docker.io`, in any
+         * case), the registry name (host and port) otherwise.
          */
         @JvmStatic
-        public fun registryKey(registry: Registry): String = if (registry.isDockerHub) DOCKER_HUB_KEY else registry.value
+        public fun registryKey(registry: Registry): String = if (isHub(registry)) DOCKER_HUB_KEY else registry.value
+
+        /** Whether [registry] is Docker Hub under any of its host names, ignoring case, like [normalizeKey] sees it. */
+        private fun isHub(registry: Registry): Boolean = registry.isDockerHub || registry.value.lowercase() in HUB_HOSTS
 
         /**
          * The canonical key for [key] (a registry name or any `config.json` key): [DOCKER_HUB_KEY] for Docker Hub host
@@ -419,7 +423,7 @@ public class DockerConfig private constructor(
 
         private fun hostMatches(key: String, registry: Registry): Boolean {
             val host = hostname(key)
-            return if (registry.isDockerHub) host.lowercase() in HUB_HOSTS else host.equals(registry.value, ignoreCase = true)
+            return if (isHub(registry)) host.lowercase() in HUB_HOSTS else host.equals(registry.value, ignoreCase = true)
         }
 
         /**
