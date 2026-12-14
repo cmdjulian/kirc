@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
+import java.net.URI
 
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
@@ -255,12 +256,27 @@ subprojects {
                             scm {
                                 url = "https://github.com/cmdjulian/kirc"
                                 connection = "scm:git:https://github.com/cmdjulian/kirc.git"
-                                developerConnection = "scm:git:ssh://git@github.com:cmdjulian/kirc.git"
+                                developerConnection = "scm:git:ssh://git@github.com/cmdjulian/kirc.git"
                             }
                         }
                     }
                 }
             }
+
+            // the POM is final on Maven Central once released: its SCM URLs must be usable (scm:git:<URL with a host>)
+            val generatePom = tasks.named<GenerateMavenPom>("generatePomFileForMavenPublication")
+            val pomCheck = tasks.register("pomCheck") {
+                group = "verification"
+                description = "Fails if the SCM URLs of the published POM are malformed."
+                dependsOn(generatePom)
+                val pom = generatePom.map { it.destination }
+                inputs.file(pom)
+                doLast {
+                    val errors = BuildChecks.scmUrlErrors(pom.get().readText())
+                    if (errors.isNotEmpty()) throw GradleException("malformed SCM URLs in ${pom.get()}:\n" + errors.joinToString("\n") { "  $it" })
+                }
+            }
+            tasks.named("check") { dependsOn(pomCheck) }
 
             // JitPack rewrites the group of Gradle module metadata, which breaks transitive resolution between
             // the modules. Without module metadata consumers fall back to the POMs, which JitPack handles correctly.
@@ -479,6 +495,21 @@ object BuildChecks {
 
         else -> emptyList()
     }
+
+    /**
+     * The malformed `connection`/`developerConnection` URLs of a POM: each must be `scm:git:` followed by a URL with a
+     * host (`ssh://git@host/path`, `https://host/path`) or an scp-style `user@host:path`.
+     */
+    fun scmUrlErrors(pom: String): List<String> = Regex("""<(connection|developerConnection)>([^<]*)</\1>""").findAll(pom).mapNotNull { match ->
+        val (element, value) = match.destructured
+        val location = value.trim().removePrefix("scm:git:")
+        val valid = when {
+            !value.trim().startsWith("scm:git:") -> false
+            "://" in location -> runCatching { URI(location).host != null }.getOrDefault(false)
+            else -> Regex("""^[\w.-]+@[\w.-]+:[^/].*$""").matches(location)
+        }
+        if (valid) null else "$element: $value"
+    }.toList()
 
     /** Fails with the differences if [recordedClasses] misreads the sample metadata of the tracing agent. */
     fun selfTest() {
