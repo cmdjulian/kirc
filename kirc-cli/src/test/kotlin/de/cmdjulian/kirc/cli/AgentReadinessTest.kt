@@ -340,6 +340,25 @@ class AgentReadinessTest {
     }
 
     @Test
+    fun `ls --plain escapes control characters in registry-supplied tag and repository names`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.rawJson["/v2/app/tags/list"] =
+                200 to """{"name":"app","tags":["v1\u001b]52;c;cm0gLXJmIH4=\u0007","\u009b2J\u001b[1;1Hlatest\nforged"]}"""
+            registry.rawJson["/v2/_catalog"] = 200 to """{"repositories":["app\u001b[2J\u0008\u0008","b\u009d0;x\u0007"]}"""
+
+            val tags = captureStdout { LsCommand().parse(listOf("--insecure", "--plain", "${registry.authority}/app")) }
+            val repos = captureStdout { LsCommand().parse(listOf("--insecure", "--plain", registry.authority)) }
+
+            for (out in listOf(tags, repos)) {
+                out.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+                out.lines() shouldHaveSize 2
+            }
+            tags shouldContain "v1\\x1b]52;c;cm0gLXJmIH4=\\x07"
+            repos shouldContain "app\\x1b[2J\\x08\\x08"
+        }
+    }
+
+    @Test
     fun `runCli escapes control characters in error messages printed to the terminal`(@TempDir dir: Path): Unit = runBlocking {
         val layout = createMinimalOciLayout(dir.resolve("layout"), refName = "1\u001b]0;PWNED\u0007\u009b2J\rforged")
         val echoed = StringBuilder()
@@ -440,6 +459,9 @@ class AgentReadinessTest {
         private val blobs = ConcurrentHashMap<String, ByteArray>()
         private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
 
+        /** JSON answers by request path, served before the seeded content (status to body). */
+        val rawJson = ConcurrentHashMap<String, Pair<Int, String>>()
+
         val authority: String get() = "127.0.0.1:${proxy.localPort}"
 
         init {
@@ -501,6 +523,13 @@ class AgentReadinessTest {
 
         private fun handle(ex: HttpExchange) {
             val path = ex.requestURI.path
+            rawJson[path]?.let { (status, json) ->
+                val body = json.toByteArray()
+                ex.responseHeaders.add("Content-Type", "application/json")
+                ex.sendResponseHeaders(status, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+                return
+            }
             if (path == "/v2/" || path == "/v2") {
                 ex.sendResponseHeaders(200, -1)
                 return

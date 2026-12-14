@@ -63,7 +63,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                 when {
                     effectiveJson -> println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
 
-                    plain -> repos.forEach(::println)
+                    plain -> repos.forEach { println(sanitizeForTerminal(it)) }
 
                     else -> {
                         val selectedRepos = if (all) repos else repos.take(limit)
@@ -104,7 +104,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                 when {
                     effectiveJson -> println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
 
-                    plain -> tags.forEach(::println)
+                    plain -> tags.forEach { println(sanitizeForTerminal(it)) }
 
                     else -> {
                         val selectedTags = if (all) tags else tags.take(limit)
