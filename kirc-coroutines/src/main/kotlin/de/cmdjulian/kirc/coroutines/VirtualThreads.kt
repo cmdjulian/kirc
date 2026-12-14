@@ -1,7 +1,10 @@
 package de.cmdjulian.kirc.coroutines
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import java.util.concurrent.Executors
 
@@ -18,13 +21,23 @@ internal class VirtualThreads(name: String) : AutoCloseable {
 
     /**
      * Runs [block] on a new virtual thread and suspends until it returns. Cancelling the calling coroutine interrupts
-     * the thread, which aborts the HTTP exchange of the core; the call then throws `CancellationException`. After
-     * [close] it throws `IllegalStateException` (not a `CancellationException`, which a coroutine would take for a
-     * normal cancellation and swallow).
+     * the thread, which aborts the HTTP exchange of the core; the call then throws `CancellationException`. That
+     * holds for any exception the interrupted block ends with, e.g. the `InterruptedIOException` of a caller-supplied
+     * `PipedOutputStream` or the `SocketException` of a socket stream: once the calling coroutine is no longer active it
+     * becomes a `CancellationException` with that exception as cause, so a cancel never turns into a failure that
+     * cancels the parent. After [close] it throws `IllegalStateException` (not a `CancellationException`, which a
+     * coroutine would take for a normal cancellation and swallow).
      */
     suspend fun <T> onVirtualThread(block: () -> T): T {
         check(!closed) { "the facade is closed" }
-        return runInterruptible(dispatcher, block)
+        return try {
+            runInterruptible(dispatcher, block)
+        } catch (e: Throwable) {
+            if (e !is CancellationException && !currentCoroutineContext().isActive) {
+                throw CancellationException("the call was cancelled", e)
+            }
+            throw e
+        }
     }
 
     /**
