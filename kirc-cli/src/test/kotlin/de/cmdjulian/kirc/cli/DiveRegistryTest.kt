@@ -55,23 +55,23 @@ class DiveRegistryTest {
         MockRegistry().use { registry ->
             // an arm/v6 index entry whose config has no variant (classic builder images look like this)
             val layer = tar("etc/hostname" to "pi")
-            val layerDigest = registry.seedBlob(REPO, layer)
+            val layerDigest = registry.putBlob(REPO, layer)
             val config = """{"architecture":"arm","os":"linux","rootfs":{"type":"layers","diff_ids":["$layerDigest"]}}"""
                 .encodeToByteArray()
-            val configDigest = registry.seedBlob(REPO, config)
+            val configDigest = registry.putBlob(REPO, config)
             val manifest = ImageManifest(
                 schemaVersion = 2,
                 mediaType = MediaTypes.OCI_MANIFEST,
                 config = Descriptor(MediaTypes.OCI_CONFIG, configDigest, config.size.toLong()),
                 layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR, layerDigest, layer.size.toLong())),
             ).encode()
-            val manifestDigest = registry.seedManifest(REPO, MediaTypes.OCI_MANIFEST, manifest)
+            val manifestDigest = registry.putManifest(REPO, MediaTypes.OCI_MANIFEST, manifest)
             val armV6 = Platform(os = "linux", architecture = "arm", variant = "v6")
             val index = ImageIndex(
                 MediaTypes.OCI_INDEX,
                 listOf(Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifest.size.toLong(), platform = armV6)),
             ).encode()
-            registry.seedManifest(REPO, MediaTypes.OCI_INDEX, index, tag = "1")
+            registry.putManifest(REPO, MediaTypes.OCI_INDEX, index, tag = "1")
 
             val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
             dive.parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v6", "${registry.authority}/$REPO:1"))

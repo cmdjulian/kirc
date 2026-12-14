@@ -22,13 +22,13 @@ class InspectAttestationTest {
             val manifest = ImageManifest(
                 schemaVersion = 2,
                 mediaType = MediaTypes.OCI_MANIFEST,
-                config = Descriptor("application/vnd.oci.empty.v1+json", registry.seedBlob(REPO, empty), empty.size.toLong()),
+                config = Descriptor("application/vnd.oci.empty.v1+json", registry.putBlob(REPO, empty), empty.size.toLong()),
                 layers = listOf(
-                    Descriptor(IN_TOTO, registry.seedBlob(REPO, small), small.size.toLong(), annotations = PROVENANCE),
-                    Descriptor(IN_TOTO, registry.seedBlob(REPO, big), 100L, annotations = PROVENANCE),
+                    Descriptor(IN_TOTO, registry.putBlob(REPO, small), small.size.toLong(), annotations = PROVENANCE),
+                    Descriptor(IN_TOTO, registry.putBlob(REPO, big), 100L, annotations = PROVENANCE),
                 ),
             ).encode()
-            val digest = registry.seedManifest(REPO, MediaTypes.OCI_MANIFEST, manifest)
+            val digest = registry.putManifest(REPO, MediaTypes.OCI_MANIFEST, manifest)
 
             val out = captureStdout {
                 InspectCommand().parse(listOf("--plain", "--insecure", "${registry.authority}/$REPO@$digest"))
