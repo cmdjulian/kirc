@@ -19,7 +19,8 @@ import java.io.File
  * Tests block on purpose (latches, files they assert on, servers, `runBlocking` and Reactor's `block` for their result),
  * so a blocking call counts only when a facade call makes it: the nearest frame of a `de.cmdjulian.kirc` class on the
  * stack (other than this listener's) is main code, not a test class, and the coroutines or Reactor facade's main code is
- * on the stack. Building a client is synchronous by contract and stays out, as does a JDK or library class initialiser
+ * on the stack. Building a client (a kirc constructor or `Builder` below the facade) is synchronous by contract and
+ * stays out, as does a JDK or library class initialiser
  * (`<clinit>`) between the blocking call and kirc, a one-time cost rather than a blocked call. The test classes are read
  * from the class directories in the system property `kirc.blockhound.testClassDirs`, not through reflection.
  */
@@ -54,7 +55,10 @@ class BlockHoundSession : LauncherSessionListener {
             val nearest = frames.indexOfFirst { it.className.startsWith(KIRC) }
             if (nearest < 0 || frames[nearest].isTest()) return false
             if (frames.take(nearest).any { it.methodName == CLASS_INIT }) return false
-            return frames.any { frame -> FACADES.any(frame.className::startsWith) && !frame.isTest() }
+            val facade = frames.indexOfFirst { frame -> FACADES.any(frame.className::startsWith) && !frame.isTest() }
+            if (facade < 0) return false
+            // building a client or an archive is synchronous by contract, also through a facade's factory
+            return frames.subList(nearest, facade + 1).none { it.methodName == CONSTRUCTOR || it.className.endsWith(BUILDER) }
         }
 
         private fun StackTraceElement.isTest() = className.substringBefore(LAMBDA) in testClasses
@@ -68,6 +72,8 @@ class BlockHoundSession : LauncherSessionListener {
         const val LAMBDA = "$\$Lambda"
         const val SELF = "de.cmdjulian.kirc.blocking.BlockHoundSession"
         const val CLASS_INIT = "<clinit>"
+        const val CONSTRUCTOR = "<init>"
+        const val BUILDER = "\$Builder"
         val FACADES = listOf("de.cmdjulian.kirc.coroutines.", "de.cmdjulian.kirc.reactor.")
         const val FD = "Ljava/io/FileDescriptor;"
 
