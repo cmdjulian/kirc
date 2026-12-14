@@ -11,7 +11,6 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
-import de.cmdjulian.kirc.model.Registry
 import java.nio.file.Path
 
 /**
@@ -46,7 +45,7 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
             return
         }
         val raw = registryRaw ?: throw UsageError("specify REGISTRY or --all")
-        val registry = Registry(raw.removePrefix("docker://").trimEnd('/'))
+        val registry = registryArgument(raw)
         val helperName = config.credentialHelper(registry)
         if (helperName != null) {
             credentialHelper(helperName).erase(DockerConfig.registryKey(registry))

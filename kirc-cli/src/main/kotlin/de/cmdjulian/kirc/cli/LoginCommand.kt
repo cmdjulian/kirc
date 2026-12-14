@@ -62,7 +62,7 @@ internal class LoginCommand(
         val effectiveQuiet = quiet || global.quiet || isJson
         val noInput = global.noInput
 
-        val registry = Registry(registryRaw.removePrefix("docker://").trimEnd('/'))
+        val registry = registryArgument(registryRaw)
         val targetFile = authfile ?: DockerConfig.configFile(System.getenv(), Path.of(System.getProperty("user.home")))
         val config = DockerConfig.load(targetFile)
         val helperName = config.credentialHelper(registry)
@@ -235,6 +235,18 @@ internal interface LoginIo {
 
         private fun terminal() = System.console()?.takeIf { it.isTerminal }
     }
+}
+
+/**
+ * The registry of a `login` / `logout` argument, accepting what `docker login` accepts: a registry name, `docker://`
+ * references, and URLs like `https://ghcr.io` or `https://index.docker.io/v1/` (scheme and path stripped like Docker's
+ * `ConvertToHostname`).
+ *
+ * @throws IllegalArgumentException if the argument names no valid registry
+ */
+internal fun registryArgument(raw: String): Registry {
+    val host = raw.removePrefix("docker://").removePrefix("https://").removePrefix("http://").substringBefore('/')
+    return Registry(host)
 }
 
 private suspend fun verifyAgainstRegistry(registry: Registry, creds: Credentials, insecure: Boolean) {

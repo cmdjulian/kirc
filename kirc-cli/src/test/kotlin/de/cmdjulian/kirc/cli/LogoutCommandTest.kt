@@ -89,6 +89,18 @@ class LogoutCommandTest {
         erased(bin, "store") shouldContainExactlyInAnyOrder listOf("ghcr.io", "quay.io")
     }
 
+    // V108: `https://host` and `https://index.docker.io/v1/` were rejected as usage errors, unlike docker logout.
+    @Test
+    fun `logout accepts registry URLs like docker`(@TempDir dir: Path): Unit = runBlocking {
+        val authfile = dir.resolve("config.json")
+        Files.writeString(authfile, """{"auths": {"https://index.docker.io/v1/": {"auth": "dTpw"}, "reg.example": {"auth": "dTpw"}}}""")
+
+        LogoutCommand().parse(listOf("--authfile", authfile.toString(), "https://reg.example"))
+        LogoutCommand().parse(listOf("--authfile", authfile.toString(), "https://index.docker.io/v1/"))
+
+        DockerConfig.load(authfile).auths.shouldBeEmpty()
+    }
+
     private fun erased(bin: Path, name: String): List<String> =
         bin.resolve("$name.erased").let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }
 

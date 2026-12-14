@@ -11,6 +11,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -195,6 +196,18 @@ class LoginCommandTest {
 
         Files.readString(dir.resolve("bin/stored")) shouldContain "\"Username\":\"bob\""
         DockerConfig.load(file).auths.keys.shouldBeEmpty()
+    }
+
+    // V108: `https://host` and `https://index.docker.io/v1/` were rejected as usage errors, unlike docker login.
+    @Test
+    fun `registry URLs are accepted like docker login`(@TempDir dir: Path) {
+        val file = authfile(dir)
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "https://index.docker.io/v1/")
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "https://reg.example/v2/")
+
+        DockerConfig.load(file).auths.keys.toList() shouldContainExactlyInAnyOrder listOf(DockerConfig.DOCKER_HUB_KEY, "reg.example")
     }
 
     private fun writeHelper(dir: Path): Path {
