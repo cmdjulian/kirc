@@ -6,6 +6,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.doubles.shouldBeBetween
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -17,7 +18,7 @@ import java.time.Duration
 
 class DiveTest {
     @Test
-    fun `interactive dive refuses to start when stdout is not a terminal`() {
+    fun `interactive dive refuses to start when stdout is not a terminal`(): Unit = runBlocking {
         val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", emptyList())
         val error = shouldThrow<CliExecutionError> { DiveTui.run(analysis, stdoutIsTerminal = { false }) }
         error.message shouldContain "stdout is not a terminal"
