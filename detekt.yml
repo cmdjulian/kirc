@@ -15,10 +15,18 @@ style:
     active: false
   DestructuringDeclarationWithTooManyEntries:
     active: false
+  # Reactor's completion type is Mono<Void> (public API of kirc-reactor)
+  ForbiddenVoid:
+    ignoreUsageInGenerics: true
 
 complexity:
   TooManyFunctions:
     active: false
+  # tests only: test helpers take whatever the scenario needs
+  LongParameterList:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
   LongMethod:
     allowedLines: 100
     excludes:
@@ -34,6 +42,32 @@ complexity:
 exceptions:
   TooGenericExceptionCaught:
     active: false
+  # tests only: tests inspect caught exceptions
+  InstanceOfCheckForException:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+potential-bugs:
+  # tests only: `!!` on values the test just set up is an assertion
+  UnsafeCallOnNullableType:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+performance:
+  # tests only: tests pass option arrays to the vararg API
+  SpreadOperator:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+coroutines:
+  # tests only: tests run blocking work on Dispatchers.IO
+  InjectDispatcher:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
 
 kirc:
   TestFunctionReturnUnit:
