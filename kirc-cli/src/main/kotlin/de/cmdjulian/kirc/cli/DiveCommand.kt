@@ -134,7 +134,9 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
                             renderer.finish("pulled", result)
                         }
                     }
-                    analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
+                    // resolve() already matched --platform (against the index entry, or the config of a single manifest);
+                    // checking the config again would reject e.g. an arm/v6 entry whose config has no variant
+                    analyzeOciLayout(targetRaw, tempDir, null, null, parallelism, limits)
                 }
             }
 
