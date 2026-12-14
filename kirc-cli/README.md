@@ -38,6 +38,13 @@ gpg --verify checksums_sha256.txt.asc checksums_sha256.txt
 sha256sum --check --ignore-missing checksums_sha256.txt
 ```
 
+From 2.1.5 on, every asset also carries a signed build provenance: it proves the file was built by kirc's release
+workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
+
+```shell
+gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
+```
+
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
 `.sha256`.
 
@@ -46,6 +53,13 @@ sha256sum --check --ignore-missing checksums_sha256.txt
 The `cmdjulian/kirc` image on Docker Hub (linux/amd64 and linux/arm64, tags `<version>` and `latest`) runs the native
 binary on a distroless base as a non-root user (`/home/nonroot`); `ghcr.io/cmdjulian/kirc` is the same image. Update by
 pulling a newer tag instead of `kirc update`.
+
+From 2.1.5 on, the image carries a build provenance (in both registries) and an SBOM:
+
+```shell
+gh attestation verify oci://docker.io/cmdjulian/kirc:<version> --repo cmdjulian/kirc
+docker buildx imagetools inspect cmdjulian/kirc:<version> --format '{{json .SBOM}}'
+```
 
 ```shell
 docker run --rm -it cmdjulian/kirc inspect docker.io/library/alpine             # -t: colored output, -i: prompts and dive

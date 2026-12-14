@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Release assets and the container image carry a signed build provenance (`gh attestation verify <asset> --repo
+  cmdjulian/kirc`); the image also an SBOM and full BuildKit provenance
 - The install script moved to `scripts/install.sh`: install with
   `curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh` (the old
   `main/install.sh` URL no longer exists)
