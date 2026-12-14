@@ -106,7 +106,8 @@ kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app --ta
 kirc tag registry.example.com/team/app:1.0 latest
 kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:1.0
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
-kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
+kirc index create registry.example.com/team/app:multi \
+  registry.example.com/team/app:amd64 registry.example.com/team/app:arm64
 kirc delete registry.example.com/team/app:old
 
 # Housekeeping
