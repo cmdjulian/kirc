@@ -168,6 +168,14 @@ tasks.register("executableJar") {
     }
 }
 
+// MonthlyReleaseWorkflowTest runs the tag selection of this workflow, so a change to it must rerun the tests
+tasks.named<Test>("test") {
+    inputs
+        .file(rootProject.layout.projectDirectory.file(".github/workflows/monthly-release.yml"))
+        .withPropertyName("monthlyReleaseWorkflow")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 val smokeScript = layout.projectDirectory.file("smoke-test.sh").asFile
 val registriesScript = rootProject.layout.projectDirectory.file("integration/registries.sh").asFile
 

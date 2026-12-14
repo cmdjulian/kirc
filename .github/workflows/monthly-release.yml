@@ -29,7 +29,30 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          LATEST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*')"
+          # Final tags only: a glob such as 'v[0-9]*.[0-9]*.[0-9]*' also matches v2.2.0-RC1, and a patch on top of an
+          # RC would publish v2.2.1 while v2.2.0 was never released.
+          LATEST_TAG="$(git tag --merged HEAD --list 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)"
+          if [ -z "$LATEST_TAG" ]; then
+            echo "::error::No final release tag (vX.Y.Z) found on main."
+            exit 1
+          fi
+
+          # A prerelease of a newer version (e.g. v2.2.0-RC1 after v2.1.5) means that version is still pending; the
+          # maintainer releases it by hand, so the monthly patch must not jump ahead of it.
+          PENDING=""
+          for TAG in $(git tag --list 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-' || true; }); do
+            CORE="${TAG%%-*}"
+            if [ "$CORE" != "$LATEST_TAG" ] && [ "$(printf '%s\n' "$LATEST_TAG" "$CORE" | sort -V | tail -n 1)" = "$CORE" ]; then
+              PENDING="$TAG"
+              break
+            fi
+          done
+          if [ -n "$PENDING" ]; then
+            echo "::notice::Prerelease $PENDING is newer than $LATEST_TAG; skipping the monthly patch release."
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           COMMITS_SINCE="$(git rev-list --count "${LATEST_TAG}..HEAD")"
           echo "Latest tag: $LATEST_TAG ($COMMITS_SINCE new commits)"
 
@@ -41,6 +64,12 @@ jobs:
 
           BASE="${LATEST_TAG#v}"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$BASE"
+          case "$PATCH" in
+            '' | *[!0-9]*)
+              echo "::error::Cannot compute the next patch of $LATEST_TAG: patch '$PATCH' is not numeric."
+              exit 1
+              ;;
+          esac
           NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
           echo "Creating release $NEXT_TAG..."
 
