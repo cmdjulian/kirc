@@ -78,10 +78,14 @@ public class SuspendingImageArchive private constructor(
     /** See [ImageArchive.verify]. */
     public suspend fun verify(): Unit = threads.onVirtualThread { blocking.verify() }
 
-    /** Closes the archive and this facade's threads; later calls that read the archive throw `IllegalStateException`. */
+    /**
+     * Closes the archive and this facade's threads; later calls that read the archive throw `IllegalStateException`.
+     * It does not wait: the [blocking] archive is closed and its spool file deleted on a virtual thread, so closing never
+     * blocks a dispatcher thread.
+     */
     override fun close() {
         threads.close()
-        blocking.close()
+        Thread.ofVirtual().name("kirc-coroutines-archive-close").start(blocking::close)
     }
 
     override fun toString(): String = "SuspendingImageArchive($blocking)"

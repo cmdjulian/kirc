@@ -86,11 +86,12 @@ public class ReactiveImageArchive private constructor(
     /**
      * Closes the archive and disposes this facade's scheduler; later subscriptions that read the archive fail with
      * `IllegalStateException`. It may be called on one of the facade's threads (e.g. as `Mono.usingWhen` cleanup): that
-     * thread is not left interrupted.
+     * thread is not left interrupted. It does not wait: the [blocking] archive is closed and its spool file deleted on a
+     * virtual thread, so closing never blocks a scheduler thread.
      */
     override fun close() {
         threads.close()
-        blocking.close()
+        Thread.ofVirtual().name("kirc-reactor-archive-close").start(blocking::close)
     }
 
     override fun toString(): String = "ReactiveImageArchive($blocking)"

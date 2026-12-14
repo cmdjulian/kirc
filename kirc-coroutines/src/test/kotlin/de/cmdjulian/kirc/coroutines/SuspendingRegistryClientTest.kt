@@ -348,7 +348,8 @@ class SuspendingRegistryClientTest {
         withContext(Dispatchers.IO) { Files.newInputStream(file) }.use { input ->
             SuspendingImageArchive.open(input).use { archive -> archive.metadata().manifest.digest shouldBe image.digest }
         }
-        withClue("spooled archives are deleted") { (spoolFiles() - spooled).shouldBeEmpty() }
+        // closing a facade archive deletes its spool file on a virtual thread, without waiting
+        withClue("spooled archives are deleted") { waitUntil { (spoolFiles() - spooled).isEmpty() } }
     }
 
     @Test
