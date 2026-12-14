@@ -7,15 +7,17 @@ the JVM and as native image (no Testcontainers). `:kirc:startRegistries` starts 
 
 | Key                   | Registry                   | Auth                                     |
 |-----------------------|----------------------------|------------------------------------------|
-| `registry2.anonymous` | `registry:2.8.3`           | none                                     |
-| `registry2.basic`     | `registry:2.8.3`           | htpasswd (Basic)                         |
-| `registry2.token`     | `registry:2.8.3`           | token (`cesanta/docker_auth`, `auth`)    |
-| `registry3.anonymous` | `registry:3.1.2`           | none                                     |
-| `registry3.basic`     | `registry:3.1.2`           | htpasswd (Basic)                         |
-| `registry3.token`     | `registry:3.1.2`           | token (`cesanta/docker_auth`, `auth3`)   |
-| `zot.anonymous`       | zot v2.1.23 (minimal)      | none                                     |
-| `zot.basic`           | zot v2.1.23 (minimal)      | htpasswd (Basic) with access control     |
-| `zot.token`           | zot v2.1.23 (minimal)      | token (`cesanta/docker_auth`)            |
+| `registry2.anonymous` | `registry:2`               | none                                     |
+| `registry2.basic`     | `registry:2`               | htpasswd (Basic)                         |
+| `registry2.token`     | `registry:2`               | token (`cesanta/docker_auth`, `auth`)    |
+| `registry3.anonymous` | `registry:3`               | none                                     |
+| `registry3.basic`     | `registry:3`               | htpasswd (Basic)                         |
+| `registry3.token`     | `registry:3`               | token (`cesanta/docker_auth`, `auth3`)   |
+| `zot.anonymous`       | zot v2 (minimal)           | none                                     |
+| `zot.basic`           | zot v2 (minimal)           | htpasswd (Basic) with access control     |
+| `zot.token`           | zot v2 (minimal)           | token (`cesanta/docker_auth`)            |
+
+The exact versions are pinned by digest in `compose.yaml` (kept up to date by Renovate); it is the source of truth.
 
 Users (test-only credentials, bcrypt hashes in `htpasswd` and `auth_config.yml`):
 
