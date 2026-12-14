@@ -3,6 +3,8 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -12,15 +14,20 @@ internal val CliJson: Json = Json {
     encodeDefaults = true
 }
 
+/**
+ * Skopeo's `inspect` output: `Created` is null when the config has no creation time, `Variant` is left out when empty.
+ */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class InspectOutput(
     @SerialName("Name") val name: String,
     @SerialName("Digest") val digest: String,
     @SerialName("RepoTags") val repoTags: List<String>,
-    @SerialName("Created") val created: String,
+    @SerialName("Created") val created: String?,
     @SerialName("DockerVersion") val dockerVersion: String,
     @SerialName("Labels") val labels: Map<String, String>,
     @SerialName("Architecture") val architecture: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("Variant") val variant: String? = null,
     @SerialName("Os") val os: String,
     @SerialName("Layers") val layers: List<String>,
     @SerialName("LayersData") val layersData: List<LayerData>,
@@ -126,10 +133,11 @@ internal fun buildInspectOutput(
     name = name,
     digest = digest.toString(),
     repoTags = repoTags,
-    created = config.created.orEmpty(),
+    created = config.created?.takeIf { it.isNotEmpty() },
     dockerVersion = "",
     labels = config.config?.labels.orEmpty(),
     architecture = config.architecture,
+    variant = config.variant?.takeIf { it.isNotEmpty() },
     os = config.os,
     layers = manifest.layers.map { it.digest.toString() },
     layersData = manifest.layers.map { layer ->

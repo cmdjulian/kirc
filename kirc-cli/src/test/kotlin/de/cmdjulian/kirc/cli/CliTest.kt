@@ -15,6 +15,10 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -189,6 +193,27 @@ class CliTest {
         json shouldContain "\"Digest\": \"${digest}\""
         json shouldContain "\"Architecture\": \"amd64\""
         json shouldContain "\"LayersData\""
+    }
+
+    @Test
+    fun `buildInspectOutput prints Variant like Skopeo and a null Created when the config has none`() {
+        val digest = Digest.parse("sha256:" + "a".repeat(64))
+        val manifest = ImageManifest(config = Descriptor(MediaTypes.OCI_CONFIG, digest, 128L), layers = emptyList())
+
+        val arm = ImageConfig(architecture = "arm", os = "linux", variant = "v7", created = "2026-01-01T00:00:00Z")
+        val armJson = Json.parseToJsonElement(
+            CliJson.encodeToString(InspectOutput.serializer(), buildInspectOutput("app", digest, manifest, arm, emptyList())),
+        ).jsonObject
+        armJson["Variant"]?.jsonPrimitive?.content shouldBe "v7"
+        armJson["Created"]?.jsonPrimitive?.content shouldBe "2026-01-01T00:00:00Z"
+        armJson.keys.toList().let { it.indexOf("Variant") shouldBe it.indexOf("Architecture") + 1 }
+
+        val plain = ImageConfig(architecture = "amd64", os = "linux")
+        val plainJson = Json.parseToJsonElement(
+            CliJson.encodeToString(InspectOutput.serializer(), buildInspectOutput("app", digest, manifest, plain, emptyList())),
+        ).jsonObject
+        plainJson.containsKey("Variant") shouldBe false
+        plainJson["Created"] shouldBe JsonNull
     }
 
     @Test
