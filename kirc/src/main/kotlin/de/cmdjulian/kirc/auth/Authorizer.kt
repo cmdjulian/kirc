@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.auth
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.NetworkException
+import de.cmdjulian.kirc.RegistryException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.Headers
@@ -41,13 +42,16 @@ import java.util.concurrent.ExecutionException
  *   with Basic authentication if a user name and password are known, anonymous otherwise; an identity token is
  *   exchanged with an OAuth2 `POST` (`grant_type=refresh_token`), falling back to `GET` if the realm does not support
  *   it (400, 401, 404 or 405, exactly like containerd: GCR answers 404, Artifactory 401, ACR 400). A `refresh_token`
- *   in the answer replaces the identity token for later exchanges with that realm until the registry rejects a
- *   request. A 400 from the token service (e.g. `invalid_grant`) is an [UnauthorizedException], and so is a token
- *   (or a configured registry token) with a character other than visible ASCII, which no header could carry.
+ *   in the answer replaces the identity token for later exchanges with that realm until the registry or token
+ *   service rejects a request. A 400 from the token service (e.g. `invalid_grant`) is an [UnauthorizedException], and
+ *   so is a token (or a configured registry token) with a character other than visible ASCII, which no header could
+ *   carry.
  * - tokens are cached per (registry, realm, service, scopes) and refreshed shortly before they expire; concurrent
  *   fetches of the same token are coalesced
  * - a 401 invalidates the token and credentials, merges the scope of the new challenge (`insufficient_scope`) and lets
  *   the request be retried once
+ * - the token service rejecting the credentials (400, 401 or 403) drops them and the refresh tokens of the registry,
+ *   asks the [CredentialProvider] again and fetches the token once more before the error is thrown
  *
  * Thread-safe and lock-free. Tokens and credentials never appear in exceptions or logs.
  *
@@ -102,9 +106,30 @@ internal class Authorizer(
         }
         val challenge = select(challenges(request.uri)) ?: return request
         return when (challenge.scheme) {
-            BEARER -> request.withAuthorization("Bearer ${token(registry, challenge, scopes, credentials)}")
+            BEARER -> request.withAuthorization("Bearer ${tokenAskingAgain(registry, challenge, scopes, credentials)}")
             else -> if (credentials is Credentials.Basic) request.withAuthorization(basic(credentials)) else request
         }
+    }
+
+    /**
+     * The token for [registry] and [scopes]; if the token service rejects [credentials], they and the refresh tokens
+     * of [registry] are dropped and the token is fetched once more with the credentials provided again.
+     */
+    private fun tokenAskingAgain(registry: Registry, challenge: AuthChallenge, scopes: Set<Scope>, credentials: Credentials): String = try {
+        token(registry, challenge, scopes, credentials)
+    } catch (_: TokenRejected) {
+        forget(registry)
+        try {
+            token(registry, challenge, scopes, credentialsFor(registry))
+        } catch (again: TokenRejected) {
+            throw again.error
+        }
+    }
+
+    /** Drops the cached credentials and refresh tokens of [registry], so the next request asks for them again. */
+    private fun forget(registry: Registry) {
+        credentialCache.remove(registry)
+        refreshTokens.keys.removeIf { it.registry == registry }
     }
 
     /**
@@ -115,8 +140,7 @@ internal class Authorizer(
     fun unauthorized(sent: HttpRequest, response: HttpResponse, registry: Registry, scopes: Set<Scope>): Set<Scope>? {
         val fresh = AuthChallenge.parse(response.headers.values("WWW-Authenticate"))
         if (fresh.isNotEmpty()) challenges[Origin.of(sent.uri)] = CompletableFuture.completedFuture(Ping(fresh, true))
-        credentialCache.remove(registry)
-        refreshTokens.keys.removeIf { it.registry == registry }
+        forget(registry)
         val sentAuthorization = sent.headers["Authorization"]
         if (sentAuthorization != null && sentAuthorization.startsWith("Bearer ")) {
             val token = sentAuthorization.removePrefix("Bearer ")
@@ -259,11 +283,21 @@ internal class Authorizer(
         return response.use { parseToken(realm, it) }
     }
 
-    /** The token service rejecting a request with 400 (e.g. OAuth2 `invalid_grant`) means the credentials are bad. */
-    private fun tokenError(request: HttpRequest, response: HttpResponse): KircException {
+    /**
+     * The token service rejecting a request with 400 (e.g. OAuth2 `invalid_grant`) means the credentials are bad; a
+     * 400, 401 or 403 is thrown as [TokenRejected], so the credentials can be asked for again.
+     */
+    private fun tokenError(request: HttpRequest, response: HttpResponse): RuntimeException {
         val error = http.errorOf(request, response)
-        return if (error.statusCode == 400) UnauthorizedException(error.message, 400, error.errors) else error
+        return when (error.statusCode) {
+            400 -> TokenRejected(UnauthorizedException(error.message, 400, error.errors))
+            401, 403 -> TokenRejected(error)
+            else -> error
+        }
     }
+
+    /** The token service rejected the credentials with [error]; never leaves the [Authorizer]. */
+    private class TokenRejected(val error: RegistryException) : RuntimeException(error.message, error, false, false)
 
     private fun parseToken(realm: URI, response: HttpResponse): Token {
         val bytes = response.body.readNBytes(MAX_TOKEN_RESPONSE + 1)

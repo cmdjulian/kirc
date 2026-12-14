@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.auth
 
 import com.sun.net.httpserver.HttpExchange
+import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.AuthContext
@@ -395,7 +396,78 @@ class AuthorizerTest {
             authorizer(Credentials.IdentityToken("refresh-secret")).get("/v2/a/manifests/latest", Scope.pull("a"))
         }.statusCode shouldBe 400
 
-        server.requests.map { it.method + " " + it.path }.shouldContainExactly("GET /v2/", "POST /token", "GET /token")
+        // the rejected credentials are asked for again and the exchange is retried once
+        server.requests.map { it.method + " " + it.path }
+            .shouldContainExactly("GET /v2/", "POST /token", "GET /token", "POST /token", "GET /token")
+    }
+
+    @Test
+    fun `credentials rejected by the token service are dropped and asked for again once`() {
+        val mock = TokenRegistry()
+        val issue = mock.tokenResponse
+        mock.tokenResponse = { exchange, n, scopes ->
+            if (exchange.requestHeaders.getFirst("Authorization") == basicHeader("user", "rotated")) {
+                issue(exchange, n, scopes)
+            } else {
+                exchange.respond(401, """{"details":"incorrect username or password"}""")
+            }
+        }
+        val passwords = ArrayDeque(listOf("old", "rotated"))
+        val asked = AtomicInteger()
+        val authorizer = Authorizer(http, {
+            asked.incrementAndGet()
+            Credentials.Basic("user", passwords.removeFirstOrNull() ?: "rotated")
+        }, clock = clock)
+
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+
+        asked.get() shouldBe 2
+        mock.tokenRequests.map { it.headers["Authorization"] }.shouldContainExactly(
+            basicHeader("user", "old"),
+            basicHeader("user", "rotated"),
+        )
+    }
+
+    @Test
+    fun `credentials the token service keeps rejecting are asked for again only once, then the error is thrown`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, _, _ -> exchange.respond(403, "") }
+        val asked = AtomicInteger()
+        val authorizer = Authorizer(http, {
+            asked.incrementAndGet()
+            Credentials.Basic("user", "wrong")
+        }, clock = clock)
+
+        shouldThrow<DeniedException> { authorizer.get("/v2/a/manifests/latest", Scope.pull("a")) }.statusCode shouldBe 403
+
+        asked.get() shouldBe 2
+        mock.tokenRequests shouldHaveSize 2
+        server.requests(path = "/v2/a/manifests/latest").shouldBeEmpty()
+    }
+
+    @Test
+    fun `a rotated refresh token rejected by the token service falls back to the configured identity token`() {
+        val mock = TokenRegistry()
+        mock.tokenResponse = { exchange, n, _ ->
+            val presented = mock.tokenForms.last()["refresh_token"]?.single()
+                ?: exchange.requestHeaders.getFirst("Authorization")?.let { header ->
+                    Base64.getDecoder().decode(header.removePrefix("Basic ")).decodeToString().substringAfter(':')
+                }
+            if (presented == "refresh-secret") {
+                exchange.json(200, """{"access_token":"tok-$n","refresh_token":"rotated-$n","expires_in":300}""")
+            } else {
+                exchange.json(400, """{"error":"invalid_grant"}""")
+            }
+        }
+        val authorizer = authorizer(Credentials.IdentityToken("refresh-secret"))
+
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+        clock.advance(Duration.ofSeconds(300))
+        // rotated-1 was revoked: the POST and its GET fallback are rejected, the retry uses the identity token
+        authorizer.status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+
+        mock.tokenRequests.map { it.method }.shouldContainExactly("POST", "POST", "GET", "POST")
+        mock.tokenForms.mapNotNull { it["refresh_token"]?.single() }.shouldContainExactly("refresh-secret", "rotated-1", "refresh-secret")
     }
 
     @Test
