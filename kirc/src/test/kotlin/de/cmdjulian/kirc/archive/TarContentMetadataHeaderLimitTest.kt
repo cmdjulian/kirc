@@ -65,6 +65,16 @@ class TarContentMetadataHeaderLimitTest {
         }.message shouldContain "metadata header"
     }
 
+    @Test
+    fun `many GNU long names that are each below the limit are refused together`(@TempDir dir: Path) {
+        refusedInTotal(Header.LONG_NAME, dir)
+    }
+
+    @Test
+    fun `many global PAX headers that are each below the limit are refused together`(@TempDir dir: Path) {
+        refusedInTotal(Header.PAX_GLOBAL, dir)
+    }
+
     @ParameterizedTest
     @EnumSource(Compression::class)
     fun `long names below the limit are still read`(compression: Compression, @TempDir dir: Path) {
@@ -96,6 +106,44 @@ class TarContentMetadataHeaderLimitTest {
         shouldThrow<CorruptArchiveException> {
             ImageArchive.open(path).close()
         }.message shouldContain "metadata header"
+    }
+
+    /**
+     * Each header is allowed on its own, but the names they declare are kept for every entry (and global PAX headers
+     * are merged and kept for the rest of the stream): their sum must stay below [TarContent.MAX_METADATA_HEADERS].
+     */
+    private fun refusedInTotal(header: Header, dir: Path) {
+        val count = (TarContent.MAX_METADATA_HEADERS / TarContent.MAX_METADATA_HEADER).toInt() + 1
+        val tar = ByteArrayOutputStream()
+        repeat(count) { i ->
+            tar.write(metadataEntry(header, TarContent.MAX_METADATA_HEADER.toInt() - 64, i.toString().padStart(5, '0')).withoutEnd())
+        }
+        tar.write(ByteArray(1024))
+        val path = ArchiveBuilder.write(dir, "image.tar.gz", ArchiveBuilder.compress(tar.toByteArray(), Compression.GZIP))
+
+        shouldThrow<CorruptArchiveException> {
+            ImageArchive.open(path).close()
+        }.message shouldContain "metadata headers"
+    }
+
+    /** A [header] of about [size] bytes whose name or key starts with [prefix], followed by a file named after it. */
+    private fun metadataEntry(header: Header, size: Int, prefix: String): ByteArray {
+        val data = when (header) {
+            Header.LONG_NAME, Header.LONG_LINK -> (prefix + "a".repeat(size - prefix.length)).encodeToByteArray()
+            Header.PAX -> paxRecord("path", size)
+            Header.PAX_GLOBAL -> paxRecord("k$prefix", size)
+        }
+        val out = ByteArrayOutputStream()
+        TarArchiveOutputStream(out).use { tar ->
+            val flag = if (header == Header.PAX_GLOBAL) TarConstants.LF_PAX_EXTENDED_HEADER_LC else header.flag
+            val meta = TarArchiveEntry("././@LongLink", flag)
+            meta.size = data.size.toLong()
+            tar.putArchiveEntry(meta)
+            tar.write(data)
+            tar.closeArchiveEntry()
+            putFile(tar, "f$prefix", "hello".encodeToByteArray())
+        }
+        return out.toByteArray().also { if (header == Header.PAX_GLOBAL) retype(it, header.flag) }
     }
 
     /** A tar whose first entry is a [header] just above the limit, followed by a small file `a`. */

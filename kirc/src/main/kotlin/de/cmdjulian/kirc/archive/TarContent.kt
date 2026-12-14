@@ -58,7 +58,8 @@ internal class TarEntry(
  *
  * At most [maxEntries] file and link entries are indexed, so an archive of countless tiny entries cannot fill the heap,
  * and a GNU long name or long link or a PAX header, which is read into memory whole, may be at most
- * [MAX_METADATA_HEADER] bytes, so a single huge one cannot either.
+ * [MAX_METADATA_HEADER] bytes and all of them together [MAX_METADATA_HEADERS] bytes, so neither a single huge one nor
+ * many large ones can either.
  */
 internal class TarContent private constructor(
     val file: Path,
@@ -435,9 +436,13 @@ internal class TarContent private constructor(
     /**
      * A tar stream that refuses a GNU long name or long link (`L`, `K`) or a PAX header (`x`, `X`, `g`) larger than
      * [MAX_METADATA_HEADER]: commons-compress reads their data whole into memory, as large as the header declares. Each
-     * header record is checked when it is read, before the stream parses it and buffers its data.
+     * header record is checked when it is read, before the stream parses it and buffers its data. Together they may hold
+     * at most [MAX_METADATA_HEADERS] bytes, as the names are kept for every entry and global PAX headers for the rest of
+     * the stream.
      */
     private inner class BoundedTarInputStream(input: InputStream) : TarArchiveInputStream(input) {
+        private var metadataBytes = 0L
+
         override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
 
         private fun checkMetadataHeader(record: ByteArray) {
@@ -453,6 +458,10 @@ internal class TarContent private constructor(
                 ArchiveErrors.corrupt(
                     "$file has a metadata header (type '${type.toInt().toChar()}') of $size bytes, at most $MAX_METADATA_HEADER are allowed",
                 )
+            }
+            metadataBytes += size
+            if (metadataBytes > MAX_METADATA_HEADERS) {
+                ArchiveErrors.corrupt("$file has more than ${MAX_METADATA_HEADERS shr 20} MiB of metadata headers")
             }
         }
     }
@@ -525,6 +534,12 @@ internal class TarContent private constructor(
 
         /** The largest GNU long name or long link (`L`, `K`) or PAX header (`x`, `X`, `g`) an archive may hold, in bytes. */
         const val MAX_METADATA_HEADER: Long = 1L shl 20
+
+        /**
+         * The most bytes all GNU long names and long links and PAX headers of an archive may hold together: the names
+         * are kept for every indexed entry and global PAX headers for the rest of the stream.
+         */
+        const val MAX_METADATA_HEADERS: Long = 64L shl 20
 
         /** The default limit of entries of an archive. */
         const val DEFAULT_MAX_ENTRIES: Int = 100_000
