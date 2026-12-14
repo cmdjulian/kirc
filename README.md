@@ -86,7 +86,7 @@ kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.ex
 | **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j 8` by default) with bounded memory and on-the-fly digest verification.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
 
 ### Built for AI Agents & CI Automation
 

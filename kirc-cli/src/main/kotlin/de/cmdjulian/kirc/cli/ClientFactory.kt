@@ -102,25 +102,36 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
     private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
 
-/** Creates the client for [registries]; with [tls] insecure they may be reached over plain HTTP, see [registryClient]. */
+/**
+ * Creates the client for [registries]; with [tls] insecure they may be reached over plain HTTP, see [registryClient].
+ * [maxParallel] is the command's `-j/--parallelism`, see [registryClient].
+ */
 internal fun createClient(
     auth: AuthOptions,
     tls: TlsOptions,
     registries: Collection<Registry>,
     fallbackAuthfile: Path? = null,
-): SuspendingRegistryClient = registryClient(auth.resolveProvider(fallbackAuthfile), tls.insecure, registries)
+    maxParallel: Int? = null,
+): SuspendingRegistryClient = registryClient(auth.resolveProvider(fallbackAuthfile), tls.insecure, registries, maxParallel)
 
 /**
  * Creates a client using [credentials]. With [insecure] (`--insecure`) every one of [registries] is marked insecure,
- * so plain `http` is tried after `https` failed, and TLS certificates are not verified.
+ * so plain `http` is tried after `https` failed, and TLS certificates are not verified. [maxParallel] is the command's
+ * `-j/--parallelism`: the library clamps the parallelism of each transfer to the client's `maxParallelTransfers`
+ * (5 by default), so the client gets the command's value.
  */
 internal fun registryClient(
     credentials: CredentialProvider,
     insecure: Boolean,
     registries: Collection<Registry>,
+    maxParallel: Int? = null,
 ): SuspendingRegistryClient = RegistryClient {
     credentials {
         provider(credentials)
+    }
+    if (maxParallel != null) {
+        if (maxParallel < 1) throw UsageError("--parallelism must be at least 1")
+        transfers { this.maxParallel = maxParallel }
     }
     if (insecure) {
         hosts {

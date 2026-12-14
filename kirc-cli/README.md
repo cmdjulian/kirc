@@ -198,8 +198,8 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
   Docker credential helpers (`docker-credential-*`), exactly like the Docker CLI.
 - **Platform**: commands default to the current machine's platform; `--platform` picks others (comma separated where
   several make sense).
-- **Parallelism**: `-j 8` by default (on an 8 × 16 MiB image against local registries: 0.62 s at `-j 1`, 0.32 s at
-  `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
+- **Parallelism**: `-j` defaults to the number of CPUs, at least 2 and at most 8 (on an 8 × 16 MiB image against
+  local registries: 0.62 s at `-j 1`, 0.32 s at `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
   only that entry is replaced; BuildKit attestations of the replaced image are dropped.

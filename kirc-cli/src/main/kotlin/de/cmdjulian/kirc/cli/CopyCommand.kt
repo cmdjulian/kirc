@@ -146,8 +146,9 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc, dest: ImageLocation, settings: CopySettings): CopyOutput =
         when (dest) {
             is ImageLocation.RegistryRefLoc -> {
-                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { srcClient ->
-                    createClient(destAuth, destTls, listOf(dest.reference.registry), authfile).use { destClient ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { srcClient ->
+                    val destClient = createClient(destAuth, destTls, listOf(dest.reference.registry), authfile, maxParallel = parallelism)
+                    destClient.use {
                         val result = srcClient.images().copy(
                             src.reference,
                             dest.reference,
@@ -164,7 +165,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             }
 
             is ImageLocation.OciDir -> {
-                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
                         NamedSink(ImageSink.ociLayout(dest.path), dest.tag),
@@ -178,7 +179,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             }
 
             is ImageLocation.DirLoc -> {
-                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
                         DirImageSink(dest.path),
@@ -197,7 +198,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     connectDaemon().use { daemon ->
                         val result = daemon.load(
                             client,
@@ -215,7 +216,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         }
 
     private suspend fun pushToRegistry(src: ImageLocation, dest: ImageLocation.RegistryRefLoc, settings: CopySettings): CopyOutput =
-        createClient(destAuth, destTls, listOf(dest.reference.registry), authfile).use { client ->
+        createClient(destAuth, destTls, listOf(dest.reference.registry), authfile, maxParallel = parallelism).use { client ->
             val layerCompression = settings.compression ?: Compression.GZIP
             val result = when (src) {
                 is ImageLocation.OciDir -> client.images().push(
@@ -454,7 +455,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         dest: ImageLocation.Archive,
         compression: Compression?,
         settings: CopySettings,
-    ) = createClient(srcAuth, srcTls, listOf(reference.registry), authfile).use { client ->
+    ) = createClient(srcAuth, srcTls, listOf(reference.registry), authfile, maxParallel = parallelism).use { client ->
         val target = dest.path
         val savedAs = dest.tag?.let(::parseRef)
         val result = if (target == STDIN_STDOUT_PATH) {

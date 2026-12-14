@@ -72,7 +72,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private suspend fun syncWithRenderer(filter: PlatformFilter?, renderer: ProgressRenderer, isJson: Boolean): SyncOutput {
         val srcRepo = parseRepo(sourceRaw.removePrefix("docker://"))
 
-        createClient(srcAuth, srcTls, listOf(srcRepo.registry), authfile).use { srcClient ->
+        createClient(srcAuth, srcTls, listOf(srcRepo.registry), authfile, maxParallel = parallelism).use { srcClient ->
             val tagPattern = tagRegexRaw?.let {
                 @Suppress("SwallowedException")
                 try {
@@ -98,7 +98,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             when (destTransport) {
                 "docker" -> {
                     val destRepo = destinationRepository()
-                    createClient(destAuth, destTls, listOf(destRepo.registry), authfile).use { destClient ->
+                    createClient(destAuth, destTls, listOf(destRepo.registry), authfile, maxParallel = parallelism).use { destClient ->
                         for (tagName in tags) {
                             val t = Tag(tagName)
                             val srcRef = srcRepo.withTag(t)

@@ -115,7 +115,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
                 withDiveTempDirectory { tempDir ->
                     // use: a failed pull stops the spinner and shows the cursor before the error is printed
                     progressRenderer(effectiveQuiet).use { renderer ->
-                        createClient(auth, tls, listOf(target.reference.registry)).use { client ->
+                        createClient(auth, tls, listOf(target.reference.registry), maxParallel = parallelism).use { client ->
                             val resolved = if (selectedPlatform != null) {
                                 client.images().resolve(target.reference, selectedPlatform)
                             } else {
