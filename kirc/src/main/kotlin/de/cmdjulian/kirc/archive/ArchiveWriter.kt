@@ -60,9 +60,21 @@ internal class ArchiveWriter(
         val platform: Platform,
     )
 
-    /** Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image. */
+    /**
+     * Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image.
+     *
+     * @throws IllegalArgumentException in the LEGACY format if an image has no container image, before anything is written
+     */
     fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
         val platformImages = images.associateWith { platformImages(it) }
+        if (options.format == ArchiveFormat.LEGACY) {
+            platformImages.entries.firstOrNull { it.value.isEmpty() }?.let { (image, _) ->
+                throw IllegalArgumentException(
+                    "${image.reference} has no container image (a manifest with an image config), " +
+                        "the LEGACY archive format can only hold container images, use DOCKER_25 or OCI",
+                )
+            }
+        }
         val compressed = options.compression.compress(BufferedOutputStream(NonClosing(output), Compression.BUFFER_SIZE))
         try {
             return write(TarArchiveOutputStream(compressed), images, platformImages, downloader)

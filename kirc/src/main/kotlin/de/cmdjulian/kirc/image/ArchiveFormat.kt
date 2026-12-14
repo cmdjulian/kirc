@@ -16,7 +16,9 @@ public enum class ArchiveFormat : ExportOption {
 
     /**
      * What `docker save` wrote before Docker 25: `manifest.json` naming a config file and one `layer.tar` per layer,
-     * plus `repositories`; no manifests.
+     * plus `repositories`; no manifests. It can only hold container images (image manifests with a Docker or OCI image
+     * config): exporting an image without one, such as an OCI artifact or Helm chart, fails with an
+     * [IllegalArgumentException].
      */
     LEGACY,
 }
