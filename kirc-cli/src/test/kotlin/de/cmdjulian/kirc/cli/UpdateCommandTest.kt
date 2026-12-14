@@ -134,6 +134,58 @@ class UpdateCommandTest {
     }
 
     @Test
+    fun `update aborts and keeps original file when the release has no sha256 asset`(@TempDir dir: Path): Unit = runBlocking {
+        val binFile = dir.resolve("kirc")
+        val original = "old-native-binary".encodeToByteArray()
+        Files.write(binFile, original)
+
+        withMockGitHub(
+            assetName = "kirc-linux-amd64",
+            assetBytes = "unverified-binary".encodeToByteArray(),
+            checksumBody = null,
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            val cmd = UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "1.7.0" },
+                targetResolver = { SelfUpdateTarget(isNative = true, assetName = "kirc-linux-amd64", targetPath = binFile) },
+            )
+            val err = shouldThrow<CliExecutionError> {
+                cmd.parse(emptyList())
+            }
+            err.message shouldContain "kirc-linux-amd64.sha256"
+            err.message shouldContain "--insecure-skip-verify"
+        }
+
+        Files.readAllBytes(binFile) shouldBe original
+        Files.list(dir).use { entries ->
+            entries.map { it.fileName.toString() }.toList() shouldBe listOf("kirc")
+        }
+    }
+
+    @Test
+    fun `update --insecure-skip-verify installs a release without sha256 asset`(@TempDir dir: Path): Unit = runBlocking {
+        val binFile = dir.resolve("kirc")
+        Files.writeString(binFile, "old-native-binary")
+        val newBytes = "unverified-binary".encodeToByteArray()
+
+        withMockGitHub(
+            assetName = "kirc-linux-amd64",
+            assetBytes = newBytes,
+            checksumBody = null,
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "1.7.0" },
+                targetResolver = { SelfUpdateTarget(isNative = true, assetName = "kirc-linux-amd64", targetPath = binFile) },
+            ).parse(listOf("--insecure-skip-verify"))
+        }
+
+        Files.readAllBytes(binFile) shouldBe newBytes
+    }
+
+    @Test
     fun `update includes prereleases automatically when current version is a prerelease`(@TempDir dir: Path): Unit = runBlocking {
         val binFile = dir.resolve("kirc")
         Files.writeString(binFile, "rc1-binary")
@@ -432,13 +484,23 @@ class UpdateCommandTest {
     private suspend fun withMockGitHub(
         assetName: String,
         assetBytes: ByteArray,
-        checksumBody: String,
+        checksumBody: String?,
         latestTag: String,
         releasesListTags: List<Pair<String, Boolean>> = listOf(latestTag to false),
         block: suspend (String) -> Unit,
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val baseUrl = "http://127.0.0.1:${server.address.port}"
+
+        // a release without the .sha256 asset when checksumBody is null
+        val checksumAssetJson = checksumBody?.let {
+            """,
+                {
+                  "name": "$assetName.sha256",
+                  "size": ${it.length},
+                  "browser_download_url": "$baseUrl/download/$assetName.sha256"
+                }"""
+        }.orEmpty()
 
         fun releaseJson(tag: String, prerelease: Boolean): String = """
             {
@@ -451,12 +513,7 @@ class UpdateCommandTest {
                   "name": "$assetName",
                   "size": ${assetBytes.size},
                   "browser_download_url": "$baseUrl/download/$assetName"
-                },
-                {
-                  "name": "$assetName.sha256",
-                  "size": ${checksumBody.length},
-                  "browser_download_url": "$baseUrl/download/$assetName.sha256"
-                }
+                }$checksumAssetJson
               ]
             }
         """.trimIndent()
@@ -476,10 +533,12 @@ class UpdateCommandTest {
             ex.sendResponseHeaders(200, assetBytes.size.toLong())
             ex.responseBody.use { it.write(assetBytes) }
         }
-        server.createContext("/download/$assetName.sha256") { ex ->
-            val body = checksumBody.encodeToByteArray()
-            ex.sendResponseHeaders(200, body.size.toLong())
-            ex.responseBody.use { it.write(body) }
+        if (checksumBody != null) {
+            server.createContext("/download/$assetName.sha256") { ex ->
+                val body = checksumBody.encodeToByteArray()
+                ex.sendResponseHeaders(200, body.size.toLong())
+                ex.responseBody.use { it.write(body) }
+            }
         }
         server.start()
         try {

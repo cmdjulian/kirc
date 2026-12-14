@@ -48,7 +48,7 @@ gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 `install.sh` runs this check itself when `gh` is installed and logged in.
 
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
-`.sha256`.
+`.sha256`; it refuses a release without one unless you pass `--insecure-skip-verify`.
 
 ### Container image
 

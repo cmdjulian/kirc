@@ -94,6 +94,10 @@ internal class UpdateCommand(
         help = "Include pre-release versions (enabled automatically when running a pre-release)",
     ).flag()
     private val force: Boolean by option("--force", help = "Re-install even if already on the latest version").flag()
+    private val insecureSkipVerify: Boolean by option(
+        "--insecure-skip-verify",
+        help = "Install even when the release has no <asset>.sha256 to verify the download against (not recommended)",
+    ).flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output JSON").flag()
     private val outputFormat: String by option("--output-format", help = "Output format (text, json)")
@@ -165,7 +169,14 @@ internal class UpdateCommand(
         if (!writableChecker(target)) {
             throw CliExecutionError(sudoPromptMessage(target))
         }
+        // every release asset has a .sha256 (jreleaser.yml); a missing one means a partial or tampered release
         val checksumAsset = release.assets.firstOrNull { it.name == "${target.assetName}.sha256" }
+        if (checksumAsset == null && !insecureSkipVerify) {
+            throw CliExecutionError(
+                "release ${release.tagName} does not contain '${target.assetName}.sha256', the download cannot be verified " +
+                    "(re-run with --insecure-skip-verify to install it anyway)",
+            )
+        }
         val effectiveQuiet = quiet || globalConfig().quiet
         val showProgress = !effectiveQuiet && !isJsonOutput()
 
