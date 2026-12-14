@@ -71,6 +71,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
         || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdio) | alpine.tar.gz |
+        || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
         |
         |**Formats (`-f` / `--format`)**:
@@ -93,7 +94,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             throw UsageError("--json cannot be used when writing an archive to stdout ('-')")
         }
         val compression = resolveCompression()
-        val archiveFormat = resolveArchiveFormat()
+        val archiveFormat = resolveArchiveFormat(dest)
         if (dryRun) {
             if (isJson) {
                 println(
@@ -458,11 +459,21 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             result
         }
 
-    private fun resolveArchiveFormat(): ArchiveFormat = when (format) {
-        null, "docker" -> ArchiveFormat.DOCKER_25
-        "oci" -> ArchiveFormat.OCI
-        "legacy" -> ArchiveFormat.LEGACY
-        else -> error("unreachable")
+    /** `--format`, or the format a `docker-archive:` / `oci-archive:` destination fixes; the two must not disagree. */
+    private fun resolveArchiveFormat(dest: ImageLocation): ArchiveFormat {
+        val requested = when (format) {
+            null -> null
+            "docker" -> ArchiveFormat.DOCKER_25
+            "oci" -> ArchiveFormat.OCI
+            "legacy" -> ArchiveFormat.LEGACY
+            else -> error("unreachable")
+        }
+        val transportFormat = (dest as? ImageLocation.Archive)?.format
+        if (requested != null && transportFormat != null && requested != transportFormat) {
+            val prefix = if (transportFormat == ArchiveFormat.OCI) "oci-archive:" else "docker-archive:"
+            throw UsageError("--format $format contradicts $prefix (use archive: to pick the format with --format)")
+        }
+        return requested ?: transportFormat ?: ArchiveFormat.DOCKER_25
     }
 
     private fun resolveCompression(target: Path? = null): Compression? {

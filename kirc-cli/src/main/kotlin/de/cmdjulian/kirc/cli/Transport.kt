@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.InvalidReferenceException
+import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
@@ -9,7 +10,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Target location parsed from a transport string (`docker://`, `oci:`, `dir:`, `archive:`, `docker-daemon:`, or unprefixed path/registry reference). */
+/** Target location parsed from a transport string (`docker://`, `oci:`, `dir:`, `archive:`, `docker-archive:`, `oci-archive:`, `docker-daemon:`, or unprefixed path/registry reference). */
 internal sealed interface ImageLocation {
     data class RegistryRefLoc(val reference: ImageReference) : ImageLocation
 
@@ -17,7 +18,7 @@ internal sealed interface ImageLocation {
 
     data class DirLoc(val path: Path) : ImageLocation
 
-    data class Archive(val path: Path, val tag: String?) : ImageLocation
+    data class Archive(val path: Path, val tag: String?, val format: ArchiveFormat? = null) : ImageLocation
 
     data class DockerDaemonLoc(val reference: ImageReference) : ImageLocation
 }
@@ -48,12 +49,22 @@ private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): Im
         ImageLocation.DirLoc(Path.of(path))
     }
 
-    raw.startsWith("archive:") -> {
-        val (path, tag) = splitPathAndTag(raw.removePrefix("archive:"))
-        ImageLocation.Archive(Path.of(path), tag)
-    }
+    raw.startsWith("archive:") -> parseArchive(raw.removePrefix("archive:"), format = null)
+
+    raw.startsWith("docker-archive:") -> parseArchive(raw.removePrefix("docker-archive:"), ArchiveFormat.DOCKER_25)
+
+    raw.startsWith("oci-archive:") -> parseArchive(raw.removePrefix("oci-archive:"), ArchiveFormat.OCI)
 
     else -> detectUnprefixedLocation(raw, isDestination)
+}
+
+/**
+ * `archive:`, or its skopeo spellings `docker-archive:` / `oci-archive:`, which also fix the [format] written to a
+ * destination archive.
+ */
+private fun parseArchive(rest: String, format: ArchiveFormat?): ImageLocation.Archive {
+    val (path, tag) = splitPathAndTag(rest)
+    return ImageLocation.Archive(Path.of(path), tag, format)
 }
 
 private val TRANSPORT_TYPOS: Map<String, String> = mapOf(

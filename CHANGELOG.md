@@ -33,6 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc copy` accepts the documented `docker-archive:` and `oci-archive:` transports (including `-`) as `archive:`
+  with a fixed format; they used to be parsed as registry references, so `docker-archive:out.tar` pushed to Docker Hub
 - `kirc dive`, `inspect` and `copy` read an archive from a pipe or device path, e.g. a process substitution
   `kirc dive <(docker save alpine)`, instead of failing with `local archive or path not found: /dev/fd/63`
 
