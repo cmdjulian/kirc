@@ -50,7 +50,7 @@ class BlockHoundSession : LauncherSessionListener {
          * is main code (not a test), and no class is being initialised in between (a one-time cost, not a blocked call).
          */
         private fun byKirc(): Boolean {
-            val frames = Throwable().stackTrace.filterNot { it.className.startsWith(SELF) }
+            val frames = Thread.currentThread().stackTrace.filterNot { it.className.startsWith(SELF) }
             val nearest = frames.indexOfFirst { it.className.startsWith(KIRC) }
             if (nearest < 0 || frames[nearest].isTest()) return false
             if (frames.take(nearest).any { it.methodName == CLASS_INIT }) return false
