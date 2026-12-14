@@ -7,8 +7,9 @@ import de.cmdjulian.kirc.client.RegistryClient
 public class TransfersDsl internal constructor() {
     /**
      * The maximum number of parallel blob transfers (default 5), also the size of the default transport's client pool;
-     * see [RegistryClient.Builder.maxParallelTransfers]. A client-wide cap: the `parallelism` of an operation
-     * ([de.cmdjulian.kirc.image.TransferOption.parallelism]) chooses how many of these one transfer uses.
+     * see [RegistryClient.Builder.maxParallelTransfers]. A cap per operation: the `parallelism` of an operation
+     * ([de.cmdjulian.kirc.image.TransferOption.parallelism]) is clamped to it. Operations running at the same time each
+     * get their own transfers, so two concurrent pulls can run up to twice this many.
      */
     public var maxParallel: Int? = null
 

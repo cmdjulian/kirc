@@ -852,8 +852,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         public fun responseTimeout(timeout: Duration?): Builder = apply { settings = settings.copy(responseTimeout = timeout) }
 
         /**
-         * The maximum number of parallel blob transfers of high-level operations (default 5); also the size of the
-         * default transport's client pool.
+         * The maximum number of parallel blob transfers of each high-level operation (default 5); also the size of the
+         * default transport's client pool. The cap is per operation: concurrent operations each run their own transfers.
          */
         public fun maxParallelTransfers(transfers: Int): Builder = apply {
             require(transfers >= 1) { "maxParallelTransfers must be at least 1" }
