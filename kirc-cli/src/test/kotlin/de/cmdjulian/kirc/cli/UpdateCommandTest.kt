@@ -206,6 +206,32 @@ class UpdateCommandTest {
     }
 
     @Test
+    fun `update --check --force on the latest version does not report an update`(@TempDir dir: Path): Unit = runBlocking {
+        val jarFile = dir.resolve("kirc.jar").also { Files.writeString(it, "current-jar") }
+        val out = ByteArrayOutputStream()
+        val prev = System.out
+        withMockGitHub(
+            assetName = "kirc.jar",
+            assetBytes = "unused".encodeToByteArray(),
+            checksumBody = "${"a".repeat(64)}  kirc.jar\n",
+            latestTag = "v2.0.0",
+        ) { baseUrl ->
+            val cmd = UpdateCommand(
+                githubApiBase = baseUrl,
+                currentVersionProvider = { "2.0.0" },
+                targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
+            )
+            try {
+                System.setOut(PrintStream(out, true))
+                cmd.parse(listOf("--check", "--force"))
+            } finally {
+                System.setOut(prev)
+            }
+        }
+        out.toString().trim() shouldBe "kirc is already up to date (2.0.0)."
+    }
+
+    @Test
     fun `resolveRunningJarPath rejects exploded and multi-JAR classpaths and accepts fat JAR`(@TempDir dir: Path) {
         val explodedErr = shouldThrow<CliExecutionError> {
             resolveRunningJarPath(cliLocation = dir.toUri().toURL(), coreLocation = dir.toUri().toURL())

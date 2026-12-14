@@ -147,7 +147,12 @@ internal class UpdateCommand(
                     asset = target.assetName,
                     target = target.targetPath.toString(),
                 ),
-                message = "Update available: $currentVersion -> $latestVersion (${target.assetName})",
+                // --force only matters for the install, a check still reports the truth
+                message = if (updateAvailable) {
+                    "Update available: $currentVersion -> $latestVersion (${target.assetName})"
+                } else {
+                    "kirc is already up to date ($currentVersion)."
+                },
             )
             return
         }
