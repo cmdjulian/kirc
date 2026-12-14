@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   only asks when the registry rejects them; it prompts for a missing user name (stored one as default) and password
   (without echo), reads the password from stdin when stdin is not a terminal, warns about `--password`, defaults to
   Docker Hub, and prints `Login Succeeded`
+- Release assets: only the unversioned `kirc.jar` and `kirc-jvm` (the identical `kirc-<version>.jar` and
+  `kirc-<version>-jvm` copies are gone); `kirc.jar` and `kirc-jvm` get a `.sha256` and an entry in
+  `checksums_sha256.txt`, so `kirc update` verifies them too; one GPG signature `checksums_sha256.txt.asc` replaces
+  the `.asc` per asset
 - Network failures name the cause (`unknown host registry.example`, `cannot connect to host:443: Connection refused`)
   instead of a bare `ConnectException`
 
