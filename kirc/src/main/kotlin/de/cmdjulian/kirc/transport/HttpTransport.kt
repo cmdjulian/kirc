@@ -15,10 +15,10 @@ import java.io.IOException
  * - closing [HttpResponse] before its body is fully read aborts the exchange
  * - thread-safe; [close] releases all resources and aborts exchanges still running
  *
- * With a response timeout (`HttpSettings.responseTimeout`, on by default) kirc calls [execute] on a virtual thread of its
- * own while the calling thread waits, so the timeout can abort the exchange without touching the caller's interrupt
- * flag; thread locals of the calling thread are not visible in [execute] then. Response bodies are read on the calling
- * thread.
+ * kirc always calls [execute] on a virtual thread of its own (`kirc-exchange`) while the calling thread waits, with or
+ * without a response timeout (`HttpSettings.responseTimeout`), so a timeout or closing the client can abort the
+ * exchange without touching the caller's interrupt flag. Thread locals of the calling thread (MDC, tracing context)
+ * are never visible in [execute]. Response bodies are read on the calling thread.
  */
 public interface HttpTransport : AutoCloseable {
     /**
