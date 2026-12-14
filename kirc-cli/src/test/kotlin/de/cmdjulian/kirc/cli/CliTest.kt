@@ -366,6 +366,68 @@ class CliTest {
     }
 
     @Test
+    fun `rich inspect and ls tables escape terminal control characters from registry-supplied strings`() {
+        val esc = "\u001b"
+        val bel = "\u0007"
+        val csi = "\u009b"
+        val bs = "\b\b"
+        val hostile = "ok${csi}2J$bs$bel$esc]0;pwned$bel"
+        val view = InspectViewData(
+            repository = "ghcr.io/example/app$csi",
+            reference = "ghcr.io/example/app:1.0.0$csi",
+            digest = "sha256:" + "a".repeat(64),
+            selectedManifestDigest = "sha256:" + "a".repeat(64),
+            isIndex = true,
+            mediaType = MediaTypes.OCI_INDEX,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64$csi",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026$hostile",
+            totalSizeBytes = 2,
+            layers = listOf(LayerRow(0, "sha256:" + "d".repeat(64), MediaTypes.OCI_LAYER_TAR_GZIP, 2)),
+            history = listOf(HistoryRow(0, "x$hostile", false, "RUN $hostile")),
+            repoTags = listOf("tag$hostile"),
+            platforms = listOf(PlatformRow("linux/amd64$hostile", "sha256:" + "a".repeat(64), 1, "m$hostile")),
+            labels = mapOf("k$hostile" to "v$hostile", "org.opencontainers.image.description" to hostile),
+            annotations = mapOf("a" to hostile, "org.opencontainers.image.base.name" to hostile),
+            env = listOf("E=$hostile"),
+            entrypoint = listOf("/bin/sh$hostile"),
+            cmd = listOf("-c$hostile"),
+            workingDir = "/w$hostile",
+            user = "u$hostile",
+            exposedPorts = listOf("80$hostile"),
+            author = "me$hostile",
+            attestations = listOf(AttestationBlob("sbom", "application/json$hostile", "p$hostile", "sha256:" + "c".repeat(64), null)),
+        )
+        val tags = listOf(
+            TagRow(
+                "v1$hostile", "sha256:" + "a".repeat(64), "linux/amd64$hostile", 1, 1, "c$hostile", mapOf("l" to hostile),
+                mapOf(
+                    "a" to hostile,
+                ),
+                listOf("E=$hostile"),
+            ),
+        )
+        val catalog = listOf(CatalogRow(1, "repo$hostile", 1, listOf("t$hostile"), "sha256:x", "p$hostile", 1, "c$hostile"))
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+            CliTables.renderInspect(view)
+            CliTables.renderTagsTable("ghcr.io/example/app$hostile", tags, wide = true, totalTags = 1)
+            CliTables.renderCatalogTable("ghcr.io$hostile", catalog, wide = true, totalRepos = 1)
+            CliTables.renderCatalogTable("ghcr.io", catalog, wide = false, totalRepos = 1)
+        } finally {
+            System.setOut(prev)
+        }
+        val text = buf.toString(Charsets.UTF_8)
+        text.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+        text shouldContain "ok\\x9b2J"
+    }
+
+    @Test
     fun `sanitizeForTerminal keeps tabs and optionally newlines but escapes other control characters`() {
         sanitizeForTerminal("a\tb\u001b[0m\u007f", keepTabs = true) shouldBe "a\tb\\x1b[0m\\x7f"
         sanitizeForTerminal("a\tb") shouldBe "a\\x09b"

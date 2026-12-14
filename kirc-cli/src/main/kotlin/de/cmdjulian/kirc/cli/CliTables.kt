@@ -94,7 +94,12 @@ internal data class TagRow(
 internal object CliTables {
     private val terminal = Terminal()
 
-    fun renderInspect(data: InspectViewData) {
+    /**
+     * Rich rendering for `inspect`. Every registry-supplied string is passed through [sanitizeForTerminal] first:
+     * Mordant strips 7-bit escape sequences but passes C1 controls (`\u009b` CSI), backspace and BEL to the terminal.
+     */
+    fun renderInspect(view: InspectViewData) {
+        val data = view.sanitizedForTerminal()
         renderInspectSummary(data)
 
         if (!data.isAttestationOnly) {
@@ -267,7 +272,10 @@ internal object CliTables {
         }
     }
 
-    fun renderCatalogTable(registry: String, rows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
+    /** Rich table for `ls <registry>`; registry-supplied names are passed through [sanitizeForTerminal]. */
+    fun renderCatalogTable(registryName: String, catalogRows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
+        val registry = sanitizeForTerminal(registryName)
+        val rows = catalogRows.map { it.sanitizedForTerminal() }
         printSectionTitle("Repositories in $registry ($totalRepos)")
         printIndented(
             sectionTable {
@@ -340,7 +348,10 @@ internal object CliTables {
         terminal.println()
     }
 
-    fun renderTagsTable(repo: String, rows: List<TagRow>, wide: Boolean, totalTags: Int) {
+    /** Rich table for `ls <repository>`; registry-supplied tags and metadata are passed through [sanitizeForTerminal]. */
+    fun renderTagsTable(repoName: String, tagRows: List<TagRow>, wide: Boolean, totalTags: Int) {
+        val repo = sanitizeForTerminal(repoName)
+        val rows = tagRows.map { it.sanitizedForTerminal() }
         printSectionTitle("Tags in $repo ($totalTags)")
         printIndented(
             sectionTable {
@@ -668,6 +679,63 @@ internal object CliTables {
         }
     }
 }
+
+private fun clean(text: String): String = sanitizeForTerminal(text)
+
+private fun Map<String, String>.cleaned(): Map<String, String> = entries.associate { (k, v) -> clean(k) to clean(v) }
+
+/** A copy of this view with every string escaped by [sanitizeForTerminal]; attestation JSON is escaped per line later. */
+private fun InspectViewData.sanitizedForTerminal(): InspectViewData = copy(
+    repository = clean(repository),
+    reference = clean(reference),
+    digest = clean(digest),
+    selectedManifestDigest = clean(selectedManifestDigest),
+    mediaType = clean(mediaType),
+    configDigest = clean(configDigest),
+    architecture = clean(architecture),
+    os = clean(os),
+    platformSelection = clean(platformSelection),
+    created = clean(created),
+    layers = layers.map { it.copy(digest = clean(it.digest), mediaType = clean(it.mediaType)) },
+    history = history.map { it.copy(created = clean(it.created), command = clean(it.command)) },
+    repoTags = repoTags.map(::clean),
+    platforms = platforms.map { it.copy(platform = clean(it.platform), digest = clean(it.digest), mediaType = clean(it.mediaType)) },
+    labels = labels.cleaned(),
+    annotations = annotations.cleaned(),
+    env = env.map(::clean),
+    entrypoint = entrypoint.map(::clean),
+    cmd = cmd.map(::clean),
+    workingDir = workingDir?.let(::clean),
+    user = user?.let(::clean),
+    exposedPorts = exposedPorts.map(::clean),
+    author = author?.let(::clean),
+    attestations = attestations.map {
+        it.copy(
+            kind = clean(it.kind),
+            mediaType = clean(it.mediaType),
+            predicateType = it.predicateType?.let(::clean),
+            digest = clean(it.digest),
+        )
+    },
+)
+
+private fun TagRow.sanitizedForTerminal(): TagRow = copy(
+    tag = clean(tag),
+    digest = clean(digest),
+    platforms = clean(platforms),
+    created = clean(created),
+    labels = labels.cleaned(),
+    annotations = annotations.cleaned(),
+    env = env.map(::clean),
+)
+
+private fun CatalogRow.sanitizedForTerminal(): CatalogRow = copy(
+    repository = clean(repository),
+    sampleTags = sampleTags.map(::clean),
+    latestDigest = clean(latestDigest),
+    latestPlatforms = clean(latestPlatforms),
+    latestCreated = clean(latestCreated),
+)
 
 private fun InspectViewData.ociMeta(key: String): String? =
     annotations[key]?.takeIf { it.isNotBlank() } ?: labels[key]?.takeIf { it.isNotBlank() }
