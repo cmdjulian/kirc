@@ -159,6 +159,9 @@ jobs:
       - name: Download CLI artifacts
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
+          # only the CLI's: the container job runs at the same time and its build record (*.dockerbuild, uploaded
+          # unzipped by docker/build-push-action) would fail the download
+          pattern: kirc-*
           path: build/distributions
           merge-multiple: true
       - name: Run JReleaser
