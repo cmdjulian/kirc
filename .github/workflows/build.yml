@@ -15,12 +15,11 @@ concurrency:
   cancel-in-progress: true
 
 # Test results: each job publishes its JUnit XML (mikepenz/action-junit-report: a check run with annotations of the failed
-# tests, and the job summary). Coverage: the aggregated Kover report (JaCoCo XML) goes to the job summary and, on pull
-# requests, to a sticky comment with total and changed-files coverage (madrapps/jacoco-report); its HTML is an artifact.
+# tests, and the job summary). Coverage: the aggregated Kover report (JaCoCo XML) goes to SonarQube Cloud; its HTML is an
+# artifact.
 # SonarQube Cloud: `./gradlew sonar` (org.sonarqube plugin, configured in build.gradle.kts) waits for the quality gate and
 # so fails the JVM job when the gate fails. Pull requests from forks get a read-only token and no secrets: test results
-# are then only annotations and summary, coverage only the summary, and the Sonar analysis is skipped (noted in the
-# summary).
+# are then only annotations and summary, and the Sonar analysis is skipped (noted in the summary).
 #
 # Both jobs start the integration registries (integration/compose.yaml) with the runner's Docker and must not skip
 # them (KIRC_IT_REQUIRED). The registries keep their data in memory: the resource tests divide their layer sizes by 4
@@ -33,7 +32,6 @@ jobs:
     permissions:
       contents: read
       checks: write # test results check run
-      pull-requests: write # coverage comment
     env:
       KIRC_IT_REQUIRED: "true"
       # see the native job; the JVM steps all pass the same flags so later steps reuse what the earlier ones built
