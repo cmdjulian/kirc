@@ -6,6 +6,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
+import java.io.FilterInputStream
+import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -76,4 +78,25 @@ internal suspend fun <T> runInterruptibly(context: CoroutineContext = Dispatcher
         throw CancellationException("cancelled", e)
     }
     throw e
+}
+
+/**
+ * This stream, throwing [InterruptedException] on the next read once the reading thread is interrupted (a cancelled
+ * command, see [runInterruptibly]). Needed for streams that ignore interrupts: the channels behind
+ * `Files.newInputStream` are uninterruptible, and so are `System.in` and pipes. Closing it closes this stream.
+ */
+internal fun InputStream.checkingInterrupts(): InputStream = object : FilterInputStream(this) {
+    override fun read(): Int {
+        checkInterrupted()
+        return super.read()
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        checkInterrupted()
+        return super.read(b, off, len)
+    }
+
+    private fun checkInterrupted() {
+        if (Thread.interrupted()) throw InterruptedException("interrupted while reading")
+    }
 }

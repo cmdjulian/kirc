@@ -24,8 +24,6 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RootFs
 import de.cmdjulian.kirc.model.Tag
-import java.io.FilterInputStream
-import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
@@ -330,36 +328,19 @@ internal fun prepareAppendedLayer(layerPath: Path): AppendedLayer {
     val magic = Files.newInputStream(layerPath).use { it.readNBytes(2) }
     val isGzip = magic.size == 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
     if (isGzip) {
-        val diffId = GZIPInputStream(openInterruptibly(layerPath), STREAM_BUFFER).use { Digest.compute(it) }
+        val diffId = GZIPInputStream(Files.newInputStream(layerPath).checkingInterrupts(), STREAM_BUFFER).use { Digest.compute(it) }
         return AppendedLayer(diffId, layerPath, temporary = false)
     }
     val tmp = Files.createTempFile("kirc-layer-", ".tar.gz")
     try {
         val sha = Digest.Algorithm.SHA256.newMessageDigest()
-        DigestInputStream(openInterruptibly(layerPath), sha).use { input ->
+        DigestInputStream(Files.newInputStream(layerPath).checkingInterrupts(), sha).use { input ->
             GZIPOutputStream(Files.newOutputStream(tmp), STREAM_BUFFER).use { output -> input.transferTo(output) }
         }
         return AppendedLayer(Digest.parse("sha256:" + sha.digest().toHexString()), tmp, temporary = true)
     } catch (e: Throwable) {
         Files.deleteIfExists(tmp)
         throw e
-    }
-}
-
-/** [path] opened for reading, throwing [InterruptedException] on the next read once the thread is interrupted. */
-private fun openInterruptibly(path: Path): InputStream = object : FilterInputStream(Files.newInputStream(path)) {
-    override fun read(): Int {
-        checkInterrupted()
-        return super.read()
-    }
-
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        checkInterrupted()
-        return super.read(b, off, len)
-    }
-
-    private fun checkInterrupted() {
-        if (Thread.interrupted()) throw InterruptedException("interrupted while reading the layer")
     }
 }
 

@@ -17,11 +17,11 @@ import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Platform
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
@@ -147,37 +147,40 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-daemon-", 0).factory())
-                    .asCoroutineDispatcher()
-                    .use { virtualDispatcher ->
-                        withContext(virtualDispatcher) {
-                            DockerDaemon.connect().use { daemon ->
-                                analyzeOwnedImageSource(
-                                    targetRaw,
-                                    daemon.source(target.reference),
-                                    target.reference,
-                                    selectedPlatform,
-                                    parallelism,
-                                    limits,
-                                )
-                            }
-                        }
-                    }
+                val source = openInterruptibly("kirc-dive-daemon-") {
+                    DockerDaemon.connect().use { daemon -> daemon.source(target.reference) }
+                }
+                analyzeOwnedImageSource(targetRaw, source, target.reference, selectedPlatform, parallelism, limits)
             }
         }
 
     private suspend fun loadArchiveAnalysis(path: Path, tag: String?, selectedPlatform: Platform?): DiveAnalysis {
-        val archive = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-archive-", 0).factory())
-            .asCoroutineDispatcher()
-            .use { virtualDispatcher ->
-                withContext(virtualDispatcher) {
-                    openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
-                }
-            }
+        val archive = openInterruptibly("kirc-dive-archive-") {
+            openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
+        }
         return archive.use {
             val img = if (tag != null) it.image(tag) else it.image()
             analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism, limits)
         }
+    }
+
+    /**
+     * Runs the blocking [open] (spooling a `docker save` stream or a piped archive) on a virtual thread that a cancel
+     * (Ctrl+C, SIGTERM) interrupts, so the spool is deleted before the JVM halts. A result that a cancel discards is
+     * closed.
+     */
+    private suspend fun <T : AutoCloseable> openInterruptibly(threadName: String, open: () -> T): T {
+        val opened = AtomicReference<T>()
+        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(threadName, 0).factory())
+            .asCoroutineDispatcher()
+            .use { virtualDispatcher ->
+                try {
+                    runInterruptibly(virtualDispatcher) { open().also(opened::set) }
+                } catch (e: Throwable) {
+                    opened.get()?.close()
+                    throw e
+                }
+            }
     }
 
     private fun printCiSummary(analysis: DiveAnalysis): Boolean {

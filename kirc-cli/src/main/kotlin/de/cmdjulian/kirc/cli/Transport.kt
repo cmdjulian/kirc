@@ -214,10 +214,11 @@ internal fun isOnePassPath(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
 /**
  * Opens the archive [path] with [fromFile], or with [fromStream] when it can be read only once ([isOnePassPath]). The
  * stream overloads read their input to the end before returning, so a pipe opened here is closed afterwards (stdin is
- * left open).
+ * left open). A stream stops at the next read once the thread is interrupted ([checkingInterrupts]), so a cancelled
+ * command stops spooling it.
  */
 internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T = when {
-    path == STDIN_STDOUT_PATH -> fromStream(System.`in`)
-    isOnePassPath(path) -> Files.newInputStream(path).use(fromStream)
+    path == STDIN_STDOUT_PATH -> fromStream(System.`in`.checkingInterrupts())
+    isOnePassPath(path) -> Files.newInputStream(path).checkingInterrupts().use(fromStream)
     else -> fromFile(path)
 }
