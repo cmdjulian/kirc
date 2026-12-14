@@ -39,7 +39,8 @@ public interface ImageSource {
         /**
          * The image named [name] in the OCI image layout directory [directory]: the entry of `index.json` whose
          * `org.opencontainers.image.ref.name` (e.g. `latest`) or `io.containerd.image.name` (e.g.
-         * `docker.io/library/alpine:latest`) annotation is [name].
+         * `docker.io/library/alpine:latest`) annotation is [name]. An exact `io.containerd.image.name` match wins;
+         * a [name] that several entries carry fails with an [IllegalArgumentException] listing them.
          */
         @JvmStatic
         public fun ociLayout(directory: Path, name: String): ImageSource = OciLayoutSource(directory, name)

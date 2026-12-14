@@ -211,10 +211,19 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
         }
         val entries = index.manifests
         if (name != null) {
-            return entries.firstOrNull {
+            entries.singleOrNull { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name }?.let { return it }
+            val matches = entries.filter {
                 it.annotations[Annotations.REF_NAME] == name || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name
             }
-                ?: throw IllegalArgumentException("no image named $name in $directory, available: ${names(entries)}")
+            return when (matches.size) {
+                0 -> throw IllegalArgumentException("no image named $name in $directory, available: ${names(entries)}")
+
+                1 -> matches.single()
+
+                else -> throw IllegalArgumentException(
+                    "$name names ${matches.size} images in $directory, name the one to use: ${names(matches)}",
+                )
+            }
         }
         return entries.singleOrNull()
             ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to push: ${names(entries)}")
