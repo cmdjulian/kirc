@@ -237,6 +237,38 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `tags stop with an error when a registry sends more items than a list may hold`() {
+        val pageSize = 100_000
+        route("GET", "/v2/foo/bar/tags/list") { exchange ->
+            val page = Protocol.queryParameter(exchange.requestURI, "page")?.toInt() ?: 0
+            val tags = (0 until pageSize).joinToString(",") { "\"t${page}x$it\"" }
+            // a Link that changes on every page: the seen-URI check never stops it
+            val next = if (page < 12) arrayOf("Link" to "</v2/foo/bar/tags/list?page=${page + 1}>; rel=\"next\"") else emptyArray()
+            exchange.json(200, """{"name":"foo/bar","tags":[$tags]}""", *next)
+        }
+
+        shouldThrow<UnexpectedStatusException> { client.tags(repository) }.message shouldContain "too many"
+        requests("GET", "/v2/foo/bar/tags/list").size shouldBe 11
+    }
+
+    @Test
+    fun `referrers stop on an empty page even if its Link changes every time`() {
+        val path = "/v2/foo/bar/referrers/$manifestDigest"
+        val count = AtomicInteger()
+        route("GET", path) { exchange ->
+            val n = count.incrementAndGet()
+            if (n > 50) {
+                exchange.respond(500)
+            } else {
+                exchange.respond(200, index(), "Content-Type" to MediaTypes.OCI_INDEX, "Link" to "<$path?page=$n>; rel=\"next\"")
+            }
+        }
+
+        client.referrers(repository, manifestDigest).shouldBeEmpty()
+        requests("GET", path) shouldHaveSize 1
+    }
+
+    @Test
     fun `Link header parsing`() {
         Protocol.nextLink(listOf("</a>; rel=\"prev\", </b?x=1,2>; rel=\"next\"")) shouldBe "/b?x=1,2"
         Protocol.nextLink(listOf("</a>; rel=\"prev\"", "<https://h/b>;rel=next")) shouldBe "https://h/b"
