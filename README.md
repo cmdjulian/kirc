@@ -343,17 +343,19 @@ DockerConfig.load(path).toBuilder().auth("ghcr.io", "user", "token").build().wri
 Configured per client via `JdkHttpTransport` (never via JVM-wide system properties):
 
 ```kotlin
+val hosts = RegistryHosts.builder().insecure("registry.internal:5000").build()
 val transport = JdkHttpTransport.builder()
     .trustedCertificates(listOf(myCaCertificate)) // or trustStore(...), keyStore(...) for mTLS
     .proxy(ProxySelector.of(InetSocketAddress("proxy", 3128)))
     .proxyCredentials("user", "secret".toCharArray())
     .connectTimeout(Duration.ofSeconds(10))
+    .insecureRegistries(hosts)
     .build()
-val hosts = RegistryHosts.builder().insecure("registry.internal:5000").build()
 val client = RegistryClient.builder()
-    .transport(JdkHttpTransport.builder().insecureRegistries(hosts).build())
+    .transport(transport)
     .registryHosts(hosts)
     .build()
+// the client does not close a transport passed to it: close `transport` after the client
 ```
 
 Like Docker, `localhost`, `127.0.0.0/8`, `::1`, and insecure registries try HTTPS without certificate verification first, then fall back to plain HTTP. `docker.io` routes to `registry-1.docker.io`.
