@@ -15,6 +15,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -108,15 +109,36 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
         manifests[descriptor.digest] = bytes
     }
 
+    /**
+     * Writes the child manifests, then `version`, then `manifest.json` last, each through a temporary file that
+     * replaces the target, so a failure never leaves a truncated file or a root that names missing manifests.
+     */
     override fun finish(reference: ImageReference, root: Descriptor) {
         Files.createDirectories(directory)
         val rootBytes = manifests[root.digest] ?: throw IOException("missing root manifest ${root.digest}")
-        Files.write(directory.resolve("manifest.json"), rootBytes)
         for ((digest, bytes) in manifests) {
-            if (digest != root.digest) {
-                Files.write(directory.resolve(childManifestFileName(digest)), bytes)
-            }
+            if (digest != root.digest) writeAtomically(directory.resolve(childManifestFileName(digest)), bytes)
         }
-        Files.writeString(directory.resolve("version"), "Directory Transport Version: 1.1\n")
+        writeAtomically(directory.resolve("version"), VERSION.encodeToByteArray())
+        writeAtomically(directory.resolve("manifest.json"), rootBytes)
+    }
+
+    private fun writeAtomically(target: Path, bytes: ByteArray) {
+        val tmp = Files.createTempFile(directory, ".${target.fileName}.", ".part")
+        try {
+            Files.write(tmp, bytes)
+            try {
+                Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(tmp)
+        }
+    }
+
+    private companion object {
+        /** The exact `version` file content of Skopeo's `dir:` transport, which it compares byte for byte. */
+        const val VERSION = "Directory Transport Version: 1.1\n"
     }
 }

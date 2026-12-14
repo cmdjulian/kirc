@@ -7,6 +7,7 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
@@ -91,5 +92,21 @@ class DirTransportTest {
 
         shouldThrow<InvalidManifestException> { DirImageSource(dir).root() }.message shouldContain "too large"
         shouldThrow<InvalidManifestException> { runBlocking { analyzeDirLayout("test", dir, null, 1) } }
+    }
+
+    @Test
+    fun `a failed child manifest write keeps the previous manifest json`(@TempDir dir: Path) {
+        val previous = """{"schemaVersion":2,"previous":true}""".encodeToByteArray()
+        Files.write(dir.resolve("manifest.json"), previous)
+        // a non-empty directory where the child manifest goes makes its write fail
+        Files.createDirectory(dir.resolve("${childDescriptor.digest.hex}.manifest.json")).also {
+            Files.writeString(it.resolve("occupied"), "x")
+        }
+
+        shouldThrowAny { writeIndex(dir) }
+
+        Files.readAllBytes(dir.resolve("manifest.json")) shouldBe previous
+        Files.exists(dir.resolve("version")) shouldBe false
+        Files.list(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.count() } shouldBe 0L
     }
 }
