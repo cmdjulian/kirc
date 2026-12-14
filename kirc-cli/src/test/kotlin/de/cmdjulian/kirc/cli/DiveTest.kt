@@ -391,6 +391,19 @@ class DiveTest {
     }
 
     @Test
+    fun `the frame takes the real terminal size, also below 80x24, and 80x24 only when the size is unknown`() {
+        DiveTui.frameSize(70, 20) shouldBe (70 to 20)
+        DiveTui.frameSize(200, 60) shouldBe (200 to 60)
+        DiveTui.frameSize(0, 0) shouldBe (80 to 24)
+        DiveTui.frameSize(-1, 30) shouldBe (80 to 24)
+
+        // renderFrame applies its own floor of 50x16 and addresses no row below the real terminal
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:cfg", "amd64", "linux", emptyList()))
+        val frame = renderFrame(state, 70, 20, Terminal(ansiLevel = AnsiLevel.NONE))
+        Regex("\u001B\\[(\\d+);1H").findAll(frame).map { it.groupValues[1].toInt() }.max() shouldBe 20
+    }
+
+    @Test
     fun `renderFrame does not crash on wide terminals with few rows`() {
         val layer = LayerInput(
             index = 0,

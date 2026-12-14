@@ -684,7 +684,7 @@ internal object DiveTui {
 
         override fun size(): Pair<Int, Int> {
             val size = terminal.updateSize()
-            return size.width.coerceAtLeast(MIN_WIDTH) to size.height.coerceAtLeast(MIN_HEIGHT)
+            return frameSize(size.width, size.height)
         }
 
         override fun close() {
@@ -730,7 +730,7 @@ internal object DiveTui {
                 val (rows, cols) = sttySize
                 return cols to rows
             }
-            return terminal.size.width.coerceAtLeast(MIN_WIDTH) to terminal.size.height.coerceAtLeast(MIN_HEIGHT)
+            return frameSize(terminal.size.width, terminal.size.height)
         }
 
         override fun close() {
@@ -891,6 +891,13 @@ internal object DiveTui {
      */
     internal fun isStdoutTerminal(): Boolean = runCatching { Terminal().terminalInfo.outputInteractive }.getOrDefault(false)
 
+    /**
+     * The frame size for a terminal of [width] x [height]: the real size, also below 80x24 ([renderFrame] applies its
+     * own floor of 50x16), so no row is drawn below the last visible one; 80x24 only when the size is unknown.
+     */
+    internal fun frameSize(width: Int, height: Int): Pair<Int, Int> =
+        if (width <= 0 || height <= 0) FALLBACK_WIDTH to FALLBACK_HEIGHT else width to height
+
     private fun runStty(vararg args: String): String? = runCatching {
         val tty = File("/dev/tty")
         val pb = ProcessBuilder(listOf("stty") + args)
@@ -909,8 +916,8 @@ internal object DiveTui {
     internal const val RESTORE_SEQUENCE = "\u001B[?7h\u001B[?25h\u001B[?1049l"
 
     private val POLL_INTERVAL = 100.milliseconds
-    private const val MIN_WIDTH = 80
-    private const val MIN_HEIGHT = 24
+    private const val FALLBACK_WIDTH = 80
+    private const val FALLBACK_HEIGHT = 24
 }
 
 private const val STACKED_LAYOUT_THRESHOLD = 110
