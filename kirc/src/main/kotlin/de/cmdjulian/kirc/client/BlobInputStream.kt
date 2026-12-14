@@ -14,7 +14,9 @@ import kotlin.concurrent.withLock
  * The body of a blob from `start` (inclusive) to `end` (exclusive, `null` for the end of the blob). If reading fails
  * with a [NetworkException] or [RequestTimeoutException], the blob is requested again from the current position with a
  * `Range` header, at most [maxResumes] times, so a broken connection does not restart a large download. A registry
- * ignoring `Range` (200) is handled by skipping what was already read.
+ * ignoring `Range` (200) is handled by skipping what was already read. A partial response (206) is read to the end of
+ * its `Content-Range`: a body ending before it is a [NetworkException], and a range shorter than requested (RFC 9110
+ * allows that) is continued with a request for the rest.
  *
  * @param open sends the `GET` for the given offset (with a `Range` header if it is not 0, or if [end] is set) and
  *   returns the 2xx response, throwing for anything else
@@ -29,6 +31,9 @@ internal class BlobInputStream(
     private val lock = ReentrantLock()
     private var position = start
     private var response: HttpResponse? = null
+
+    /** The `Content-Range` of [response] if it is a 206, `null` for a 200. */
+    private var range: ContentRange? = null
     private var resumes = 0
 
     @Volatile
@@ -50,13 +55,13 @@ internal class BlobInputStream(
             response?.let { return it.body }
         }
         val opened = open(position)
-        try {
+        val openedRange = try {
             if (opened.status == 206) {
-                val start = opened.headers["Content-Range"]?.trim()?.removePrefix("bytes")?.trim()
-                    ?.substringBefore('-')?.toLongOrNull()
-                if (start != position) throw NetworkException("$description: unexpected Content-Range ${opened.headers["Content-Range"]}")
-            } else if (position > 0) {
-                opened.body.skipNBytes(position)
+                ContentRange.parse(opened.headers["Content-Range"])?.takeIf { it.first == position }
+                    ?: throw NetworkException("$description: unexpected Content-Range ${opened.headers["Content-Range"]}")
+            } else {
+                if (position > 0) opened.body.skipNBytes(position)
+                null
             }
         } catch (e: Throwable) {
             opened.close()
@@ -68,8 +73,23 @@ internal class BlobInputStream(
                 throw NetworkException("$description: stream closed")
             }
             response = opened
+            range = openedRange
             return opened.body
         }
+    }
+
+    /**
+     * Whether the end of the current response at [position] is not the end of the stream: its partial range ended
+     * before what was requested, so the rest is requested next. Throws if the body ended before its `Content-Range`.
+     */
+    private fun continues(): Boolean {
+        val current = range ?: return false
+        if (position < current.end) {
+            throw NetworkException("$description: response ended at byte $position before the end ${current.end} of its Content-Range")
+        }
+        // the requested end, but never beyond the size of the blob
+        val target = listOfNotNull(end, current.total).minOrNull() ?: return false
+        return position < target
     }
 
     override fun read(): Int {
@@ -89,7 +109,12 @@ internal class BlobInputStream(
             if (remaining != null && remaining <= 0) return -1
             val toRead = if (remaining != null) minOf(len.toLong(), remaining).toInt() else len
             val read = try {
-                current().read(b, off, toRead)
+                val read = current().read(b, off, toRead)
+                if (read < 0 && continues()) {
+                    lock.withLock { response.also { response = null } }?.close()
+                    continue
+                }
+                read
             } catch (e: KircException) {
                 if (!canResume(e)) throw e
                 resumes++
@@ -112,6 +137,21 @@ internal class BlobInputStream(
             response.also { response = null }
         }
         toClose?.close()
+    }
+}
+
+/** A `Content-Range: bytes first-last/total` of a 206: [first] and [end] (exclusive), [total] `null` if unknown (`*`). */
+private class ContentRange(val first: Long, val end: Long, val total: Long?) {
+    companion object {
+        private val PATTERN = Regex("bytes\\s+(\\d+)-(\\d+)/(\\d+|\\*)", RegexOption.IGNORE_CASE)
+
+        fun parse(value: String?): ContentRange? {
+            val match = value?.trim()?.let(PATTERN::matchEntire) ?: return null
+            val first = match.groupValues[1].toLongOrNull() ?: return null
+            val last = match.groupValues[2].toLongOrNull()?.takeIf { it >= first && it < Long.MAX_VALUE } ?: return null
+            val total = match.groupValues[3].takeIf { it != "*" }?.let { it.toLongOrNull() ?: return null }
+            return ContentRange(first, last + 1, total)
+        }
     }
 }
 

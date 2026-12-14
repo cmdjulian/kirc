@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.client
 import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
+import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.UnexpectedStatusException
@@ -542,6 +543,60 @@ class RegistryClientTest {
             blobContent.copyOfRange(10, blobContent.size)
         client.blobRange(repository, blobDigest, 0, Long.MAX_VALUE).use { it.readAllBytes() } shouldBe blobContent
         requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=10-", "bytes=0-${Long.MAX_VALUE - 1}")
+    }
+
+    /** A registry or CDN that answers every range with at most [cap] bytes, as RFC 9110 allows for a 206. */
+    private fun cappedRanges(cap: Int) = route("GET", blobPath(blobDigest)) { exchange ->
+        val range = exchange.requestHeaders.getFirst("Range")
+        if (range == null) {
+            exchange.respond(200, blobContent)
+        } else {
+            val [start, end] = range.removePrefix("bytes=").split('-')
+            val last = minOf(end.toIntOrNull() ?: (blobContent.size - 1), start.toInt() + cap - 1)
+            exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
+            exchange.respond(206, blobContent.copyOfRange(start.toInt(), last + 1))
+        }
+    }
+
+    @Test
+    fun `a blob range answered with shorter partial responses requests the rest`() {
+        cappedRanges(30_000)
+
+        client.blobRange(repository, blobDigest, 500).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(500, blobContent.size)
+        client.blobRange(repository, blobDigest, 100, 50_000).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(100, 50_100)
+        requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.take(3)
+            .shouldContainExactly("bytes=500-", "bytes=30500-", "bytes=60500-")
+    }
+
+    @Test
+    fun `a resumed download answered with a shorter partial response requests the rest`() {
+        val first = AtomicInteger()
+        cappedRanges(30_000)
+        val capped = routes.getValue("GET ${blobPath(blobDigest)}")
+        route("GET", blobPath(blobDigest)) { exchange ->
+            if (first.getAndIncrement() == 0) {
+                exchange.sendResponseHeaders(200, blobContent.size.toLong())
+                exchange.responseBody.write(blobContent, 0, 1000)
+                exchange.responseBody.flush()
+                // closing the exchange before the announced length breaks the connection
+            } else {
+                capped(exchange)
+            }
+        }
+
+        client { maxAttempts(2) }.blob(repository, blobDigest).use { it.readAllBytes() } shouldBe blobContent
+    }
+
+    @Test
+    fun `a partial response that ends before its Content-Range end is a network error`() {
+        route("GET", blobPath(blobDigest)) { exchange ->
+            exchange.responseHeaders.add("Content-Range", "bytes 100-${blobContent.size - 1}/${blobContent.size}")
+            // the body is announced (chunked) without a length, so only Content-Range tells it is short
+            exchange.sendResponseHeaders(206, 0)
+            exchange.responseBody.use { it.write(blobContent, 100, 1000) }
+        }
+
+        shouldThrow<NetworkException> { client.blobRange(repository, blobDigest, 100).use { it.readAllBytes() } }
     }
 
     @Test
