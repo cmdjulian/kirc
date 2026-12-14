@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.BlobProgress
 import de.cmdjulian.kirc.image.Compression
@@ -68,6 +69,10 @@ internal class ArchiveWriter(
     fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
         // the archive names the images after their references, unless saved under another name (checked by SavedAs)
         if (options.savedAs == null) images.forEach { it.reference.requireSavableName() }
+        // a tar entry and the prefetcher's spool budget need the real size; nothing is written for a broken manifest
+        images.flatMap { it.graph.blobs }.firstOrNull { it.size < 0 }?.let {
+            throw InvalidManifestException("blob ${it.digest} has a negative size: ${it.size}")
+        }
         val platformImages = images.associateWith { platformImages(it) }
         if (options.format == ArchiveFormat.LEGACY) {
             platformImages.entries.firstOrNull { it.value.isEmpty() }?.let { (image, _) ->
