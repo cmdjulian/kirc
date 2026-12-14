@@ -87,7 +87,7 @@ class DockerDaemonTest {
                                 "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\nfail"
 
                             requestLine.startsWith("POST /images/load") ->
-                                "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"stream\":\"Loaded image: a:1\"}\n"
+                                "HTTP/1.1 200 OK\r\nContent-Length: 31\r\n\r\n{\"stream\":\"Loaded image: a:1\"}\n"
 
                             requestLine.startsWith("DELETE /images/alpine%3A3.21") ->
                                 "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]"

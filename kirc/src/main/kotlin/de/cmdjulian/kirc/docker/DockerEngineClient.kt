@@ -396,11 +396,13 @@ private class ChunkedInputStream(private val input: InputStream) : InputStream()
     }
 }
 
+/** A `Content-Length` body: an end of [input] before [remaining] bytes were read is an [EOFException], not a clean end. */
 private class BoundedInputStream(private val input: InputStream, private var remaining: Long) : InputStream() {
     override fun read(): Int {
         if (remaining <= 0) return -1
         val b = input.read()
-        if (b != -1) remaining--
+        if (b == -1) throw truncated()
+        remaining--
         return b
     }
 
@@ -408,7 +410,10 @@ private class BoundedInputStream(private val input: InputStream, private var rem
         if (len == 0) return 0
         if (remaining <= 0) return -1
         val n = input.read(b, off, minOf(len.toLong(), remaining).toInt())
+        if (n == -1) throw truncated()
         if (n > 0) remaining -= n
         return n
     }
+
+    private fun truncated() = EOFException("unexpected EOF: $remaining bytes of Content-Length body missing")
 }

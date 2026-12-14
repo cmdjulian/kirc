@@ -161,4 +161,29 @@ class DockerDaemonBodyErrorMappingTest {
         }
         failure.shouldNotBeNull().shouldBeInstanceOf<NetworkException>()
     }
+
+    @Test
+    fun `a Content-Length load answer cut off before its end surfaces as NetworkException`(@TempDir dir: Path) {
+        val socketPath = dir.resolve("d.sock")
+        val error = "{\"errorDetail\":{\"message\":\"archive/tar: invalid tar header\"},\"error\":\"archive/tar: invalid tar header\"}\n"
+        val (server, serverThread) = serveOnce(socketPath) { out ->
+            // announces the whole error line, sends only its first 40 bytes, then closes
+            out.write("HTTP/1.1 200 OK\r\nContent-Length: ${error.length}\r\n\r\n${error.take(40)}".encodeToByteArray())
+        }
+        var failure: Throwable? = null
+        try {
+            DockerDaemon.connect(socketPath).use { daemon ->
+                try {
+                    daemon.load(ByteArrayInputStream(byteArrayOf(1, 2, 3)))
+                } catch (t: Throwable) {
+                    failure = t
+                }
+            }
+        } finally {
+            server.close()
+            serverThread.interrupt()
+        }
+        failure.shouldNotBeNull().shouldBeInstanceOf<NetworkException>()
+    }
+
 }
