@@ -168,13 +168,17 @@ class AgentReadinessTest {
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
         val mutOut = captureStdout {
             MutateCommand().parse(
-                listOf("--dry-run", "--json", "-l", "a=1", "-e", "B=2", "--attach", sbom.toString(), "ghcr.io/org/app:1"),
+                listOf("--dry-run", "--json", "-l", "a=1", "-e", "B=2", "ghcr.io/org/app:1"),
             )
         }
         val mut = CliJson.decodeFromString(MutateOutput.serializer(), mutOut)
         mut.source shouldBe "ghcr.io/org/app:1"
         mut.dryRun.shouldBeTrue()
         shouldThrow<UsageError> { MutateCommand().parse(listOf("--dry-run", "-l", "broken", "ghcr.io/org/app:1")) }
+        val attachOut = captureStdout {
+            MutateCommand().parse(listOf("--dry-run", "--json", "--attach", sbom.toString(), "ghcr.io/org/app:1"))
+        }
+        CliJson.decodeFromString(MutateOutput.serializer(), attachOut).dryRun.shouldBeTrue()
 
         val idxOut = captureStdout {
             IndexCommand().parse(

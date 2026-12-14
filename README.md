@@ -51,7 +51,8 @@ kirc ls ghcr.io/org/app --wide                           # tags with sizes, plat
 kirc copy alpine:3.21 registry.example.com/alpine:3.21   # registry ↔ registry, OCI layout, archive, Docker daemon
 kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress stays on stderr
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
-kirc mutate --label team=core --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
+kirc mutate --label team=core registry.example.com/app:1.0
+kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 ```
 
 <details>

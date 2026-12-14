@@ -67,6 +67,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val parsedLabels = parseKeyValues(labels)
         val parsedAnnotations = parseKeyValues(annotations)
         mergeEnv(emptyList(), envs)
+        rejectAttachWithMutations()
         val isJson = json || globalConfig().json
 
         if (dryRun) {
@@ -151,6 +152,24 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             annotations = manifest.annotations + parsedAnnotations,
         )
         pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
+    }
+
+    /**
+     * `--attach` pushes an artifact that refers to the image and leaves the image itself alone, so a config or layer
+     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact.
+     */
+    private fun rejectAttachWithMutations() {
+        if (attachFile == null) return
+        val mutations = buildList {
+            if (labels.isNotEmpty()) add("--label")
+            if (envs.isNotEmpty()) add("--env")
+            if (entrypoint != null) add("--entrypoint")
+            if (cmd != null) add("--cmd")
+            if (appendLayers.isNotEmpty()) add("--append")
+        }
+        if (mutations.isNotEmpty()) {
+            throw UsageError("--attach cannot be combined with ${mutations.joinToString()}; run them as separate mutate commands")
+        }
     }
 
     private fun printDryRun(src: ImageReference, dest: ImageReference, selected: Platform?, isJson: Boolean) {
