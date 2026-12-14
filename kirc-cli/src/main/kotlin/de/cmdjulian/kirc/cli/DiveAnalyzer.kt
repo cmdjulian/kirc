@@ -438,8 +438,8 @@ internal suspend fun analyzeDirLayout(
     parallelism: Int,
     limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
-    val rootBytes = Files.readAllBytes(directory.resolve("manifest.json"))
     val dirSource = DirImageSource(directory)
+    val rootBytes = dirSource.rootManifest()
     val rootDesc = dirSource.root()
     val (manifestDesc, manifest) = resolveManifest(rootDesc, rootBytes, selectedPlatform) { desc ->
         verifyBytes(dirSource.manifest(desc), desc)

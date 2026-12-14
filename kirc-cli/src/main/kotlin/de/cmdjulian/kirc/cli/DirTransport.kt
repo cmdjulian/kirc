@@ -1,11 +1,13 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +23,15 @@ import java.util.concurrent.ConcurrentHashMap
 /** The file name Skopeo's `dir:` transport uses for the manifest of an index entry. */
 internal fun childManifestFileName(digest: Digest): String = "${digest.hex}.manifest.json"
 
+/** Reads a manifest [file], rejecting it before reading when it is larger than [ManifestResponse.MAX_SIZE]. */
+private fun readManifestFile(file: Path): ByteArray {
+    val size = Files.size(file)
+    if (size > ManifestResponse.MAX_SIZE) {
+        throw InvalidManifestException("manifest $file too large: $size bytes, at most ${ManifestResponse.MAX_SIZE} are allowed")
+    }
+    return Files.readAllBytes(file)
+}
+
 /**
  * [ImageSource] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, `<hex>` blob files and
  * `<hex>.manifest.json` for the manifests of an index).
@@ -29,7 +40,7 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
     private val rootBytes: ByteArray by lazy {
         val file = directory.resolve("manifest.json")
         if (!Files.isRegularFile(file)) throw IOException("missing manifest.json in dir transport: $directory")
-        Files.readAllBytes(file)
+        readManifestFile(file)
     }
 
     private val rootDescriptor: Descriptor by lazy {
@@ -47,6 +58,9 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
 
     override fun root(): Descriptor = rootDescriptor
 
+    /** The bytes of `manifest.json`, read at most once and bounded by [ManifestResponse.MAX_SIZE]. */
+    internal fun rootManifest(): ByteArray = rootBytes
+
     override fun manifest(descriptor: Descriptor): ByteArray {
         if (descriptor.digest == rootDescriptor.digest) return rootBytes
         // Skopeo's `<hex>.manifest.json` first, then the names earlier kirc versions wrote
@@ -55,7 +69,7 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
             .map(directory::resolve)
             .firstOrNull(Files::isRegularFile)
             ?: throw IOException("missing manifest ${descriptor.digest} in $directory")
-        return Files.readAllBytes(file)
+        return readManifestFile(file)
     }
 
     override fun blob(descriptor: Descriptor): BlobSource {

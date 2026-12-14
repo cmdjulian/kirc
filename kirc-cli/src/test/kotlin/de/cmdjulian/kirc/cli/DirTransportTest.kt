@@ -1,12 +1,18 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -28,6 +34,11 @@ class DirTransportTest {
             writeManifest(indexDescriptor, index)
             finish(reference, indexDescriptor)
         }
+    }
+
+    /** Creates a sparse file one byte larger than [ManifestResponse.MAX_SIZE]. */
+    private fun oversized(file: Path): Path = file.also {
+        RandomAccessFile(it.toFile(), "rw").use { raf -> raf.setLength(ManifestResponse.MAX_SIZE + 1L) }
     }
 
     @Test
@@ -63,5 +74,22 @@ class DirTransportTest {
         Files.write(dir.resolve(childDescriptor.digest.hex), child)
 
         DirImageSource(dir).manifest(childDescriptor) shouldBe child
+    }
+
+    @Test
+    fun `an oversized manifest file is rejected before it is read`(@TempDir dir: Path) {
+        Files.write(dir.resolve("manifest.json"), index)
+        oversized(dir.resolve(childDescriptor.digest.hex))
+
+        shouldThrow<InvalidManifestException> { DirImageSource(dir).manifest(childDescriptor) }
+            .message shouldContain "too large"
+    }
+
+    @Test
+    fun `an oversized manifest json is rejected before it is read`(@TempDir dir: Path) {
+        oversized(dir.resolve("manifest.json"))
+
+        shouldThrow<InvalidManifestException> { DirImageSource(dir).root() }.message shouldContain "too large"
+        shouldThrow<InvalidManifestException> { runBlocking { analyzeDirLayout("test", dir, null, 1) } }
     }
 }
