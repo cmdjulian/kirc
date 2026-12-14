@@ -18,6 +18,7 @@ import java.net.SocketAddress
 import java.net.StandardProtocolFamily
 import java.net.URI
 import java.net.UnixDomainSocketAddress
+import java.net.UnknownHostException
 import java.nio.channels.Channels
 import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.SocketChannel
@@ -184,12 +185,20 @@ internal class DockerEngineClient private constructor(
     }
 
     private fun openPlainConnection(): OpenConnection {
-        val channel = when (address) {
+        // the name is resolved for each connection, so a DNS failure or change is seen when it happens, not frozen
+        val target = when (address) {
+            is InetSocketAddress -> InetSocketAddress(address.hostString, address.port).also {
+                if (it.isUnresolved) throw UnknownHostException(address.hostString)
+            }
+
+            else -> address
+        }
+        val channel = when (target) {
             is UnixDomainSocketAddress -> SocketChannel.open(StandardProtocolFamily.UNIX)
             else -> SocketChannel.open()
         }
         try {
-            channel.connect(address)
+            channel.connect(target)
             return OpenConnection(Channels.newInputStream(channel), Channels.newOutputStream(channel), channel)
         } catch (t: Throwable) {
             closeQuietly(channel)
@@ -217,7 +226,7 @@ internal class DockerEngineClient private constructor(
 
                 "tcp", "http", "https" -> {
                     require(!uri.host.isNullOrBlank() && uri.port > 0) { "docker host must include host and port: $host" }
-                    InetSocketAddress(uri.host, uri.port)
+                    InetSocketAddress.createUnresolved(uri.host, uri.port)
                 }
 
                 else -> throw IllegalArgumentException(
