@@ -224,13 +224,28 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
     /** The `docker_auth` container of [Auth.TOKEN]. */
     private class TokenService(image: DockerImageName) : GenericContainer<TokenService>(image)
 
+    override fun start() {
+        try {
+            super.start()
+        } catch (e: RuntimeException) {
+            // Testcontainers stops a failed container only once it was created (not after an image pull or create
+            // failure), and callers do not stop a container whose start failed: stop the token service of configure()
+            stopTokenService()
+            throw e
+        }
+    }
+
     override fun stop() {
         try {
             super.stop()
         } finally {
-            tokenService?.stop()
-            tokenService = null
+            stopTokenService()
         }
+    }
+
+    private fun stopTokenService() {
+        tokenService?.stop()
+        tokenService = null
     }
 
     public companion object {

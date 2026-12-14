@@ -62,6 +62,7 @@ public final class de/cmdjulian/kirc/testing/RegistryContainer : org/testcontain
 	public final fun reference (Ljava/lang/String;)Lde/cmdjulian/kirc/model/ImageReference;
 	public final fun registryHosts ()Lde/cmdjulian/kirc/transport/RegistryHosts;
 	public final fun repository (Ljava/lang/String;)Lde/cmdjulian/kirc/model/RepositoryRef;
+	public fun start ()V
 	public fun stop ()V
 	public final fun withAuth (Lde/cmdjulian/kirc/testing/RegistryContainer$Auth;)Lde/cmdjulian/kirc/testing/RegistryContainer;
 	public final fun withBasicAuth ()Lde/cmdjulian/kirc/testing/RegistryContainer;

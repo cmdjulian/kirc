@@ -5,9 +5,11 @@ import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -24,6 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import org.testcontainers.DockerClientFactory
+import org.testcontainers.containers.ContainerLaunchException
 import org.testcontainers.utility.DockerImageName
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -100,6 +103,20 @@ class RegistryContainerTest {
         }
         registry.tokenRealm.shouldBeNull()
         reachable(realm.host, realm.port).shouldBeFalse()
+    }
+
+    @Test
+    fun `the token service is stopped when the registry fails to start`() {
+        // the registry image is never pulled and does not exist, so creating the registry container fails after
+        // configure() started the token service (and before Testcontainers has a container id it would stop)
+        val registry = RegistryContainer("kirc-testing/does-not-exist:0").withTokenAuth().withImagePullPolicy { false }
+        registry.use {
+            shouldThrow<ContainerLaunchException> { registry.start() }
+            registry.tokenRealm.shouldBeNull()
+            DockerClientFactory.instance().client().listContainersCmd()
+                .withLabelFilter(mapOf(DockerClientFactory.TESTCONTAINERS_SESSION_ID_LABEL to DockerClientFactory.SESSION_ID))
+                .exec().filter { container -> "docker_auth" in container.image }.shouldBeEmpty()
+        }
     }
 
     @ParameterizedTest(name = "legacy key id {0}")
