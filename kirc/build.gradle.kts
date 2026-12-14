@@ -90,14 +90,28 @@ val registriesEndpointArg = registriesEndpoints.relativeTo(projectDir).path
 
 // The task actions below copy the script's values into locals first: an action referencing a script property captures the
 // script, which the configuration cache cannot store.
+// Whether the registries came up is only known when the task runs: a run that skipped the integration tests (no Docker)
+// leaves a marker that keeps the task from being up to date or cached, so the next run with Docker runs them.
 fun Task.usesRegistries() {
     if (!integrationEnabled) return
     inputs.files(rootProject.file("integration/compose.yaml"), registriesScript)
+    // with KIRC_IT_REQUIRED=true missing registries fail the task instead of skipping the integration tests
+    inputs.property("integrationRequired", providers.environmentVariable("KIRC_IT_REQUIRED").orElse("false"))
     val exec = execOperations
     val script = registriesScript.absolutePath
     val state = registriesState.absolutePath
+    val endpoints = registriesEndpoints
+    val skipped = layout.buildDirectory.file("integration-skipped/$name").get().asFile
+    outputs.upToDateWhen { !skipped.exists() }
+    outputs.cacheIf("the integration registries were available") { !skipped.exists() }
     doFirst {
         exec.exec { commandLine("bash", script, "up", state) }
+        if (!endpoints.isFile || endpoints.readLines().any { it.startsWith("unavailable=") }) {
+            skipped.parentFile.mkdirs()
+            skipped.writeText("integration tests skipped: registries unavailable\n")
+        } else {
+            skipped.delete()
+        }
     }
     finalizedBy(stopRegistries)
 }
