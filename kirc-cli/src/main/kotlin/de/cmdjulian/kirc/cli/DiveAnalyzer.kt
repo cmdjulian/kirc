@@ -1,8 +1,10 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
@@ -17,7 +19,6 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
-import io.airlift.compress.v3.zstd.ZstdJavaInputStream
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -34,7 +35,6 @@ import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
-import java.util.zip.GZIPInputStream
 
 /** Diff classification of a filesystem entry in a given layer. */
 internal enum class ChangeType {
@@ -362,21 +362,12 @@ internal fun normalizeTarPath(raw: String): String? {
     return path
 }
 
-internal fun decompressLayerStream(raw: InputStream): InputStream {
-    val buffered = BufferedInputStream(raw, 64 * 1024)
-    buffered.mark(4)
-    val b0 = buffered.read()
-    val b1 = buffered.read()
-    val b2 = buffered.read()
-    val b3 = buffered.read()
-    buffered.reset()
-    return when {
-        b0 == 0x1f && b1 == 0x8b -> GZIPInputStream(buffered)
-        b0 == 0x28 && b1 == 0xb5 && b2 == 0x2f && b3 == 0xfd -> ZstdJavaInputStream(buffered)
-        b0 == 0x50 && b1 == 0x2a && b2 == 0x4d && b3 == 0x18 -> ZstdJavaInputStream(buffered) // little-endian skippable frame
-        else -> buffered
-    }
-}
+/**
+ * Decompresses a layer with the library's decoder ([Compression.decompress]): gzip, zstd (also with leading skippable
+ * frames, a zstd window above 128 MiB is rejected with a [CorruptArchiveException]) or none,
+ * detected from the magic bytes.
+ */
+internal fun decompressLayerStream(raw: InputStream): InputStream = Compression.decompress(raw)
 
 /**
  * Picks the image of an OCI layout `index.json` to analyse, mirroring the root selection every other `oci:` command uses:
