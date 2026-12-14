@@ -88,11 +88,16 @@ val stopRegistries = tasks.register<Exec>("stopRegistries") {
 
 val registriesEndpointArg = registriesEndpoints.relativeTo(projectDir).path
 
+// The task actions below copy the script's values into locals first: an action referencing a script property captures the
+// script, which the configuration cache cannot store.
 fun Task.usesRegistries() {
     if (!integrationEnabled) return
     inputs.files(rootProject.file("integration/compose.yaml"), registriesScript)
+    val exec = execOperations
+    val script = registriesScript.absolutePath
+    val state = registriesState.absolutePath
     doFirst {
-        execOperations.exec { commandLine("bash", registriesScript.absolutePath, "up", registriesState.absolutePath) }
+        exec.exec { commandLine("bash", script, "up", state) }
     }
     finalizedBy(stopRegistries)
 }
@@ -102,9 +107,12 @@ fun Task.usesRegistries() {
 fun Task.usesFreshRegistries() {
     if (!integrationEnabled) return
     usesRegistries()
+    val exec = execOperations
+    val script = registriesScript.absolutePath
+    val state = registriesState.absolutePath
     // runs before the "up" of usesRegistries (doFirst prepends)
     doFirst {
-        execOperations.exec { commandLine("bash", registriesScript.absolutePath, "down", registriesState.absolutePath) }
+        exec.exec { commandLine("bash", script, "down", state) }
     }
 }
 
