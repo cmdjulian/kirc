@@ -67,7 +67,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             }
             val directImageManifest = directManifest?.parsed as? ImageManifest
             if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
-                renderDirectAttestation(client, target.reference, directManifest, directImageManifest)
+                renderDirectAttestation(client, target.reference, directManifest, directImageManifest, effectiveJson)
                 return
             }
             val resolved = if (selected != null) {
@@ -123,15 +123,42 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         reference: ImageReference,
         directManifest: ManifestResponse,
         directImageManifest: ImageManifest,
+        effectiveJson: Boolean,
     ) {
-        if (digestOnly) {
-            println(directManifest.digest)
-            return
+        val repository = reference.repositoryRef
+        when {
+            digestOnly -> println(directManifest.digest)
+
+            raw -> println(directManifest.text())
+
+            configOnly -> println(fetchBlob(client, repository, directImageManifest.config.digest).decodeToString())
+
+            referrersOnly -> printReferrers(client, repository, directManifest.digest)
+
+            effectiveJson -> {
+                // an artifact's config is often the empty `{}`, which has no platform
+                val configBytes = fetchBlob(client, repository, directImageManifest.config.digest)
+                val config = runCatching { ImageConfig.parse(configBytes) }.getOrElse { ImageConfig() }
+                val output = buildInspectOutput(
+                    name = repository.toString(),
+                    digest = directManifest.digest,
+                    manifest = directImageManifest,
+                    config = config,
+                    repoTags = emptyList(),
+                )
+                println(CliJson.encodeToString(InspectOutput.serializer(), output))
+            }
+
+            else -> renderAttestationTable(client, reference, directManifest, directImageManifest)
         }
-        if (raw) {
-            println(directManifest.text())
-            return
-        }
+    }
+
+    private suspend fun renderAttestationTable(
+        client: SuspendingRegistryClient,
+        reference: ImageReference,
+        directManifest: ManifestResponse,
+        directImageManifest: ImageManifest,
+    ) {
         val attBlobs = fetchManifestAttestationBlobs(client, reference.repositoryRef, directImageManifest)
         val viewData = buildViewData(
             repository = reference.repositoryRef.toString(),
@@ -159,21 +186,25 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     ): Boolean {
         when {
             digestOnly -> println(resolved.digest)
-
-            referrersOnly -> {
-                val entries = client.referrers(reference.repositoryRef, resolved.digest).map { ref ->
-                    ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
-                }
-                println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(resolved.digest.toString(), entries)))
-            }
-
+            referrersOnly -> printReferrers(client, reference.repositoryRef, resolved.digest)
             raw -> println(resolved.manifest.text())
-
             configOnly -> println(resolved.config.text())
-
             else -> return false
         }
         return true
+    }
+
+    private suspend fun printReferrers(client: SuspendingRegistryClient, repository: RepositoryRef, subject: Digest) {
+        val entries = client.referrers(repository, subject).map { ref ->
+            ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
+        }
+        println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(subject.toString(), entries)))
+    }
+
+    private suspend fun fetchBlob(client: SuspendingRegistryClient, repository: RepositoryRef, digest: Digest): ByteArray {
+        val out = ByteArrayOutputStream()
+        client.blob(repository, digest, out)
+        return out.toByteArray()
     }
 
     private suspend fun buildPlatformRow(client: SuspendingRegistryClient, reference: ImageReference, desc: Descriptor): PlatformRow {

@@ -5,14 +5,18 @@ import com.github.ajalt.clikt.core.UsageError
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.model.Annotations
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -198,6 +202,34 @@ class CommandBehaviourTest {
                     MutateCommand().parse(mutation + listOf("--dry-run", "--attach", "$sbom", image))
                 }.message shouldContain "--attach"
             }
+        }
+    }
+
+    @Test
+    fun `inspect --json, --config and --referrers on an artifact manifest digest print their output, not the table`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val subject = registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val config = "{}".encodeToByteArray()
+            val sbom = """{"spdxVersion":"SPDX-2.3"}""".encodeToByteArray()
+            val artifact = ImageManifest(
+                mediaType = MediaTypes.OCI_MANIFEST,
+                artifactType = "application/spdx+json",
+                config = Descriptor(MediaTypes.OCI_EMPTY, registry.putBlob("app", config), config.size.toLong()),
+                layers = listOf(Descriptor("application/spdx+json", registry.putBlob("app", sbom), sbom.size.toLong())),
+            ).encode()
+            val digest = registry.putManifest("app", MediaTypes.OCI_MANIFEST, artifact)
+            val image = "${registry.authority}/app@$digest"
+
+            val json = captureStdout { InspectCommand().parse(listOf("--json", "--insecure", image)) }
+            val output = CliJson.decodeFromString(InspectOutput.serializer(), json)
+            output.digest shouldBe digest.toString()
+            output.layers shouldBe listOf(Digest.of(sbom).toString())
+
+            captureStdout { InspectCommand().parse(listOf("--config", "--insecure", image)) } shouldBe "{}"
+
+            val referrers = captureStdout { InspectCommand().parse(listOf("--referrers", "--insecure", image)) }
+            CliJson.decodeFromString(ReferrersOutput.serializer(), referrers).subject shouldBe digest.toString()
+            subject shouldNotBe digest
         }
     }
 
