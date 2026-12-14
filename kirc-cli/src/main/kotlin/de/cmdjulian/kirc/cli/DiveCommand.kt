@@ -23,7 +23,9 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
-internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
+/** `kirc dive`; [progressRenderer] creates the download progress renderer of a registry image (replaceable in tests). */
+internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
+    CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
@@ -111,24 +113,26 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> {
                 withDiveTempDirectory { tempDir ->
-                    val renderer = ProgressRenderer(effectiveQuiet)
-                    createClient(auth, tls, listOf(target.reference.registry)).use { client ->
-                        val resolved = if (selectedPlatform != null) {
-                            client.images().resolve(target.reference, selectedPlatform)
-                        } else {
-                            client.images().resolve(target.reference)
+                    // use: a failed pull stops the spinner and shows the cursor before the error is printed
+                    progressRenderer(effectiveQuiet).use { renderer ->
+                        createClient(auth, tls, listOf(target.reference.registry)).use { client ->
+                            val resolved = if (selectedPlatform != null) {
+                                client.images().resolve(target.reference, selectedPlatform)
+                            } else {
+                                client.images().resolve(target.reference)
+                            }
+                            // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
+                            // the image resolve() chose and no other platform's layers are downloaded
+                            val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
+                            val result = client.images().pull(
+                                digestRef,
+                                tempDir,
+                                platforms = PlatformFilter.all(),
+                                parallelism = parallelism,
+                                progress = renderer::onEvent,
+                            )
+                            renderer.finish("pulled", result)
                         }
-                        // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
-                        // the image resolve() chose and no other platform's layers are downloaded
-                        val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
-                        val result = client.images().pull(
-                            digestRef,
-                            tempDir,
-                            platforms = PlatformFilter.all(),
-                            parallelism = parallelism,
-                            progress = renderer::onEvent,
-                        )
-                        renderer.finish("pulled", result)
                     }
                     analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
                 }
