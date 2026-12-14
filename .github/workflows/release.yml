@@ -169,8 +169,9 @@ jobs:
         with:
           version: "1.18.0"
           # the config lives in config/jreleaser; --basedir keeps its paths (build/..., the template directory)
-          # relative to the repository root
-          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir .
+          # relative to the repository root. It must be absolute: with `.` the Maven Central POM check fails with
+          # "Unexpected error" (Rules for publishing to Maven Central were not met)
+          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir ${{ github.workspace }}
         env:
           JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
           # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
