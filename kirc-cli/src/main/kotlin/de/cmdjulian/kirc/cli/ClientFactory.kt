@@ -73,10 +73,13 @@ internal class TlsOptions(prefix: String = "") :
 }
 
 internal class PlatformOptions : OptionGroup(name = "Platform") {
-    val platforms: List<String> by option(
+    private val rawPlatforms: List<String> by option(
         "--platform",
-        help = "Target platform (os/arch[/variant]); repeat to select multiple (default: current platform)",
+        help = "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: current platform)",
     ).multiple()
+
+    /** The `--platform` values, comma separated values split into one entry each. */
+    val platforms: List<String> get() = rawPlatforms.flatMap { it.split(',') }.map(String::trim).filter(String::isNotEmpty)
 
     fun toFilter(all: Boolean = false): PlatformFilter {
         if (all) {

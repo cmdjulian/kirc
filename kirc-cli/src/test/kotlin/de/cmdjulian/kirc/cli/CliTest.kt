@@ -500,4 +500,21 @@ class CliTest {
             multiCmd.platform.toFilter(all = true)
         }
     }
+
+    @Test
+    fun `PlatformOptions splits comma separated --platform values`() {
+        class Cmd : CoreCliktCommand() {
+            val platform by PlatformOptions()
+            override fun run() = Unit
+        }
+
+        val cmd = Cmd().apply { parse(listOf("--platform", "linux/amd64,linux/arm64", "--platform", "linux/arm/v7")) }
+        cmd.platform.toFilter().toString() shouldBe
+            PlatformFilter.matching(Platform.parse("linux/amd64"), Platform.parse("linux/arm64"), Platform.parse("linux/arm/v7"))
+                .toString()
+        shouldThrow<UsageError> { cmd.platform.selectedPlatform() }
+
+        val single = Cmd().apply { parse(listOf("--platform", "linux/arm64,")) }
+        single.platform.selectedPlatform() shouldBe Platform.parse("linux/arm64")
+    }
 }
