@@ -61,6 +61,17 @@ class ImageFixtureTest {
     }
 
     @Test
+    fun `the config carries the whole platform, os features included`() {
+        val platform = Platform("windows", "amd64", null, "10.0.20348.1", listOf("win32k"))
+        val image = ImageFixture.builder().platform(platform).build()
+        val config = ImageConfig.parse(image.blobBytes(ImageManifest.parse(image.manifestBytes()).config.digest))
+
+        image.root().platform shouldBe platform
+        config.platform shouldBe image.root().platform
+        config.osFeatures.shouldContainExactly("win32k")
+    }
+
+    @Test
     fun `a seed makes images reproducible, without one they differ`() {
         ImageFixture.builder().seed(7).build().digest shouldBe ImageFixture.builder().seed(7).build().digest
         ImageFixture.builder().seed(7).build().digest shouldNotBe ImageFixture.builder().seed(8).build().digest
