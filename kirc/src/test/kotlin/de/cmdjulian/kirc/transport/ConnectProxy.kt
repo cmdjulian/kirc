@@ -39,7 +39,7 @@ class ConnectProxy(private val requiredAuthorization: String? = null) : AutoClos
             val head = readHead(client.getInputStream())
             requests += head
             val [method, target] = head.first().split(' ')
-            val authorization = head.drop(1).firstOrNull { it.startsWith("Proxy-Authorization:", ignoreCase = true) }
+            val authorization = head.drop(1).firstOrNull { line -> line.startsWith("Proxy-Authorization:", ignoreCase = true) }
                 ?.substringAfter(':')?.trim()
             val out = client.getOutputStream()
             when {

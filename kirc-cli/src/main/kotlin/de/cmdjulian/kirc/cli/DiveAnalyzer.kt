@@ -58,6 +58,7 @@ internal data class TarFileEntry(
 )
 
 /** Node in a layer's filesystem tree snapshot. */
+@Suppress("LongParameterList") // a tar entry's attributes, one property each
 internal class TreeNode(
     val name: String,
     val path: String,
@@ -116,6 +117,7 @@ internal data class LayerInput(
  * Analyzed layer with its change counts. [tree] is the layer's cumulative filesystem snapshot; it is built on demand
  * by [snapshots] and not retained per layer, so many layers over many files do not multiply memory use.
  */
+@Suppress("LongParameterList") // a layer's identity and change counts, one property each
 internal class AnalyzedLayer(
     val index: Int,
     val digest: String,
@@ -391,11 +393,12 @@ internal fun selectOciLayoutRoot(entries: List<Descriptor>, directory: Path, tag
             it.annotations[Annotations.REF_NAME] == tag || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == tag
         } ?: throw IllegalArgumentException("no image named $tag in $directory, available: ${names()}")
     }
-    if (entries.isEmpty()) throw IllegalArgumentException("Empty index.json in OCI layout $directory")
+    require(entries.isNotEmpty()) { "Empty index.json in OCI layout $directory" }
     return entries.singleOrNull()
         ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to analyse: ${names()}")
 }
 
+@Suppress("LongParameterList") // the image and the dive options of the command line
 internal suspend fun analyzeOciLayout(
     imageName: String,
     directory: Path,
@@ -473,6 +476,7 @@ private fun verifyBytes(bytes: ByteArray, descriptor: Descriptor): ByteArray =
  * Analyzes an image from a [source] that owns temporary resources, such as the spooled `docker save` tar behind a
  * `DaemonImageSource`, and closes [source] afterwards, whether the analysis succeeds or fails.
  */
+@Suppress("LongParameterList") // the image and the dive options of the command line
 internal suspend fun <S> analyzeOwnedImageSource(
     imageName: String,
     source: S,
@@ -484,6 +488,7 @@ internal suspend fun <S> analyzeOwnedImageSource(
     analyzeImageSource(imageName, it, reference, selectedPlatform, parallelism, limits)
 }
 
+@Suppress("LongParameterList") // the image and the dive options of the command line
 internal suspend fun analyzeImageSource(
     imageName: String,
     source: ImageSource,
@@ -561,7 +566,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
                 digest = layerDesc.digest.toString(),
                 sizeBytes = layerDesc.size,
                 command = nonEmptyCommands.getOrNull(index) ?: "(layer $index)",
-                entries = layerEntries[layerDesc.digest] ?: emptyList(),
+                entries = layerEntries[layerDesc.digest].orEmpty(),
             )
         }
         return buildDiveAnalysis(
@@ -625,6 +630,7 @@ private fun checkSingleManifestPlatform(root: Descriptor, selectedPlatform: Plat
     }
 }
 
+@Suppress("LongParameterList") // the image's manifest and config, the dive options and the layer opener
 private suspend fun analyzeLayersFromFiles(
     imageName: String,
     manifestDesc: Descriptor,
@@ -751,6 +757,7 @@ private fun applyLayer(layer: LayerInput, currentFiles: TreeMap<String, TarFileE
     return LayerDelta(changesInLayer, removedEntries)
 }
 
+@Suppress("LongParameterList") // the mutable state of one layer's pass over its tar entries
 private fun applyRegularEntry(
     entry: TarFileEntry,
     currentFiles: TreeMap<String, TarFileEntry>,
@@ -926,6 +933,7 @@ internal class LayerSnapshots(private val layers: List<LayerInput>) {
  * Diffs [layers] in order and returns the analysis. Per-layer trees are not built here; [AnalyzedLayer.tree] builds
  * them on demand. Fails with [DiveLimitExceededException] when the layers hold more than [maxEntries] tar entries.
  */
+@Suppress("LongParameterList") // the image's identity, its layers and the entry limit
 internal fun buildDiveAnalysis(
     imageName: String,
     digest: String,

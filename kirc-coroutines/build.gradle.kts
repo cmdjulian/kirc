@@ -20,9 +20,11 @@ dependencies {
 // A temporary directory of its own for the tests: they check that no archive spool file (kirc-archive-*) is left,
 // which other test tasks running in parallel (org.gradle.parallel) would otherwise create in the shared one.
 val testTmpDir: File = layout.buildDirectory.dir("tmp/test-java-io-tmpdir").get().asFile
+// the task actions take a local copy: referencing the script property would capture the script (configuration cache)
 tasks.withType<Test>().configureEach {
-    systemProperty("java.io.tmpdir", testTmpDir.absolutePath)
-    doFirst { testTmpDir.mkdirs() }
+    val tmpDir = testTmpDir
+    systemProperty("java.io.tmpdir", tmpDir.absolutePath)
+    doFirst { tmpDir.mkdirs() }
 }
 graalvmNative {
     binaries.named("test") {
@@ -38,8 +40,10 @@ graalvmNative {
     }
 }
 tasks.named("nativeTestCompile") {
-    doFirst { testTmpDir.mkdirs() }
+    val tmpDir = testTmpDir
+    doFirst { tmpDir.mkdirs() }
 }
 tasks.named("nativeTest") {
-    doFirst { testTmpDir.mkdirs() }
+    val tmpDir = testTmpDir
+    doFirst { tmpDir.mkdirs() }
 }

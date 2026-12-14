@@ -143,8 +143,10 @@ class CoroutineFacade(registry: URI) : AutoCloseable {
     }
 
     /** Blocking entry points used by the benchmark harness, called from a platform thread. */
+    @Suppress("InjectDispatcher") // blocking entry point of the harness: there is no caller to inject a dispatcher
     fun pullAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pullAll(repository, layers) }
 
+    @Suppress("InjectDispatcher") // blocking entry point of the harness: there is no caller to inject a dispatcher
     fun pushAllBlocking(repository: String, layers: List<Layer>) = runBlocking(Dispatchers.Default) { pushAll(repository, layers) }
 
     override fun close() {

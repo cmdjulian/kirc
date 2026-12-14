@@ -143,10 +143,6 @@ class DockerDaemonTest {
         val server = ServerSocketChannel.open(StandardProtocolFamily.UNIX).apply {
             bind(UnixDomainSocketAddress.of(socketPath))
         }
-        val tarBytes = ByteArrayOutputStream().also { out ->
-            val ref = ImageReference.parse("alpine:3.21")
-            ImageOperations.export(ImageBuilder.image(Platform("linux", "amd64")).source(), ref, out, ArchiveFormat.DOCKER_25)
-        }.toByteArray()
         val thread = Thread.ofPlatform().daemon().start {
             try {
                 server.accept().use { ch ->

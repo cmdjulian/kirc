@@ -1,3 +1,7 @@
+// LongParameterList: the functions mirror the core's options as parameters with defaults (public API, ABI-guarded).
+// SpreadOperator: the functions forward their options to the vararg core API; copying a handful of options costs nothing.
+@file:Suppress("LongParameterList", "SpreadOperator")
+
 package de.cmdjulian.kirc.coroutines
 
 import de.cmdjulian.kirc.client.RegistryClient

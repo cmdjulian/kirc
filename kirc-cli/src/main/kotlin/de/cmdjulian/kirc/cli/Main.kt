@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
-import com.github.ajalt.clikt.core.PrintMessage
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.KircException
@@ -98,6 +97,7 @@ private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolea
     return code
 }
 
+@Suppress("LongParameterList") // the error's parts and where and how to report it
 private fun reportExecutionError(
     cli: KircCli,
     errOut: PrintStream,

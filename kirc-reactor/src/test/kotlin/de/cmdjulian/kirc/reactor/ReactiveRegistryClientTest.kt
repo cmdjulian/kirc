@@ -227,7 +227,7 @@ class ReactiveRegistryClientTest {
         started shouldContainAll layers
         withClue("the registry saw every download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
-        Files.walk(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.toList().shouldBeEmpty() }
+        leftovers(dir, Int.MAX_VALUE) { it.fileName.toString().endsWith(".part") }.shouldBeEmpty()
     }
 
     @Test
@@ -276,7 +276,7 @@ class ReactiveRegistryClientTest {
                     else -> listOf("e") to null
                 }
                 val field = if (exchange.requestURI.rawPath.endsWith("_catalog")) "repositories" else "tags"
-                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") } ?: emptyArray()
+                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") }.orEmpty()
                 exchange.json(200, """{"$field":[${items.joinToString { "\"$it\"" }}]}""", *link)
             }
             val hosts = RegistryHosts.builder().endpoint(server.authority, server.base).build()
@@ -435,8 +435,8 @@ class ReactiveRegistryClientTest {
 
         withClue("the registry saw the download aborted") { aborted.await(10, TimeUnit.SECONDS).shouldBeTrue() }
         transport.awaitThreadsEnded()
+        withClue("no partial archive") { leftovers(dir, 1) { true }.shouldBeEmpty() }
         target.shouldNotExist()
-        Files.list(dir).use { files -> withClue("no partial archive") { files.toList().shouldBeEmpty() } }
     }
 
     @Test
@@ -527,6 +527,20 @@ class ReactiveRegistryClientTest {
         shouldThrowExactly<IllegalStateException> { own.manifest(reference).block() }
         shouldThrowExactly<IllegalStateException> { own.images().resolve(reference).block() }
         withClue("the blocking client is closed") { shouldThrowAny { own.blocking.manifest(reference) }.message shouldContain "closed" }
+    }
+
+    /**
+     * The files under [dir] (to [depth]) matching [filter], once none are left or after 10 s. A disposed (or timed out)
+     * call returns right away, while its transfer threads only notice the interrupt and delete their temporary files a
+     * moment later. [RecordingTransport.awaitThreadsEnded] does not cover them: it joins the exchange threads.
+     */
+    private fun leftovers(dir: Path, depth: Int, filter: (Path) -> Boolean): List<Path> {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (true) {
+            val found = Files.walk(dir, depth).use { files -> files.filter { it != dir && filter(it) }.toList() }
+            if (found.isEmpty() || System.nanoTime() > deadline) return found
+            Thread.sleep(20)
+        }
     }
 }
 

@@ -6,7 +6,6 @@ import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
-import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher

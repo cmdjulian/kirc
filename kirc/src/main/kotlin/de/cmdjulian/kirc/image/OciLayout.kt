@@ -244,7 +244,7 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
         }
     }
 
-    override fun toString(): String = "OciLayoutSource($directory${name?.let { ", $it" } ?: ""})"
+    override fun toString(): String = "OciLayoutSource($directory${name?.let { ", $it" }.orEmpty()})"
 }
 
 /** Throws a [CorruptArchiveException] with [message] and [cause]. */

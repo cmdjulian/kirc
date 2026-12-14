@@ -114,179 +114,153 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             is ImageLocation.OciDir, is ImageLocation.DirLoc -> "writing layout..."
         }
         val receipt = ProgressRenderer(effectiveQuiet, finalizingLabel = finalizingLabel).use { renderer ->
-            copyWithRenderer(src, dest, filter, compression, archiveFormat, renderer, effectiveQuiet)
+            copyWithRenderer(src, dest, CopySettings(filter, compression, archiveFormat, renderer, effectiveQuiet))
         }
         if (isJson) {
             println(CliJson.encodeToString(CopyOutput.serializer(), receipt))
         }
     }
 
-    private suspend fun copyWithRenderer(
-        src: ImageLocation,
-        dest: ImageLocation,
-        filter: PlatformFilter?,
-        compression: Compression?,
-        archiveFormat: ArchiveFormat,
-        renderer: ProgressRenderer,
-        effectiveQuiet: Boolean,
-    ): CopyOutput = when {
+    private suspend fun copyWithRenderer(src: ImageLocation, dest: ImageLocation, settings: CopySettings): CopyOutput = when {
         src is ImageLocation.RegistryRefLoc ->
-            copyFromRegistry(src, dest, filter, compression, archiveFormat, renderer)
+            copyFromRegistry(src, dest, settings)
 
         dest is ImageLocation.RegistryRefLoc ->
-            pushToRegistry(src, dest, filter, compression, renderer)
+            pushToRegistry(src, dest, settings)
 
         src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
-            loadArchiveToDaemon(src, effectiveQuiet)
+            loadArchiveToDaemon(src, settings.quiet)
 
         src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc ->
-            copyLocal(src, dest, filter, archiveFormat, renderer)
+            copyLocal(src, dest, settings)
 
         else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
     }
 
-    private suspend fun copyFromRegistry(
-        src: ImageLocation.RegistryRefLoc,
-        dest: ImageLocation,
-        filter: PlatformFilter?,
-        compression: Compression?,
-        archiveFormat: ArchiveFormat,
-        renderer: ProgressRenderer,
-    ): CopyOutput = when (dest) {
-        is ImageLocation.RegistryRefLoc -> {
-            createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
-                createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
-                    val result = srcClient.images().copy(
+    private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc, dest: ImageLocation, settings: CopySettings): CopyOutput =
+        when (dest) {
+            is ImageLocation.RegistryRefLoc -> {
+                createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
+                    createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
+                        val result = srcClient.images().copy(
+                            src.reference,
+                            dest.reference,
+                            platforms = settings.filter,
+                            parallelism = parallelism,
+                            referrers = includeReferrers,
+                            destinationClient = destClient,
+                            progress = settings.renderer::onEvent,
+                        )
+                        settings.renderer.finish("transferred", result)
+                        copyReceipt("transferred", result)
+                    }
+                }
+            }
+
+            is ImageLocation.OciDir -> {
+                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                    val result = client.images().pull(
                         src.reference,
-                        dest.reference,
-                        platforms = filter,
+                        dest.path,
+                        platforms = settings.filter,
                         parallelism = parallelism,
-                        referrers = includeReferrers,
-                        destinationClient = destClient,
-                        progress = renderer::onEvent,
+                        progress = settings.renderer::onEvent,
                     )
-                    renderer.finish("transferred", result)
-                    copyReceipt("transferred", result)
+                    settings.renderer.finish("pulled", result)
+                    copyReceipt("pulled", result)
                 }
             }
-        }
 
-        is ImageLocation.OciDir -> {
-            createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-                val result = client.images().pull(
-                    src.reference,
-                    dest.path,
-                    platforms = filter,
-                    parallelism = parallelism,
-                    progress = renderer::onEvent,
-                )
-                renderer.finish("pulled", result)
-                copyReceipt("pulled", result)
-            }
-        }
-
-        is ImageLocation.DirLoc -> {
-            createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-                val result = client.images().pull(
-                    src.reference,
-                    DirImageSink(dest.path),
-                    platforms = filter,
-                    parallelism = parallelism,
-                    progress = renderer::onEvent,
-                )
-                renderer.finish("pulled", result)
-                copyReceipt("pulled", result)
-            }
-        }
-
-        is ImageLocation.Archive -> {
-            val result = exportArchive(
-                src.reference,
-                dest.path,
-                archiveFormat,
-                filter,
-                resolveCompression(dest.path),
-                renderer,
-            )
-            copyReceipt("exported", result)
-        }
-
-        is ImageLocation.DockerDaemonLoc -> {
-            createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-                SuspendingDockerDaemon.connect().use { daemon ->
-                    val result = daemon.load(
-                        client,
+            is ImageLocation.DirLoc -> {
+                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                    val result = client.images().pull(
                         src.reference,
-                        platforms = filter,
-                        compression = compression ?: Compression.NONE,
-                        progress = renderer::onEvent,
+                        DirImageSink(dest.path),
+                        platforms = settings.filter,
+                        parallelism = parallelism,
+                        progress = settings.renderer::onEvent,
                     )
-                    renderer.finish("loaded", result)
-                    copyReceipt("loaded", result)
+                    settings.renderer.finish("pulled", result)
+                    copyReceipt("pulled", result)
+                }
+            }
+
+            is ImageLocation.Archive -> {
+                val result = exportArchive(src.reference, dest.path, resolveCompression(dest.path), settings)
+                copyReceipt("exported", result)
+            }
+
+            is ImageLocation.DockerDaemonLoc -> {
+                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                    SuspendingDockerDaemon.connect().use { daemon ->
+                        val result = daemon.load(
+                            client,
+                            src.reference,
+                            platforms = settings.filter,
+                            compression = settings.compression ?: Compression.NONE,
+                            progress = settings.renderer::onEvent,
+                        )
+                        settings.renderer.finish("loaded", result)
+                        copyReceipt("loaded", result)
+                    }
                 }
             }
         }
-    }
 
-    private suspend fun pushToRegistry(
-        src: ImageLocation,
-        dest: ImageLocation.RegistryRefLoc,
-        filter: PlatformFilter?,
-        compression: Compression?,
-        renderer: ProgressRenderer,
-    ): CopyOutput = createClient(destAuth, destTls.verifyTls, authfile).use { client ->
-        val layerCompression = compression ?: Compression.GZIP
-        val result = when (src) {
-            is ImageLocation.OciDir -> client.images().push(
-                dest.reference,
-                src.path,
-                platforms = filter,
-                layerCompression = layerCompression,
-                parallelism = parallelism,
-                progress = renderer::onEvent,
-            )
-
-            is ImageLocation.DirLoc -> client.images().push(
-                dest.reference,
-                DirImageSource(src.path),
-                platforms = filter,
-                layerCompression = layerCompression,
-                parallelism = parallelism,
-                progress = renderer::onEvent,
-            )
-
-            is ImageLocation.Archive -> return@use withArchive(src.path) { archive ->
-                val image = if (src.tag != null) archive.image(src.tag) else archive.image()
-                val pushed = client.images().push(
+    private suspend fun pushToRegistry(src: ImageLocation, dest: ImageLocation.RegistryRefLoc, settings: CopySettings): CopyOutput =
+        createClient(destAuth, destTls.verifyTls, authfile).use { client ->
+            val layerCompression = settings.compression ?: Compression.GZIP
+            val result = when (src) {
+                is ImageLocation.OciDir -> client.images().push(
                     dest.reference,
-                    image.source(),
-                    platforms = filter,
+                    src.path,
+                    platforms = settings.filter,
                     layerCompression = layerCompression,
                     parallelism = parallelism,
-                    progress = renderer::onEvent,
+                    progress = settings.renderer::onEvent,
                 )
-                renderer.finish("pushed", pushed)
-                copyReceipt("pushed", pushed)
-            }
 
-            is ImageLocation.DockerDaemonLoc -> SuspendingDockerDaemon.connect().use { daemon ->
-                daemon.source(src.reference).use { source ->
-                    client.images().push(
+                is ImageLocation.DirLoc -> client.images().push(
+                    dest.reference,
+                    DirImageSource(src.path),
+                    platforms = settings.filter,
+                    layerCompression = layerCompression,
+                    parallelism = parallelism,
+                    progress = settings.renderer::onEvent,
+                )
+
+                is ImageLocation.Archive -> return@use withArchive(src.path) { archive ->
+                    val image = if (src.tag != null) archive.image(src.tag) else archive.image()
+                    val pushed = client.images().push(
                         dest.reference,
-                        source,
-                        platforms = filter,
+                        image.source(),
+                        platforms = settings.filter,
                         layerCompression = layerCompression,
                         parallelism = parallelism,
-                        progress = renderer::onEvent,
+                        progress = settings.renderer::onEvent,
                     )
+                    settings.renderer.finish("pushed", pushed)
+                    copyReceipt("pushed", pushed)
                 }
-            }
 
-            else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
+                is ImageLocation.DockerDaemonLoc -> SuspendingDockerDaemon.connect().use { daemon ->
+                    daemon.source(src.reference).use { source ->
+                        client.images().push(
+                            dest.reference,
+                            source,
+                            platforms = settings.filter,
+                            layerCompression = layerCompression,
+                            parallelism = parallelism,
+                            progress = settings.renderer::onEvent,
+                        )
+                    }
+                }
+
+                else -> throw UsageError("unsupported copy combination: $sourceRaw -> $destinationRaw")
+            }
+            settings.renderer.finish("pushed", result)
+            copyReceipt("pushed", result)
         }
-        renderer.finish("pushed", result)
-        copyReceipt("pushed", result)
-    }
 
     private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
         SuspendingDockerDaemon.connect().use { daemon ->
@@ -313,13 +287,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         transferredBytes = result.transferredBytes,
     )
 
-    private suspend fun copyLocal(
-        src: ImageLocation,
-        dest: ImageLocation,
-        filter: PlatformFilter?,
-        archiveFormat: ArchiveFormat,
-        renderer: ProgressRenderer,
-    ): CopyOutput {
+    private suspend fun copyLocal(src: ImageLocation, dest: ImageLocation, settings: CopySettings): CopyOutput {
         lateinit var receipt: CopyOutput
         withLocalSource(src) { source, ref ->
             when (dest) {
@@ -328,11 +296,11 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         source,
                         dest.path,
                         ref,
-                        platforms = filter,
+                        platforms = settings.filter,
                         parallelism = parallelism,
-                        progress = renderer::onEvent,
+                        progress = settings.renderer::onEvent,
                     )
-                    renderer.finish("copied", result)
+                    settings.renderer.finish("copied", result)
                     receipt = CopyOutput(
                         source = sourceRaw,
                         destination = destinationRaw,
@@ -348,11 +316,11 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         source,
                         DirImageSink(dest.path),
                         ref,
-                        platforms = filter,
+                        platforms = settings.filter,
                         parallelism = parallelism,
-                        progress = renderer::onEvent,
+                        progress = settings.renderer::onEvent,
                     )
-                    renderer.finish("copied", result)
+                    settings.renderer.finish("copied", result)
                     receipt = CopyOutput(
                         source = sourceRaw,
                         destination = destinationRaw,
@@ -364,15 +332,8 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
 
                 is ImageLocation.Archive -> {
-                    val result = exportLocalArchive(
-                        source,
-                        ref,
-                        dest.path,
-                        archiveFormat,
-                        filter,
-                        renderer,
-                    )
-                    renderer.finish("exported", result)
+                    val result = exportLocalArchive(source, ref, dest.path, settings)
+                    settings.renderer.finish("exported", result)
                     receipt = CopyOutput(
                         source = sourceRaw,
                         destination = destinationRaw,
@@ -388,11 +349,11 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                         val result = daemon.load(
                             source,
                             dest.reference,
-                            platforms = filter,
+                            platforms = settings.filter,
                             compression = resolveCompression() ?: Compression.NONE,
-                            progress = renderer::onEvent,
+                            progress = settings.renderer::onEvent,
                         )
-                        renderer.finish("loaded", result)
+                        settings.renderer.finish("loaded", result)
                         receipt = CopyOutput(
                             source = sourceRaw,
                             destination = destinationRaw,
@@ -445,69 +406,57 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         return archive.use { block(it) }
     }
 
-    private suspend fun exportLocalArchive(
-        source: ImageSource,
-        ref: ImageReference,
-        target: Path,
-        archiveFormat: ArchiveFormat,
-        filter: PlatformFilter?,
-        renderer: ProgressRenderer,
-    ) = if (target == STDIN_STDOUT_PATH) {
-        val stdout = stdoutArchiveSink()
-        SuspendingImageOperations.export(
-            source,
-            ref,
-            stdout,
-            format = archiveFormat,
-            compression = resolveCompression(target),
-            platforms = filter,
-            progress = renderer::onEvent,
-        ).also { stdout.flush() }
-    } else {
-        SuspendingImageOperations.export(
-            source,
-            ref,
-            target,
-            format = archiveFormat,
-            compression = resolveCompression(target),
-            platforms = filter,
-            progress = renderer::onEvent,
-        )
-    }
-
-    private suspend fun exportArchive(
-        reference: ImageReference,
-        target: Path,
-        archiveFormat: ArchiveFormat,
-        filter: PlatformFilter?,
-        compression: Compression?,
-        renderer: ProgressRenderer,
-    ) = createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-        val result = if (target == STDIN_STDOUT_PATH) {
+    private suspend fun exportLocalArchive(source: ImageSource, ref: ImageReference, target: Path, settings: CopySettings) =
+        if (target == STDIN_STDOUT_PATH) {
             val stdout = stdoutArchiveSink()
-            client.images().export(
-                reference,
+            SuspendingImageOperations.export(
+                source,
+                ref,
                 stdout,
-                format = archiveFormat,
-                compression = compression,
-                platforms = filter,
-                parallelism = parallelism,
-                progress = renderer::onEvent,
+                format = settings.archiveFormat,
+                compression = resolveCompression(target),
+                platforms = settings.filter,
+                progress = settings.renderer::onEvent,
             ).also { stdout.flush() }
         } else {
-            client.images().export(
-                reference,
+            SuspendingImageOperations.export(
+                source,
+                ref,
                 target,
-                format = archiveFormat,
-                compression = compression,
-                platforms = filter,
-                parallelism = parallelism,
-                progress = renderer::onEvent,
+                format = settings.archiveFormat,
+                compression = resolveCompression(target),
+                platforms = settings.filter,
+                progress = settings.renderer::onEvent,
             )
         }
-        renderer.finish("exported", result)
-        result
-    }
+
+    private suspend fun exportArchive(reference: ImageReference, target: Path, compression: Compression?, settings: CopySettings) =
+        createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+            val result = if (target == STDIN_STDOUT_PATH) {
+                val stdout = stdoutArchiveSink()
+                client.images().export(
+                    reference,
+                    stdout,
+                    format = settings.archiveFormat,
+                    compression = compression,
+                    platforms = settings.filter,
+                    parallelism = parallelism,
+                    progress = settings.renderer::onEvent,
+                ).also { stdout.flush() }
+            } else {
+                client.images().export(
+                    reference,
+                    target,
+                    format = settings.archiveFormat,
+                    compression = compression,
+                    platforms = settings.filter,
+                    parallelism = parallelism,
+                    progress = settings.renderer::onEvent,
+                )
+            }
+            settings.renderer.finish("exported", result)
+            result
+        }
 
     private fun resolveArchiveFormat(): ArchiveFormat = when (format) {
         null, "docker" -> ArchiveFormat.DOCKER_25
@@ -533,3 +482,12 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
     }
 }
+
+/** What every copy path of [CopyCommand] takes from the command line, and the renderer of its progress. */
+private class CopySettings(
+    val filter: PlatformFilter?,
+    val compression: Compression?,
+    val archiveFormat: ArchiveFormat,
+    val renderer: ProgressRenderer,
+    val quiet: Boolean,
+)

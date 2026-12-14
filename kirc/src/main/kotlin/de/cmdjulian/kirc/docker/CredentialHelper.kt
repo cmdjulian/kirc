@@ -191,7 +191,7 @@ public class CredentialHelper private constructor(builder: Builder) {
         }
         try {
             val deadline = System.nanoTime() + timeout.toNanos()
-            val writer = Thread.ofVirtual().start {
+            Thread.ofVirtual().start {
                 try {
                     process.outputStream.use { it.write(input) }
                 } catch (_: IOException) {

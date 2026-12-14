@@ -26,6 +26,7 @@ internal class BlobTask(val path: String, val imageIndex: Int, val descriptor: D
  * `InterruptedException`. A caller interrupt that arrives on any other exit (a failure, or success) stays set on the
  * calling thread. No virtual thread or spool file outlives [run].
  */
+@Suppress("LongParameterList") // the prefetch settings; most have defaults
 internal class BlobPrefetcher(
     tasks: List<BlobTask>,
     parallelism: Int,

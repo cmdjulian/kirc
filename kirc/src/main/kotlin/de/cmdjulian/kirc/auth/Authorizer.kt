@@ -234,6 +234,7 @@ internal class Authorizer(
     }
 
     /** containerd's `FetchTokenWithOAuth`, falling back to [getToken] if the realm does not support OAuth2. */
+    @Suppress("LongParameterList") // the token request's fields, as containerd passes them
     private fun oauthWithFallback(
         realm: URI,
         service: String?,

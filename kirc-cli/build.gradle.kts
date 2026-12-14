@@ -1,3 +1,5 @@
+import javax.inject.Inject
+
 // The kirc CLI (Skopeo + crane-style registry tool) on kirc and kirc-coroutines (published API only), compiled with
 // nativeCompile. Not published as a library; released as native binaries and a fat JAR.
 // nativeSmokeTest runs the native binary against the integration registries (integration/registries.sh), smokeTest
@@ -103,9 +105,16 @@ val gitDescribe = providers.exec {
     commandLine("git", "describe", "--tags", "--always")
     isIgnoreExitValue = true
 }
+val projectVersion = version.toString()
 val fatJarVersion = gitDescribe.result.zip(gitDescribe.standardOutput.asText) { result, out ->
     val tag = out.trim().removePrefix("v").removePrefix("V")
-    if (result.exitValue == 0 && tag.isNotEmpty()) tag else project.version.toString()
+    if (result.exitValue == 0 && tag.isNotEmpty()) tag else projectVersion
+}
+
+// for the fat JAR's zipTree of the runtime classpath without capturing the script (configuration cache)
+interface InjectedArchiveOperations {
+    @get:Inject
+    val archives: ArchiveOperations
 }
 
 tasks.register<Jar>("fatJar") {
@@ -121,10 +130,8 @@ tasks.register<Jar>("fatJar") {
         )
     }
     from(sourceSets.main.get().output)
-    dependsOn(configurations.runtimeClasspath)
-    from({
-        configurations.runtimeClasspath.get().filter { it.name.endsWith("jar") }.map { zipTree(it) }
-    }) {
+    val archives = objects.newInstance<InjectedArchiveOperations>().archives
+    from(configurations.runtimeClasspath.map { classpath -> classpath.filter { it.name.endsWith("jar") }.map { archives.zipTree(it) } }) {
         exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")
     }
 }
@@ -158,10 +165,12 @@ fun Exec.smokeTest(binary: Provider<RegularFile>, state: String) {
     group = "verification"
     inputs.file(smokeScript)
     val stateDir = layout.buildDirectory.dir(state)
+    // a local copy: the argument provider must not capture the script (configuration cache)
+    val registries = registriesScript.absolutePath
     commandLine("bash", smokeScript.absolutePath)
     argumentProviders.add(
         CommandLineArgumentProvider {
-            listOf(binary.get().asFile.absolutePath, registriesScript.absolutePath, stateDir.get().asFile.absolutePath)
+            listOf(binary.get().asFile.absolutePath, registries, stateDir.get().asFile.absolutePath)
         },
     )
     outputs.upToDateWhen { false }

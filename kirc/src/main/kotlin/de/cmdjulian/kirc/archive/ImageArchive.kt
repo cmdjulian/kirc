@@ -410,7 +410,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 content.entry(path) ?: ArchiveErrors.corrupt("layer $path of $MANIFEST_JSON missing in $file")
             }
         }
-        val compressions = layerEntries.map { it?.let { Compression.sniff(it.head) } }
+        val compressions = layerEntries.map { layerEntry -> layerEntry?.let { Compression.sniff(it.head) } }
         // Docker schema 2 has no zstd media type: like containerd, such an image gets an OCI manifest
         val docker = Compression.ZSTD !in compressions
         val layers = layerEntries.mapIndexed { i, layer ->
@@ -657,6 +657,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: ClosedByInterruptException) {
                     throw ArchiveErrors.interrupted(e)
                 } catch (e: IOException) {
+                    // a bare interrupt, not a timeout: type and message together, which catch blocks cannot express
+                    @Suppress("InstanceOfCheckForException")
                     val interruptedIo = e is InterruptedIOException &&
                         e !is SocketTimeoutException &&
                         (e.message == null || e.message.equals("interrupted", ignoreCase = true))

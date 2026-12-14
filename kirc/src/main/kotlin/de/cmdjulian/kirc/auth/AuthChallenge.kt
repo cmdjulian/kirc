@@ -19,7 +19,7 @@ internal class AuthChallenge(val scheme: String, val parameters: Map<String, Str
 
     override fun hashCode(): Int = 31 * scheme.hashCode() + parameters.hashCode()
 
-    override fun toString(): String = "AuthChallenge($scheme, $parameters${token68?.let { ", token68" } ?: ""})"
+    override fun toString(): String = "AuthChallenge($scheme, $parameters${token68?.let { ", token68" }.orEmpty()})"
 
     companion object {
         /** Parses all challenges of all `WWW-Authenticate` header [values]. Malformed parts are skipped. */

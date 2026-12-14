@@ -430,6 +430,7 @@ private fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int, total
     }
 }
 
+@Suppress("LongParameterList") // the tree and the view settings of the TUI
 internal fun flattenVisibleTree(
     root: TreeNode,
     expandedPaths: Set<String>,
@@ -1305,6 +1306,7 @@ private fun renderFilesPane(state: DiveState, width: Int, height: Int, terminal:
     return lines
 }
 
+@Suppress("LongParameterList") // one row and the view settings it is drawn with
 private fun formatFileRow(
     row: VisibleTreeRow,
     width: Int,

@@ -59,7 +59,7 @@ class ArchiveCloseDuringReadTest {
 
         // the close has to land while the layer is decompressed and hashed (not while it is opened), so retry until an attempt hits it
         var hit: Throwable? = null
-        for (attempt in 1..ATTEMPTS) {
+        for (_ in 1..ATTEMPTS) {
             val archive = ImageArchive.open(path)
             val started = CountDownLatch(1)
             val closer = thread {

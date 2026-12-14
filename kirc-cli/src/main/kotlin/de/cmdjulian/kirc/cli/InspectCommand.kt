@@ -202,7 +202,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 "BuildKit attestation"
             }
         } else {
-            desc.mediaType.orEmpty()
+            desc.mediaType
         }
         return PlatformRow(plat, desc.digest.toString(), desc.size, media)
     }
@@ -254,6 +254,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         }
     }
 
+    @Suppress("LongParameterList") // every field the inspect view shows
     private fun buildViewData(
         repository: String,
         reference: String,
@@ -271,7 +272,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         isAttestationOnly: Boolean = false,
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
-            LayerRow(idx + 1, layer.digest.toString(), layer.mediaType.orEmpty(), layer.size)
+            LayerRow(idx + 1, layer.digest.toString(), layer.mediaType, layer.size)
         }
         val history = config.history.mapIndexed { idx, h ->
             HistoryRow(idx + 1, h.created.orEmpty(), h.emptyLayer, h.createdBy.orEmpty())
@@ -326,7 +327,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         manifest: ImageManifest,
     ): List<AttestationBlob> = manifest.layers.map { layer ->
         val pred = layer.annotations["in-toto.io/predicate-type"]
-        val media = layer.mediaType.orEmpty()
+        val media = layer.mediaType
         val kind = classifyAttestation(pred, media, manifest.artifactType)
         val jsonContent = if (isJsonAttestationBlob(kind, layer.size, media, pred)) {
             fetchTextBlob(client, repo, layer.digest)

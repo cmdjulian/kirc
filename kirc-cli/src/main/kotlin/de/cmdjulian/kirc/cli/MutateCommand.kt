@@ -141,6 +141,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
     }
 
+    @Suppress("LongParameterList") // source, destination and the resolved image of the command
     private suspend fun attachArtifact(
         client: SuspendingRegistryClient,
         src: ImageReference,
@@ -203,6 +204,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
     }
 
+    @Suppress("LongParameterList") // source, destination and the resolved image of the command
     private suspend fun pushMutatedManifest(
         client: SuspendingRegistryClient,
         src: ImageReference,

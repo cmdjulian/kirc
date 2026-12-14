@@ -148,8 +148,9 @@ internal class LoginCommand(
     }
 
     private fun resolvePassword(noInput: Boolean): String {
+        val given = password
         val secret = when {
-            password != null -> password!!
+            given != null -> given
 
             passwordStdin || !io.stdinIsTerminal() -> io.readStdin().trimEnd('\r', '\n')
 
@@ -165,7 +166,7 @@ internal class LoginCommand(
     private fun handleGetLogin(config: DockerConfig, registry: Registry, helperName: String?, isJson: Boolean) {
         val user = when (val creds = storedCredentials(config, registry, helperName)) {
             is Credentials.Basic -> creds.username
-            is Credentials.IdentityToken -> creds.username ?: ""
+            is Credentials.IdentityToken -> creds.username.orEmpty()
             else -> throw UsageError("not logged in to ${registry.value}")
         }
         if (isJson) {

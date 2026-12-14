@@ -101,12 +101,16 @@ subprojects {
             configure<DetektExtension> {
                 buildUponDefaultConfig = true
                 parallel = true
-                config.setFrom(rootProject.files("detekt.yml"))
+                config.setFrom(rootProject.files("config/detekt/detekt.yml"))
                 val baselineFile = project.file("detekt-baseline.xml")
                 if (baselineFile.exists()) {
                     baseline.set(baselineFile)
                 }
             }
+            // check runs the type-resolved analysis of every source set (detektMain, detektTest, detektResourceTest, ...):
+            // the plain `detekt` task skips the rules that need types (unused code, !!, orEmpty, ...)
+            val sourceSets = the<SourceSetContainer>()
+            tasks.named("check") { dependsOn(sourceSets.names.map { "detekt" + it.replaceFirstChar(Char::uppercase) }) }
         }
         configure<TestLoggerExtension> {
             theme = ThemeType.MOCHA
@@ -195,10 +199,11 @@ subprojects {
                 group = "verification"
                 description = "Fails if a public declaration of the main sources has no KDoc."
                 val sources = layout.projectDirectory.dir("src/main/kotlin")
+                val root = rootDir
                 inputs.dir(sources)
                 doLast {
                     val missing = sources.asFile.walk().filter { it.isFile && it.name.endsWith(".kt") }.sorted()
-                        .flatMap { file -> undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(rootDir)}:$it" } }.toList()
+                        .flatMap { file -> BuildChecks.undocumentedDeclarations(file.readLines()).map { "${file.relativeTo(root)}:$it" } }.toList()
                     if (missing.isNotEmpty()) throw GradleException("public declarations without KDoc:\n" + missing.joinToString("\n") { "  $it" })
                 }
             }
@@ -364,7 +369,8 @@ fun Project.reflectionGuard() {
         // without it), which parses the annotations of the compared classes and records them all. kirc does not use
         // it, and applications without it are what the guard is about. kirc-coroutines keeps it: JUnit runs `suspend`
         // test functions through kotlin-reflect (the caller filter below leaves those accesses out)
-        classpath = test.get().classpath.filter { project.name == "kirc-coroutines" || !it.name.startsWith("kotlin-reflect-") }
+        val keepKotlinReflect = project.name == "kirc-coroutines"
+        classpath = test.get().classpath.filter { keepKotlinReflect || !it.name.startsWith("kotlin-reflect-") }
         systemProperties(test.get().systemProperties)
         useJUnitPlatform { excludeTags("docker-parity") }
         // kotlinx.coroutines recovers stack traces of exceptions (copying them reflectively) when assertions are on,
@@ -413,7 +419,7 @@ fun Project.reflectionGuard() {
             check(files.isNotEmpty()) { "the tracing agent wrote no metadata to ${agentOutput.get()}" }
             val testClasses = testClassNames()
             val found = files.flatMap { file ->
-                recordedClasses(groovy.json.JsonSlurper().parse(file))
+                BuildChecks.recordedClasses(groovy.json.JsonSlurper().parse(file))
                     .filter { (name, _) -> name.startsWith("de.cmdjulian.kirc") && name.substringBefore("$$") !in testClasses }
                     // JUnit's @EnumSource reads constants with Class.getEnumConstants, which native images support for
                     // every enum: the agent records it as a call of values() on the enum.
@@ -441,73 +447,77 @@ fun Project.reflectionGuard() {
     }
 }
 
-/**
- * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, proxy `interfaces`) with their
- * entries; parameter types, conditions and resources are not classes the metadata is for.
- */
-fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
-    is List<*> -> json.flatMap { recordedClasses(it) }
+// Helpers of the kdocCheck and reflectionGuard task actions. In an object rather than top-level functions of this script:
+// a task action calling a script function captures the script, which the configuration cache cannot store.
+object BuildChecks {
+    /**
+     * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, proxy `interfaces`) with their
+     * entries; parameter types, conditions and resources are not classes the metadata is for.
+     */
+    fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
+        is List<*> -> json.flatMap { recordedClasses(it) }
 
-    is Map<*, *> -> json.flatMap { (key, value) ->
-        when {
-            key in setOf("parameterTypes", "condition", "resources", "bundles", "globs", "lambda") -> emptyList()
-            (key == "name" || key == "type") && value is String -> listOf(value to json)
-            key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
-            else -> recordedClasses(value)
-        }
-    }
-
-    else -> emptyList()
-}
-
-/**
- * The public declarations of a Kotlin file without KDoc, as `line: declaration`. A declaration is documented by a KDoc
- * right above it (annotations in between are fine); a property also by `@property` in the KDoc of its class, and
- * constructor properties are left to that. Companion objects and overrides need none.
- */
-fun undocumentedDeclarations(lines: List<String>): List<String> {
-    val declaration = Regex("""^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+)*public\s""")
-    val property = Regex("""public\s+(?:const\s+)?(?:val|var)\s+(\w+)""")
-    fun kdocAbove(index: Int): String? {
-        var j = index - 1
-        while (j >= 0 && lines[j].trim().startsWith("@")) j--
-        if (j < 0 || !lines[j].trim().endsWith("*/")) return null
-        var k = j
-        while (k >= 0 && "/**" !in lines[k]) k--
-        return if (k < 0) null else lines.subList(k, j + 1).joinToString("\n")
-    }
-    fun insideParameterList(index: Int): Boolean {
-        var depth = 0
-        for (j in index - 1 downTo 0) {
-            val line = lines[j]
-            depth += line.count { it == ')' } - line.count { it == '(' }
-            if (depth < 0) return true
-            if (line.trim().endsWith("{") || line.trim() == "}") return false
-        }
-        return false
-    }
-    return lines.indices.filter { i -> declaration.containsMatchIn(lines[i]) }.mapNotNull { i ->
-        val text = lines[i].trim()
-        val name = property.find(text)?.groupValues?.get(1)
-        when {
-            "public companion object" in text -> null
-
-            kdocAbove(i) != null -> null
-
-            name != null && insideParameterList(i) -> null
-
-            name != null -> {
-                // the KDoc of the enclosing class may document it with @property
-                val indent = lines[i].indexOfFirst { !it.isWhitespace() }
-                val owner = (i - 1 downTo 0).firstOrNull { j ->
-                    lines[j].isNotBlank() && lines[j].indexOfFirst { !it.isWhitespace() } < indent &&
-                        Regex("""\b(class|object|interface)\b""").containsMatchIn(lines[j])
-                }
-                val documented = owner?.let(::kdocAbove)?.let { Regex("""@property\s+$name\b""").containsMatchIn(it) } == true
-                if (documented) null else "${i + 1}: $text"
+        is Map<*, *> -> json.flatMap { (key, value) ->
+            when {
+                key in setOf("parameterTypes", "condition", "resources", "bundles", "globs", "lambda") -> emptyList()
+                (key == "name" || key == "type") && value is String -> listOf(value to json)
+                key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
+                else -> recordedClasses(value)
             }
+        }
 
-            else -> "${i + 1}: $text"
+        else -> emptyList()
+    }
+
+    /**
+     * The public declarations of a Kotlin file without KDoc, as `line: declaration`. A declaration is documented by a KDoc
+     * right above it (annotations in between are fine); a property also by `@property` in the KDoc of its class, and
+     * constructor properties are left to that. Companion objects and overrides need none.
+     */
+    fun undocumentedDeclarations(lines: List<String>): List<String> {
+        val declaration = Regex("""^\s*(?:@[\w.:]+(?:\([^)]*\))?\s+)*public\s""")
+        val property = Regex("""public\s+(?:const\s+)?(?:val|var)\s+(\w+)""")
+        fun kdocAbove(index: Int): String? {
+            var j = index - 1
+            while (j >= 0 && lines[j].trim().startsWith("@")) j--
+            if (j < 0 || !lines[j].trim().endsWith("*/")) return null
+            var k = j
+            while (k >= 0 && "/**" !in lines[k]) k--
+            return if (k < 0) null else lines.subList(k, j + 1).joinToString("\n")
+        }
+        fun insideParameterList(index: Int): Boolean {
+            var depth = 0
+            for (j in index - 1 downTo 0) {
+                val line = lines[j]
+                depth += line.count { it == ')' } - line.count { it == '(' }
+                if (depth < 0) return true
+                if (line.trim().endsWith("{") || line.trim() == "}") return false
+            }
+            return false
+        }
+        return lines.indices.filter { i -> declaration.containsMatchIn(lines[i]) }.mapNotNull { i ->
+            val text = lines[i].trim()
+            val name = property.find(text)?.groupValues?.get(1)
+            when {
+                "public companion object" in text -> null
+
+                kdocAbove(i) != null -> null
+
+                name != null && insideParameterList(i) -> null
+
+                name != null -> {
+                    // the KDoc of the enclosing class may document it with @property
+                    val indent = lines[i].indexOfFirst { !it.isWhitespace() }
+                    val owner = (i - 1 downTo 0).firstOrNull { j ->
+                        lines[j].isNotBlank() && lines[j].indexOfFirst { !it.isWhitespace() } < indent &&
+                            Regex("""\b(class|object|interface)\b""").containsMatchIn(lines[j])
+                    }
+                    val documented = owner?.let(::kdocAbove)?.let { Regex("""@property\s+$name\b""").containsMatchIn(it) } == true
+                    if (documented) null else "${i + 1}: $text"
+                }
+
+                else -> "${i + 1}: $text"
+            }
         }
     }
 }

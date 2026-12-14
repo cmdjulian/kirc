@@ -185,13 +185,16 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         ciSummaryLines(analysis).forEach(::println)
 
         val failures = ArrayList<String>()
-        if (lowestEfficiency != null && analysis.efficiencyPercent < lowestEfficiency!!) {
+        val lowestEfficiency = lowestEfficiency
+        val highestWastedBytes = highestWastedBytes
+        val highestUserWastedPercent = highestUserWastedPercent
+        if (lowestEfficiency != null && analysis.efficiencyPercent < lowestEfficiency) {
             failures += "efficiency ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}% < lowest-efficiency $lowestEfficiency%"
         }
-        if (highestWastedBytes != null && analysis.wastedBytes > highestWastedBytes!!) {
+        if (highestWastedBytes != null && analysis.wastedBytes > highestWastedBytes) {
             failures += "wasted bytes ${analysis.wastedBytes} > highest-wasted-bytes $highestWastedBytes"
         }
-        if (highestUserWastedPercent != null && wastedPct > highestUserWastedPercent!!) {
+        if (highestUserWastedPercent != null && wastedPct > highestUserWastedPercent) {
             failures += "wasted percent ${"%.1f".format(Locale.ROOT, wastedPct)}% > highest-user-wasted-percent $highestUserWastedPercent%"
         }
         for (f in failures) {

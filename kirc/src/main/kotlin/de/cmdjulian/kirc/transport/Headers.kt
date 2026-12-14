@@ -13,7 +13,7 @@ public class Headers private constructor(private val entries: Map<String, Entry>
     public operator fun get(name: String): String? = entries[name.lowercase()]?.values?.first()
 
     /** All values of [name] in the order they were added, empty if the header is absent. */
-    public fun values(name: String): List<String> = entries[name.lowercase()]?.values ?: emptyList()
+    public fun values(name: String): List<String> = entries[name.lowercase()]?.values.orEmpty()
 
     /** Whether a header named [name] is present. */
     public operator fun contains(name: String): Boolean = name.lowercase() in entries

@@ -165,7 +165,9 @@ jobs:
         uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
         with:
           version: "1.18.0"
-          arguments: full-release
+          # the config lives in config/jreleaser; --basedir keeps its paths (build/..., the template directory)
+          # relative to the repository root
+          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir .
         env:
           JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
           # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
@@ -184,7 +186,8 @@ jobs:
     # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables
     # it, without buildx it builds one platform), so the image is built here from the binaries the build job uploaded.
     name: Publish container image (ghcr.io & Docker Hub)
-    needs: [build, jreleaser]
+    # only the Linux binaries of the build job: runs next to jreleaser
+    needs: [build]
     if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
     runs-on: ubuntu-latest
     permissions:

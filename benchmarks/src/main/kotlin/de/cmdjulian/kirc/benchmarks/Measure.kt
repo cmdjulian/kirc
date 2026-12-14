@@ -62,6 +62,7 @@ fun systemBusyNanos(): Long {
 }
 
 /** Runs inside a fresh JVM: warm-up iterations first, then prints one [Sample] line per measured iteration. */
+@Suppress("LongParameterList") // the child JVM's command-line arguments, one parameter each
 fun measure(operation: Operation, variant: Variant, registry: URI, layers: List<Layer>, warmups: Int, iterations: Int) {
     val os = ManagementFactory.getOperatingSystemMXBean() as SunOperatingSystemMXBean
     val threads = ManagementFactory.getThreadMXBean() as SunThreadMXBean

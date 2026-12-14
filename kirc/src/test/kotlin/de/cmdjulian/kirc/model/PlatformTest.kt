@@ -172,7 +172,12 @@ class PlatformTest {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("windowsOrder")
-    fun `windows platform order`(name: String, host: Platform, platforms: List<Platform>, expected: Platform) {
+    fun `windows platform order`(
+        @Suppress("UnusedParameter") name: String, // the case's display name ({0})
+        host: Platform,
+        platforms: List<Platform>,
+        expected: Platform,
+    ) {
         val best = platforms.sortedWith(PlatformMatcher.host(host)).first()
 
         best.os shouldBe expected.os

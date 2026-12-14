@@ -70,7 +70,7 @@ fun main(args: Array<String>) {
 
     val container = if (settings.registry == null) RegistryContainer.start(settings.registryCpus) else null
     container.use {
-        val registry = URI(settings.registry ?: container!!.url)
+        val registry = URI(settings.registry ?: checkNotNull(container) { "no registry container started" }.url)
         val layers = createLayers(settings)
         pushImage(registry, layers)
         val samples = runAll(settings, registry, layers)
@@ -79,6 +79,8 @@ fun main(args: Array<String>) {
     }
 }
 
+// used by the six-entry positional destructuring in main (detekt does not see uses by `val [...]`)
+@Suppress("UnusedPrivateFunction")
 private operator fun <T> List<T>.component6(): T = this[5]
 
 private fun createLayers(settings: Settings): List<Layer> {
@@ -259,13 +261,13 @@ class RegistryContainer private constructor(private val id: String, val url: Str
     companion object {
         fun start(cpus: String?): RegistryContainer {
             val id = docker(
-                *buildList {
+                buildList {
                     addAll(listOf("run", "-d", "--rm"))
                     cpus?.let { addAll(listOf("--cpuset-cpus", it)) }
                     addAll(listOf("--tmpfs", "/var/lib/registry:size=8g"))
                     addAll(listOf("-e", "REGISTRY_LOG_LEVEL=warn", "-e", "REGISTRY_LOG_ACCESSLOG_DISABLED=true"))
                     add("registry:2")
-                }.toTypedArray(),
+                },
             )
             val container = runCatching {
                 val ip = docker("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", id)
@@ -289,7 +291,9 @@ class RegistryContainer private constructor(private val id: String, val url: Str
             return container
         }
 
-        private fun docker(vararg args: String): String {
+        private fun docker(vararg args: String): String = docker(args.asList())
+
+        private fun docker(args: List<String>): String {
             val process = ProcessBuilder(listOf("docker") + args).redirectErrorStream(true).start()
             val output = process.inputReader().readText().trim()
             check(process.waitFor() == 0) { "docker ${args.joinToString(" ")} failed: $output" }

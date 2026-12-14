@@ -1,0 +1,80 @@
+# Detekt configuration (layered on top of default-detekt-config.yml).
+# Formatting is already enforced by ktlint; keep Detekt focused on correctness, complexity, exceptions, and maintainability.
+style:
+  MaxLineLength:
+    active: false
+  MagicNumber:
+    active: false
+  ReturnCount:
+    active: false
+  LoopWithTooManyJumpStatements:
+    active: false
+  ThrowsCount:
+    active: false
+  StringShouldBeRawString:
+    active: false
+  DestructuringDeclarationWithTooManyEntries:
+    active: false
+  # Reactor's completion type is Mono<Void> (public API of kirc-reactor)
+  ForbiddenVoid:
+    ignoreUsageInGenerics: true
+
+naming:
+  # backticked test names; the default excludes cover src/test but not the resourceTest source set
+  FunctionNaming:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+complexity:
+  TooManyFunctions:
+    active: false
+  # tests only: test helpers take whatever the scenario needs
+  LongParameterList:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+  LongMethod:
+    allowedLines: 100
+    excludes:
+      - "**/test/**"
+  CyclomaticComplexMethod:
+    allowedComplexity: 25
+    excludes:
+      - "**/test/**"
+  LargeClass:
+    excludes:
+      - "**/test/**"
+
+exceptions:
+  TooGenericExceptionCaught:
+    active: false
+  # tests only: tests inspect caught exceptions
+  InstanceOfCheckForException:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+potential-bugs:
+  # `!!` marks invariants (a regex group that matched, a value checked just before): checkNotNull would throw the same,
+  # but compiles to a branch that can never be taken, which coverage then reports as uncovered
+  UnsafeCallOnNullableType:
+    active: false
+
+performance:
+  # tests only: tests pass option arrays to the vararg API
+  SpreadOperator:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+coroutines:
+  # tests only: tests run blocking work on Dispatchers.IO
+  InjectDispatcher:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
+kirc:
+  TestFunctionReturnUnit:
+    active: true

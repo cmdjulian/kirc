@@ -17,7 +17,7 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
     private data class Resource(val type: String, val name: String)
 
     companion object {
-        private val SCOPE = Regex("(?<type>[^:]+):(?<name>.*):(?<actions>[^:]*)", RegexOption.DOT_MATCHES_ALL)
+        private val SCOPE_PATTERN = Regex("(?<type>[^:]+):(?<name>.*):(?<actions>[^:]*)", RegexOption.DOT_MATCHES_ALL)
 
         /** `registry:catalog:*`, needed to list repositories. */
         val CATALOG: Scope = Scope("registry", "catalog", listOf("*"))
@@ -40,7 +40,7 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
 
         /** `type:name:actions`; the type ends at the first `:`, the actions start after the last one. */
         private fun parseOrNull(scope: String): Scope? {
-            val match = SCOPE.matchEntire(scope) ?: return null
+            val match = SCOPE_PATTERN.matchEntire(scope) ?: return null
             val actions = match.groups["actions"]!!.value.split(',').filter { it.isNotEmpty() }
             return Scope(match.groups["type"]!!.value, match.groups["name"]!!.value, actions)
         }

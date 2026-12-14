@@ -52,6 +52,8 @@ class LoginCommandTest {
     private class FakeRegistry(val valid: Credentials? = null) {
         val attempts = mutableListOf<Credentials>()
 
+        // the signature LoginCommand's verify takes; the fake answers the same with and without --insecure
+        @Suppress("UnusedParameter", "RedundantSuspendModifier")
         suspend fun verify(registry: Registry, creds: Credentials, insecure: Boolean) {
             attempts += creds
             if (creds != valid) throw UnauthorizedException("GET https://${registry.value}/v2/: 401 Unauthorized")

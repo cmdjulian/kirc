@@ -13,7 +13,7 @@ class WatchdogTest {
             val thrown = CountDownLatch(1)
             val failing = Watched {
                 thrown.countDown()
-                throw IllegalStateException("body close failed on a broken connection")
+                error("body close failed on a broken connection")
             }
             watchdog.register(failing)
             thrown.await(5, TimeUnit.SECONDS).shouldBeTrue()

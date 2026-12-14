@@ -1,19 +1,19 @@
 [![](https://jitpack.io/v/cmdjulian/kirc.svg)](https://jitpack.io/#cmdjulian/kirc)
 [![Maven Central](https://img.shields.io/maven-central/v/de.cmdjulian.kirc/kirc)](https://central.sonatype.com/artifact/de.cmdjulian.kirc/kirc)
 [![Build](https://github.com/cmdjulian/kirc/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cmdjulian/kirc/actions/workflows/build.yml)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=coverage)](https://sonarcloud.io/summary/new_code?id=cmdjulian/kirc)
+[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=cmdjulian_kirc)
+[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=cmdjulian_kirc&metric=coverage)](https://sonarcloud.io/component_measures?id=cmdjulian_kirc&metric=coverage)
 
 # kirc – (k)container image registry client
 
-<img align="left" src="./logo.png" alt="kirc" width="170" />
+<img align="left" src="./docs/assets/logo.png" alt="kirc" width="170" />
 
 **kirc** is a **fast, standalone container image CLI** (built for both humans and AI agents) and an **OCI / Docker registry client library** for the JVM (Kotlin & Java 25+ via blocking, DSL, coroutines, or Project Reactor). It speaks the [OCI Distribution Spec 1.1](https://github.com/opencontainers/distribution-spec), supports both OCI and Docker schema 2 images, and matches Docker CLI behavior for reference normalization, authentication (`config.json` and credential helpers), transfers, and `docker save` / `docker load` archives.
 
 <br clear="left" />
 
 ```shell
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh
 kirc dive postgres:17
 ```
 
@@ -102,7 +102,7 @@ brew install cmdjulian/tap/kirc                                                 
 scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
 mise use -g ubi:cmdjulian/kirc                                                          # Linux / macOS / Windows (mise)
 docker run --rm cmdjulian/kirc inspect docker.io/library/alpine                         # container image (Docker Hub)
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh   # native binary → /usr/local/bin/kirc
 sudo kirc update                                                                        # self-update from GitHub Releases
 ```
 

@@ -457,18 +457,20 @@ internal object CliTables {
                         val createdCell = gray(formatHistoryTimestamp(h.created))
                         if (!h.emptyLayer && layerIdx < data.layers.size) {
                             val layer = data.layers[layerIdx]
-                            row(
-                                *layerRowCells(
-                                    stepCell = if (appStartIdx != null) stageCell else null,
-                                    stepLabel = gray(h.index.toString()),
-                                    createdLabel = createdCell,
-                                    layer = layer,
-                                    cumulativeBytes = cumulativeBytes,
-                                    totalLayersBytes = totalLayersBytes,
-                                    color = barColors[layerIdx % barColors.size],
-                                    command = h.command.ifEmpty { "-" },
-                                ),
-                            )
+                            row {
+                                cellsFrom(
+                                    layerRowCells(
+                                        stepCell = if (appStartIdx != null) stageCell else null,
+                                        stepLabel = gray(h.index.toString()),
+                                        createdLabel = createdCell,
+                                        layer = layer,
+                                        cumulativeBytes = cumulativeBytes,
+                                        totalLayersBytes = totalLayersBytes,
+                                        color = barColors[layerIdx % barColors.size],
+                                        command = h.command.ifEmpty { "-" },
+                                    ),
+                                )
+                            }
                             cumulativeBytes += layer.sizeBytes
                             layerIdx++
                         } else {
@@ -483,23 +485,25 @@ internal object CliTables {
                                 add(emptyBar)
                                 add(gray(h.command.ifEmpty { "-" }))
                             }
-                            row(*cells.toTypedArray())
+                            row { cellsFrom(cells) }
                         }
                     }
                     while (layerIdx < data.layers.size) {
                         val layer = data.layers[layerIdx]
-                        row(
-                            *layerRowCells(
-                                stepCell = if (appStartIdx != null) gray("-") else null,
-                                stepLabel = gray("-"),
-                                createdLabel = gray("-"),
-                                layer = layer,
-                                cumulativeBytes = cumulativeBytes,
-                                totalLayersBytes = totalLayersBytes,
-                                color = barColors[layerIdx % barColors.size],
-                                command = gray("-"),
-                            ),
-                        )
+                        row {
+                            cellsFrom(
+                                layerRowCells(
+                                    stepCell = if (appStartIdx != null) gray("-") else null,
+                                    stepLabel = gray("-"),
+                                    createdLabel = gray("-"),
+                                    layer = layer,
+                                    cumulativeBytes = cumulativeBytes,
+                                    totalLayersBytes = totalLayersBytes,
+                                    color = barColors[layerIdx % barColors.size],
+                                    command = gray("-"),
+                                ),
+                            )
+                        }
                         cumulativeBytes += layer.sizeBytes
                         layerIdx++
                     }
@@ -539,10 +543,11 @@ internal object CliTables {
                 add(bold("Distribution"))
                 add(bold("Command"))
             }
-            row(*headers.toTypedArray())
+            row { cellsFrom(headers) }
         }
     }
 
+    @Suppress("LongParameterList") // the cells of one table row, passed by name at both call sites
     private fun layerRowCells(
         stepCell: Any?,
         stepLabel: Any,
@@ -552,7 +557,7 @@ internal object CliTables {
         totalLayersBytes: Long,
         color: TextStyle,
         command: Any,
-    ): Array<Any> {
+    ): List<Any> {
         val pctText = String.format(Locale.US, "%5.1f%%", layer.sizeBytes * 100.0 / totalLayersBytes)
         val bar = renderWaterfallBar(cumulativeBytes, layer.sizeBytes, totalLayersBytes, color)
         return buildList {
@@ -565,7 +570,7 @@ internal object CliTables {
             add(pctText)
             add(bar)
             add(command)
-        }.toTypedArray()
+        }
     }
 
     private fun formatHistoryTimestamp(raw: String): String {

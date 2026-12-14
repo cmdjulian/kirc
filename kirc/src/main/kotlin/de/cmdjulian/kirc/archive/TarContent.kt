@@ -33,6 +33,7 @@ import kotlin.concurrent.withLock
  * @property head the first bytes of its data, at least [Compression.MAGIC_SIZE] if it is that large
  * @property sparse whether it is a GNU sparse file, which is indexed (so it can be named) but cannot be read
  */
+@Suppress("LongParameterList") // a plain record of the tar index
 internal class TarEntry(
     val name: String,
     val size: Long,
