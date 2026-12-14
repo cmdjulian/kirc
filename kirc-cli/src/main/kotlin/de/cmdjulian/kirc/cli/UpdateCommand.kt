@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import de.cmdjulian.kirc.KircVersion
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerialName
@@ -83,6 +84,7 @@ internal class UpdateCommand(
     private val targetResolver: () -> SelfUpdateTarget = ::resolveSelfUpdateTarget,
     private val writableChecker: (SelfUpdateTarget) -> Boolean = ::isTargetWritable,
     private val interactiveConsole: Boolean = System.console() != null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CoreSuspendingCliktCommand(name = "update") {
     private val checkOnly: Boolean by option("--check", help = "Check if a newer version is available without updating").flag()
     private val includePrereleases: Boolean by option(
@@ -113,7 +115,7 @@ internal class UpdateCommand(
             .connectTimeout(Duration.ofSeconds(15))
             .build()
 
-        val release = runInterruptible(Dispatchers.IO) {
+        val release = runInterruptible(ioDispatcher) {
             fetchTargetRelease(http, githubApiBase, currentVersion, allowPre)
         }
         val latestVersion = release.tagName.removePrefix("v").removePrefix("V")
@@ -161,7 +163,7 @@ internal class UpdateCommand(
         val effectiveQuiet = quiet || globalConfig().quiet
         val showProgress = !effectiveQuiet && !isJsonOutput()
 
-        runInterruptible(Dispatchers.IO) {
+        runInterruptible(ioDispatcher) {
             downloadAndReplace(http, asset, checksumAsset, target, currentVersion, showProgress, interactiveConsole)
         }
 
@@ -322,6 +324,7 @@ private fun releaseApiError(status: Int, url: String): CliExecutionError = when 
     else -> CliExecutionError("GitHub API request failed with HTTP $status ($url)")
 }
 
+@Suppress("LongParameterList") // the release assets, the target and how to show progress
 private fun downloadAndReplace(
     http: HttpClient,
     asset: GitHubAsset,
@@ -568,6 +571,7 @@ private fun moveLockedTarget(tempFile: Path, target: SelfUpdateTarget, cause: IO
     }
 }
 
+@Suppress("LongParameterList") // the asset, the target file and how to show progress
 private fun downloadToTempFile(
     http: HttpClient,
     asset: GitHubAsset,
@@ -631,7 +635,7 @@ internal data class Semver(val major: Long, val minor: Long, val patch: Long, va
             val major = match.groupValues[1].toLongOrNull() ?: return null
             val minor = match.groupValues[2].toLongOrNull() ?: 0L
             val patch = match.groupValues[3].toLongOrNull() ?: 0L
-            val pre = match.groupValues[4].takeIf { it.isNotEmpty() }?.split('.') ?: emptyList()
+            val pre = match.groupValues[4].takeIf { it.isNotEmpty() }?.split('.').orEmpty()
             return Semver(major, minor, patch, pre)
         }
 

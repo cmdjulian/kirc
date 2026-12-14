@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
  * phase spinner) and prints a finished blob once above them; when redirected (`console = false`), prints one line per
  * completed/existing/mounted blob.
  */
+@Suppress("LongParameterList") // rendering settings with defaults, passed by name
 internal class ProgressRenderer(
     private val quiet: Boolean,
     private val console: Boolean = System.console() != null,
