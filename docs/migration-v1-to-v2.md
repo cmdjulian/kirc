@@ -276,7 +276,7 @@ The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`D
 
 | 1.x pattern | 2.0 |
 |---|---|
-| A factory-built client per registry, with `url`, `skipTlsVerify` and `timeout` | one `RegistryClient` for all registries: `credentials(host, Credentials.basic(…))` per registry, `JdkHttpTransport.builder().insecureSkipTlsVerify(…).connectTimeout(…)`, `RegistryHosts` for non-default endpoints; make it a long-lived (singleton) object and `close()` it on shutdown |
+| A factory-built client per registry, with `url`, `skipTlsVerify` and `timeout` | one `RegistryClient` for all registries: one `credentials(CredentialProvider.of(mapOf(Registry(host) to Credentials.basic(…), …)))` (each `credentials(…)` call replaces the one before; `CredentialProvider.chain` adds `dockerConfig()` etc.), `JdkHttpTransport.builder().insecureSkipTlsVerify(…).connectTimeout(…)`, `RegistryHosts` for non-default endpoints; make it a long-lived (singleton) object and `close()` it on shutdown |
 | Gzip an uploaded archive yourself, then `client.upload(repo, ref, tar)` | `client.images().push(reference, archivePath)`: the `Path` is read in place, gzip and zstd are detected, uncompressed layers are gzip-compressed on push |
 | Return `client.download(repo, ref)` as a download (e.g. an HTTP response body) | stream into the response: `client.images().export(reference, outputStream)` (e.g. Spring's `StreamingResponseBody`), or export to a temporary `Path` |
 | Read labels or the tag of an uploaded archive with `ImageExtractor(path, isGzipped).metadata(platform)` | `ImageArchive.open(path).use { it.metadata(platform) }`: `repoTags`, `config.parsed.config?.labels`; catch `PlatformNotFoundException`, `CorruptArchiveException` |

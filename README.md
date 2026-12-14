@@ -311,15 +311,22 @@ In Java: `ReactiveRegistryClient client = KircReactor.reactive(RegistryClient.cr
 
 ### Authentication & Docker Config
 
-Credentials are resolved per registry via `CredentialProvider`:
+Credentials are resolved per registry via one `CredentialProvider`. Each `credentials(...)` / `dockerCredentials()` call
+on the builder replaces the one before, so combine several sources into one provider:
 
 ```kotlin
 RegistryClient.builder()
-    .dockerCredentials()
-    .credentials("registry.example.com", Credentials.basic("user", "secret"))
-    .credentials(CredentialProvider.chain(myProvider, CredentialProvider.dockerConfig()))
+    .credentials(
+        CredentialProvider.chain(
+            CredentialProvider.of(mapOf(Registry("registry.example.com") to Credentials.basic("user", "secret"))),
+            myProvider,
+            CredentialProvider.dockerConfig(),
+        ),
+    )
     .build()
 ```
+
+With `kirc-kotlin`, `RegistryClient { credentials { registry(...); dockerConfig() } }` combines them the same way.
 
 - Supports `Anonymous`, `Basic`, `IdentityToken` (OAuth refresh token), and `RegistryToken` (Bearer). `toString()` masks secrets.
 - Automatically handles `/v2/` challenges (`Basic` / `Bearer` per RFC 7235), caches tokens per scope, refreshes expired tokens, and retries a `401` once.

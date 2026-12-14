@@ -804,7 +804,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun transport(transport: HttpTransport): Builder = apply { this.transport = transport }
 
-        /** Where credentials come from; anonymous by default. */
+        /**
+         * Where credentials come from; anonymous by default. Each `credentials` / [dockerCredentials] call replaces the
+         * source set before; combine several with [CredentialProvider.chain] and [CredentialProvider.of].
+         */
         public fun credentials(provider: CredentialProvider): Builder = apply { credentials = provider }
 
         /** The same [credentials] for every registry. */
