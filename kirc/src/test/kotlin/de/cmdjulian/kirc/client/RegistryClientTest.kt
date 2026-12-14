@@ -886,6 +886,35 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a failed upload cancels the session of the last Location`() {
+        route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(202, "", "Location" to "/upload/first", "Range" to "0-0") }
+        route("PATCH", "/upload/first") {
+            val size = it.requestBody.readAllBytes().size
+            it.respond(202, "", "Location" to "/upload/moved?token=abc", "Range" to "0-${size - 1}")
+        }
+        route("PATCH", "/upload/moved") {
+            it.requestBody.readAllBytes()
+            it.respond(500)
+        }
+        route("DELETE", "/upload/first") { it.respond(404) }
+        route("DELETE", "/upload/moved") { it.respond(204) }
+
+        // streamed: the digest of the content is not the one declared
+        shouldThrow<DigestMismatchException> {
+            client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(Random.nextBytes(1000)) }, null, Digest.of(byteArrayOf(1))))
+        }
+        requests("DELETE", "/upload/moved").single().uri.rawQuery shouldBe "token=abc"
+        requests("DELETE", "/upload/first").shouldBeEmpty()
+
+        // chunked: the second chunk fails
+        shouldThrow<UnexpectedStatusException> {
+            client { chunkSize(500) }.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(ByteArray(1000)) }, 1000, null))
+        }
+        requests("DELETE", "/upload/moved") shouldHaveSize 2
+        requests("DELETE", "/upload/first").shouldBeEmpty()
+    }
+
+    @Test
     fun `a registry reporting another digest is a mismatch`() {
         route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(202, "", "Location" to "/upload") }
         route("PATCH", "/upload") {
