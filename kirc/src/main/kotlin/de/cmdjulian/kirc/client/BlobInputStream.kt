@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.RequestTimeoutException
 import de.cmdjulian.kirc.model.DigestingInputStream
 import de.cmdjulian.kirc.transport.HttpResponse
+import java.io.EOFException
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.util.concurrent.locks.ReentrantLock
@@ -60,7 +61,13 @@ internal class BlobInputStream(
                 ContentRange.parse(opened.headers["Content-Range"])?.takeIf { it.first == position }
                     ?: throw NetworkException("$description: unexpected Content-Range ${opened.headers["Content-Range"]}")
             } else {
-                if (position > 0) opened.body.skipNBytes(position)
+                if (position > 0) {
+                    try {
+                        opened.body.skipNBytes(position)
+                    } catch (e: EOFException) {
+                        throw NetworkException("$description: body ended before offset $position", e)
+                    }
+                }
                 null
             }
         } catch (e: Throwable) {
