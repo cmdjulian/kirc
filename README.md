@@ -93,7 +93,7 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 `kirc` is designed to be safe and predictable for LLM agents and scripts:
 - **`--json`** (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on `stdout` and structured error objects (`error`, `message`, `hint`, `exitCode`) on `stderr`.
 - **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
-- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` interrupted).
+- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` on `SIGINT`, `143` on `SIGTERM`).
 - **Agent skill**: drop [`docs/SKILL.md`](docs/SKILL.md) (or `.agents/skills/kirc/SKILL.md`) into your coding agent setup.
 
 ### Install

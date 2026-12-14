@@ -18,15 +18,21 @@ import kotlin.time.Duration.Companion.seconds
 internal val SHUTDOWN_GRACE_PERIOD: Duration = 5.seconds
 
 /**
- * Registers a JVM shutdown hook that cancels [job] on SIGINT/SIGTERM and waits up to [gracePeriod] for it to complete.
+ * Registers a JVM shutdown hook that cancels [job] on SIGINT/SIGTERM and waits up to [gracePeriod] for it to complete,
+ * then calls [onInterrupted] if the job was still running when the signal came (to report the interruption).
  *
  * Without it the JVM halts right after its hooks ran, so the command's threads never unwind and the `finally` / `use`
  * blocks that delete spool files, prefetch directories and partial layouts never run. Cancelling the job interrupts
  * the virtual threads blocked in kirc calls, so that cleanup finishes before the hook returns. The returned hook must
  * be removed with [Runtime.removeShutdownHook] once the command finished normally.
  */
-internal fun cancelOnShutdown(job: Job, gracePeriod: Duration = SHUTDOWN_GRACE_PERIOD): Thread {
-    val hook = Thread({ cancelAndAwait(job, gracePeriod) }, "kirc-shutdown")
+internal fun cancelOnShutdown(job: Job, gracePeriod: Duration = SHUTDOWN_GRACE_PERIOD, onInterrupted: () -> Unit = {}): Thread {
+    val hook = Thread({
+        if (!job.isCompleted) {
+            val _ = cancelAndAwait(job, gracePeriod)
+            onInterrupted()
+        }
+    }, "kirc-shutdown")
     Runtime.getRuntime().addShutdownHook(hook)
     return hook
 }

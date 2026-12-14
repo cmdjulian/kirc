@@ -203,7 +203,8 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
   only that entry is replaced; BuildKit attestations of the replaced image are dropped.
-- **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted.
+- **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted
+  by `SIGINT`, `143` stopped by `SIGTERM` (with `--json` both write an `interrupted` error).
   - `--json` (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on stdout and structured JSON error objects (`error`, `message`, `hint`, `exitCode`) on stderr.
   - `-q` / `--quiet` (global or per-command) suppresses progress output; `--no-input` (global) fails fast instead of blocking on interactive prompts; `--dry-run` previews mutating/destructive operations.
   - See [`docs/SKILL.md`](../docs/SKILL.md) for the agent skill reference.
