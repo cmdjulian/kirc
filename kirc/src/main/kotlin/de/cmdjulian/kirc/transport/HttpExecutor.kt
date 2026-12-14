@@ -243,7 +243,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         val timeout = settings.responseTimeout?.takeIf { watchdog != null }
         val outcome = AtomicReference<Result<HttpResponse>>()
         val done = CountDownLatch(1)
-        val pending = PendingExchange(timeout?.toNanos() ?: Long.MAX_VALUE) { exchange ->
+        val pending = PendingExchange(timeout?.saturatedNanos() ?: Long.MAX_VALUE) { exchange ->
             val body = if (timeout != null) tracked(request.body, exchange) else request.body
             outcome.set(runCatching { transport.execute(HttpRequest(request.method, request.uri, request.headers, body)) })
             done.countDown()
@@ -434,7 +434,12 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * @throws IllegalStateException if the executor is closed
      */
     private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse {
-        val body = ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        val body = try {
+            ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        } catch (e: RuntimeException) {
+            response.close()
+            throw e
+        }
         openBodies.add(body)
         // close() may have run between the add and here; it either aborted the body already or we do it now
         if (closed.get()) {

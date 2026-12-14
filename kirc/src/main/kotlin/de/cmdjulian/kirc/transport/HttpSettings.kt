@@ -34,3 +34,11 @@ internal data class HttpSettings(
         }
     }
 }
+
+/**
+ * This duration in nanoseconds, [Long.MAX_VALUE] (practically forever) if it does not fit in a `long` (beyond about
+ * 292 years, e.g. `ChronoUnit.FOREVER`), where [Duration.toNanos] would throw an `ArithmeticException`.
+ */
+internal fun Duration.saturatedNanos(): Long = if (this > MAX_NANOS) Long.MAX_VALUE else toNanos()
+
+private val MAX_NANOS: Duration = Duration.ofNanos(Long.MAX_VALUE)
