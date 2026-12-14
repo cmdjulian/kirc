@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- The install script moved to `scripts/install.sh`: install with
+  `curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh` (the old
+  `main/install.sh` URL no longer exists)
+- JitPack builds with JDK 25 (`jitpack.yml`), the project's baseline
 - The CLI moved from `samples/native-cli` to `kirc-cli` (Gradle project `:kirc-cli`, package `de.cmdjulian.kirc.cli`)
   and has its own [README](kirc-cli/README.md); the release assets are unchanged
 - The migration guide describes general 1.x → 2.0 recipes instead of individual applications

@@ -11,7 +11,7 @@ usage() {
 Install the kirc CLI binary into /usr/local/bin/kirc.
 
 Usage:
-  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh
+  curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh
 
 Options (pass via `sh -s -- ...`):
   -v, --version <tag>   Install a specific release tag (e.g. v2.0.0 or v2.0.0-RC3)
@@ -94,14 +94,14 @@ fi
 if [ ! -d "$INSTALL_DIR" ]; then
   if ! mkdir -p "$INSTALL_DIR" 2>/dev/null; then
     echo "kirc install: cannot create $INSTALL_DIR; re-run with sudo:" >&2
-    echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh" >&2
+    echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo sh" >&2
     exit 1
   fi
 fi
 
 if [ ! -w "$INSTALL_DIR" ]; then
   echo "kirc install: $INSTALL_DIR is not writable; re-run with sudo:" >&2
-  echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | sudo sh" >&2
+  echo "  curl -fsSL https://raw.githubusercontent.com/$REPO/main/scripts/install.sh | sudo sh" >&2
   exit 1
 fi
 

@@ -16,7 +16,7 @@ brew install cmdjulian/tap/kirc                                                 
 scoop bucket add cmdjulian https://github.com/cmdjulian/scoop-bucket && scoop install kirc  # Windows (Scoop)
 mise use -g ubi:cmdjulian/kirc                                                              # Linux / macOS / Windows (mise)
 docker run --rm cmdjulian/kirc inspect docker.io/library/alpine                             # container image (Docker Hub)
-curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/install.sh | sudo sh       # → /usr/local/bin/kirc
+curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh       # → /usr/local/bin/kirc
 kirc update                                                                                 # self-update later (sudo if needed)
 ```
 

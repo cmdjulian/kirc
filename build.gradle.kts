@@ -101,7 +101,7 @@ subprojects {
             configure<DetektExtension> {
                 buildUponDefaultConfig = true
                 parallel = true
-                config.setFrom(rootProject.files("detekt.yml"))
+                config.setFrom(rootProject.files("config/detekt/detekt.yml"))
                 val baselineFile = project.file("detekt-baseline.xml")
                 if (baselineFile.exists()) {
                     baseline.set(baselineFile)

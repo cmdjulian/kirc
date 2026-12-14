@@ -93,6 +93,8 @@ packagers:
     active: ALWAYS
     formulaName: kirc
     multiPlatform: true
+    # the multi-platform formula template (relative to the base directory, the repository root)
+    templateDirectory: config/jreleaser/distributions/kirc/brew
     repository:
       owner: cmdjulian
       name: homebrew-tap
