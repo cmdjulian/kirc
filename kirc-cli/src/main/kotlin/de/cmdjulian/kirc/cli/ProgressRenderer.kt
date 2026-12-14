@@ -2,14 +2,20 @@ package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
+import java.io.File
 import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Renders [ProgressEvent]s to [out]. On an interactive TTY (`console = true`), draws a throttled ANSI progress bar
+ * Renders [ProgressEvent]s to [out] (stderr). On an interactive TTY (`console = true`, by default whether stderr is a
+ * terminal, see [isStderrTerminal]), draws a throttled ANSI progress bar
  * per in-flight blob (at most [maxLiveLines] lines including a live footer with blob count, transferred bytes, and
  * phase spinner) and prints a finished blob once above them; when redirected (`console = false`), prints one line per
  * completed/existing/mounted blob.
@@ -17,7 +23,7 @@ import java.util.concurrent.atomic.AtomicLong
 @Suppress("LongParameterList") // rendering settings with defaults, passed by name
 internal class ProgressRenderer(
     private val quiet: Boolean,
-    private val console: Boolean = System.console() != null,
+    private val console: Boolean = isStderrTerminal(),
     private val out: PrintStream = System.err,
     private val maxLiveLines: Int = DEFAULT_MAX_LIVE_LINES,
     private val transferringLabel: String = "transferring...",
@@ -320,3 +326,31 @@ internal class ProgressRenderer(
         }
     }
 }
+
+/**
+ * Whether this process's stderr, where progress is written, is a terminal. [System.console] does not tell: it looks at
+ * stdin and stdout, so `kirc copy ... 2> copy.log` from an interactive shell would get live ANSI frames in the log.
+ *
+ * On Linux this reads where `/proc/self/fd/2` points to (a `/dev/pts/N` or `/dev/ttyN` device), elsewhere on Unix it
+ * asks `sh -c '[ -t 2 ]'` with stderr inherited; on Windows (neither available) it falls back to [System.console].
+ */
+internal fun isStderrTerminal(): Boolean {
+    val fd = Path.of("/proc/self/fd/2")
+    if (Files.exists(fd, LinkOption.NOFOLLOW_LINKS)) {
+        val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull() ?: return false
+        return target.startsWith("/dev/pts/") || target.startsWith("/dev/tty") || target == "/dev/console"
+    }
+    if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) return System.console() != null
+    return runCatching {
+        val process = ProcessBuilder("sh", "-c", "[ -t 2 ]")
+            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
+        val exited = process.waitFor(STDERR_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        if (!exited) process.destroyForcibly()
+        exited && process.exitValue() == 0
+    }.getOrDefault(false)
+}
+
+private const val STDERR_PROBE_TIMEOUT_SECONDS = 5L
