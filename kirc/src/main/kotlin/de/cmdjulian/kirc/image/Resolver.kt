@@ -195,7 +195,13 @@ internal class Resolver(private val reader: ContentReader) {
 
                 is ImageManifest -> (listOf(parsed.config) + parsed.layers)
                     .filterNot { MediaTypes.isNonDistributable(it.mediaType) }
-                    .forEach { blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null)) }
+                    .forEach {
+                        // every transfer needs the real size (uploads, tar entries, verification); reject it once here
+                        if (it.size < 0) {
+                            throw InvalidManifestException("blob ${it.digest} in ${descriptor.digest} has a negative size: ${it.size}")
+                        }
+                        blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null))
+                    }
             }
             // the descriptor's media type wins over a missing or generic Content-Type
             add(
