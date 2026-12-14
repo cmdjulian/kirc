@@ -92,6 +92,6 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
                 Files.write(directory.resolve(digest.hex), bytes)
             }
         }
-        Files.writeString(directory.resolve("version"), "Directory Transport Version 1.1\n")
+        Files.writeString(directory.resolve("version"), "Directory Transport Version: 1.1\n")
     }
 }
