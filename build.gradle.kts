@@ -208,6 +208,7 @@ subprojects {
                 }
             }
             tasks.named("check") { dependsOn(kdocCheck) }
+            kdocCheck.configure { dependsOn(":buildChecksTest") }
 
             apply(plugin = "maven-publish")
 
@@ -333,6 +334,14 @@ tasks.register("verifyAll") {
     dependsOn(allprojects.map { p -> p.tasks.matching { it.name in verifyAllTasks } })
 }
 
+// unit tests of BuildChecks, the helpers of kdocCheck and reflectionGuard (which depend on it): a guard that misreads the
+// metadata or the sources would pass silently
+tasks.register("buildChecksTest") {
+    group = "verification"
+    description = "Checks the helpers of kdocCheck and reflectionGuard against sample inputs."
+    doLast { BuildChecks.selfTest() }
+}
+
 /**
  * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
  * native-image tracing agent, `reflectionGuard` fails if the recorded reachability metadata (reflection, JNI, proxies,
@@ -412,7 +421,7 @@ fun Project.reflectionGuard() {
     tasks.register("reflectionGuard") {
         group = "verification"
         description = "Fails if the tests under the tracing agent record reachability metadata for kirc's main code."
-        dependsOn(agentTest)
+        dependsOn(agentTest, ":buildChecksTest")
         inputs.dir(agentOutput)
         doLast {
             val files = agentOutput.get().asFile.walk().filter { it.isFile && it.name.endsWith(".json") }.toList()
@@ -451,8 +460,10 @@ fun Project.reflectionGuard() {
 // a task action calling a script function captures the script, which the configuration cache cannot store.
 object BuildChecks {
     /**
-     * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, proxy `interfaces`) with their
-     * entries; parameter types, conditions and resources are not classes the metadata is for.
+     * The classes the tracing agent's metadata [json] names (`name`/`type` of entries, the interfaces of a dynamic proxy)
+     * with their entries; parameter types, conditions and resources are not classes the metadata is for. A proxy is
+     * `{"type": {"proxy": [...]}}` in GraalVM 23+'s reachability-metadata.json and `{"interfaces": [...]}` in the older
+     * proxy-config.json.
      */
     fun recordedClasses(json: Any?): List<Pair<String, Map<*, *>>> = when (json) {
         is List<*> -> json.flatMap { recordedClasses(it) }
@@ -461,12 +472,39 @@ object BuildChecks {
             when {
                 key in setOf("parameterTypes", "condition", "resources", "bundles", "globs", "lambda") -> emptyList()
                 (key == "name" || key == "type") && value is String -> listOf(value to json)
-                key == "interfaces" && value is List<*> -> value.filterIsInstance<String>().map { it to json }
+                (key == "proxy" || key == "interfaces") && value is List<*> -> value.filterIsInstance<String>().map { it to json }
                 else -> recordedClasses(value)
             }
         }
 
         else -> emptyList()
+    }
+
+    /** Fails with the differences if [recordedClasses] misreads the sample metadata of the tracing agent. */
+    fun selfTest() {
+        fun names(json: String) = recordedClasses(groovy.json.JsonSlurper().parseText(json)).map { it.first }
+        val failures = mutableListOf<String>()
+        fun expect(case: String, actual: List<String>, expected: List<String>) {
+            if (actual != expected) failures += "$case: expected $expected, got $actual"
+        }
+        // GraalVM 23+ (reachability-metadata.json): a dynamic proxy is a `type` object listing its interfaces
+        expect(
+            "reachability-metadata.json",
+            names(
+                """
+                {"reflection": [
+                  {"type": "de.cmdjulian.kirc.A", "allDeclaredFields": true},
+                  {"type": {"proxy": ["de.cmdjulian.kirc.Iface", "java.io.Closeable"]}},
+                  {"condition": {"typeReached": "de.cmdjulian.kirc.C"}, "type": "de.cmdjulian.kirc.B"}
+                ], "resources": [{"glob": "de/cmdjulian/kirc/r.txt"}]}
+                """,
+            ),
+            listOf("de.cmdjulian.kirc.A", "de.cmdjulian.kirc.Iface", "java.io.Closeable", "de.cmdjulian.kirc.B"),
+        )
+        // older agents: proxy-config.json and reflect-config.json
+        expect("proxy-config.json", names("""[{"interfaces": ["de.cmdjulian.kirc.Old"]}]"""), listOf("de.cmdjulian.kirc.Old"))
+        expect("reflect-config.json", names("""[{"name": "de.cmdjulian.kirc.R", "allDeclaredFields": true}]"""), listOf("de.cmdjulian.kirc.R"))
+        if (failures.isNotEmpty()) throw GradleException("BuildChecks.recordedClasses:\n" + failures.joinToString("\n") { "  $it" })
     }
 
     /**
