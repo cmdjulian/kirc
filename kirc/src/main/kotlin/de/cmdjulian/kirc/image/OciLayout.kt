@@ -142,7 +142,8 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
             val existing = if (Files.exists(indexFile)) ImageIndex.parse(Files.readAllBytes(indexFile)) else null
             val name = reference.toString()
             val annotations = buildMap {
-                putAll(root.annotations)
+                // the source's own names are stale: the image is named after [reference] only
+                putAll(root.annotations - Annotations.REF_NAME - Annotations.CONTAINERD_IMAGE_NAME)
                 put(Annotations.CONTAINERD_IMAGE_NAME, name)
                 reference.tag?.let { put(Annotations.REF_NAME, it.value) }
             }

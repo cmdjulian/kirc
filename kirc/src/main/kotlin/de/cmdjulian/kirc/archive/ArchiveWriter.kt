@@ -208,7 +208,8 @@ internal class ArchiveWriter(
             val fullName = saved?.fullName ?: image.reference.toString()
             val tag = if (saved != null) saved.tag else image.reference.tag
             val annotations = buildMap {
-                putAll(image.graph.root.annotations)
+                // the source's own names are stale: the image is named after the reference only
+                putAll(image.graph.root.annotations - Annotations.REF_NAME - Annotations.CONTAINERD_IMAGE_NAME)
                 put(Annotations.CONTAINERD_IMAGE_NAME, fullName)
                 tag?.let { put(Annotations.REF_NAME, it.value) }
             }
