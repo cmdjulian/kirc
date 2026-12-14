@@ -189,10 +189,14 @@ if curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
   else
     actual=""
   fi
-  if [ -n "$actual" ] && [ "$expected" != "$actual" ]; then
+  if [ -z "$actual" ]; then
+    echo "kirc install: warning: neither sha256sum nor shasum found, the download is not checked against its SHA-256" >&2
+  elif [ "$expected" != "$actual" ]; then
     echo "kirc install: SHA-256 mismatch (expected $expected, got $actual)" >&2
     exit 1
   fi
+else
+  echo "kirc install: warning: $SHA_URL not found, the download is not checked against its SHA-256" >&2
 fi
 
 TAG="${URL%/*}"
