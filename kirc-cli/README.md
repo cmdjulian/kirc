@@ -156,7 +156,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex (`--dry-run`, `--json`) |
 | `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
 | `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers (`--dry-run`, `--json`) |
-| `index create` | Builds a multi-platform OCI index from single-platform images (`--dry-run`, `--json`) |
+| `index create` | Builds a multi-platform OCI index from images and indexes; multi-platform sources contribute all their manifests, `--platform` selects some, a platform may come from one source only (`--dry-run`, `--json`) |
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`) |
 | `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |
 | `update` | Self-update from GitHub Releases (`--check`, `--json`) |

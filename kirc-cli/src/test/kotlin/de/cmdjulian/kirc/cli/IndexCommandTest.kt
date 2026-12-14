@@ -1,14 +1,19 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.Manifest
+import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldNotBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -68,5 +73,73 @@ class IndexCommandTest {
                 destination.manifest("app", "multi").shouldNotBeNull()
             }
         }
+    }
+
+    @Test
+    fun `index create flattens a multi-platform source into its platform manifests`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val riscv = registry.image(Platform("linux", "riscv64"))
+            registry.putManifest("app", "riscv", riscv.mediaType, registry.manifest("app", riscv.digest.toString())!!.second)
+            val amd64 = registry.image(Platform("linux", "amd64"), repository = "base")
+            val arm64 = registry.image(Platform("linux", "arm64"), repository = "base")
+            val base = ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode()
+            registry.putManifest("base", "latest", MediaTypes.OCI_INDEX, base)
+
+            IndexCommand().parse(
+                listOf("create", "${registry.authority}/app:multi", "${registry.authority}/app:riscv", "${registry.authority}/base:latest"),
+            )
+
+            val index = createdIndex(registry)
+            index.manifests shouldBe listOf(riscv, amd64, arm64)
+            // the platform manifests of the other repository are copied by digest
+            registry.manifest("app", amd64.digest.toString()).shouldNotBeNull().second.size.toLong() shouldBe amd64.size
+            registry.manifest("app", arm64.digest.toString()).shouldNotBeNull().second.size.toLong() shouldBe arm64.size
+        }
+    }
+
+    @Test
+    fun `index create --platform keeps only the selected platforms`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val amd64 = registry.image(Platform("linux", "amd64"))
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            val base = ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode()
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, base)
+
+            IndexCommand().parse(
+                listOf("create", "--platform", "linux/arm64", "${registry.authority}/app:multi", "${registry.authority}/app:latest"),
+            )
+
+            createdIndex(registry).manifests shouldBe listOf(arm64)
+        }
+    }
+
+    @Test
+    fun `index create rejects the same platform from two sources`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val amd64 = registry.image(Platform("linux", "amd64"))
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode())
+            registry.putManifest("app", "amd64", amd64.mediaType, registry.manifest("app", amd64.digest.toString())!!.second)
+
+            val error = shouldThrow<UsageError> {
+                IndexCommand().parse(
+                    listOf(
+                        "create",
+                        "${registry.authority}/app:multi",
+                        "${registry.authority}/app:latest",
+                        "${registry.authority}/app:amd64",
+                    ),
+                )
+            }
+
+            error.message.shouldNotBeNull() shouldContain "linux/amd64"
+            registry.manifest("app", "multi") shouldBe null
+        }
+    }
+
+    private fun createdIndex(registry: MiniRegistry): ImageIndex {
+        val (mediaType, bytes) = registry.manifest("app", "multi").shouldNotBeNull()
+        mediaType shouldBe MediaTypes.OCI_INDEX
+        return Manifest.parse(bytes, mediaType).shouldBeInstanceOf<ImageIndex>()
     }
 }

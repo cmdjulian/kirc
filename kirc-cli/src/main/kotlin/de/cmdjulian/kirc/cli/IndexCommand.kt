@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.multiple
@@ -9,10 +10,12 @@ import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
 
 internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
     init {
@@ -29,16 +32,48 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
+    private val platform by PlatformOptions()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
     private val destinationRaw: String by argument("DESTINATION", help = "Destination index reference")
     private val sourcesRaw: List<String> by argument("SOURCE", help = "Source image references").multiple(required = true)
 
-    override fun help(context: Context): String = "Merge multiple platform manifests into one OCI image index."
+    override fun help(context: Context): String =
+        "Merge platform manifests into one OCI image index. Multi-platform sources contribute all their manifests " +
+            "(or those of --platform); a platform may come from one source only."
+
+    /**
+     * The index entries [src] contributes: the platform manifests of an index with their own descriptors (and the
+     * attestations of the kept ones), or the single image manifest it points to, filtered by [wanted] if not empty.
+     */
+    private suspend fun sourceEntries(client: SuspendingRegistryClient, src: ImageReference, wanted: List<Platform>): List<Descriptor> {
+        fun selected(platform: Platform) = wanted.isEmpty() || platform.normalize() in wanted
+        val root = client.manifest(src)
+        val index = root.parsed as? ImageIndex
+        if (index == null) {
+            val image = client.images().resolve(src)
+            return if (selected(image.platform)) listOf(image.descriptor) else emptyList()
+        }
+        val images = client.images().resolveAll(src).filter { selected(it.platform) }.map { image ->
+            index.manifests.firstOrNull { it.digest == image.manifestDigest }?.copy(platform = image.platform) ?: image.descriptor
+        }
+        val kept = images.map { it.digest.toString() }.toSet()
+        val attestations = index.manifests.filter { it.isAttestation && it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in kept }
+        return images + attestations
+    }
+
+    /** Records that the platform of [entry] comes from [src]; a platform from two sources is a usage error. */
+    private fun claimPlatform(origins: MutableMap<Platform, ImageReference>, entry: Descriptor, src: ImageReference) {
+        if (entry.isAttestation) return
+        val key = entry.platform?.normalize() ?: return
+        val previous = origins.putIfAbsent(key, src)
+        if (previous != null) throw UsageError("platform ${key.format()} is in both $previous and $src")
+    }
 
     override suspend fun run() {
         val dest = parseRef(destinationRaw.removePrefix("docker://"))
         val sources = sourcesRaw.map { parseRef(it.removePrefix("docker://")) }
+        val wanted = platform.platforms.map { Platform.parseOrNull(it)?.normalize() ?: throw UsageError("invalid platform: $it") }
         val isJson = json || globalConfig().json
         if (dryRun) {
             if (isJson) {
@@ -63,35 +98,36 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
         val sourceCredentials = credentials.source(sources.map { it.registry }, dest.registry)
         registryClient(sourceCredentials, tls.insecure, registries).use { srcClient ->
             registryClient(credentials.destination(dest.registry), tls.insecure, registries).use { destClient ->
-                createIndex(srcClient, destClient, dest, sources, isJson)
+                createIndex(srcClient, destClient, dest, sources, wanted, isJson)
             }
         }
     }
 
+    @Suppress("LongParameterList") // the clients, references and selected platforms of the command
     private suspend fun createIndex(
         srcClient: SuspendingRegistryClient,
         destClient: SuspendingRegistryClient,
         dest: ImageReference,
         sources: List<ImageReference>,
+        wanted: List<Platform>,
         isJson: Boolean,
     ) {
         val descriptors = ArrayList<Descriptor>()
+        val origins = HashMap<Platform, ImageReference>()
         for (src in sources) {
-            val resolved = srcClient.images().resolve(src)
-            if (src.repositoryRef != dest.repositoryRef) {
-                srcClient.images().copy(
-                    src.withDigest(resolved.digest),
-                    dest.repositoryRef.withDigest(resolved.digest),
-                    destinationClient = destClient,
-                )
+            for (entry in sourceEntries(srcClient, src, wanted)) {
+                claimPlatform(origins, entry, src)
+                if (src.repositoryRef != dest.repositoryRef) {
+                    srcClient.images().copy(
+                        src.withDigest(entry.digest),
+                        dest.repositoryRef.withDigest(entry.digest),
+                        destinationClient = destClient,
+                    )
+                }
+                descriptors += entry
             }
-            descriptors += Descriptor(
-                mediaType = resolved.manifest.parsed.mediaType ?: MediaTypes.OCI_MANIFEST,
-                digest = resolved.digest,
-                size = resolved.manifest.size.toLong(),
-                platform = resolved.platform,
-            )
         }
+        if (descriptors.isEmpty()) throw UsageError("no source has a manifest for the selected platforms")
         val indexBytes = ImageIndex(MediaTypes.OCI_INDEX, descriptors).encode()
         val pushed = destClient.putManifest(dest, indexBytes, MediaTypes.OCI_INDEX)
         if (isJson) {
