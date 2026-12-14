@@ -107,6 +107,10 @@ subprojects {
                     baseline.set(baselineFile)
                 }
             }
+            // check runs the type-resolved analysis of every source set (detektMain, detektTest, detektResourceTest, ...):
+            // the plain `detekt` task skips the rules that need types (unused code, !!, orEmpty, ...)
+            val sourceSets = the<SourceSetContainer>()
+            tasks.named("check") { dependsOn(sourceSets.names.map { "detekt" + it.replaceFirstChar(Char::uppercase) }) }
         }
         configure<TestLoggerExtension> {
             theme = ThemeType.MOCHA

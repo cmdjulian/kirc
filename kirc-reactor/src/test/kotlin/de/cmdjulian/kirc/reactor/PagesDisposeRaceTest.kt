@@ -9,15 +9,20 @@ import de.cmdjulian.kirc.transport.RegistryHosts
 import de.cmdjulian.kirc.transport.TestServer
 import de.cmdjulian.kirc.transport.json
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.booleans.shouldBeTrue
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.reactivestreams.Subscription
 import reactor.core.publisher.BaseSubscriber
+import reactor.core.publisher.Hooks
 import reactor.core.scheduler.Schedulers
 import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -30,9 +35,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 class PagesDisposeRaceTest {
     private val hookKey = "pages-dispose-race"
 
+    /**
+     * Errors Reactor dropped. The schedule hook below runs page 1's task inline, so its worker is disposed (the Mono
+     * completed) before schedule() returns, and the placeholder the hook returns is rejected: an artifact of the
+     * simulation (a real executor has the task submitted before it can complete). Anything else must not be dropped.
+     */
+    private val dropped = CopyOnWriteArrayList<Throwable>()
+
+    @BeforeEach
+    fun recordDropped() {
+        Hooks.onErrorDropped { dropped += it }
+    }
+
     @AfterEach
     fun reset() {
         Schedulers.resetOnScheduleHook(hookKey)
+        Hooks.resetOnErrorDropped()
+        withClue("dropped errors other than the rejected placeholder") {
+            dropped.filterNot { it is RejectedExecutionException }.shouldBeEmpty()
+        }
     }
 
     @Test

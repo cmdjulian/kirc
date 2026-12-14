@@ -399,7 +399,7 @@ class ResourceTest {
     private fun <T> timed(name: String, block: () -> T): T {
         val start = System.nanoTime()
         return block().also {
-            val oldGen = peaks().filterKeys { isOldGen(it) }.values.sum() shr 20
+            val oldGen = peaks().filterKeys { pool -> isOldGen(pool) }.values.sum() shr 20
             println("$name: ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start)} ms, peak old generation $oldGen MiB")
         }
     }

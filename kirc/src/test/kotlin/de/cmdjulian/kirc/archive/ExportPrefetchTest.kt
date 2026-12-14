@@ -144,8 +144,8 @@ class ExportPrefetchTest {
 
         // Largest blob ran on the caller (non-virtual) thread, while small blobs ran on prefetch virtual threads
         bigOnCallerThread.get() shouldBe 1
-        threadsByDigest[small1.descriptor.digest]!!.startsWith("kirc-export-prefetch-") shouldBe true
-        threadsByDigest[small2.descriptor.digest]!!.startsWith("kirc-export-prefetch-") shouldBe true
+        threadsByDigest.getValue(small1.descriptor.digest).startsWith("kirc-export-prefetch-") shouldBe true
+        threadsByDigest.getValue(small2.descriptor.digest).startsWith("kirc-export-prefetch-") shouldBe true
         Files.list(spoolDir).use { it.toList().shouldBeEmpty() }
     }
 
@@ -184,8 +184,8 @@ class ExportPrefetchTest {
 
         peakDiskBytes.get() shouldBeLessThanOrEqual budget
         // Both huge and medium exceeded the budget, so neither was prefetched on a virtual thread
-        threadsByDigest[huge.descriptor.digest]!!.startsWith("kirc-export-prefetch-") shouldBe false
-        threadsByDigest[medium.descriptor.digest]!!.startsWith("kirc-export-prefetch-") shouldBe false
+        threadsByDigest.getValue(huge.descriptor.digest).startsWith("kirc-export-prefetch-") shouldBe false
+        threadsByDigest.getValue(medium.descriptor.digest).startsWith("kirc-export-prefetch-") shouldBe false
         Files.list(spoolDir).use { it.toList().shouldBeEmpty() }
     }
 

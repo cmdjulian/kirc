@@ -685,7 +685,7 @@ class RegistryClientTest {
         uploads.onPatch = { id, body ->
             if (patches.incrementAndGet() == 2) {
                 // the registry kept only part of the second chunk and rejects it
-                uploads.sessions[id]!!.write(body, 0, 30)
+                uploads.sessions.getValue(id).write(body, 0, 30)
                 416
             } else {
                 null
@@ -1094,7 +1094,7 @@ class RegistryClientTest {
         uploads.onPatch = { id, _ ->
             if (patches.incrementAndGet() == 2) {
                 // the registry dropped what it had: its status says Range 0-0
-                uploads.sessions[id]!!.reset()
+                uploads.sessions.getValue(id).reset()
                 416
             } else {
                 null

@@ -267,6 +267,8 @@ class SuspendingRegistryClientTest {
                 // the socket buffers hold when it does is read first, a few seconds)
                 try {
                     val buffer = ByteArray(32 * 1024)
+                    // the registry's handler thread, not a coroutine (the test function around it is suspend)
+                    @Suppress("SleepInsteadOfDelay")
                     while (exchange.requestBody.read(buffer) >= 0) Thread.sleep(20)
                 } catch (_: IOException) {
                     // the client aborted the upload
@@ -300,7 +302,7 @@ class SuspendingRegistryClientTest {
                     else -> listOf("e") to null
                 }
                 val field = if (exchange.requestURI.rawPath.endsWith("_catalog")) "repositories" else "tags"
-                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") } ?: emptyArray()
+                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") }.orEmpty()
                 exchange.json(200, """{"$field":[${items.joinToString { "\"$it\"" }}]}""", *link)
             }
             val hosts = RegistryHosts.builder().endpoint(server.authority, server.base).build()

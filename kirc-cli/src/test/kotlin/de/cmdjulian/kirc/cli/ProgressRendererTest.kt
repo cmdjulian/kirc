@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.image.ProgressEvent
-import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
@@ -12,6 +11,7 @@ import io.kotest.matchers.string.shouldStartWith
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
+import java.util.Locale
 
 class ProgressRendererTest {
     @Test
@@ -58,8 +58,8 @@ class ProgressRendererTest {
             maxLiveLines = 5,
         )
 
-        (0 until 30).forEach { renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "blob%08d".format(it), 0, 1024) }
-        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "blob%08d".format(0), 1024, 1024)
+        (0 until 30).forEach { renderer.onBlobEvent(ProgressEvent.Kind.STARTED, "blob%08d".format(Locale.ROOT, it), 0, 1024) }
+        renderer.onBlobEvent(ProgressEvent.Kind.COMPLETED, "blob%08d".format(Locale.ROOT, 0), 1024, 1024)
 
         val output = buffer.toString(Charsets.UTF_8)
         cursorUp.findAll(output).map { it.groupValues[1].toInt() }.forEach { it shouldBeLessThanOrEqual 5 }

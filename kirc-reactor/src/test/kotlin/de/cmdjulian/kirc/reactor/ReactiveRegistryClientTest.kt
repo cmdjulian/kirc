@@ -276,7 +276,7 @@ class ReactiveRegistryClientTest {
                     else -> listOf("e") to null
                 }
                 val field = if (exchange.requestURI.rawPath.endsWith("_catalog")) "repositories" else "tags"
-                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") } ?: emptyArray()
+                val link = next?.let { arrayOf("Link" to "<${exchange.requestURI.rawPath}?n=2&last=$it>; rel=\"next\"") }.orEmpty()
                 exchange.json(200, """{"$field":[${items.joinToString { "\"$it\"" }}]}""", *link)
             }
             val hosts = RegistryHosts.builder().endpoint(server.authority, server.base).build()

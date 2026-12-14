@@ -82,8 +82,8 @@ class RegistryContainerTest {
             registry.username shouldBe "alice"
             registry.password shouldBe "alice-secret"
             val reference = registry.reference("users/app:1")
-            registry.client("bob", "bob-secret").use { ImageFixture.random().push(it, reference) }
-            registry.client().use { it.images().exists(reference).shouldBeTrue() }
+            registry.client("bob", "bob-secret").use { client -> ImageFixture.random().push(client, reference) }
+            registry.client().use { client -> client.images().exists(reference).shouldBeTrue() }
             registry.client(RegistryContainer.DEFAULT_USERNAME, registry.password).use { client ->
                 shouldThrowAny { client.images().exists(reference) } should
                     (beInstanceOf<UnauthorizedException>() or beInstanceOf<DeniedException>())
@@ -96,7 +96,7 @@ class RegistryContainerTest {
         val registry = RegistryContainer().withTokenAuth()
         val realm = registry.use {
             registry.start()
-            registry.tokenRealm!!.also { reachable(it.host, it.port).shouldBeTrue() }
+            registry.tokenRealm!!.also { realm -> reachable(realm.host, realm.port).shouldBeTrue() }
         }
         registry.tokenRealm.shouldBeNull()
         reachable(realm.host, realm.port).shouldBeFalse()

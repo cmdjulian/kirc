@@ -19,6 +19,13 @@ style:
   ForbiddenVoid:
     ignoreUsageInGenerics: true
 
+naming:
+  # backticked test names; the default excludes cover src/test but not the resourceTest source set
+  FunctionNaming:
+    excludes:
+      - "**/test/**"
+      - "**/resourceTest/**"
+
 complexity:
   TooManyFunctions:
     active: false

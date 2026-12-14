@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.coroutines
 
 import de.cmdjulian.kirc.TestThreads
-import de.cmdjulian.kirc.dribble
 import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.image.ImageSink
@@ -165,7 +164,7 @@ class SuspendingProgressTest {
         val failure = shouldThrow<IllegalStateException> {
             withContext(Dispatchers.Default) {
                 images.pull(registry.reference("app:v1"), dir, parallelism = 3) { event ->
-                    if (event.kind == STARTED && event.descriptor.digest in layers) throw IllegalStateException("boom")
+                    if (event.kind == STARTED && event.descriptor.digest in layers) error("boom")
                 }
             }
         }

@@ -67,7 +67,7 @@ class JdkHttpTransportTest : HttpTransportContract() {
         server.handler = { it.respond(200, "ok") }
         val transport = JdkHttpTransport.builder().clients(8).build().closeLater()
 
-        repeat(5) { transport.execute(HttpRequest("GET", server.uri("/"))).use { it.body.readAllBytes() } }
+        repeat(5) { transport.execute(HttpRequest("GET", server.uri("/"))).use { response -> response.body.readAllBytes() } }
 
         transport.load().shouldContainExactly(0)
     }
