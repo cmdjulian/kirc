@@ -564,7 +564,13 @@ private fun decodeUtf8(lead: Int, input: InputStream): DiveKey? {
     }
 }
 
-private fun readEscapeSequence(input: InputStream): DiveKey {
+/**
+ * Decodes what follows an ESC byte: [DiveKey.Escape] only for a lone ESC, the key of a known CSI/SS3 sequence
+ * (arrows, Home/End, Page keys, whatever Ctrl/Shift modifiers they carry, as [toDiveKey] maps them), and `null`
+ * (ignored, like [toDiveKey] ignores them) for other sequences (function keys, Delete, ...) and Alt combinations, so
+ * they do not clear the filter as Escape would.
+ */
+private fun readEscapeSequence(input: InputStream): DiveKey? {
     if (input.available() == 0) {
         // Brief check for trailing escape sequence bytes
         Thread.sleep(15)
@@ -572,26 +578,31 @@ private fun readEscapeSequence(input: InputStream): DiveKey {
     }
     val next = input.read()
     if (next == -1) return DiveKey.Escape
-    if (next != '['.code && next != 'O'.code) return DiveKey.Escape
+    // ESC followed by another byte: Alt+key
+    if (next != '['.code && next != 'O'.code) return null
     val seq = StringBuilder()
     while (true) {
         val c = input.read()
-        if (c == -1) break
+        if (c == -1) return null
         val ch = c.toChar()
         seq.append(ch)
         if (ch.isLetter() || ch == '~') break
-        if (seq.length > 8) break
+        if (seq.length > 8) return null
     }
-    return when (seq.toString()) {
+    // drop modifier parameters: "1;5A" (Ctrl+Up) is "A", "5;5~" (Ctrl+PageUp) is "5~"
+    val final = seq.last()
+    val params = seq.dropLast(1).split(';')
+    val key = if (final == '~') "${params.first()}~" else final.toString()
+    return when (key) {
         "A" -> DiveKey.Up
         "B" -> DiveKey.Down
         "C" -> DiveKey.Right
         "D" -> DiveKey.Left
-        "H", "1~" -> DiveKey.Home
-        "F", "4~" -> DiveKey.End
+        "H", "1~", "7~" -> DiveKey.Home
+        "F", "4~", "8~" -> DiveKey.End
         "5~" -> DiveKey.PageUp
         "6~" -> DiveKey.PageDown
-        else -> DiveKey.Escape
+        else -> null
     }
 }
 

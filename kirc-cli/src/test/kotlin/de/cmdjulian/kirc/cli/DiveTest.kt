@@ -447,6 +447,28 @@ class DiveTest {
     }
 
     @Test
+    fun `readKey ignores unknown escape sequences and alt combinations instead of turning them into Escape`() {
+        val input = ByteArrayInputStream(
+            (
+                "\u001B[1;5A" + // Ctrl+Up: an arrow key, like the Mordant key source maps it
+                    "\u001B[3~" + // Delete
+                    "\u001BOP" + // F1
+                    "\u001B[1;2C" + // Shift+Right
+                    "\u001B[5;5~" + // Ctrl+PageUp
+                    "\u001Bb" + // Alt+b
+                    "q" +
+                    "\u001B" // a lone Escape
+                ).encodeToByteArray(),
+        )
+        readKey(input) shouldBe DiveKey.Up
+        readKey(input) shouldBe DiveKey.Right
+        readKey(input) shouldBe DiveKey.PageUp
+        readKey(input) shouldBe DiveKey.Char('q')
+        readKey(input) shouldBe DiveKey.Escape
+        readKey(input) shouldBe null
+    }
+
+    @Test
     fun `untrusted names, link targets, commands, and platform never reach the terminal as control characters`() {
         val evil = "x\u001b]52;c;cHduZWQ=\u0007\r\n::error::pwned\u009b2J"
         val l0 = LayerInput(
