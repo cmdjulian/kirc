@@ -18,7 +18,13 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 
-/** [ImageSource] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, and `<hex>` blob files). */
+/** The file name Skopeo's `dir:` transport uses for the manifest of an index entry. */
+internal fun childManifestFileName(digest: Digest): String = "${digest.hex}.manifest.json"
+
+/**
+ * [ImageSource] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, `<hex>` blob files and
+ * `<hex>.manifest.json` for the manifests of an index).
+ */
 internal class DirImageSource(private val directory: Path) : ImageSource {
     private val rootBytes: ByteArray by lazy {
         val file = directory.resolve("manifest.json")
@@ -43,11 +49,13 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
 
     override fun manifest(descriptor: Descriptor): ByteArray {
         if (descriptor.digest == rootDescriptor.digest) return rootBytes
-        val hexFile = directory.resolve(descriptor.digest.hex)
-        if (Files.isRegularFile(hexFile)) return Files.readAllBytes(hexFile)
-        val prefixed = directory.resolve("manifest-${descriptor.digest.hex}.json")
-        if (Files.isRegularFile(prefixed)) return Files.readAllBytes(prefixed)
-        throw IOException("missing manifest ${descriptor.digest} in $directory")
+        // Skopeo's `<hex>.manifest.json` first, then the names earlier kirc versions wrote
+        val hex = descriptor.digest.hex
+        val file = sequenceOf(childManifestFileName(descriptor.digest), hex, "manifest-$hex.json")
+            .map(directory::resolve)
+            .firstOrNull(Files::isRegularFile)
+            ?: throw IOException("missing manifest ${descriptor.digest} in $directory")
+        return Files.readAllBytes(file)
     }
 
     override fun blob(descriptor: Descriptor): BlobSource {
@@ -57,7 +65,10 @@ internal class DirImageSource(private val directory: Path) : ImageSource {
     }
 }
 
-/** [ImageSink] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, and `<hex>` blob files). */
+/**
+ * [ImageSink] for Skopeo's `dir:<path>` format (`manifest.json`, `version`, `<hex>` blob files and
+ * `<hex>.manifest.json` for the manifests of an index).
+ */
 internal class DirImageSink(private val directory: Path) : ImageSink {
     private val manifests = ConcurrentHashMap<Digest, ByteArray>()
 
@@ -89,7 +100,7 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
         Files.write(directory.resolve("manifest.json"), rootBytes)
         for ((digest, bytes) in manifests) {
             if (digest != root.digest) {
-                Files.write(directory.resolve(digest.hex), bytes)
+                Files.write(directory.resolve(childManifestFileName(digest)), bytes)
             }
         }
         Files.writeString(directory.resolve("version"), "Directory Transport Version: 1.1\n")

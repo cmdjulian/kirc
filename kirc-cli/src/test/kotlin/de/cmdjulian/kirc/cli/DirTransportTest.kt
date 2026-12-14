@@ -36,4 +36,32 @@ class DirTransportTest {
 
         Files.readString(dir.resolve("version")) shouldBe "Directory Transport Version: 1.1\n"
     }
+
+    @Test
+    fun `child manifests of an index are stored as hex manifest json like Skopeo`(@TempDir dir: Path) {
+        writeIndex(dir)
+
+        Files.readAllBytes(dir.resolve("${childDescriptor.digest.hex}.manifest.json")) shouldBe child
+        Files.exists(dir.resolve(childDescriptor.digest.hex)) shouldBe false
+        Files.readAllBytes(dir.resolve("manifest.json")) shouldBe index
+    }
+
+    @Test
+    fun `child manifests written by Skopeo are read`(@TempDir dir: Path) {
+        Files.write(dir.resolve("manifest.json"), index)
+        Files.write(dir.resolve("${childDescriptor.digest.hex}.manifest.json"), child)
+        Files.writeString(dir.resolve("version"), "Directory Transport Version: 1.1\n")
+
+        val source = DirImageSource(dir)
+        source.root() shouldBe indexDescriptor
+        source.manifest(childDescriptor) shouldBe child
+    }
+
+    @Test
+    fun `child manifests written by earlier kirc versions are still read`(@TempDir dir: Path) {
+        Files.write(dir.resolve("manifest.json"), index)
+        Files.write(dir.resolve(childDescriptor.digest.hex), child)
+
+        DirImageSource(dir).manifest(childDescriptor) shouldBe child
+    }
 }
