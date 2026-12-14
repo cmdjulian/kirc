@@ -402,11 +402,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     }
 
     private suspend fun <T> withArchive(path: Path, block: suspend (SuspendingImageArchive) -> T): T {
-        val archive = if (path == STDIN_STDOUT_PATH) {
-            SuspendingImageArchive.open(System.`in`)
-        } else {
-            SuspendingImageArchive.open(path)
-        }
+        val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
         return archive.use { block(it) }
     }
 

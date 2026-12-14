@@ -28,9 +28,18 @@ Or grab a build from the [GitHub Releases page](https://github.com/cmdjulian/kir
 | `kirc-linux-arm64` | native binary, any Linux with glibc 2.34+ (not Alpine) |
 | `kirc-darwin-arm64`, `kirc-windows-amd64.exe` | native binaries, nothing else needed |
 | `kirc-jvm` | single-file executable for Linux/macOS, Java 25+ |
-| `kirc.jar` / `kirc-<version>.jar` | `java -jar kirc.jar …`, Java 25+ |
+| `kirc.jar` | `java -jar kirc.jar …`, Java 25+ |
 
-Every asset has a `.sha256` checksum. `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR).
+Every asset has a `.sha256` checksum, and `checksums_sha256.txt` lists them all; its GPG signature
+`checksums_sha256.txt.asc` covers every asset:
+
+```shell
+gpg --verify checksums_sha256.txt.asc checksums_sha256.txt
+sha256sum --check --ignore-missing checksums_sha256.txt
+```
+
+`kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
+`.sha256`.
 
 ### Container image
 

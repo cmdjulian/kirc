@@ -39,13 +39,19 @@ release:
       enabled: false
 
 checksum:
+  # a <asset>.sha256 next to every asset (install.sh and `kirc update` verify downloads with it) and all of them in
+  # checksums_sha256.txt; files: the JVM assets (kirc.jar, kirc-jvm) too, which had no checksum before
   individual: true
-  files: false
+  files: true
   artifacts: true
 
 signing:
   active: ALWAYS
   armored: true
+  # one signature, checksums_sha256.txt.asc, covers every asset through its checksum instead of an .asc per asset
+  artifacts: false
+  files: false
+  checksums: true
 
 deploy:
   maven:
@@ -65,10 +71,10 @@ deploy:
           - build/staging-deploy
 
 files:
+  # unversioned names only: the release tag carries the version, and stable names keep
+  # releases/latest/download/<asset> links working
   artifacts:
-    - path: build/distributions/kirc-{{projectVersion}}.jar
     - path: build/distributions/kirc.jar
-    - path: build/distributions/kirc-{{projectVersion}}-jvm
     - path: build/distributions/kirc-jvm
 
 distributions:

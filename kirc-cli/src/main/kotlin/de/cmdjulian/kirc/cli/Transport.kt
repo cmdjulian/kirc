@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -152,6 +153,9 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
         throw UsageError("$raw is neither an OCI layout nor a dir: image (use oci: or dir: explicitly)")
     }
 
+    // a pipe or device, e.g. `kirc dive <(docker save alpine)`: read once, like `-`
+    if (!isDestination && isOnePassPath(candidate)) return ImageLocation.Archive(candidate, null)
+
     if (isDestination) {
         return if (hasArchiveExt) {
             ImageLocation.Archive(candidate, null)
@@ -198,4 +202,22 @@ private fun splitPathAndTag(rest: String): Pair<String, String?> {
         if (path.isEmpty()) throw UsageError("missing path before ':' in $rest")
         path to tag
     }
+}
+
+/**
+ * Whether [path] can be read only once, from start to end: `-` (stdin), or an existing pipe or device such as the
+ * `/dev/fd/63` of a process substitution `<(docker save alpine)`. Such archives are spooled by the stream overloads.
+ */
+internal fun isOnePassPath(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
+    (Files.exists(path) && !Files.isRegularFile(path) && !Files.isDirectory(path))
+
+/**
+ * Opens the archive [path] with [fromFile], or with [fromStream] when it can be read only once ([isOnePassPath]). The
+ * stream overloads read their input to the end before returning, so a pipe opened here is closed afterwards (stdin is
+ * left open).
+ */
+internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T = when {
+    path == STDIN_STDOUT_PATH -> fromStream(System.`in`)
+    isOnePassPath(path) -> Files.newInputStream(path).use(fromStream)
+    else -> fromFile(path)
 }

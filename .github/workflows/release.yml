@@ -104,19 +104,12 @@ jobs:
       - name: Stage fat JAR artifacts
         shell: bash
         run: |
-          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
-          VERSION="${TAG#v}"
-          if [ -z "$VERSION" ]; then
-            VERSION="$(git describe --tags --match 'v*' | sed 's/^v//')"
-          fi
           JAR_SRC=$(ls kirc-cli/build/libs/kirc-cli-*-all.jar | head -n 1)
           EXEC_SRC=$(ls kirc-cli/build/libs/kirc-* | grep -v '\.jar$' | head -n 1)
           mkdir -p staged-fatjar
-          cp "$JAR_SRC" "staged-fatjar/kirc-${VERSION}.jar"
-          cp "$JAR_SRC" "staged-fatjar/kirc.jar"
-          cp "$EXEC_SRC" "staged-fatjar/kirc-${VERSION}-jvm"
-          cp "$EXEC_SRC" "staged-fatjar/kirc-jvm"
-          chmod +x "staged-fatjar/kirc-${VERSION}-jvm" "staged-fatjar/kirc-jvm"
+          cp "$JAR_SRC" staged-fatjar/kirc.jar
+          cp "$EXEC_SRC" staged-fatjar/kirc-jvm
+          chmod +x staged-fatjar/kirc-jvm
       - name: Upload fat JAR artifacts for JReleaser
         if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

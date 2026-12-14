@@ -171,11 +171,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             .asCoroutineDispatcher()
             .use { virtualDispatcher ->
                 withContext(virtualDispatcher) {
-                    if (path == STDIN_STDOUT_PATH) {
-                        ImageArchive.open(System.`in`)
-                    } else {
-                        ImageArchive.open(path)
-                    }
+                    openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
                 }
             }
         return archive.use {
