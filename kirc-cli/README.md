@@ -154,7 +154,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall; `--json` is Skopeo `inspect` compatible |
 | `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--json` / `--plain` / `-1` for scripts |
 | `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |
-| `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex (`--dry-run`, `--json`) |
+| `sync` | Mirrors all tags of a repository, optionally filtered by tag regex (`--dry-run`, `--json`) |
 | `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
 | `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers (`--dry-run`, `--json`) |
 | `index create` | Builds a multi-platform OCI index from images and indexes; multi-platform sources contribute all their manifests, `--platform` selects some, a platform may come from one source only (`--dry-run`, `--json`) |
