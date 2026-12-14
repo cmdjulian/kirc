@@ -71,6 +71,24 @@ class LogoutCommandTest {
         config.auths.keys shouldContainExactlyInAnyOrder listOf("quay.io")
     }
 
+    // V126: --all failed with a raw IllegalArgumentException on a key without host name, leaving the passwords.
+    @Test
+    fun `logout --all clears keys without host name`(@TempDir dir: Path): Unit = runBlocking {
+        val bin = Files.createDirectories(dir.resolve("bin"))
+        writeHelper(bin, "store", list = "{}")
+        val authfile = dir.resolve("config.json")
+        Files.writeString(
+            authfile,
+            """{"auths": {"": {}, "ghcr.io": {"auth": "dTpw"}, "quay.io": {"auth": "dTpw"}}, "credsStore": "store"}""",
+        )
+
+        LogoutCommand { CredentialHelper.builder(it).searchPath(bin.toString()).build() }
+            .parse(listOf("--all", "--authfile", authfile.toString()))
+
+        DockerConfig.load(authfile).auths.shouldBeEmpty()
+        erased(bin, "store") shouldContainExactlyInAnyOrder listOf("ghcr.io", "quay.io")
+    }
+
     private fun erased(bin: Path, name: String): List<String> =
         bin.resolve("$name.erased").let { if (Files.exists(it)) Files.readAllLines(it) else emptyList() }
 

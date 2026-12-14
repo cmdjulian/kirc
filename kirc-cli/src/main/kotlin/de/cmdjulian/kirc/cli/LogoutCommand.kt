@@ -64,7 +64,8 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
         val credsStore = config.credsStore?.ifEmpty { null }
         // Helper name -> server URLs to erase from it.
         val toErase = LinkedHashMap<String, MutableSet<String>>()
-        for (key in config.auths.keys + config.credHelpers.keys) {
+        // Keys without a host name never match a registry, so no helper holds credentials under them.
+        for (key in (config.auths.keys + config.credHelpers.keys).filter(::hasHost)) {
             val helper = if (key in config.credHelpers) config.credHelpers.getValue(key).ifEmpty { null } else credsStore
             if (helper != null) toErase.getOrPut(helper) { linkedSetOf() } += key
         }
@@ -101,5 +102,12 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
         } else if (!effectiveQuiet) {
             println("Removed login credentials for all registries")
         }
+    }
+
+    private fun hasHost(key: String): Boolean = try {
+        DockerConfig.normalizeKey(key)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
     }
 }

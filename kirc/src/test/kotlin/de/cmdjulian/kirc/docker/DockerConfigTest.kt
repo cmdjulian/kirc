@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
@@ -426,6 +427,17 @@ class DockerConfigTest {
         val withoutHub = config.toBuilder().removeAuth("https://index.docker.io/v1/").build()
         withoutHub.authEntry(Registry.DOCKER_HUB).shouldBeNull()
         withoutHub.auths.keys.shouldContainExactlyInAnyOrder("GHCR.io", "https://ghcr.io/v2/", "gcr.io")
+    }
+
+    // V126: removeAuth threw for keys without a host name, which toBuilder keeps, so `logout --all` could not clear them.
+    @Test
+    fun `removeAuth removes keys without host name instead of throwing`() {
+        val config = DockerConfig.parse("""{"auths":{"":{},"https://":{"auth":"${b64("u:p")}"},"ghcr.io":{}}}""")
+
+        val builder = config.toBuilder()
+        config.auths.keys.forEach(builder::removeAuth)
+
+        builder.build().auths.keys.shouldBeEmpty()
     }
 
     @Test
