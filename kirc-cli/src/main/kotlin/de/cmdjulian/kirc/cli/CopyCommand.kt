@@ -23,7 +23,9 @@ import de.cmdjulian.kirc.model.ImageReference
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
+/** `kirc copy`; [connectDaemon] opens the Docker daemon connection (`DOCKER_HOST`), a fake daemon in tests. */
+internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaemon = { SuspendingDockerDaemon.connect() }) :
+    CoreSuspendingCliktCommand(name = "copy") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
@@ -193,10 +195,11 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
 
             is ImageLocation.DockerDaemonLoc -> {
                 createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
-                    SuspendingDockerDaemon.connect().use { daemon ->
+                    connectDaemon().use { daemon ->
                         val result = daemon.load(
                             client,
                             src.reference,
+                            savedAs = dest.reference,
                             platforms = settings.filter,
                             compression = settings.compression ?: Compression.NONE,
                             progress = settings.renderer::onEvent,
@@ -244,7 +247,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     copyReceipt("pushed", pushed)
                 }
 
-                is ImageLocation.DockerDaemonLoc -> SuspendingDockerDaemon.connect().use { daemon ->
+                is ImageLocation.DockerDaemonLoc -> connectDaemon().use { daemon ->
                     daemon.source(src.reference).use { source ->
                         client.images().push(
                             dest.reference,
@@ -264,7 +267,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
 
     private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
-        SuspendingDockerDaemon.connect().use { daemon ->
+        connectDaemon().use { daemon ->
             if (src.path == STDIN_STDOUT_PATH) {
                 daemon.load(System.`in`)
             } else {
@@ -346,7 +349,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
 
                 is ImageLocation.DockerDaemonLoc -> {
-                    SuspendingDockerDaemon.connect().use { daemon ->
+                    connectDaemon().use { daemon ->
                         val result = daemon.load(
                             source,
                             dest.reference,
@@ -391,7 +394,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                SuspendingDockerDaemon.connect().use { daemon ->
+                connectDaemon().use { daemon ->
                     daemon.source(src.reference).use { source ->
                         block(source, src.reference)
                     }

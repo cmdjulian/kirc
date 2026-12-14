@@ -97,24 +97,24 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
         manifests["$repository/$reference"] = mediaType to bytes
     }
 
-    /** Stores an image of [platform] in `app` and returns its index descriptor. */
-    fun image(platform: Platform): Descriptor {
+    /** Stores an image of [platform] in [repository] and returns its index descriptor. */
+    fun image(platform: Platform, repository: String = "app"): Descriptor {
         val layer = "layer-${platform.architecture}".encodeToByteArray()
-        blobs["app/${Digest.of(layer)}"] = layer
+        blobs["$repository/${Digest.of(layer)}"] = layer
         val config = ImageConfig(architecture = platform.architecture, os = platform.os, config = ContainerConfig()).encode()
-        blobs["app/${Digest.of(config)}"] = config
+        blobs["$repository/${Digest.of(config)}"] = config
         val manifest = ImageManifest(
             MediaTypes.OCI_MANIFEST,
             Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
             listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(layer), layer.size.toLong())),
         ).encode()
-        manifests["app/${Digest.of(manifest)}"] = MediaTypes.OCI_MANIFEST to manifest
+        manifests["$repository/${Digest.of(manifest)}"] = MediaTypes.OCI_MANIFEST to manifest
         return Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong(), platform = platform)
     }
 
-    /** Stores an image of [platform] in [repository] (only `app` is supported) under [tag]. */
+    /** Stores an image of [platform] in [repository] under [tag]. */
     fun tagImage(repository: String, tag: String, platform: Platform) {
-        val descriptor = image(platform)
+        val descriptor = image(platform, repository)
         val (mediaType, bytes) = manifest(repository, descriptor.digest.toString())!!
         putManifest(repository, tag, mediaType, bytes)
     }

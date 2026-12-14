@@ -240,9 +240,10 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 [ "$dind_ready" = "true" ] || fail "dind daemon did not become ready on port $dind_port"
-DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:$R3/smoke/app:copied" 2> "$work/dind-push.txt"
+# loaded under a name other than the source's: the daemon must tag it with the destination name
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:smoke/renamed:1" 2> "$work/dind-push.txt"
 expect "1 manifests, 2 blobs" "$work/dind-push.txt"
-DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:$R3/smoke/app:copied" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
+DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/renamed:1" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
 expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
 "$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
 expect '"Architecture": "amd64"' "$work/dind-inspect.json"
