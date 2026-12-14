@@ -59,7 +59,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     }
 
     private suspend fun inspectRegistry(target: ImageLocation.RegistryRefLoc, selected: Platform?, effectiveJson: Boolean) {
-        createClient(auth, tls.verifyTls).use { client ->
+        createClient(auth, tls, listOf(target.reference.registry)).use { client ->
             val directManifest = if (target.reference.digest != null) {
                 runCatchingUnlessCancelled { client.manifest(target.reference) }.getOrNull()
             } else {

@@ -72,7 +72,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             return
         }
 
-        createClient(auth, tls.verifyTls).use { client ->
+        createClient(auth, tls, setOf(src.registry, dest.registry)).use { client ->
             val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
             if (src.repositoryRef != dest.repositoryRef && attachFile == null) {
                 client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))

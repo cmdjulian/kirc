@@ -49,7 +49,7 @@ internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
             return
         }
         when (target) {
-            is ImageLocation.RegistryRefLoc -> createClient(auth, tls.verifyTls).use { client ->
+            is ImageLocation.RegistryRefLoc -> createClient(auth, tls, listOf(target.reference.registry)).use { client ->
                 client.images().deleteManifest(target.reference)
             }
 

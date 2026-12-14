@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.coroutines.suspending
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Path
 
@@ -59,12 +60,10 @@ internal class TlsOptions(prefix: String = "") :
     OptionGroup(
         name = if (prefix.isEmpty()) "TLS" else "${prefix.removeSuffix("-").replaceFirstChar(Char::uppercase)} TLS",
     ) {
-    private val insecure: Boolean by option(
+    val insecure: Boolean by option(
         "--${prefix}insecure",
         help = "Allow HTTP or skip TLS certificate verification",
     ).flag()
-
-    val verifyTls: Boolean get() = !insecure
 }
 
 internal class PlatformOptions : OptionGroup(name = "Platform") {
@@ -94,12 +93,30 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
     private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
 
-internal fun createClient(auth: AuthOptions, tlsVerify: Boolean, fallbackAuthfile: Path? = null): SuspendingRegistryClient =
-    RegistryClient {
-        credentials {
-            provider(auth.resolveProvider(fallbackAuthfile))
+/** Creates the client for [registries]; with [tls] insecure they may be reached over plain HTTP, see [registryClient]. */
+internal fun createClient(
+    auth: AuthOptions,
+    tls: TlsOptions,
+    registries: Collection<Registry>,
+    fallbackAuthfile: Path? = null,
+): SuspendingRegistryClient = registryClient(auth.resolveProvider(fallbackAuthfile), tls.insecure, registries)
+
+/**
+ * Creates a client using [credentials]. With [insecure] (`--insecure`) every one of [registries] is marked insecure,
+ * so plain `http` is tried after `https` failed, and TLS certificates are not verified.
+ */
+internal fun registryClient(
+    credentials: CredentialProvider,
+    insecure: Boolean,
+    registries: Collection<Registry>,
+): SuspendingRegistryClient = RegistryClient {
+    credentials {
+        provider(credentials)
+    }
+    if (insecure) {
+        hosts {
+            registries.forEach(::insecure)
         }
-        if (!tlsVerify) {
-            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-        }
-    }.suspending()
+        transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+    }
+}.suspending()

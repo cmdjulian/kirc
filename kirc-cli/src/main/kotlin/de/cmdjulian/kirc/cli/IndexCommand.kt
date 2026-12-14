@@ -54,7 +54,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             }
             return
         }
-        createClient(auth, tls.verifyTls).use { client ->
+        createClient(auth, tls, (sources + dest).map { it.registry }.toSet()).use { client ->
             val descriptors = ArrayList<Descriptor>()
             for (src in sources) {
                 val resolved = client.images().resolve(src)

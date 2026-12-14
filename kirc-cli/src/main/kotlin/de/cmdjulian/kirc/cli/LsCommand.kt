@@ -56,7 +56,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         val effectiveJson = json || globalConfig().json
         if (effectiveJson && plain) throw UsageError("--json and --plain exclude each other")
         val clean = targetRaw.removePrefix("docker://").trimEnd('/')
-        createClient(auth, tls.verifyTls).use { client ->
+        val target = if ('/' in clean) parseRepo(clean).registry else Registry(clean)
+        createClient(auth, tls, listOf(target)).use { client ->
             if ('/' !in clean) {
                 val registry = Registry(clean)
                 val repos = client.catalog(registry)

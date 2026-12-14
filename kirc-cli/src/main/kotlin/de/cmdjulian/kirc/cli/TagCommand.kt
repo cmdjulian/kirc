@@ -38,7 +38,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
             }
             return
         }
-        createClient(auth, tls.verifyTls).use { client ->
+        createClient(auth, tls, listOf(src.registry)).use { client ->
             val manifest = client.manifest(src)
             val pushed = client.putManifest(dest, manifest)
             if (isJson) {

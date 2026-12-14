@@ -141,8 +141,8 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc, dest: ImageLocation, settings: CopySettings): CopyOutput =
         when (dest) {
             is ImageLocation.RegistryRefLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
-                    createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { srcClient ->
+                    createClient(destAuth, destTls, listOf(dest.reference.registry), authfile).use { destClient ->
                         val result = srcClient.images().copy(
                             src.reference,
                             dest.reference,
@@ -159,7 +159,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.OciDir -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
                     val result = client.images().pull(
                         src.reference,
                         dest.path,
@@ -173,7 +173,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.DirLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
                     val result = client.images().pull(
                         src.reference,
                         DirImageSink(dest.path),
@@ -192,7 +192,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile).use { client ->
                     SuspendingDockerDaemon.connect().use { daemon ->
                         val result = daemon.load(
                             client,
@@ -209,7 +209,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
 
     private suspend fun pushToRegistry(src: ImageLocation, dest: ImageLocation.RegistryRefLoc, settings: CopySettings): CopyOutput =
-        createClient(destAuth, destTls.verifyTls, authfile).use { client ->
+        createClient(destAuth, destTls, listOf(dest.reference.registry), authfile).use { client ->
             val layerCompression = settings.compression ?: Compression.GZIP
             val result = when (src) {
                 is ImageLocation.OciDir -> client.images().push(
@@ -432,7 +432,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
 
     private suspend fun exportArchive(reference: ImageReference, target: Path, compression: Compression?, settings: CopySettings) =
-        createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+        createClient(srcAuth, srcTls, listOf(reference.registry), authfile).use { client ->
             val result = if (target == STDIN_STDOUT_PATH) {
                 val stdout = stdoutArchiveSink()
                 client.images().export(

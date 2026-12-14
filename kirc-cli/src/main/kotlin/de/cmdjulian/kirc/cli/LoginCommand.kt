@@ -12,13 +12,9 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.auth.Credentials
-import de.cmdjulian.kirc.client.RegistryClient
-import de.cmdjulian.kirc.coroutines.suspending
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
-import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Registry
-import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Path
 
 /**
@@ -87,7 +83,7 @@ internal class LoginCommand(
 
         val resolvedUsername = resolveUsername(stored, noInput)
         val creds = Credentials.basic(resolvedUsername, resolvePassword(noInput))
-        verify(registry, creds, !tls.verifyTls)
+        verify(registry, creds, tls.insecure)
         if (helperName != null) {
             credentialHelper(helperName).store(DockerConfig.registryKey(registry), creds)
             // Like Docker: a password stored in the file earlier must not stay there in plaintext.
@@ -127,7 +123,7 @@ internal class LoginCommand(
             io.out("Authenticating with existing credentials..." + if (user.isNotEmpty()) " [Username: $user]" else "")
         }
         return try {
-            verify(registry, stored, !tls.verifyTls)
+            verify(registry, stored, tls.insecure)
             true
         } catch (e: UnauthorizedException) {
             if (!effectiveQuiet) io.err("Login did not succeed, error: ${e.message}")
@@ -254,13 +250,8 @@ internal fun registryArgument(raw: String): Registry {
     return if (key == DockerConfig.DOCKER_HUB_KEY) Registry.DOCKER_HUB else Registry(key)
 }
 
-private suspend fun verifyAgainstRegistry(registry: Registry, creds: Credentials, insecure: Boolean) {
-    RegistryClient {
-        credentials { provider { creds } }
-        if (insecure) {
-            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-        }
-    }.suspending().use { client ->
+internal suspend fun verifyAgainstRegistry(registry: Registry, creds: Credentials, insecure: Boolean) {
+    registryClient({ creds }, insecure, listOf(registry)).use { client ->
         client.verifyCredentials(registry)
     }
 }

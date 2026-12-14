@@ -112,7 +112,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             is ImageLocation.RegistryRefLoc -> {
                 withDiveTempDirectory { tempDir ->
                     val renderer = ProgressRenderer(effectiveQuiet)
-                    createClient(auth, tls.verifyTls).use { client ->
+                    createClient(auth, tls, listOf(target.reference.registry)).use { client ->
                         val resolved = if (selectedPlatform != null) {
                             client.images().resolve(target.reference, selectedPlatform)
                         } else {
