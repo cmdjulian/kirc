@@ -283,8 +283,18 @@ public class DockerConfig private constructor(
         /** Stores [entry] for [registry] (a registry name or a `config.json` key, normalized). */
         public fun auth(registry: String, entry: AuthEntry): Builder = apply { auths[normalizeKey(registry)] = entry }
 
-        /** Removes the `auths` entry of [registry] (normalized). */
-        public fun removeAuth(registry: String): Builder = apply { auths.remove(normalizeKey(registry)) }
+        /**
+         * Removes the `auths` entries of [registry] (a registry name or a `config.json` key): the key itself and every
+         * key the lookup ([authEntry]) would match for the same host, ignoring case and treating every Docker Hub host
+         * name alike (`ghcr.io` also removes `GHCR.io` and `https://ghcr.io/v2/`).
+         */
+        public fun removeAuth(registry: String): Builder = apply {
+            auths.remove(registry)
+            val host = trimmedHostname(registry)
+            if (host.isEmpty()) return@apply
+            val canonical = normalizeKey(registry)
+            auths.keys.removeAll { key -> trimmedHostname(key).isNotEmpty() && normalizeKey(key).equals(canonical, ignoreCase = true) }
+        }
 
         /** Sets the default credential helper (`credsStore`, e.g. `desktop`), `null` for none. */
         public fun credsStore(helper: String?): Builder = apply { credsStore = helper }

@@ -405,6 +405,29 @@ class DockerConfigTest {
         rewritten.credHelpers shouldBe mapOf("https://gcr.io" to "gcloud", "quay.io/org-a" to "vault")
     }
 
+    // V130: removeAuth removed only the exact normalized key, while lookups match host names ignoring case.
+    @Test
+    fun `removeAuth removes every entry the lookup finds for the registry`() {
+        val config = DockerConfig.parse(
+            """{"auths":{
+                 "GHCR.io":{"auth":"${b64("upper:x")}"},
+                 "https://ghcr.io/v2/":{"auth":"${b64("legacy:x")}"},
+                 "gcr.io":{"auth":"${b64("other:x")}"},
+                 "docker.io":{"auth":"${b64("podman:x")}"},
+                 "Registry-1.Docker.io":{"auth":"${b64("api:x")}"},
+                 "https://index.docker.io/v1/":{"auth":"${b64("hub:x")}"}
+               }}""",
+        )
+
+        val withoutGhcr = config.toBuilder().removeAuth("ghcr.io").build()
+        withoutGhcr.authEntry(Registry("ghcr.io")).shouldBeNull()
+        withoutGhcr.auths.keys.shouldContainExactlyInAnyOrder("gcr.io", "docker.io", "Registry-1.Docker.io", "https://index.docker.io/v1/")
+
+        val withoutHub = config.toBuilder().removeAuth("https://index.docker.io/v1/").build()
+        withoutHub.authEntry(Registry.DOCKER_HUB).shouldBeNull()
+        withoutHub.auths.keys.shouldContainExactlyInAnyOrder("GHCR.io", "https://ghcr.io/v2/", "gcr.io")
+    }
+
     @Test
     fun `is a kotlinx serializable type`() {
         val config = DockerConfig.of("ghcr.io", Credentials.Basic("u", "p"))

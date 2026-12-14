@@ -3,9 +3,11 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.clikt.command.parse
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
+import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.maps.shouldBeEmpty
+import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -54,6 +56,19 @@ class LogoutCommandTest {
         error.message shouldContain "docker-credential-missing"
         error.message shouldContain "stub.example"
         DockerConfig.load(authfile).auths.shouldBeEmpty()
+    }
+
+    // V130: logout removed only the exact-case key, but lookups match host names ignoring case.
+    @Test
+    fun `logout removes entries whose key differs only in case`(@TempDir dir: Path): Unit = runBlocking {
+        val authfile = dir.resolve("config.json")
+        Files.writeString(authfile, """{"auths": {"GHCR.io": {"auth": "dTpw"}, "https://ghcr.io/v2/": {"auth": "dTpw"}, "quay.io": {}}}""")
+
+        LogoutCommand().parse(listOf("--authfile", authfile.toString(), "ghcr.io"))
+
+        val config = DockerConfig.load(authfile)
+        config.authEntry(Registry("ghcr.io")).shouldBeNull()
+        config.auths.keys shouldContainExactlyInAnyOrder listOf("quay.io")
     }
 
     private fun erased(bin: Path, name: String): List<String> =
