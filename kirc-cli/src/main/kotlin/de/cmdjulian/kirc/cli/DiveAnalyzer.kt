@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.ImageSink
@@ -16,7 +17,6 @@ import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
-import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -404,12 +404,17 @@ internal suspend fun analyzeOciLayout(
 
     fun blobPath(desc: Descriptor): Path = directory.resolve("blobs").resolve(desc.digest.algorithm.value).resolve(desc.digest.hex)
 
-    fun readManifest(desc: Descriptor): ByteArray = readVerifiedBlob(blobPath(desc), desc)
+    val layoutSource = object : ImageSource {
+        override fun root(): Descriptor = rootDesc
 
-    val (manifestDesc, manifest) = resolveManifest(rootDesc, readManifest(rootDesc), selectedPlatform, ::readManifest)
+        override fun manifest(descriptor: Descriptor): ByteArray = readVerifiedBlob(blobPath(descriptor), descriptor)
+
+        override fun blob(descriptor: Descriptor): BlobSource = BlobSource.of(blobPath(descriptor), descriptor.digest)
+    }
+    val (_, manifestDesc) = resolveImage(layoutSource, selectedPlatform)
+    val manifest = ImageManifest.parse(layoutSource.manifest(manifestDesc))
     val configBytes = readVerifiedBlob(blobPath(manifest.config), manifest.config)
     val config = ImageConfig.parse(configBytes)
-    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
@@ -430,14 +435,10 @@ internal suspend fun analyzeDirLayout(
     limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
     val dirSource = DirImageSource(directory)
-    val rootBytes = dirSource.rootManifest()
-    val rootDesc = dirSource.root()
-    val (manifestDesc, manifest) = resolveManifest(rootDesc, rootBytes, selectedPlatform) { desc ->
-        verifyBytes(dirSource.manifest(desc), desc)
-    }
+    val (_, manifestDesc) = resolveImage(dirSource, selectedPlatform)
+    val manifest = ImageManifest.parse(verifyBytes(dirSource.manifest(manifestDesc), manifestDesc))
     val configBytes = readVerifiedBlob(directory.resolve(manifest.config.digest.hex), manifest.config)
     val config = ImageConfig.parse(configBytes)
-    checkSingleManifestPlatform(rootDesc, selectedPlatform, config)
     return analyzeLayersFromFiles(
         imageName = imageName,
         manifestDesc = manifestDesc,
@@ -488,22 +489,11 @@ internal suspend fun analyzeImageSource(
     parallelism: Int,
     limits: DiveLimits = DiveLimits(),
 ): DiveAnalysis {
-    val root = source.root()
-    val rootBytes = source.manifest(root)
-    val (manifestDesc, manifest) = resolveManifest(root, rootBytes, selectedPlatform) { desc ->
-        source.manifest(desc)
-    }
+    val (filter, manifestDesc) = resolveImage(source, selectedPlatform)
+    val manifest = ImageManifest.parse(source.manifest(manifestDesc))
     val layerDigests = manifest.layers.map { it.digest }.toSet()
     val sink = DiveImageSink(manifest.config.digest, layerDigests, limits)
-    val filter = if (root.isIndex()) {
-        val targetPlatform = selectedPlatform ?: Platform.current()
-        val index = ImageIndex.parse(rootBytes)
-        val matchedDesc = index.manifests.firstOrNull { it.digest == manifestDesc.digest }
-        matchedDesc?.platform?.let { PlatformFilter.single(it) } ?: PlatformFilter.single(targetPlatform)
-    } else {
-        // a single manifest is transferred whatever filter is used; a platform filter checks its config's platform
-        selectedPlatform?.let { PlatformFilter.single(it) } ?: PlatformFilter.all()
-    }
+    // the filter resolveImage() used picks the same image again, so the sink gets exactly its config and layers
     SuspendingImageOperations.copy(
         source = source,
         sink = sink,
@@ -580,44 +570,53 @@ private fun drainQuietly(input: InputStream) {
     }
 }
 
-private fun Descriptor.isIndex(): Boolean = mediaType == MediaTypes.OCI_INDEX || mediaType == MediaTypes.DOCKER_MANIFEST_LIST
-
 /**
- * The image manifest of [root] to analyse. From an index, the best match of [PlatformMatcher.only] for
- * [selectedPlatform] (like `docker pull --platform` and the registry path), failing with
- * [PlatformNotFoundException] if none matches; without a selected platform, the best match of
- * [PlatformMatcher.current], else the first image manifest.
+ * The image manifest of [source] to analyse and the [PlatformFilter] that picks it, chosen by the library's own
+ * resolution (as `kirc pull` and `kirc cp` choose): index entries without platform get the platform of their config,
+ * nested indexes are flattened, attestations and artifacts are skipped. With [selectedPlatform], the best match of
+ * [PlatformMatcher.only] (a single image manifest must match it), failing with [PlatformNotFoundException]; without,
+ * the best match of [PlatformMatcher.current], else the first image of the index.
  */
-private fun resolveManifest(
-    root: Descriptor,
-    rootBytes: ByteArray,
-    selectedPlatform: Platform?,
-    readManifest: (Descriptor) -> ByteArray,
-): Pair<Descriptor, ImageManifest> {
-    if (root.isIndex()) {
-        val index = ImageIndex.parse(rootBytes)
-        val candidates = index.manifests.filterNot { desc ->
-            desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
-                (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
-        }
-        val available = candidates.mapNotNull { it.platform }
-        val matcher = selectedPlatform?.let { PlatformMatcher.only(it) } ?: PlatformMatcher.current()
-        val best = matcher.select(available)
-        val manifestDesc = when {
-            best != null -> candidates.first { it.platform == best }
-            selectedPlatform != null -> throw PlatformNotFoundException(selectedPlatform, available)
-            else -> candidates.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
-        }
-        return manifestDesc to ImageManifest.parse(readManifest(manifestDesc))
+private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
+    if (selectedPlatform != null) {
+        val filter = PlatformFilter.single(selectedPlatform)
+        return filter to resolveWith(source, filter)
     }
-    return root to ImageManifest.parse(rootBytes)
+    return try {
+        PlatformFilter.current() to resolveWith(source, PlatformFilter.current())
+    } catch (e: PlatformNotFoundException) {
+        val first = e.available.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
+        val filter = PlatformFilter.single(first)
+        filter to resolveWith(source, filter)
+    }
 }
 
-/** Fails with [PlatformNotFoundException] if [root] is a single image manifest whose [config] does not match [selectedPlatform]. */
-private fun checkSingleManifestPlatform(root: Descriptor, selectedPlatform: Platform?, config: ImageConfig) {
-    if (selectedPlatform == null || root.isIndex()) return
-    if (!PlatformMatcher.only(selectedPlatform).matches(config.platform)) {
-        throw PlatformNotFoundException(selectedPlatform, listOf(config.platform))
+/** The root of the graph the library builds for [source] and [filter]: a copy into a sink that holds every blob already. */
+private suspend fun resolveWith(source: ImageSource, filter: PlatformFilter): Descriptor {
+    val sink = ResolvingSink()
+    SuspendingImageOperations.copy(
+        source = source,
+        sink = sink,
+        reference = ImageReference.parse("localhost/dive:latest"),
+        platforms = filter,
+        parallelism = 1,
+    )
+    return sink.root ?: throw CliExecutionError("No image manifest found")
+}
+
+/** Claims to hold every blob, so a copy into it only resolves the image graph and reads no blob; remembers its root. */
+private class ResolvingSink : ImageSink {
+    @Volatile
+    var root: Descriptor? = null
+
+    override fun contains(descriptor: Descriptor): Boolean = true
+
+    override fun writeBlob(descriptor: Descriptor, content: InputStream) = drainQuietly(content)
+
+    override fun writeManifest(descriptor: Descriptor, bytes: ByteArray) = Unit
+
+    override fun finish(reference: ImageReference, root: Descriptor) {
+        this.root = root
     }
 }
 
