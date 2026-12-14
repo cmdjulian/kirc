@@ -5,13 +5,14 @@ REPO="cmdjulian/kirc"
 INSTALL_DIR="${KIRC_INSTALL_DIR:-}"
 VERSION="${KIRC_VERSION:-}"
 INCLUDE_PRE="${KIRC_PRE:-0}"
+SKIP_VERIFY="${KIRC_INSECURE_SKIP_VERIFY:-0}"
 
 usage() {
   cat <<'EOF'
 Install the kirc CLI binary: as root (sudo) or when /usr/local/bin is writable into /usr/local/bin/kirc, otherwise
 into ~/.local/bin/kirc (no sudo needed).
 
-The download is checked against its .sha256 and, when the GitHub CLI (gh) is installed and logged in, against its
+The download is checked against its .sha256 (the install fails when that cannot be done) and, when the GitHub CLI (gh) is installed and logged in, against its
 signed build provenance (releases from v2.1.5 on).
 
 Usage:
@@ -22,12 +23,15 @@ Options (pass via `sh -s -- ...`):
   -v, --version <tag>   Install a specific release tag (e.g. v2.0.0 or v2.0.0-RC3)
   -p, --pre             Include pre-release versions
   -d, --dir <path>      Target directory (default: /usr/local/bin, or ~/.local/bin if that is not writable)
+      --insecure-skip-verify
+                        Install even when the .sha256 cannot be downloaded or no sha256sum/shasum exists
   -h, --help            Show this help
 
 Environment variables:
   KIRC_VERSION          Same as --version
   KIRC_PRE=1            Same as --pre
   KIRC_INSTALL_DIR      Same as --dir
+  KIRC_INSECURE_SKIP_VERIFY=1  Same as --insecure-skip-verify
 EOF
 }
 
@@ -44,6 +48,10 @@ while [ "$#" -gt 0 ]; do
     -d|--dir)
       INSTALL_DIR="${2:?missing value for $1}"
       shift 2
+      ;;
+    --insecure-skip-verify)
+      SKIP_VERIFY=1
+      shift
       ;;
     -h|--help)
       usage
@@ -180,23 +188,36 @@ DEST="$INSTALL_DIR/kirc"
 echo "Downloading $URL..."
 curl -fL --progress-bar "$URL" -o "$BIN_TMP"
 
-if curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
-  expected="$(awk '{print $1}' "$SHA_TMP" | tr '[:upper:]' '[:lower:]')"
-  if command -v sha256sum >/dev/null 2>&1; then
-    actual="$(sha256sum "$BIN_TMP" | awk '{print $1}')"
-  elif command -v shasum >/dev/null 2>&1; then
-    actual="$(shasum -a 256 "$BIN_TMP" | awk '{print $1}')"
-  else
-    actual=""
+# every release asset has a .sha256 (config/jreleaser/jreleaser.yml): one that cannot be checked is not installed
+unverified() {
+  if [ "$SKIP_VERIFY" = "1" ]; then
+    echo "kirc install: warning: $1, the download is not checked against its SHA-256 (KIRC_INSECURE_SKIP_VERIFY)" >&2
+    return
   fi
-  if [ -z "$actual" ]; then
-    echo "kirc install: warning: neither sha256sum nor shasum found, the download is not checked against its SHA-256" >&2
-  elif [ "$expected" != "$actual" ]; then
+  echo "kirc install: $1, so the download cannot be verified; set KIRC_INSECURE_SKIP_VERIFY=1 (or pass --insecure-skip-verify) to install it anyway" >&2
+  exit 1
+}
+
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA_CMD="sha256sum"
+elif command -v shasum >/dev/null 2>&1; then
+  SHA_CMD="shasum -a 256"
+else
+  SHA_CMD=""
+fi
+
+if [ -z "$SHA_CMD" ]; then
+  unverified "neither sha256sum nor shasum found"
+elif ! curl -fsSL "$SHA_URL" -o "$SHA_TMP" 2>/dev/null; then
+  unverified "$SHA_URL could not be downloaded"
+else
+  expected="$(awk '{print $1}' "$SHA_TMP" | tr '[:upper:]' '[:lower:]')"
+  # shellcheck disable=SC2086 # SHA_CMD is a command with its arguments
+  actual="$($SHA_CMD "$BIN_TMP" | awk '{print $1}')"
+  if [ "$expected" != "$actual" ]; then
     echo "kirc install: SHA-256 mismatch (expected $expected, got $actual)" >&2
     exit 1
   fi
-else
-  echo "kirc install: warning: $SHA_URL not found, the download is not checked against its SHA-256" >&2
 fi
 
 TAG="${URL%/*}"

@@ -205,3 +205,10 @@ tasks.register<Exec>("smokeTest") {
     dependsOn(tasks.named("installDist"))
     smokeTest(layout.buildDirectory.file("install/kirc/bin/kirc"), "smoke-jvm")
 }
+
+// InstallScriptTest runs scripts/install.sh with a stubbed curl and uname
+tasks.test {
+    val installScript = rootProject.layout.projectDirectory.file("scripts/install.sh")
+    inputs.file(installScript).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("installScript")
+    systemProperty("kirc.installScript", installScript.asFile.relativeTo(projectDir).path)
+}

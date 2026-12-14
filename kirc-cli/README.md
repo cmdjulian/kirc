@@ -45,7 +45,8 @@ workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
 gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 ```
 
-`install.sh` runs this check itself when `gh` is installed and logged in.
+`install.sh` runs this check itself when `gh` is installed and logged in. It always checks the `.sha256` and stops
+when it cannot (no `sha256sum`/`shasum`, checksum not downloadable) unless `KIRC_INSECURE_SKIP_VERIFY=1` is set.
 
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
 `.sha256`; it refuses a release without one unless you pass `--insecure-skip-verify`.
