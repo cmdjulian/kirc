@@ -415,10 +415,10 @@ kirc requires **no reachability metadata** (explicit `kotlinx-serialization` ser
 - Verified by `resourceTest` / `nativeResourceTest` (2.75 GiB image in a 48 MiB heap with zero leaked files, descriptors, or threads).
 
 ### Error Handling & Retries
-All exceptions extend sealed `KircException` (unchecked), except `InterruptedException` (never wrapped) and `IllegalArgumentException` / `IllegalStateException`:
+All exceptions extend sealed `KircException` (unchecked), except `InterruptedException` (never wrapped), `IllegalArgumentException` / `IllegalStateException`, and `IOException` for local file, archive and request-body I/O where an operation declares it (`@Throws(IOException::class)` on `pull`, `push`, `export`, `copy`; checked for Java callers):
 
 - **Registry errors (`RegistryException`):** `NotFoundException`, `UnauthorizedException`, `DeniedException`, `RateLimitedException` (`retryAfter`), `UnexpectedStatusException`
-- **Transport:** `NetworkException`, `RequestTimeoutException` (idempotent requests retry network errors, 5xx, and 429 honoring `Retry-After`)
+- **Transport:** `NetworkException`, `RequestTimeoutException` (idempotent requests retry network errors, 502, 503, 504, and 429 honoring `Retry-After`; other 5xx are not retried)
 - **Integrity & parsing:** `DigestMismatchException`, `CorruptArchiveException`, `InvalidManifestException`, `PlatformNotFoundException`, `InvalidReferenceException`, `CredentialsException`
 
 ### Logging
