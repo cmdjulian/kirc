@@ -176,9 +176,6 @@ jobs:
       - name: Reflection guard
         # the JVM tests under the native-image tracing agent must record no metadata for kirc's main code (cached via agentTest)
         run: ./gradlew reflectionGuard $CI_GRADLE_FLAGS
-      - name: Sample CLI (native)
-        # builds kirc-cli with nativeCompile (cached) and runs every command against fresh registries (uncached)
-        run: ./gradlew :kirc-cli:nativeSmokeTest $CI_GRADLE_FLAGS
       - name: Native resource test
         # nativeResourceTestCompile and nativeResourceTest opt into the Gradle build cache; code/registry changes still miss and run afresh
         run: ./gradlew nativeResourceTest -Pkirc.resource.divisor=4 $CI_GRADLE_FLAGS
@@ -204,3 +201,32 @@ jobs:
             **/build/test-results/
             **/build/reflection-guard/agent/
           retention-days: 7
+
+  # The native CLI in a job of its own, next to the native tests: the two used to run one after the other and made the
+  # native job the longest of the workflow.
+  native-cli:
+    name: Native CLI (GraalVM 25)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      KIRC_IT_REQUIRED: "true"
+      # as in the native job; -PquickBuild=true compiles the CLI with -Ob instead of -O3, which takes a fraction of the
+      # time. On main too, so pull requests restore main's binary from the cache. Releases (release.yml) keep -O3.
+      CI_GRADLE_FLAGS: -Pkirc.ci.stable=true -PnativeMarch=haswell -PnativeLibc=musl -PquickBuild=true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
+        with:
+          java-version: "25"
+          distribution: graalvm
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
+          native-image-musl: true
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Sample CLI (native)
+        # builds kirc-cli with nativeCompile (cached) and runs every command against fresh registries (uncached)
+        run: ./gradlew :kirc-cli:nativeSmokeTest $CI_GRADLE_FLAGS
