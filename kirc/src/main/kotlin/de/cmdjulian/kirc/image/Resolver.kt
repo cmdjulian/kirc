@@ -117,10 +117,17 @@ internal class Resolver(private val reader: ContentReader) {
         return ResolvedImage(reference, root, manifest, config(imageOf(manifest).config), candidate.platform)
     }
 
-    /** Throws [PlatformNotFoundException] if the image manifest [root] does not match a strict [filter]. */
+    /**
+     * Throws [PlatformNotFoundException] if the image manifest [root] does not match a strict [filter]. A filter that
+     * is not strict accepts any platform, and a manifest whose config is no image config (an artifact) has none, so
+     * neither reads the config.
+     */
     private fun checkPlatform(root: ManifestResponse, filter: PlatformFilter) {
-        val platform = config(imageOf(root).config).parsed.platform
-        if (filter.strict && filter.matcher?.matches(platform) == false) throw notFound(filter, listOf(platform))
+        if (!filter.strict) return
+        val config = imageOf(root).config
+        if (config.mediaType != MediaTypes.OCI_CONFIG && config.mediaType != MediaTypes.DOCKER_CONFIG) return
+        val platform = config(config).parsed.platform
+        if (filter.matcher?.matches(platform) == false) throw notFound(filter, listOf(platform))
     }
 
     private fun imageOf(manifest: ManifestResponse): ImageManifest = manifest.parsed as? ImageManifest

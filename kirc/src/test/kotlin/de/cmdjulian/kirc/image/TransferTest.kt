@@ -249,6 +249,29 @@ class TransferTest {
     }
 
     @Test
+    fun `a default pull and export of an artifact with a config that is no image config work`(@TempDir dir: Path) {
+        // like `oras push reg/repo:cfg --config settings.yaml:application/vnd.example.config.v1+yaml file.txt`
+        val config = "key: value\n".encodeToByteArray()
+        val payload = "file content".encodeToByteArray()
+        val configDescriptor = Descriptor("application/vnd.example.config.v1+yaml", Digest.of(config), config.size.toLong())
+        val layer = Descriptor("application/octet-stream", Digest.of(payload), payload.size.toLong())
+        val manifest = ImageManifest(mediaType = MediaTypes.OCI_MANIFEST, config = configDescriptor, layers = listOf(layer)).encode()
+        val root = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong())
+        val artifact = TestImage(
+            root,
+            mapOf(root.digest to StoredManifest(MediaTypes.OCI_MANIFEST, manifest)),
+            mapOf(configDescriptor.digest to config, layer.digest to payload),
+        )
+        registry.put("cfg", artifact)
+
+        images.pull(registry.reference("cfg"), dir.resolve("layout")).digest shouldBe root.digest
+        Files.readAllBytes(blobFile(dir.resolve("layout"), configDescriptor.digest)) shouldBe config
+        images.export(registry.reference("cfg"), dir.resolve("a.tar")).digest shouldBe root.digest
+        // a strict filter still checks: an artifact has no platform to match
+        images.pull(registry.reference("cfg"), dir.resolve("strict"), PlatformFilter.single(amd64)).digest shouldBe root.digest
+    }
+
+    @Test
     fun `a corrupt blob fails the pull and leaves nothing behind`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a")))
         registry.put("app", image)
