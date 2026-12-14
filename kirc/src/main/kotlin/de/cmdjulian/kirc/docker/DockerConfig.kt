@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -211,7 +212,8 @@ public class DockerConfig private constructor(
 
     /**
      * Writes the configuration to [path] atomically like Docker: to a temporary file next to it, then moved over
-     * [path]. If [path] is a symbolic link, its target is replaced instead. Where the file system supports POSIX
+     * [path]. If [path] is a symbolic link, the end of its chain of links is replaced instead (also if that does not
+     * exist yet), like Docker's `EvalSymlinks`. Where the file system supports POSIX
      * permissions, an existing file keeps its permissions and a new one is readable by the owner only. Creates missing
      * parent directories.
      *
@@ -219,8 +221,7 @@ public class DockerConfig private constructor(
      */
     @Throws(IOException::class)
     public fun write(path: Path) {
-        var target = path.toAbsolutePath()
-        if (Files.isSymbolicLink(target)) target = target.resolveSibling(Files.readSymbolicLink(target)).toAbsolutePath()
+        val target = resolveLinks(path)
         Files.createDirectories(target.parent)
         val permissions = try {
             Files.getPosixFilePermissions(target)
@@ -251,6 +252,16 @@ public class DockerConfig private constructor(
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
+
+    /** Follows the chain of symbolic links starting at [path] to its end, which need not exist. */
+    private fun resolveLinks(path: Path): Path {
+        var target = path.toAbsolutePath()
+        repeat(MAX_SYMLINK_HOPS) {
+            if (!Files.isSymbolicLink(target)) return target
+            target = target.resolveSibling(Files.readSymbolicLink(target)).toAbsolutePath()
+        }
+        throw FileSystemException(path.toString(), null, "too many levels of symbolic links")
     }
 
     override fun equals(other: Any?): Boolean = other is DockerConfig && other.auths == auths &&
@@ -347,6 +358,9 @@ public class DockerConfig private constructor(
         private const val CREDS_STORE = "credsStore"
         private const val CRED_HELPERS = "credHelpers"
         private val KNOWN_FIELDS = setOf(AUTHS, CREDS_STORE, CRED_HELPERS)
+
+        // Like Linux's MAXSYMLINKS.
+        private const val MAX_SYMLINK_HOPS = 40
         private val HOSTNAME = Regex("^(?:https?://)?(?<host>[^/]*)")
         private val HUB_HOSTS = setOf("docker.io", "index.docker.io", Registry.DOCKER_HUB_API_HOST)
         private val COMPACT = Json

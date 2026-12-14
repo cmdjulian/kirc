@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -481,6 +482,35 @@ class DockerConfigTest {
         DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
         PosixFilePermissions.toString(Files.getPosixFilePermissions(real)) shouldBe "rw-r-----"
         Files.list(link.parent).use { it.count() } shouldBe 1
+    }
+
+    // V129: write followed one symbolic link only and replaced an intermediate link of a chain by a regular file.
+    @Test
+    fun `writing follows a chain of symbolic links to the real file`(@TempDir dir: Path) {
+        if (!dir.fileSystem.supportedFileAttributeViews().contains("posix")) return
+        val real = dir.resolve("dotfiles/docker/config.json")
+        DockerConfig.of("a.io", Credentials.Basic("a", "p")).write(real)
+        val middle = Files.createDirectories(dir.resolve("links")).resolve("config.json")
+        Files.createSymbolicLink(middle, Path.of("../dotfiles/docker/config.json"))
+        val link = Files.createDirectories(dir.resolve(".docker")).resolve("config.json")
+        Files.createSymbolicLink(link, Path.of("../links/config.json"))
+
+        DockerConfig.of("b.io", Credentials.Basic("b", "p")).write(link)
+
+        Files.isSymbolicLink(link).shouldBeTrue()
+        Files.isSymbolicLink(middle).shouldBeTrue()
+        DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
+    }
+
+    // V129: a link chain without end is an IOException after a bounded number of hops.
+    @Test
+    fun `writing through a symbolic link loop fails instead of spinning`(@TempDir dir: Path) {
+        val a = dir.resolve("a.json")
+        val b = dir.resolve("b.json")
+        Files.createSymbolicLink(a, b.fileName)
+        Files.createSymbolicLink(b, a.fileName)
+
+        shouldThrow<IOException> { DockerConfig.of("b.io", Credentials.Basic("b", "p")).write(a) }
     }
 
     // ------------------------------------------------------------------------------------------------- locations
