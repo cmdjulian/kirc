@@ -1,3 +1,6 @@
+// SpreadOperator: the functions forward their options to the vararg core API; copying a handful of options costs nothing.
+@file:Suppress("SpreadOperator")
+
 package de.cmdjulian.kirc.coroutines
 
 import de.cmdjulian.kirc.docker.DaemonImageSource

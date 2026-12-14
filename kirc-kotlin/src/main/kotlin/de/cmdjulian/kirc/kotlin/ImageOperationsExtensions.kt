@@ -1,3 +1,8 @@
+// LongParameterList: the functions mirror the core's options as parameters with defaults (public API, ABI-guarded), and
+// the private option builders take the same parameters.
+// SpreadOperator: the functions forward their options to the vararg core API; copying a handful of options costs nothing.
+@file:Suppress("LongParameterList", "SpreadOperator")
+
 package de.cmdjulian.kirc.kotlin
 
 import de.cmdjulian.kirc.client.RegistryClient
