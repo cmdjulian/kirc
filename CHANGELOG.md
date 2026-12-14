@@ -22,6 +22,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Network failures name the cause (`unknown host registry.example`, `cannot connect to host:443: Connection refused`)
   instead of a bare `ConnectException`
 
+### Fixed
+
+- `kirc dive`, `inspect` and `copy` read an archive from a pipe or device path, e.g. a process substitution
+  `kirc dive <(docker save alpine)`, instead of failing with `local archive or path not found: /dev/fd/63`
+
 ## [2.0.0-RC7]
 
 ### Fixed

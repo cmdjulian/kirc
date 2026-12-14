@@ -210,11 +210,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private suspend fun inspectArchive(target: ImageLocation.Archive, selected: Platform?, effectiveJson: Boolean) {
         val path = target.path
         val tag = target.tag
-        val archive = if (path == STDIN_STDOUT_PATH) {
-            SuspendingImageArchive.open(System.`in`)
-        } else {
-            SuspendingImageArchive.open(path)
-        }
+        val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
         archive.use { opened ->
             val image = if (tag != null) opened.image(tag) else opened.image()
             val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
