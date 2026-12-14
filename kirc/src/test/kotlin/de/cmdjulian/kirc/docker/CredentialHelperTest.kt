@@ -24,6 +24,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @Timeout(60)
@@ -42,6 +43,13 @@ class CredentialHelperTest {
         helper().get("found.example") shouldBe Credentials.Basic("helper-user", "helper:secret")
         helper().get("https://index.docker.io/v1/") shouldBe Credentials.Basic("helper-user", "helper:secret")
         fake.calls.shouldContainExactly("get found.example", "get https://index.docker.io/v1/")
+    }
+
+    // V62: a timeout too large for nanoseconds means "practically none", not an ArithmeticException
+    @Test
+    fun `a timeout of FOREVER works like no timeout`() {
+        helper(ChronoUnit.FOREVER.duration).get("found.example") shouldBe Credentials.Basic("helper-user", "helper:secret")
+        helper(Duration.ofSeconds(Long.MAX_VALUE)).get("found.example") shouldBe Credentials.Basic("helper-user", "helper:secret")
     }
 
     @Test

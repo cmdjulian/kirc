@@ -100,6 +100,15 @@ class DockerConfigCredentialProviderTest {
         fake.calls.shouldContainExactly("get https://index.docker.io/v1/")
     }
 
+    // V62: a helperTimeout too large for nanoseconds must not fail every lookup with an ArithmeticException
+    @Test
+    fun `a helper timeout of FOREVER asks the helper without a deadline`() {
+        writeHome(DockerConfig.builder().credsStore(fake.name).build())
+
+        provider { helperTimeout(ChronoUnit.FOREVER.duration) }.credentials(Registry("index.docker.io")) shouldBe
+            Credentials.Basic("helper-user", "helper:secret")
+    }
+
     @Test
     fun `failing helpers are ignored like Docker does, falling back to auths`() {
         writeHome(
