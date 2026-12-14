@@ -144,7 +144,7 @@ internal class BlobPrefetcher(
                     if (interruptedWriter && !callerInterrupted) {
                         interruptedWriter = false
                         Thread.interrupted()
-                        throw checkNotNull(failure) { "the writer was interrupted without a failure" }
+                        throw failure!!
                     }
                     callerInterrupted = true
                 }

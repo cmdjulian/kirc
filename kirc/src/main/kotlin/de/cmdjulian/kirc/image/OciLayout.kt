@@ -179,11 +179,9 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
 
         internal fun <T> withDirectoryLock(directory: Path, block: () -> T): T {
             val key = realKey(directory)
-            val entry = checkNotNull(
-                locks.compute(key) { _, existing ->
-                    (existing ?: LockEntry()).also { it.refs++ }
-                },
-            )
+            val entry = locks.compute(key) { _, existing ->
+                (existing ?: LockEntry()).also { it.refs++ }
+            }!!
             try {
                 return entry.lock.withLock(block)
             } finally {

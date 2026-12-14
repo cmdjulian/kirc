@@ -131,7 +131,7 @@ internal class TarContent private constructor(
         }
         val pass = try {
             if (canReusePass(previous, entry, offset)) {
-                checkNotNull(previous)
+                previous!!
             } else {
                 // the wanted data is behind the cursor: start over
                 previous?.close()

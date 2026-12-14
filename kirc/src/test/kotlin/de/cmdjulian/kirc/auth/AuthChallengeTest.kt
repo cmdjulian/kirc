@@ -11,6 +11,12 @@ import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.ValueSource
 
 class AuthChallengeTest {
+    @Test
+    fun `toString names the scheme and parameters but never the token68 value`() {
+        AuthChallenge("bearer", mapOf("realm" to "r")).toString() shouldBe "AuthChallenge(bearer, {realm=r})"
+        AuthChallenge("negotiate", token68 = "c2VjcmV0").toString() shouldBe "AuthChallenge(negotiate, {}, token68)"
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("headers")
     fun `parses WWW-Authenticate headers`(header: String, expected: List<*>) {

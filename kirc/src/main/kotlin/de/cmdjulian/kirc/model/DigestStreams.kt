@@ -169,7 +169,7 @@ public class DigestingInputStream private constructor(
     }
 
     private fun sizeMismatch(actual: Digest? = null): DigestMismatchException = DigestMismatchException(
-        checkNotNull(expected),
+        expected!!,
         actual,
         "size mismatch for $expected: expected $expectedSize bytes, got ${if (actual == null) "more" else bytesRead}",
     )

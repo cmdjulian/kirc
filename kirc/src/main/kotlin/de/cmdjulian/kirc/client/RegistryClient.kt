@@ -89,7 +89,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         } else {
             null
         }
-        executor = HttpExecutor(transport ?: checkNotNull(ownedTransport), builder.settings)
+        executor = HttpExecutor(transport ?: ownedTransport!!, builder.settings)
         http = RegistryHttp(executor, Authorizer(executor, builder.credentials), builder.hosts)
         pager = ListPager(http)
         referrersLister = ReferrersLister(this, http)
@@ -215,7 +215,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val mediaType = Protocol.mediaType(response.headers["Content-Type"])
         val size = response.headers["Content-Length"]?.toLongOrNull()
         if (isMismatchedExpectedDigest(digest, reference.digest)) {
-            throw DigestMismatchException(checkNotNull(reference.digest), checkNotNull(digest))
+            throw DigestMismatchException(reference.digest!!, digest!!)
         }
         if (digest != null && mediaType != null && size != null) return Descriptor(mediaType, reference.digest ?: digest, size)
         return try {

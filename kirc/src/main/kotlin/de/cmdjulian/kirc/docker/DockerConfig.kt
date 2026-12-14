@@ -396,7 +396,7 @@ public class DockerConfig private constructor(
         private fun trimmedHostname(key: String): String = hostname(key.trim()).trim()
 
         /** Docker's `ConvertToHostname`: strips `http://` or `https://` and everything from the first `/`. */
-        internal fun hostname(key: String): String = checkNotNull(HOSTNAME.find(key)?.groups?.get("host")) { "no host in $key" }.value
+        internal fun hostname(key: String): String = HOSTNAME.find(key)!!.groups["host"]!!.value
 
         private fun hostMatches(key: String, registry: Registry): Boolean {
             val host = hostname(key)
@@ -537,7 +537,7 @@ public class DockerConfig private constructor(
                 try {
                     AuthEntry.decodeAuth(auth)
                 } catch (e: IllegalArgumentException) {
-                    invalid(e.message ?: "invalid auth field")
+                    invalid(e.message!!)
                 }
             }
             // The auth field wins over the separate fields.

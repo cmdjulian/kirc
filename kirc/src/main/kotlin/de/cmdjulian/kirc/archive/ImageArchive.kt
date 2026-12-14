@@ -417,8 +417,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val diffId = diffIds[i]
             val source = entry.layerSources?.get(diffId)
             if (source != null && MediaTypes.isNonDistributable(source.mediaType)) return@mapIndexed source
-            checkNotNull(layer) { "layer ${i + 1} of $MANIFEST_JSON has no entry" }
-            val compression = checkNotNull(compressions[i]) { "layer ${i + 1} of $MANIFEST_JSON has no compression" }
+            layer!!
+            val compression = compressions[i]!!
             val digest = when {
                 // written by Docker 25+ and kirc: the descriptor of the file
                 source != null && source.size == layer.size && Compression.ofLayer(source.mediaType) == compression -> source.digest

@@ -56,11 +56,10 @@ exceptions:
       - "**/resourceTest/**"
 
 potential-bugs:
-  # tests only: `!!` on values the test just set up is an assertion
+  # `!!` marks invariants (a regex group that matched, a value checked just before): checkNotNull would throw the same,
+  # but compiles to a branch that can never be taken, which coverage then reports as uncovered
   UnsafeCallOnNullableType:
-    excludes:
-      - "**/test/**"
-      - "**/resourceTest/**"
+    active: false
 
 performance:
   # tests only: tests pass option arrays to the vararg API

@@ -164,7 +164,7 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
     }
 
     private fun viaProxy(request: HttpRequest): Boolean = try {
-        checkNotNull(proxy).select(request.uri).any { it.type() != Proxy.Type.DIRECT }
+        proxy!!.select(request.uri).any { it.type() != Proxy.Type.DIRECT }
     } catch (_: IllegalArgumentException) {
         false
     }

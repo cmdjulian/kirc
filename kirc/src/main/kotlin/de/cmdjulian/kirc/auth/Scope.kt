@@ -41,8 +41,8 @@ internal class Scope(val type: String, val name: String, actions: Collection<Str
         /** `type:name:actions`; the type ends at the first `:`, the actions start after the last one. */
         private fun parseOrNull(scope: String): Scope? {
             val match = SCOPE_PATTERN.matchEntire(scope) ?: return null
-            val actions = checkNotNull(match.groups["actions"]).value.split(',').filter { it.isNotEmpty() }
-            return Scope(checkNotNull(match.groups["type"]).value, checkNotNull(match.groups["name"]).value, actions)
+            val actions = match.groups["actions"]!!.value.split(',').filter { it.isNotEmpty() }
+            return Scope(match.groups["type"]!!.value, match.groups["name"]!!.value, actions)
         }
 
         /** Merges scopes for the same resource into one with the union of their actions, sorted by text. */

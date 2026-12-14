@@ -155,7 +155,7 @@ internal class Authorizer(
             ?: challenges.firstOrNull { it.scheme == BASIC }
 
     private fun token(registry: Registry, challenge: AuthChallenge, scopes: Set<Scope>, credentials: Credentials): String {
-        val realm = checkNotNull(challenge.realm) { "bearer challenge without realm" }
+        val realm = challenge.realm!!
         val sortedScopes = Scope.merge(scopes).map(Scope::toString)
         val key = TokenKey(registry, realm, challenge.service, sortedScopes)
         val token = coalesce(tokens, key, valid = { clock.instant() < it.refreshAt }, keep = { true }) {
