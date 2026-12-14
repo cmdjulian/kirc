@@ -117,6 +117,11 @@ kirc completion zsh
 
 Run `kirc --help` or `kirc <command> --help` for every option.
 
+`--creds`, `--username` and `--password` are sent only to the registry the command works on (for `mutate -t` and
+`index create`, the destination). Every other registry gets the credentials of the auth file (`--authfile` or the
+Docker config) or none. For a source on another registry, `mutate` and `index create` take `--src-creds`
+(`--src-username`/`--src-password`) like `copy` and `sync`; `--dest-creds` overrides `--creds` for the destination.
+
 <details>
 <summary>CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
 

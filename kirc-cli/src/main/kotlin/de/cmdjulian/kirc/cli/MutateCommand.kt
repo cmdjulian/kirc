@@ -32,6 +32,8 @@ import java.util.zip.GZIPOutputStream
 
 internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     private val auth by AuthOptions()
+    private val srcAuth by AuthOptions("src-")
+    private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
@@ -72,54 +74,76 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             return
         }
 
-        createClient(auth, tls, setOf(src.registry, dest.registry)).use { client ->
-            val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
-            if (src.repositoryRef != dest.repositoryRef && attachFile == null) {
-                client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))
+        val registries = setOf(src.registry, dest.registry)
+        val credentials = SourceDestinationAuth(auth, srcAuth, destAuth)
+        registryClient(credentials.source(listOf(src.registry), dest.registry), tls.insecure, registries).use { srcClient ->
+            registryClient(credentials.destination(dest.registry), tls.insecure, registries).use { client ->
+                mutate(srcClient, client, src, dest, selected, parsedLabels, parsedAnnotations, isJson)
             }
-
-            attachFile?.let { file ->
-                attachArtifact(client, src, dest, resolved, file, isJson)
-                return
-            }
-
-            resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
-            val oldConfig = resolved.config.parsed
-            val oldContainer = oldConfig.config ?: ContainerConfig()
-            val newLabels = oldContainer.labels + parsedLabels
-            val newEnv = mergeEnv(oldContainer.env, envs)
-            val newContainer = oldContainer.copy(
-                labels = newLabels,
-                env = newEnv,
-                entrypoint = entrypoint?.split(',') ?: oldContainer.entrypoint,
-                cmd = cmd?.split(',') ?: oldContainer.cmd,
-            )
-
-            val manifest = resolved.manifest.parsed as ImageManifest
-            val diffIds = oldConfig.rootfs.diffIds.toMutableList()
-            val layers = manifest.layers.toMutableList()
-
-            for (layerPath in appendLayers) {
-                // off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its temp file
-                val prepared = runInterruptibly { prepareAppendedLayer(layerPath) }
-                try {
-                    diffIds += prepared.diffId
-                    val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
-                    layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
-                } finally {
-                    if (prepared.temporary) Files.deleteIfExists(prepared.blob)
-                }
-            }
-
-            val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
-            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
-            val newManifest = manifest.copy(
-                config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
-                layers = layers,
-                annotations = manifest.annotations + parsedAnnotations,
-            )
-            pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
         }
+    }
+
+    @Suppress("LongParameterList") // the clients, references and parsed options of the command
+    private suspend fun mutate(
+        srcClient: SuspendingRegistryClient,
+        client: SuspendingRegistryClient,
+        src: ImageReference,
+        dest: ImageReference,
+        selected: Platform?,
+        parsedLabels: Map<String, String>,
+        parsedAnnotations: Map<String, String>,
+        isJson: Boolean,
+    ) {
+        val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
+        if (src.repositoryRef != dest.repositoryRef && attachFile == null) {
+            srcClient.images().copy(
+                src.withDigest(resolved.digest),
+                dest.repositoryRef.withDigest(resolved.digest),
+                destinationClient = client,
+            )
+        }
+
+        attachFile?.let { file ->
+            attachArtifact(client, src, dest, resolved, file, isJson)
+            return
+        }
+
+        resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
+        val oldConfig = resolved.config.parsed
+        val oldContainer = oldConfig.config ?: ContainerConfig()
+        val newLabels = oldContainer.labels + parsedLabels
+        val newEnv = mergeEnv(oldContainer.env, envs)
+        val newContainer = oldContainer.copy(
+            labels = newLabels,
+            env = newEnv,
+            entrypoint = entrypoint?.split(',') ?: oldContainer.entrypoint,
+            cmd = cmd?.split(',') ?: oldContainer.cmd,
+        )
+
+        val manifest = resolved.manifest.parsed as ImageManifest
+        val diffIds = oldConfig.rootfs.diffIds.toMutableList()
+        val layers = manifest.layers.toMutableList()
+
+        for (layerPath in appendLayers) {
+            // off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its temp file
+            val prepared = runInterruptibly { prepareAppendedLayer(layerPath) }
+            try {
+                diffIds += prepared.diffId
+                val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
+                layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
+            } finally {
+                if (prepared.temporary) Files.deleteIfExists(prepared.blob)
+            }
+        }
+
+        val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
+        val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
+        val newManifest = manifest.copy(
+            config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
+            layers = layers,
+            annotations = manifest.annotations + parsedAnnotations,
+        )
+        pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
     }
 
     private fun printDryRun(src: ImageReference, dest: ImageReference, selected: Platform?, isJson: Boolean) {

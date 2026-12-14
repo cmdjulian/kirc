@@ -8,8 +8,10 @@ import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 
 internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
@@ -24,6 +26,8 @@ internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
 
 private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val auth by AuthOptions()
+    private val srcAuth by AuthOptions("src-")
+    private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
@@ -54,38 +58,57 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             }
             return
         }
-        createClient(auth, tls, (sources + dest).map { it.registry }.toSet()).use { client ->
-            val descriptors = ArrayList<Descriptor>()
-            for (src in sources) {
-                val resolved = client.images().resolve(src)
-                if (src.repositoryRef != dest.repositoryRef) {
-                    client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))
-                }
-                descriptors += Descriptor(
-                    mediaType = resolved.manifest.parsed.mediaType ?: MediaTypes.OCI_MANIFEST,
-                    digest = resolved.digest,
-                    size = resolved.manifest.size.toLong(),
-                    platform = resolved.platform,
+        val registries = (sources + dest).map { it.registry }.toSet()
+        val credentials = SourceDestinationAuth(auth, srcAuth, destAuth)
+        val sourceCredentials = credentials.source(sources.map { it.registry }, dest.registry)
+        registryClient(sourceCredentials, tls.insecure, registries).use { srcClient ->
+            registryClient(credentials.destination(dest.registry), tls.insecure, registries).use { destClient ->
+                createIndex(srcClient, destClient, dest, sources, isJson)
+            }
+        }
+    }
+
+    private suspend fun createIndex(
+        srcClient: SuspendingRegistryClient,
+        destClient: SuspendingRegistryClient,
+        dest: ImageReference,
+        sources: List<ImageReference>,
+        isJson: Boolean,
+    ) {
+        val descriptors = ArrayList<Descriptor>()
+        for (src in sources) {
+            val resolved = srcClient.images().resolve(src)
+            if (src.repositoryRef != dest.repositoryRef) {
+                srcClient.images().copy(
+                    src.withDigest(resolved.digest),
+                    dest.repositoryRef.withDigest(resolved.digest),
+                    destinationClient = destClient,
                 )
             }
-            val indexBytes = ImageIndex(MediaTypes.OCI_INDEX, descriptors).encode()
-            val pushed = client.putManifest(dest, indexBytes, MediaTypes.OCI_INDEX)
-            if (isJson) {
-                println(
-                    CliJson.encodeToString(
-                        IndexCreateOutput.serializer(),
-                        IndexCreateOutput(
-                            destination = dest.toString(),
-                            sources = sources.map { it.toString() },
-                            digest = pushed.digest.toString(),
-                            manifestsCount = descriptors.size,
-                            dryRun = false,
-                        ),
+            descriptors += Descriptor(
+                mediaType = resolved.manifest.parsed.mediaType ?: MediaTypes.OCI_MANIFEST,
+                digest = resolved.digest,
+                size = resolved.manifest.size.toLong(),
+                platform = resolved.platform,
+            )
+        }
+        val indexBytes = ImageIndex(MediaTypes.OCI_INDEX, descriptors).encode()
+        val pushed = destClient.putManifest(dest, indexBytes, MediaTypes.OCI_INDEX)
+        if (isJson) {
+            println(
+                CliJson.encodeToString(
+                    IndexCreateOutput.serializer(),
+                    IndexCreateOutput(
+                        destination = dest.toString(),
+                        sources = sources.map { it.toString() },
+                        digest = pushed.digest.toString(),
+                        manifestsCount = descriptors.size,
+                        dryRun = false,
                     ),
-                )
-            } else {
-                println("$dest@${pushed.digest}")
-            }
+                ),
+            )
+        } else {
+            println("$dest@${pushed.digest}")
         }
     }
 }

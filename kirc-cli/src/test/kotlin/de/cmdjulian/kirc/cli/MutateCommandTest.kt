@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -14,6 +16,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -112,6 +115,51 @@ class MutateCommandTest {
                 withContext(Dispatchers.IO) { layer.close() }
                 job.cancelAndJoin()
                 scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `mutate to another registry sends --creds only to the destination registry`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry(basicAuth = "reader:READ").use { source ->
+            MiniRegistry(basicAuth = "me:SECRET").use { destination ->
+                source.tagImage("app", "1", Platform("linux", "amd64"))
+                val authfile = dir.resolve("config.json")
+                DockerConfig.of(source.authority, Credentials.basic("reader", "READ")).write(authfile)
+
+                val result = runCatching {
+                    MutateCommand().parse(
+                        listOf(
+                            "--creds", "me:SECRET", "--authfile", authfile.toString(), "-l", "org.example=1",
+                            "${source.authority}/app:1", "-t", "${destination.authority}/app:1",
+                        ),
+                    )
+                }
+
+                source.authorizations shouldNotContain MiniRegistry.basic("me:SECRET")
+                result.getOrThrow()
+                destination.manifest("app", "1").shouldNotBeNull()
+            }
+        }
+    }
+
+    @Test
+    fun `mutate authenticates to the source registry with --src-creds`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry(basicAuth = "reader:READ").use { source ->
+            MiniRegistry(basicAuth = "me:SECRET").use { destination ->
+                source.tagImage("app", "1", Platform("linux", "amd64"))
+                val authfile = dir.resolve("config.json").also { Files.writeString(it, "{}") }
+
+                MutateCommand().parse(
+                    listOf(
+                        "--src-creds", "reader:READ", "--dest-creds", "me:SECRET", "--authfile", authfile.toString(),
+                        "-l", "org.example=1", "${source.authority}/app:1", "-t", "${destination.authority}/app:1",
+                    ),
+                )
+
+                source.authorizations shouldNotContain MiniRegistry.basic("me:SECRET")
+                destination.authorizations shouldNotContain MiniRegistry.basic("reader:READ")
+                destination.manifest("app", "1").shouldNotBeNull()
             }
         }
     }

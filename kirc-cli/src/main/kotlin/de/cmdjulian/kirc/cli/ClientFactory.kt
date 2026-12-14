@@ -28,16 +28,22 @@ internal class AuthOptions(prefix: String = "") :
     val noCreds: Boolean by option("--${prefix}no-creds", help = "Do not use credentials").flag()
     val authfile: Path? by option("--${prefix}authfile", help = "Path to Docker/containers auth file").path()
 
-    fun resolveProvider(fallbackAuthfile: Path? = null): CredentialProvider {
+    /** Whether any explicit credential option (`--creds`, `--username`, `--password`) or `--no-creds` was given. */
+    val isExplicit: Boolean get() = noCreds || creds != null || username != null || password != null
+
+    /**
+     * The credentials of these options. Explicit credentials (`--creds`, `--username`, `--password`) are bound to
+     * [registry]: every other registry gets the auth file chain, so a password meant for one registry is never sent
+     * to another one the client talks to (e.g. the source of a cross-registry copy or its token realm). Without
+     * [registry] they apply to every registry.
+     */
+    fun resolveProvider(fallbackAuthfile: Path? = null, registry: Registry? = null): CredentialProvider {
         if (noCreds) return CredentialProvider.anonymous()
-        val explicit = parseExplicitCredentials()
-        if (explicit != null) return CredentialProvider { explicit }
         val file = authfile ?: fallbackAuthfile
-        return if (file != null) {
-            CredentialProvider.fromDockerConfig(file)
-        } else {
-            CredentialProvider.dockerConfig()
-        }
+        val chain = if (file != null) CredentialProvider.fromDockerConfig(file) else CredentialProvider.dockerConfig()
+        val explicit = parseExplicitCredentials() ?: return chain
+        if (registry == null) return CredentialProvider.of(explicit)
+        return CredentialProvider { if (it == registry) explicit else chain.credentials(it) }
     }
 
     private fun parseExplicitCredentials(): Credentials? {
@@ -120,3 +126,34 @@ internal fun registryClient(
         transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
     }
 }.suspending()
+
+/**
+ * The credentials of a command that reads source images and writes the result to one destination registry
+ * (`index create`, `mutate`). The unprefixed [auth] options apply to the destination only; `--dest-*` win over them.
+ * `--src-*` apply to the source registry. Explicit credentials are bound to their registry, so a password is never
+ * sent to another registry the command talks to: without `--src-*`, a source on the destination registry gets the
+ * destination credentials and any other registry the auth file chain (`--authfile` or the Docker config).
+ */
+internal class SourceDestinationAuth(private val auth: AuthOptions, private val srcAuth: AuthOptions, private val destAuth: AuthOptions) {
+    private val fallbackAuthfile: Path? get() = destAuth.authfile ?: auth.authfile
+
+    /** The credentials for the [destination] registry, the auth file chain for other registries. */
+    fun destination(destination: Registry): CredentialProvider =
+        (if (destAuth.isExplicit) destAuth else auth).resolveProvider(fallbackAuthfile, destination)
+
+    /** The credentials for the [sources] read for a result pushed to [destination]. */
+    fun source(sources: Collection<Registry>, destination: Registry): CredentialProvider {
+        val registries = sources.distinct()
+        if (srcAuth.isExplicit) {
+            if (!srcAuth.noCreds && registries.size > 1) {
+                throw UsageError(
+                    "--src-creds, --src-username and --src-password need all sources on one registry, got ${registries.joinToString()}",
+                )
+            }
+            return srcAuth.resolveProvider(auth.authfile, registries.singleOrNull())
+        }
+        val destinationProvider = destination(destination)
+        val chain = srcAuth.resolveProvider(auth.authfile)
+        return CredentialProvider { if (it == destination) destinationProvider.credentials(it) else chain.credentials(it) }
+    }
+}

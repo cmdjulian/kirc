@@ -17,27 +17,37 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 
 /**
  * A tiny in-memory plain-HTTP registry on [host]: manifests, blobs and chunked uploads, enough for `kirc mutate`,
- * `kirc tag` and `kirc copy`.
+ * `kirc index create`, `kirc tag` and `kirc copy`. With [basicAuth] (`user:password`) every request needs that Basic
+ * authorization, else it is challenged with 401. [authorizations] records every `Authorization` header received.
  *
  * Like a real plain-HTTP registry it answers a TLS client hello at once with `400 Bad Request` (the JDK `HttpServer`
  * would wait for a request line until the client's connect timeout), so a client trying `https` first fails fast.
  */
-internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopbackAddress()) : AutoCloseable {
+internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopbackAddress(), private val basicAuth: String? = null) :
+    AutoCloseable {
     private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+    private val executor = Executors.newVirtualThreadPerTaskExecutor()
     private val front = ServerSocket(0, 0, host)
     private val manifests = ConcurrentHashMap<String, Pair<String, ByteArray>>()
     private val blobs = ConcurrentHashMap<String, ByteArray>()
     private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
 
+    /** Every `Authorization` header received, in order. */
+    val authorizations: MutableList<String> = CopyOnWriteArrayList()
+
     val authority: String get() = "${host.hostAddress}:${front.localPort}"
 
     init {
         server.createContext("/") { exchange -> exchange.use { handle(it) } }
+        server.executor = executor
         server.start()
         Thread.ofVirtual().name("mini-registry-accept").start {
             while (true) {
@@ -102,9 +112,20 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
         return Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong(), platform = platform)
     }
 
+    /** Stores an image of [platform] in [repository] (only `app` is supported) under [tag]. */
+    fun tagImage(repository: String, tag: String, platform: Platform) {
+        val descriptor = image(platform)
+        val (mediaType, bytes) = manifest(repository, descriptor.digest.toString())!!
+        putManifest(repository, tag, mediaType, bytes)
+    }
+
     private fun handle(exchange: HttpExchange) {
         val path = exchange.requestURI.rawPath
         val method = exchange.requestMethod
+        exchange.requestHeaders.getFirst("Authorization")?.let(authorizations::add)
+        if (basicAuth != null && exchange.requestHeaders.getFirst("Authorization") != basic(basicAuth)) {
+            return exchange.send(401, headers = mapOf("WWW-Authenticate" to "Basic realm=\"mini\""))
+        }
         if (path == "/v2/" || path == "/v2") return exchange.send(200)
         val query = exchange.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
             .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
@@ -167,9 +188,13 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
     override fun close() {
         front.close()
         server.stop(0)
+        executor.close()
     }
 
-    private companion object {
-        const val TLS_HANDSHAKE = 0x16
+    companion object {
+        private const val TLS_HANDSHAKE = 0x16
+
+        /** The `Authorization` header value of Basic [userAndPassword] (`user:password`). */
+        fun basic(userAndPassword: String): String = "Basic " + Base64.getEncoder().encodeToString(userAndPassword.encodeToByteArray())
     }
 }
