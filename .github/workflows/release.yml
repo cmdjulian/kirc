@@ -118,8 +118,11 @@ jobs:
           path: staged-fatjar/*
           if-no-files-found: error
 
+  # Publishing runs in three jobs: jreleaser (release assets, Homebrew, Scoop) and container in parallel, then maven
+  # (Maven Central, GitHub Packages) last, so a failing Maven deployment no longer stops the CLI release and can be
+  # re-run on its own.
   jreleaser:
-    name: Publish (GitHub Release, Homebrew, Scoop, Maven Central & GitHub Packages)
+    name: Publish (GitHub Release, Homebrew, Scoop)
     needs: [build, fatjar]
     # inside a called workflow github.event_name is the caller's event (schedule / workflow_dispatch of the monthly
     # release), never workflow_call, so a call is recognised by its tag_name input
@@ -127,6 +130,58 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag_name || github.ref }}
+          fetch-depth: 0
+      - name: Resolve release version
+        shell: bash
+        run: |
+          TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
+          VERSION="${TAG#v}"
+          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
+          if [ "${{ github.event.release.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
+            # per distribution: jreleaser.yml sets packagers.brew/scoop.active, and a value set there wins over the
+            # JRELEASER_PACKAGERS_*_ACTIVE variables, so those never took effect; distributions.kirc.* is not set in the yml
+            echo "JRELEASER_DISTRIBUTIONS_KIRC_BREW_ACTIVE=NEVER" >> "$GITHUB_ENV"
+            echo "JRELEASER_DISTRIBUTIONS_KIRC_SCOOP_ACTIVE=NEVER" >> "$GITHUB_ENV"
+          fi
+      - name: Download CLI artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: build/distributions
+          merge-multiple: true
+      - name: Run JReleaser
+        uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
+        with:
+          version: "1.18.0"
+          # the config lives in config/jreleaser; --basedir keeps its paths (build/..., the template directory)
+          # relative to the repository root. The Maven deployers (by name: their types do not match on the CLI) run in
+          # the maven job
+          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir . -xyn sonatype -xyn githubPackages
+        env:
+          JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
+          # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
+          # the GitHub release uses this workflow's token (contents: write) ...
+          JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # ... the Homebrew tap and Scoop bucket live in other repositories, so they need the personal access token
+          JRELEASER_HOMEBREW_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
+          JRELEASER_SCOOP_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
+          # the release assets are signed too (signing.active: ALWAYS)
+          JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+          JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
+
+  maven:
+    name: Publish (Maven Central & GitHub Packages)
+    # last: after the CLI release and the container image, whatever the image's outcome (a Docker Hub hiccup must not
+    # hold back the libraries), but only when the release itself went out
+    needs: [jreleaser, container]
+    if: ${{ !cancelled() && needs.jreleaser.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -146,36 +201,18 @@ jobs:
         shell: bash
         run: |
           TAG="${{ inputs.tag_name || github.event.release.tag_name }}"
-          VERSION="${TAG#v}"
-          echo "RELEASE_VERSION=${VERSION}" >> "$GITHUB_ENV"
-          if [ "${{ github.event.release.prerelease }}" = "true" ] || [[ "$VERSION" == *-* ]]; then
-            # per distribution: jreleaser.yml sets packagers.brew/scoop.active, and a value set there wins over the
-            # JRELEASER_PACKAGERS_*_ACTIVE variables, so those never took effect; distributions.kirc.* is not set in the yml
-            echo "JRELEASER_DISTRIBUTIONS_KIRC_BREW_ACTIVE=NEVER" >> "$GITHUB_ENV"
-            echo "JRELEASER_DISTRIBUTIONS_KIRC_SCOOP_ACTIVE=NEVER" >> "$GITHUB_ENV"
-          fi
+          echo "RELEASE_VERSION=${TAG#v}" >> "$GITHUB_ENV"
       - name: Stage Maven publications
         run: ./gradlew publishAllPublicationsToStagingRepository -Pversion="${{ env.RELEASE_VERSION }}" -Pkirc.integration=false
-      - name: Download CLI artifacts
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          path: build/distributions
-          merge-multiple: true
-      - name: Run JReleaser
+      - name: Deploy with JReleaser
         uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
         with:
           version: "1.18.0"
-          # the config lives in config/jreleaser; --basedir keeps its paths (build/..., the template directory)
-          # relative to the repository root
-          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir .
+          arguments: deploy --config-file config/jreleaser/jreleaser.yml --basedir . -yn sonatype -yn githubPackages
         env:
           JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
-          # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
-          # the GitHub release and GitHub Packages use this workflow's token (contents: write, packages: write) ...
+          # GitHub Packages falls back to the release token: this workflow's token (packages: write)
           JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # ... the Homebrew tap and Scoop bucket live in other repositories, so they need the personal access token
-          JRELEASER_HOMEBREW_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
-          JRELEASER_SCOOP_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
           JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
           JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
           JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
@@ -186,7 +223,8 @@ jobs:
     # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables
     # it, without buildx it builds one platform), so the image is built here from the binaries the build job uploaded.
     name: Publish container image (ghcr.io & Docker Hub)
-    needs: [build, jreleaser]
+    # only the Linux binaries of the build job: runs next to jreleaser
+    needs: [build]
     if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
     runs-on: ubuntu-latest
     permissions:
