@@ -198,6 +198,22 @@ class LoginCommandTest {
         DockerConfig.load(file).auths.keys.shouldBeEmpty()
     }
 
+    // V105: a login into a credential helper left the old plaintext password in auths.
+    @Test
+    fun `a login into a credential helper removes the plaintext entry of the registry`(@TempDir dir: Path) {
+        val file = authfile(dir, """{"auths": {"reg.example": {"auth": "dTpvbGQ="}, "other.example": {}}, "credsStore": "fake"}""")
+        val helper = CredentialHelper.builder("fake").searchPath(writeHelper(dir).toString()).build()
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+
+        runBlocking {
+            LoginCommand({ helper }, FakeIo(terminal = false, stdin = "pw"), registry::verify)
+                .parse(listOf("--authfile", file.toString(), "-u", "bob", "reg.example"))
+        }
+
+        Files.readString(dir.resolve("bin/stored")) shouldContain "\"Username\":\"bob\""
+        DockerConfig.load(file).auths.keys.toList().shouldContainExactly("other.example")
+    }
+
     // V108: `https://host` and `https://index.docker.io/v1/` were rejected as usage errors, unlike docker login.
     @Test
     fun `registry URLs are accepted like docker login`(@TempDir dir: Path) {

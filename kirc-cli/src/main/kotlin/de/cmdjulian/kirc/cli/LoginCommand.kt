@@ -28,7 +28,8 @@ import java.nio.file.Path
  *   accepts them the command succeeds without asking anything.
  * - Otherwise the user name is asked for (stored user name as default) unless given, and the password is taken from
  *   `--password`, from stdin when stdin is not a terminal (or with `--password-stdin`), or asked for without echo.
- * - Verified credentials are stored in the credential helper responsible for the registry, or in the auth file.
+ * - Verified credentials are stored in the credential helper responsible for the registry, or in the auth file. A
+ *   login into a credential helper removes the registry's entries from the auth file, so no old password stays there.
  *
  * @param credentialHelper creates the [CredentialHelper] of a helper name (replaceable in tests)
  * @param io terminal and stdin access (replaceable in tests)
@@ -89,6 +90,9 @@ internal class LoginCommand(
         verify(registry, creds, !tls.verifyTls)
         if (helperName != null) {
             credentialHelper(helperName).store(DockerConfig.registryKey(registry), creds)
+            // Like Docker: a password stored in the file earlier must not stay there in plaintext.
+            val cleared = config.toBuilder().removeAuth(DockerConfig.registryKey(registry)).build()
+            if (cleared != config) cleared.write(targetFile)
         } else {
             config.toBuilder().auth(registry, creds).build().write(targetFile)
         }
