@@ -31,7 +31,9 @@ public sealed interface ArchiveOption {
 
         /**
          * How many [bytes] of JSON (manifests, configs, `manifest.json`, …) a compressed archive may keep in memory
-         * after its first read; default 64 MiB. Uncompressed archives read them from the file when needed.
+         * after its first read; default 64 MiB. Uncompressed archives read them from the file when needed. A
+         * compressed stream given to `ImageArchive.open(InputStream)` is bounded too: the JSON read from its
+         * decompressed spool file counts against this limit.
          */
         @JvmStatic
         public fun maxMetadata(bytes: Long): ArchiveOption {

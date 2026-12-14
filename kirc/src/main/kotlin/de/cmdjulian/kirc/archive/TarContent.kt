@@ -64,13 +64,19 @@ internal class TarEntry(
 internal class TarContent private constructor(
     val file: Path,
     val compression: Compression,
-    private val maxZstdWindow: Long,
-    private val maxMetadata: Long,
-    private val maxEntries: Int,
+    settings: ArchiveSettings,
     private val deleteOnClose: Boolean,
+    private val boundReads: Boolean,
 ) : Closeable {
+    private val maxZstdWindow: Long = settings.maxZstdWindow
+    private val maxMetadata: Long = settings.maxMetadata
+    private val maxEntries: Int = settings.maxEntries
     private val entries = LinkedHashMap<String, TarEntry>()
     private val metadata = HashMap<String, ByteArray>()
+
+    /** With [boundReads], the entries [read] returned so far and their total size, held to [maxMetadata]. */
+    private val readNames = HashSet<String>()
+    private var readBytes = 0L
     private val lock = ReentrantLock()
     private var cursor: Pass? = null
     private val passes = HashSet<Pass>()
@@ -118,7 +124,16 @@ internal class TarContent private constructor(
             return metadata[entry.name]
                 ?: ArchiveErrors.corrupt("$what ${entry.name} in $file is not JSON or exceeds the metadata kept in memory")
         }
+        if (boundReads) countRead(entry)
         return open(entry).use { it.readNBytes(entry.size.toInt()) }
+    }
+
+    /** Counts [entry] (once) against [maxMetadata]: callers keep what [read] returns, so it must stay bounded. */
+    private fun countRead(entry: TarEntry) = lock.withLock {
+        if (readNames.add(entry.name)) {
+            readBytes += entry.size
+            if (readBytes > maxMetadata) ArchiveErrors.corrupt("the archive has more than ${maxMetadata shr 20} MiB of JSON metadata")
+        }
     }
 
     /** Opens the content of [entry] from [offset]; the stream must be closed. */
@@ -544,9 +559,19 @@ internal class TarContent private constructor(
         /** The default limit of entries of an archive. */
         const val DEFAULT_MAX_ENTRIES: Int = 100_000
 
-        /** Indexes [file], whose [compression] was sniffed already. */
-        fun open(file: Path, compression: Compression, options: ArchiveSettings, deleteOnClose: Boolean): TarContent {
-            val content = TarContent(file, compression, options.maxZstdWindow, options.maxMetadata, options.maxEntries, deleteOnClose)
+        /**
+         * Indexes [file], whose [compression] was sniffed already. With [boundReads] (an uncompressed spool of a
+         * compressed stream), the entries [read] returns count against [ArchiveSettings.maxMetadata] like the metadata
+         * a compressed archive keeps.
+         */
+        fun open(
+            file: Path,
+            compression: Compression,
+            options: ArchiveSettings,
+            deleteOnClose: Boolean,
+            boundReads: Boolean = false,
+        ): TarContent {
+            val content = TarContent(file, compression, options, deleteOnClose, boundReads)
             try {
                 content.index()
             } catch (e: Throwable) {

@@ -605,6 +605,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
         /**
          * Reads the archive [input] (plain, gzip or zstd compressed) to its end into one temporary file (decompressed,
          * so its blobs can be read in parallel), which is deleted when the archive is closed. [input] is not closed.
+         * The JSON a compressed [input] has read into memory is bounded by [ArchiveOption.maxMetadata] as for a
+         * compressed file.
          * Without [options] the defaults apply, see [ArchiveOption].
          *
          * @throws CorruptArchiveException if it is no image archive or malformed
@@ -673,7 +675,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 } catch (e: IllegalStateException) {
                     ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
                 }
-                return create(TarContent.open(spool, Compression.NONE, settings, true), settings)
+                // the spool of a compressed stream keeps the stream's metadata bound
+                val boundReads = compression != Compression.NONE
+                return create(TarContent.open(spool, Compression.NONE, settings, true, boundReads), settings)
             } catch (e: Throwable) {
                 Files.deleteIfExists(spool)
                 throw e
