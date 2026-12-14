@@ -27,6 +27,7 @@ internal data class HttpSettings(
 ) {
     init {
         require(maxAttempts >= 1) { "maxAttempts must be at least 1" }
+        require(isHeaderValue(userAgent)) { "invalid user agent: not allowed in an HTTP header" }
         require(maxRedirects >= 0) { "maxRedirects must not be negative" }
         require(idleTimeout == null || (!idleTimeout.isNegative && !idleTimeout.isZero)) { "invalid idle timeout" }
         require(responseTimeout == null || (!responseTimeout.isNegative && !responseTimeout.isZero)) {

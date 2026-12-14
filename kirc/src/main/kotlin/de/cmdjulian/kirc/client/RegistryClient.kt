@@ -829,7 +829,12 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun registryHosts(hosts: RegistryHosts): Builder = apply { this.hosts = hosts }
 
-        /** The `User-Agent` header; default `kirc/<version>`. */
+        /**
+         * The `User-Agent` header; default `kirc/<version>`.
+         *
+         * @throws IllegalArgumentException if [userAgent] has characters no header can carry (control characters,
+         *   characters above `0xFF`)
+         */
         public fun userAgent(userAgent: String): Builder = apply { settings = settings.copy(userAgent = userAgent) }
 
         /**

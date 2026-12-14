@@ -98,7 +98,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             }
             val headers = Headers.builder()
             response.headers().map().forEach { (name, values) ->
-                if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
+                // a value no request could carry is dropped rather than failing the whole response
+                if (!name.startsWith(':')) values.filter(::isHeaderValue).forEach { headers.add(name, it) }
             }
             // The body is null when the proxy refused a CONNECT tunnel (e.g. 407); the response is the proxy's then.
             val body = response.body() ?: InputStream.nullInputStream()

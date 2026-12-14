@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.model
 
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
+import de.cmdjulian.kirc.transport.isHeaderValue
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -99,7 +100,10 @@ public class ManifestResponse private constructor(
             val header = contentType?.substringBefore(';')?.trim()?.lowercase()
             if (header != null && (header in MediaTypes.MANIFEST_TYPES || header in UNSUPPORTED_TYPES)) return header
             val body = json()
-            return (body["mediaType"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: sniffManifestType(body)
+            val declared = (body["mediaType"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?: return sniffManifestType(body)
+            // it becomes the Content-Type of a push or copy: a value no header can carry is a broken manifest
+            if (!isHeaderValue(declared)) throw InvalidManifestException("manifest mediaType contains characters not allowed in a header")
+            return declared
         }
 
         /** Decodes [json] as the manifest kind of [mediaType], by structure for unknown media types. */

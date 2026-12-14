@@ -57,12 +57,17 @@ public class Headers private constructor(private val entries: Map<String, Entry>
 
         private val entries = LinkedHashMap<String, MutableEntry>()
 
-        /** Adds [value] to the values of [name]. */
+        /**
+         * Adds [value] to the values of [name].
+         *
+         * @throws IllegalArgumentException if [name] is no valid header name or [value] has a character no header value
+         *   can carry (a control character other than tab, or a character above `0xFF`)
+         */
         public fun add(name: String, value: String): Builder = apply {
             require(name.isNotEmpty() && name.none { it <= ' ' || it == ':' || it.code >= 127 }) {
                 "invalid header name: \"$name\""
             }
-            require(value.none { it == '\r' || it == '\n' }) { "invalid value for header $name" }
+            require(isHeaderValue(value)) { "invalid value for header $name" }
             entries.getOrPut(name.lowercase()) { MutableEntry(name) }.values.add(value)
         }
 
@@ -115,3 +120,6 @@ public class Headers private constructor(private val entries: Map<String, Entry>
         }
     }
 }
+
+/** Whether an HTTP header can carry [value]: tab, space, visible ASCII and obs-text (`0x80`-`0xFF`), as the JDK checks. */
+internal fun isHeaderValue(value: String): Boolean = value.all { it == '\t' || it in ' '..'~' || it.code in 0x80..0xFF }
