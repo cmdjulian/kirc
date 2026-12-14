@@ -104,4 +104,20 @@ class RelativeReferenceTest {
         (withBoth == tagged).shouldBeFalse()
         (withBoth.equals("not-a-ref")).shouldBeFalse()
     }
+
+    @Test
+    fun `a repository whose first component names a registry is rejected, as it would not parse back`() {
+        // V19: `localhost/app:1` and `foo.com/bar` parse as references with a registry, not as relative ones
+        for (path in listOf("foo.com/bar", "localhost/app", "a.b/c/d")) {
+            shouldThrow<IllegalArgumentException> { RelativeReference.of(Repository(path)) }.message shouldContain path
+            shouldThrow<IllegalArgumentException> { RelativeReference(Repository(path), Tag("1")) }
+        }
+        shouldThrow<IllegalArgumentException> { ImageReference.parse("ghcr.io/localhost/app:1").relative }
+        shouldThrow<IllegalArgumentException> { ImageReference.parse("docker.io/foo.com/bar").relative }
+        // a single component or a later component with a dot is fine and round-trips
+        for (path in listOf("foo.com", "team/foo.com")) {
+            val relative = RelativeReference.of(Repository(path), Tag("1"))
+            RelativeReference.parse(relative.toString()) shouldBe relative
+        }
+    }
 }

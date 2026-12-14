@@ -7,7 +7,8 @@ import de.cmdjulian.kirc.InvalidReferenceException
  *
  * Unlike [ImageReference], parsing does not add a default registry (`docker.io`) or `library/` prefix, and any input
  * whose first path component names a registry under Docker's domain rule (contains `.` or `:`, or is `localhost`) is
- * rejected. Attach a registry later with [withRegistry].
+ * rejected. Attach a registry later with [withRegistry]. The constructors reject such a [repository] too (with an
+ * [IllegalArgumentException]), as its string form would not parse back.
  *
  * @property repository the repository path, e.g. `foo` or `team/app`
  * @property tag the optional tag, `null` if none was given
@@ -18,6 +19,13 @@ public class RelativeReference @JvmOverloads public constructor(
     public val tag: Tag? = null,
     public val digest: Digest? = null,
 ) {
+    init {
+        val first = repository.path.substringBefore('/', missingDelimiterValue = "")
+        require(!Parser.namesRegistry(first)) {
+            "repository ${repository.path} of a relative reference must not start with a registry ($first)"
+        }
+    }
+
     /**
      * Parses [reference] like [parse].
      *
@@ -71,7 +79,7 @@ public class RelativeReference @JvmOverloads public constructor(
                 fail(input, "invalid repository name ($input), cannot specify 64-byte hexadecimal strings")
             }
             val first = input.substringBefore('/', missingDelimiterValue = "")
-            if (first == LOCALHOST || first.any { it == '.' || it == ':' }) {
+            if (namesRegistry(first)) {
                 fail(input, "relative reference must not include a registry ($first)")
             }
             val remote = input.substringBefore(':')
@@ -96,6 +104,9 @@ public class RelativeReference @JvmOverloads public constructor(
             }
             return Parsed(Repository(name), tag, digest)
         }
+
+        /** Whether the first path component [first] names a registry under Docker's domain rule. */
+        fun namesRegistry(first: String): Boolean = first == LOCALHOST || first.any { it == '.' || it == ':' }
 
         private fun failFormat(input: String): Nothing {
             val lower = input.lowercase()

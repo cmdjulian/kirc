@@ -62,7 +62,12 @@ public class ImageReference private constructor(parts: Parts) {
     /** The repository this reference points into, without tag and digest; its `toString` is [name]. */
     public val repositoryRef: RepositoryRef get() = RepositoryRef(registry, repository)
 
-    /** Everything except the registry, with [repository] kept as stored (so [RelativeReference.withRegistry] round-trips). */
+    /**
+     * Everything except the registry, with [repository] kept as stored (so [RelativeReference.withRegistry] round-trips).
+     *
+     * @throws IllegalArgumentException if the repository's first component looks like a registry (`foo.com/bar` of
+     *   `docker.io/foo.com/bar`, `localhost/app`), which no relative reference can express
+     */
     public val relative: RelativeReference get() = RelativeReference(repository, tag, digest)
 
     /**
