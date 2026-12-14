@@ -13,7 +13,7 @@ jobs:
     name: Create monthly patch release
     runs-on: ubuntu-latest
     permissions:
-      # git describe and creating the release; the release job below grants what release.yml needs
+      # git describe and creating the tag; the release job below grants what release.yml needs
       contents: write
     outputs:
       should_release: ${{ steps.check.outputs.should_release }}
@@ -24,7 +24,10 @@ jobs:
           ref: main
           fetch-depth: 0
 
-      - name: Compute next patch tag and create release
+      # Only the tag: release.yml (JReleaser) creates the release as a draft with every asset and publishes it then, so
+      # releases/latest (kirc update, install.sh) never points to a release without assets, not even while the native
+      # builds run or after one of them failed
+      - name: Compute next patch tag and create it
         id: check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -71,12 +74,9 @@ jobs:
               ;;
           esac
           NEXT_TAG="v${MAJOR}.${MINOR}.$((PATCH + 1))"
-          echo "Creating release $NEXT_TAG..."
+          echo "Creating tag $NEXT_TAG..."
 
-          gh release create "$NEXT_TAG" \
-            --target main \
-            --title "$NEXT_TAG" \
-            --generate-notes
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$NEXT_TAG" -f sha="$(git rev-parse HEAD)" > /dev/null
 
           echo "should_release=true" >> "$GITHUB_OUTPUT"
           echo "tag_name=$NEXT_TAG" >> "$GITHUB_OUTPUT"
