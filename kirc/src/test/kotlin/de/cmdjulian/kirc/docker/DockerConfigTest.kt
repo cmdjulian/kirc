@@ -352,7 +352,7 @@ class DockerConfigTest {
     }
 
     @Test
-    fun `toBuilder normalizes legacy keys, canonical keys win`() {
+    fun `toBuilder keeps legacy keys, added keys are normalized`() {
         val config = DockerConfig.parse(
             """{"auths":{
                  "https://index.docker.io/v1/":{"auth":"${b64("canonical:x")}"},
@@ -361,11 +361,15 @@ class DockerConfigTest {
                },"credHelpers":{"https://gcr.io":"gcloud"},"currentContext":"default"}""",
         )
 
-        val rewritten = config.toBuilder().removeAuth("nothing.io").extra("experimental", JsonPrimitive("enabled")).build()
+        val rewritten = config.toBuilder()
+            .removeAuth("nothing.io")
+            .auth("https://ghcr.io/v2/", "gh", "token")
+            .extra("experimental", JsonPrimitive("enabled"))
+            .build()
 
-        rewritten.auths.keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/", "quay.io")
-        rewritten.auths.getValue("https://index.docker.io/v1/").username shouldBe "canonical"
-        rewritten.credHelpers shouldBe mapOf("gcr.io" to "gcloud")
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/", "docker.io", "https://quay.io/v1/", "ghcr.io")
+        rewritten.authEntry(Registry.DOCKER_HUB)!!.username shouldBe "canonical"
+        rewritten.credHelpers shouldBe mapOf("https://gcr.io" to "gcloud")
         rewritten.extra.keys.toList().shouldContainExactly("currentContext", "experimental")
         val edited = rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build()
         edited.extra.keys.shouldContainExactly("experimental")
@@ -377,9 +381,28 @@ class DockerConfigTest {
 
         val rewritten = config.toBuilder().build()
 
-        rewritten.auths.keys.shouldContainExactlyInAnyOrder("", "https://", "https://index.docker.io/v1/")
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("", "https://", "docker.io")
         rewritten.credHelpers shouldBe mapOf("" to "x")
         DockerConfig.parse(rewritten.toJson()) shouldBe rewritten
+    }
+
+    // V127: toBuilder collapsed podman's per-namespace keys (`quay.io/org-a`, `quay.io/org-b`) into one host key.
+    @Test
+    fun `toBuilder keeps every key as it is, so podman namespace keys survive a rewrite`() {
+        val config = DockerConfig.parse(
+            """{"auths":{
+                 "quay.io/org-a":{"auth":"${b64("robot-a:x")}"},
+                 "quay.io/org-b":{"auth":"${b64("robot-b:y")}"},
+                 "docker.io":{"auth":"${b64("podman:z")}"}
+               },"credHelpers":{"https://gcr.io":"gcloud","quay.io/org-a":"vault"}}""",
+        )
+
+        val rewritten = config.toBuilder().auth("https://ghcr.io/v2/", "gh", "token").build()
+
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("quay.io/org-a", "quay.io/org-b", "docker.io", "ghcr.io")
+        rewritten.auths.getValue("quay.io/org-a").username shouldBe "robot-a"
+        rewritten.auths.getValue("quay.io/org-b").username shouldBe "robot-b"
+        rewritten.credHelpers shouldBe mapOf("https://gcr.io" to "gcloud", "quay.io/org-a" to "vault")
     }
 
     @Test

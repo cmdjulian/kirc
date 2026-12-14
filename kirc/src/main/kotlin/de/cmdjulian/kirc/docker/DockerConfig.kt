@@ -137,9 +137,9 @@ public class AuthEntry(username: String?, password: String?, identityToken: Stri
  * Reading ([parse], [load]) keeps the keys as they are in the file, ignores unknown fields of `auths` entries and keeps
  * all other top-level fields ([extra], e.g. `proxies` or `currentContext`) so they survive a rewrite. Writing
  * ([toJson], [write]) produces Docker's canonical form: `auth` base64 encoded, map keys sorted, `auths` first. The
- * [builder] normalizes keys like `docker login` stores them: Docker Hub (`docker.io`, `index.docker.io`,
+ * [builder] normalizes the keys it adds like `docker login` stores them: Docker Hub (`docker.io`, `index.docker.io`,
  * `registry-1.docker.io`) as [DOCKER_HUB_KEY], every other registry as its host name (`https://ghcr.io/v2/` becomes
- * `ghcr.io`).
+ * `ghcr.io`); keys already in the file ([toBuilder]) are kept as they are.
  *
  * [authEntry] and [credentialHelper] look up a registry exactly like the Docker CLI (`GetAuthConfig`); use
  * [DockerConfigCredentialProvider] to get the credentials, including those of credential helpers.
@@ -182,16 +182,14 @@ public class DockerConfig private constructor(
     public val isEmpty: Boolean get() = auths.isEmpty() && credsStore.isNullOrEmpty() && credHelpers.isEmpty()
 
     /**
-     * A builder with the content of this configuration, keys normalized (see [Builder.auth]); keys without a host name
-     * (e.g. `""`), which Docker never matches, are kept as they are.
+     * A builder with the content of this configuration. Existing `auths` and `credHelpers` keys are kept exactly as
+     * they are (legacy spellings, podman's per-namespace keys like `quay.io/org`, keys without a host name), so a
+     * rewrite changes only what is added or removed through the builder; only those keys are normalized.
      */
     public fun toBuilder(): Builder = Builder().also { builder ->
-        // Entries already under their canonical key win over legacy spellings of the same registry.
-        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, entry) -> builder.auths[canonicalKey(key)] = entry }
+        builder.auths.putAll(auths)
         builder.credsStore(credsStore)
-        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, helper) ->
-            builder.credHelpers[canonicalKey(key)] = helper
-        }
+        builder.credHelpers.putAll(credHelpers)
         builder.extra.putAll(extra)
     }
 
@@ -385,9 +383,6 @@ public class DockerConfig private constructor(
             require(host.isNotEmpty()) { "not a registry: \"$key\"" }
             return if (host.lowercase() in HUB_HOSTS) DOCKER_HUB_KEY else host
         }
-
-        /** [normalizeKey], or [key] itself if it has no host name. */
-        private fun canonicalKey(key: String): String = if (trimmedHostname(key).isEmpty()) key else normalizeKey(key)
 
         /**
          * The [hostname] of [key] without surrounding whitespace, around the key and around the host name
