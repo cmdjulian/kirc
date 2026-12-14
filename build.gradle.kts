@@ -148,6 +148,11 @@ subprojects {
                 "--enable-native-access=ALL-UNNAMED",
                 "--sun-misc-unsafe-memory-access=allow",
             )
+            // A temporary directory of its own per test task: tests check that no spool file (kirc-archive-*) is left,
+            // which other test JVMs (agentTest next to test, parallel tasks, other builds) would create in a shared one.
+            val tmpDir = testTmpDir(name)
+            systemProperty("java.io.tmpdir", tmpDir.absolutePath)
+            doFirst { tmpDir.mkdirs() }
         }
     }
 
@@ -164,6 +169,15 @@ subprojects {
         // unchanged modules (and unchanged commits on CI) restore native binaries and test results from the build cache.
         tasks.withType<BuildNativeImageTask>().configureEach {
             outputs.cacheIf { true }
+        }
+        // Native test binaries get a temporary directory of their own too (see the Test tasks above). Files.createTempFile
+        // reads java.io.tmpdir once, at image build time in a native image, so it is set at build and at run time.
+        the<GraalVMExtension>().binaries.matching { it.name != "main" }.configureEach {
+            val task = "native" + name.replaceFirstChar(Char::uppercase)
+            val tmpDir = testTmpDir(task)
+            buildArgs.add("-Djava.io.tmpdir=${tmpDir.absolutePath}")
+            runtimeArgs.add("-Djava.io.tmpdir=${tmpDir.absolutePath}")
+            tasks.matching { it.name == task || it.name == "${task}Compile" }.configureEach { doFirst { tmpDir.mkdirs() } }
         }
         tasks.matching { it.name == "nativeTest" }.configureEach {
             outputs.dir(layout.buildDirectory.dir("test-results/test-native"))
@@ -359,6 +373,16 @@ tasks.register("buildChecksTest") {
 }
 
 /**
+ * The temporary directory (`java.io.tmpdir`) of the test task [task] of this project: `kirc-test-<checkout>/<project>/<task>`
+ * in the system's one, so no other test JVM (another task, another build or checkout) shares it. Not in the build
+ * directory: the tests create Unix domain sockets in JUnit temp directories, whose paths may not exceed ~100 bytes.
+ */
+fun Project.testTmpDir(task: String): File {
+    val checkout = Integer.toHexString(rootDir.absolutePath.hashCode())
+    return File(System.getProperty("java.io.tmpdir"), "kirc-test-$checkout/$name/$task")
+}
+
+/**
  * Reflection guard: `agentTest` runs the module's tests (without the Docker parity tests) on a GraalVM JDK under the
  * native-image tracing agent, `reflectionGuard` fails if the recorded reachability metadata (reflection, JNI, proxies,
  * serialization, ...) names any class of `de.cmdjulian.kirc` other than the test classes. Accesses made by the tests
@@ -396,7 +420,8 @@ fun Project.reflectionGuard() {
         // test functions through kotlin-reflect (the caller filter below leaves those accesses out)
         val keepKotlinReflect = project.name == "kirc-coroutines"
         classpath = test.get().classpath.filter { keepKotlinReflect || !it.name.startsWith("kotlin-reflect-") }
-        systemProperties(test.get().systemProperties)
+        // not the temporary directory of test, which runs next to it: agentTest has its own (see subprojects)
+        systemProperties(test.get().systemProperties.filterKeys { it != "java.io.tmpdir" })
         useJUnitPlatform { excludeTags("docker-parity") }
         // kotlinx.coroutines recovers stack traces of exceptions (copying them reflectively) when assertions are on,
         // as in tests; applications and native images run without -ea, so the guard records what they would do
@@ -417,7 +442,6 @@ fun Project.reflectionGuard() {
         )
         doFirst {
             agentOutput.get().asFile.deleteRecursively()
-            (systemProperties["java.io.tmpdir"] as String?)?.let { File(it).mkdirs() }
             // last matching rule wins: everything, except calls from the tests and their frameworks (kotlin-reflect and
             // the JDK annotation parsing it drives: kirc does not use them, see agentTest's classpath)
             val excluded = listOf("org.junit.**", "org.opentest4j.**", "org.assertj.**", "io.kotest.**", "org.gradle.**", "worker.org.gradle.**") +
