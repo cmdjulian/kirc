@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.docker
 
+import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnexpectedStatusException
@@ -56,10 +57,13 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         val response = engine.request("GET", path)
         return response.use { res ->
             if (res.status !in 200..299) throw engine.errorOf("GET", path, res)
+            // the daemon reports an export error after the 200 as a JSON error object at the end of the tar stream
+            val tail = TailBuffer(ERROR_TAIL_SIZE)
             val body = object : FilterInputStream(res.body) {
-                override fun read(): Int = mapped { super.read() }
+                override fun read(): Int = mapped { super.read() }.also { if (it >= 0) tail.add(it) }
 
-                override fun read(b: ByteArray, off: Int, len: Int): Int = mapped { super.read(b, off, len) }
+                override fun read(b: ByteArray, off: Int, len: Int): Int =
+                    mapped { super.read(b, off, len) }.also { if (it > 0) tail.add(b, off, it) }
 
                 private inline fun <T> mapped(block: () -> T): T = try {
                     block()
@@ -70,15 +74,20 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
                     throw NetworkException("docker daemon GET $path: ${e.message}", e)
                 }
             }
-            val archive = ImageArchive.open(body)
             try {
-                DaemonImageSource(archive, archive.image().source() as ArchiveImageSource)
-            } catch (t: Throwable) {
+                val archive = ImageArchive.open(body)
                 try {
-                    archive.close()
-                } catch (_: Throwable) {
+                    DaemonImageSource(archive, archive.image().source() as ArchiveImageSource)
+                } catch (t: Throwable) {
+                    try {
+                        archive.close()
+                    } catch (_: Throwable) {
+                    }
+                    throw t
                 }
-                throw t
+            } catch (e: CorruptArchiveException) {
+                val error = streamError(tail.bytes()) ?: throw e
+                throw UnexpectedStatusException("docker daemon GET $path: $error", res.status, cause = e)
             }
         }
     }
@@ -276,6 +285,7 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
 
         private const val COPY_BUFFER_SIZE = 64 * 1024
         private const val PIPE_BUFFER_SIZE = 64 * 1024
+        private const val ERROR_TAIL_SIZE = 8 * 1024
 
         /** Connects using `DOCKER_HOST` if set, otherwise [DEFAULT_HOST]. */
         public fun connect(): DockerDaemon {
@@ -290,6 +300,23 @@ public class DockerDaemon private constructor(private val engine: DockerEngineCl
         public fun connect(socket: Path): DockerDaemon = DockerDaemon(DockerEngineClient.socket(socket))
 
         private fun encode(value: String): String = URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20")
+
+        /**
+         * The message of the JSON error object (`{"errorDetail":{...},"error":"..."}`) that [tail], the end of a
+         * response, ends with, `null` if it does not end with one.
+         */
+        private fun streamError(tail: ByteArray): String? {
+            val text = tail.decodeToString().trimEnd()
+            if (!text.endsWith('}')) return null
+            var start = text.lastIndexOf('{')
+            while (start >= 0) {
+                val error = runCatching { Json.parseToJsonElement(text.substring(start)) as? JsonObject }.getOrNull()
+                    ?.get("error")?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+                if (!error.isNullOrEmpty()) return error
+                start = text.lastIndexOf('{', start - 1)
+            }
+            return null
+        }
 
         private fun checkLoadErrors(status: Int, body: String) {
             for (line in body.lineSequence()) {
@@ -319,5 +346,27 @@ public class DaemonImageSource internal constructor(private val archive: ImageAr
 
     override fun close() {
         archive.close()
+    }
+}
+
+/** The last [capacity] bytes written to it. */
+private class TailBuffer(private val capacity: Int) {
+    private val buffer = ByteArray(capacity)
+    private var size = 0L
+
+    fun add(b: Int) {
+        buffer[(size % capacity).toInt()] = b.toByte()
+        size++
+    }
+
+    fun add(b: ByteArray, off: Int, len: Int) {
+        val skip = maxOf(0, len - capacity)
+        for (i in off + skip until off + len) add(b[i].toInt())
+    }
+
+    fun bytes(): ByteArray {
+        if (size <= capacity) return buffer.copyOf(size.toInt())
+        val start = (size % capacity).toInt()
+        return buffer.copyOfRange(start, capacity) + buffer.copyOfRange(0, start)
     }
 }
