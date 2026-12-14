@@ -8,10 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `install.sh` needs no sudo: without root it installs into `/usr/local/bin` when writable, otherwise `~/.local/bin`
+  (it prints the `PATH` line when that directory is missing from `PATH`); `| sudo sh` still installs system-wide. With
+  `gh` installed and logged in it also verifies the binary's build provenance
 - Release assets and the container image carry a signed build provenance (`gh attestation verify <asset> --repo
   cmdjulian/kirc`); the image also an SBOM and full BuildKit provenance
 - The install script moved to `scripts/install.sh`: install with
-  `curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sudo sh` (the old
+  `curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh` (the old
   `main/install.sh` URL no longer exists)
 - JitPack builds with JDK 25 (`jitpack.yml`), the project's baseline
 - The CLI moved from `samples/native-cli` to `kirc-cli` (Gradle project `:kirc-cli`, package `de.cmdjulian.kirc.cli`)
