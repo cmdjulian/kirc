@@ -250,7 +250,9 @@ internal class Authorizer(
             scopes.forEach { add(FormField("scope", it)) }
             account?.takeIf { it.isNotEmpty() }?.let { add(FormField("account", it)) }
         }
-        val uri = if (query.isEmpty()) realm else URI(realm.toString() + (if (realm.rawQuery == null) "?" else "&") + formEncode(query))
+        // the fields go into the query: appended after a fragment of the realm, they would never be sent
+        val base = realm.toString().substringBefore('#')
+        val uri = if (query.isEmpty()) URI(base) else URI(base + (if (realm.rawQuery == null) "?" else "&") + formEncode(query))
         val request = HttpRequest("GET", uri, authorization?.let { Headers.of("Authorization", it) } ?: Headers.EMPTY)
         val response = http.execute(request)
         if (response.status !in 200..299) throw tokenError(HttpRequest("GET", realm), response)

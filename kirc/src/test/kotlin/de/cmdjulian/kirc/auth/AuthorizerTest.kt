@@ -55,7 +55,9 @@ class AuthorizerTest {
     private val http = HttpExecutor(transport, HttpExecutorTest.FAST.copy(maxAttempts = 1))
     private val clock = TestClock()
     private val registry = Registry(server.authority)
-    private val realm = server.uri("/token").toString()
+
+    @Volatile
+    private var realm = server.uri("/token").toString()
 
     @AfterEach
     fun close() {
@@ -196,6 +198,20 @@ class AuthorizerTest {
         tokenRequest.headers["Authorization"] shouldBe basicHeader("user", "pass")
         val apiRequest = server.requests.single { it.path == "/v2/library/ubuntu/manifests/latest" }
         apiRequest.headers["Authorization"] shouldBe "Bearer tok-1"
+    }
+
+    @Test
+    fun `a realm with a fragment keeps service, scope and account in the query`() {
+        val mock = TokenRegistry()
+        realm = server.uri("/token").toString() + "#v2"
+
+        authorizer(Credentials.Basic("user", "pass")).status("/v2/a/manifests/latest", Scope.pull("a")) shouldBe 200
+
+        mock.tokenRequests.single().query shouldBe mapOf(
+            "service" to listOf("test-registry"),
+            "scope" to listOf("repository:a:pull"),
+            "account" to listOf("user"),
+        )
     }
 
     @Test
