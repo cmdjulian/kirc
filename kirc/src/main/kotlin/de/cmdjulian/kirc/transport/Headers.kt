@@ -60,13 +60,12 @@ public class Headers private constructor(private val entries: Map<String, Entry>
         /**
          * Adds [value] to the values of [name].
          *
-         * @throws IllegalArgumentException if [name] is no valid header name or [value] has a character no header value
-         *   can carry (a control character other than tab, or a character above `0xFF`)
+         * @throws IllegalArgumentException if [name] is no valid header name (an RFC 9110 token, as the JDK checks) or
+         *   [value] has a character no header value can carry (a control character other than tab, or a character above
+         *   `0xFF`)
          */
         public fun add(name: String, value: String): Builder = apply {
-            require(name.isNotEmpty() && name.none { it <= ' ' || it == ':' || it.code >= 127 }) {
-                "invalid header name: \"$name\""
-            }
+            require(isHeaderName(name)) { "invalid header name: \"$name\"" }
             require(isHeaderValue(value)) { "invalid value for header $name" }
             entries.getOrPut(name.lowercase()) { MutableEntry(name) }.values.add(value)
         }
@@ -120,6 +119,15 @@ public class Headers private constructor(private val entries: Map<String, Entry>
         }
     }
 }
+
+/**
+ * Whether [name] is an RFC 9110 token, the header names the JDK accepts: letters, digits, the backtick and
+ * `!#$%&'*+-.^_|~`.
+ */
+internal fun isHeaderName(name: String): Boolean =
+    name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in TOKEN_SYMBOLS }
+
+private const val TOKEN_SYMBOLS = "!#$%&'*+-.^_`|~"
 
 /** Whether an HTTP header can carry [value]: tab, space, visible ASCII and obs-text (`0x80`-`0xFF`), as the JDK checks. */
 internal fun isHeaderValue(value: String): Boolean = value.all { it == '\t' || it in ' '..'~' || it.code in 0x80..0xFF }
