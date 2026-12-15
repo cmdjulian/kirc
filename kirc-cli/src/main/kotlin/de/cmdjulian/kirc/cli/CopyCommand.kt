@@ -11,8 +11,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
-import de.cmdjulian.kirc.PlatformNotFoundException
-import de.cmdjulian.kirc.archive.ArchiveMetadata
+import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
@@ -284,12 +283,12 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         }
 
     /**
-     * The metadata of the archive's image when the archive file can be sent to the daemon unchanged: no image selector,
-     * no `--platform` / `--all`, its only image already carries exactly the destination name and has an image for this
-     * machine; `null` otherwise. Anything else (and stdin or a pipe, which can be read only once) goes through
-     * [copyLocal], which loads the selected image and platforms under `dest.reference`.
+     * The receipt counts of an archive file that can be sent to the daemon unchanged: no image selector, no
+     * `--platform` / `--all`, and its only image already carries exactly the destination name; `null` otherwise.
+     * Anything else (and stdin or a pipe, which can be read only once) goes through [copyLocal], which loads the
+     * selected image and platforms under `dest.reference`. The counts never decide whether the file is sent unchanged.
      */
-    private suspend fun unchangedLoad(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): ArchiveMetadata? {
+    private suspend fun unchangedLoad(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): UnchangedLoad? {
         val selects = src.tag != null || platform.platforms.isNotEmpty() || all
         if (selects || isOnePassPath(src.path)) return null
         return withArchive(src.path) { archive ->
@@ -299,18 +298,24 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
                 image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
             if (!named) return@withArchive null
             try {
-                archive.metadata(image)
-            } catch (_: PlatformNotFoundException) {
-                null
+                val meta = archive.metadata(image)
+                UnchangedLoad(manifests = 1, blobs = 1 + meta.imageManifest.layers.size)
+            } catch (_: KircException) {
+                // no image for this machine, or metadata the daemon may still accept: the load goes ahead uncounted
+                UnchangedLoad(manifests = 0, blobs = 0)
             }
         }
     }
 
+    /** The manifests and blobs a receipt of an unchanged archive load reports. */
+    private data class UnchangedLoad(val manifests: Int, val blobs: Int)
+
     /**
-     * Sends the archive file to the daemon as it is. The receipt counts the manifest and the blobs ([meta]'s config and
-     * layers) of the image for this machine, like a [copyLocal] load of the same image; the bytes sent are the file's.
+     * Sends the archive file to the daemon as it is. The receipt counts the manifest and the blobs (config and layers)
+     * of the image for this machine, like a [copyLocal] load of the same image, or none when the archive has no image
+     * for this machine; the bytes sent are the file's.
      */
-    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, meta: ArchiveMetadata, effectiveQuiet: Boolean): CopyOutput {
+    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, counts: UnchangedLoad, effectiveQuiet: Boolean): CopyOutput {
         connectDaemon().use { daemon ->
             Files.newInputStream(src.path).use { input ->
                 daemon.load(input)
@@ -323,8 +328,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             source = sourceRaw,
             destination = destinationRaw,
             action = "loaded",
-            manifests = 1,
-            blobs = 1 + meta.imageManifest.layers.size,
+            manifests = counts.manifests,
+            blobs = counts.blobs,
             transferredBytes = Files.size(src.path),
         )
     }

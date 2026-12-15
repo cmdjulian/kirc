@@ -149,6 +149,24 @@ class CopyToDaemonTest {
         }
     }
 
+    @Test
+    fun `archive without an image for this machine still loads unchanged under its own name`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                val db = registry.image(Platform("linux", "s390x"), "db")
+                registry.putManifest("db", "1", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(db)).encode())
+                val archive = dir.resolve("db.tar")
+                export(registry, archive, "db:1")
+
+                val receipt = copyJson(daemon, archive.toString(), "docker-daemon:${registry.authority}/db:1")
+
+                daemon.loaded.single().bytes shouldBe Files.readAllBytes(archive)
+                receipt.action shouldBe "loaded"
+                receipt.transferredBytes shouldBe Files.size(archive)
+            }
+        }
+    }
+
     private suspend fun copyJson(daemon: FakeDaemon, vararg args: String): CopyOutput {
         val buffer = ByteArrayOutputStream()
         val previous = System.out

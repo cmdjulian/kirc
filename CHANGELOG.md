@@ -66,8 +66,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc copy archive:x.tar:NAME` to a layout or archive names the copy NAME, not the selected image's first tag
 - `kirc copy` and `kirc sync` refuse `--include-referrers` unless both sides are registries; layouts and archives
   silently got no attestations, SBOMs or signatures
-- `kirc copy --json` of an archive into the daemon under its own name reports the image's manifest and blob counts
-  and the archive size, not zeros
+- `kirc copy --json` of an archive into the daemon under its own name reports the manifest and blob counts of the
+  image for this machine and the archive size, not zeros; an archive with no image for this machine still loads
+  unchanged
 - `kirc mutate` and `kirc index create` use `--dest-authfile` for the destination even with `--authfile`, and
   `--src-authfile` for a source on the destination registry
 
