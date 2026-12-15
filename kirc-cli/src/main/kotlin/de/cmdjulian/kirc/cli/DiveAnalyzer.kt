@@ -31,6 +31,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.archivers.tar.TarConstants
 import org.apache.commons.compress.archivers.tar.TarUtils
 import java.io.BufferedInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -38,6 +39,7 @@ import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Diff classification of a filesystem entry in a given layer. */
 internal enum class ChangeType {
@@ -538,7 +540,7 @@ private val TAR_LAYER = Regex("""application/vnd\.(oci\.image\.layer|docker\.ima
  * throws [DigestMismatchException] while reading or on close (close drains the rest and verifies it,
  * because tar readers stop at the end-of-archive marker or at a header-aligned EOF).
  */
-private fun openVerifiedBlob(path: Path, descriptor: Descriptor): InputStream =
+private fun openVerifiedBlob(path: Path, descriptor: Descriptor): DigestingInputStream =
     DigestingInputStream(Files.newInputStream(path), descriptor.digest, descriptor.size)
 
 private fun readVerifiedBlob(path: Path, descriptor: Descriptor): ByteArray = openVerifiedBlob(path, descriptor).use { it.readAllBytes() }
@@ -729,7 +731,7 @@ private suspend fun analyzeLayersFromFiles(
     config: ImageConfig,
     parallelism: Int,
     limits: DiveLimits,
-    openLayer: (Descriptor) -> InputStream,
+    openLayer: (Descriptor) -> DigestingInputStream,
 ): DiveAnalysis = coroutineScope {
     val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
     val gate = Semaphore(parallelism.coerceAtLeast(1))
@@ -744,11 +746,9 @@ private suspend fun analyzeLayersFromFiles(
                         val entries = if (foreign) {
                             emptyList()
                         } else {
-                            openLayer(layerDesc).use { raw ->
-                                decompressLayerStream(raw).use { decompressed ->
-                                    readTarEntries(decompressed, limits)
-                                }
-                            }
+                            // a cancel (Ctrl+C, SIGTERM) interrupts the read: the file streams ignore interrupts, so
+                            // the stream checks for one on every read
+                            runInterruptibly(EmptyCoroutineContext) { readLayerEntries(openLayer(layerDesc), limits) }
                         }
                         val command = layerCommand(layerDesc, nonEmptyCommands, index)
                         LayerInput(
@@ -777,6 +777,27 @@ private suspend fun analyzeLayersFromFiles(
 /** The variant of the analysed image: the config's, else that of the index entry [manifestDesc] for the same os/architecture. */
 private fun variantOf(config: ImageConfig, manifestDesc: Descriptor): String? = config.variant?.takeIf { it.isNotEmpty() }
     ?: manifestDesc.platform?.takeIf { it.os == config.os && it.architecture == config.architecture }?.variant
+
+/**
+ * The entries of the layer [raw], verified against its digest on close. A failed read (also an interrupt) aborts [raw]
+ * instead of closing it, as closing would read the whole rest of the layer to verify it first; so the tar reader and
+ * the decompressor, which close their input, get a view of [raw] that leaves it open.
+ */
+@Suppress("TooGenericExceptionCaught") // any failure, also an interrupt, aborts the stream and is rethrown
+private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): List<TarFileEntry> {
+    val entries = try {
+        val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
+            override fun close() = Unit
+        }
+        decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+    } catch (e: Throwable) {
+        raw.abort()
+        throw e
+    }
+    // reads the rest of the layer and verifies it
+    raw.close()
+    return entries
+}
 
 /** Accumulates wasted-space statistics while layers are applied in order. */
 private class WasteStats {
