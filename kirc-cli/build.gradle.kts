@@ -61,6 +61,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.commons.compress)
     implementation(libs.aircompressor)
+    implementation(libs.mcp.kotlin.sdk.server)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
     runtimeOnly(libs.slf4j.simple)
 }

@@ -176,6 +176,8 @@ internal fun isJsonRequested(args: Array<String>, globalConfig: GlobalCliConfig)
 internal fun applySystemPropertyDefaults(properties: Properties) {
     mapOf(
         "org.slf4j.simpleLogger.defaultLogLevel" to "warn",
+        // kotlin-logging prints "kotlin-logging: initializing..." to stdout on first use; stdout is for results only
+        "kotlin-logging.logStartupMessage" to "false",
         "org.slf4j.simpleLogger.showThreadName" to "false",
         "jdk.httpclient.bufsize" to "65536",
     ).forEach { [key, value] -> if (properties.getProperty(key) == null) properties.setProperty(key, value) }

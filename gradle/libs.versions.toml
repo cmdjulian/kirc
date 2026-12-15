@@ -25,6 +25,8 @@ owasp-dependencycheck = "13.0.0"
 test-logger = "4.0.0"
 git-properties = "4.0.2"
 detekt = "2.0.0-alpha.8"
+# the official MCP Kotlin SDK (kirc mcp, stdio only); the server artifact brings the core
+mcp = "0.16.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }
@@ -55,6 +57,7 @@ kotest-property = { module = "io.kotest:kotest-property", version.ref = "kotest"
 assertj = { module = "org.assertj:assertj-core", version.ref = "assertj" }
 ktlint-cli = { module = "io.github.ktlint.core:ktlint-cli", version.ref = "ktlint" }
 clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+mcp-kotlin-sdk-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp" }
 clikt-markdown = { module = "com.github.ajalt.clikt:clikt-markdown", version.ref = "clikt" }
 
 [plugins]

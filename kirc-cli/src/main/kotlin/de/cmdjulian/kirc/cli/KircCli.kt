@@ -48,6 +48,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             SkillCommand(),
             UpdateCommand(),
             VersionCommand(),
+            McpCommand(),
             SuspendingCompletionCommand(name = "completion"),
         )
     }
