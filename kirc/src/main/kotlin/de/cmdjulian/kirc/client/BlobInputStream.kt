@@ -17,17 +17,19 @@ import kotlin.concurrent.withLock
  * `Range` header, at most [maxResumes] times, so a broken connection does not restart a large download. A registry
  * ignoring `Range` (200) is handled by skipping what was already read. A partial response (206) is read to the end of
  * its `Content-Range`: a body ending before it is a [NetworkException], and a range shorter than requested (RFC 9110
- * allows that) is continued with a request for the rest.
+ * allows that) is continued with a request for the rest. A position at the size of the blob is its end: nothing is
+ * requested once a `Content-Range` gave that size, and [open] returns `null` for it otherwise.
  *
  * @param open sends the `GET` for the given offset (with a `Range` header if it is not 0, or if [end] is set) and
- *   returns the 2xx response, throwing for anything else
+ *   returns the 2xx response, or `null` if the blob ends at that offset (a 416 giving it as the size of the blob);
+ *   throws for anything else
  */
 internal class BlobInputStream(
     private val description: String,
     start: Long,
     private val end: Long?,
     private val maxResumes: Int,
-    private val open: (offset: Long) -> HttpResponse,
+    private val open: (offset: Long) -> HttpResponse?,
 ) : InputStream() {
     private val lock = ReentrantLock()
     private var position = start
@@ -36,6 +38,9 @@ internal class BlobInputStream(
     /** The `Content-Range` of [response] if it is a 206, `null` for a 200. */
     private var range: ContentRange? = null
     private var resumes = 0
+
+    /** The size of the blob once known from a `Content-Range`, `null` before. */
+    private var size: Long? = null
 
     @Volatile
     private var closed = false
@@ -55,7 +60,11 @@ internal class BlobInputStream(
             if (closed) throw NetworkException("$description: stream closed")
             response?.let { return it.body }
         }
-        val opened = open(position)
+        val opened = open(position) ?: run {
+            // nothing left after position: the blob ends here
+            size = position
+            return InputStream.nullInputStream()
+        }
         val openedRange = try {
             if (opened.status == 206) {
                 ContentRange.parse(opened.headers["Content-Range"])?.takeIf { it.first == position }
@@ -81,6 +90,7 @@ internal class BlobInputStream(
             }
             response = opened
             range = openedRange
+            openedRange?.total?.let { size = it }
             return opened.body
         }
     }
@@ -112,7 +122,8 @@ internal class BlobInputStream(
         if (closed) throw NetworkException("$description: stream closed")
         if (len == 0) return 0
         while (true) {
-            val remaining = end?.let { it - position }
+            // never beyond the size of the blob: a resume there would be answered with 416
+            val remaining = listOfNotNull(end, size).minOrNull()?.let { it - position }
             if (remaining != null && remaining <= 0) return -1
             val toRead = if (remaining != null) minOf(len.toLong(), remaining).toInt() else len
             val read = try {
@@ -146,6 +157,15 @@ internal class BlobInputStream(
         toClose?.close()
     }
 }
+
+/**
+ * The size of the blob from the `Content-Range` [value] of a 416, which RFC 9110 writes as `bytes *` and `/<size>`, or
+ * `null` if [value] is none.
+ */
+internal fun unsatisfiedRangeSize(value: String?): Long? =
+    value?.trim()?.let(UNSATISFIED_RANGE::matchEntire)?.groupValues?.get(1)?.toLongOrNull()
+
+private val UNSATISFIED_RANGE = Regex("bytes\\s+\\*/(\\d+)", RegexOption.IGNORE_CASE)
 
 /** A `Content-Range: bytes first-last/total` of a 206: [first] and [end] (exclusive), [total] `null` if unknown (`*`). */
 private class ContentRange(val first: Long, val end: Long, val total: Long?) {

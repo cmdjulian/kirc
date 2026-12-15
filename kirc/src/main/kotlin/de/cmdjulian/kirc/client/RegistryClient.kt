@@ -463,7 +463,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             } else {
                 Headers.EMPTY
             }
-            http.send(repository.registry, pull(repository), request("GET", repository, "blobs/$digest", headers))
+            val request = request("GET", repository, "blobs/$digest", headers)
+            val response = http.execute(repository.registry, pull(repository), request)
+            when {
+                response.status in 200..299 -> response
+
+                // registry:2 and S3 answer a range starting at the end of the blob with 416 and its size: nothing is left
+                response.status == 416 && unsatisfiedRangeSize(response.headers["Content-Range"]) == offset -> {
+                    HttpExecutor.discard(response)
+                    null
+                }
+
+                else -> throw executor.errorOf(request, response)
+            }
         }
         return stream.connect()
     }
