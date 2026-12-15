@@ -11,6 +11,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.archive.ArchiveMetadata
 import de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
@@ -145,8 +147,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         dest is ImageLocation.RegistryRefLoc ->
             pushToRegistry(src, dest, settings)
 
-        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc && loadsArchiveAsIs(src, dest) ->
-            loadArchiveToDaemon(src, settings.quiet)
+        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
+            unchangedLoad(src, dest)?.let { loadArchiveToDaemon(src, it, settings.quiet) } ?: copyLocal(src, dest, settings)
 
         src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc ->
             copyLocal(src, dest, settings)
@@ -282,22 +284,33 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         }
 
     /**
-     * Whether the archive file can be sent to the daemon unchanged: no image selector, no `--platform` / `--all`, and
-     * its only image already carries exactly the destination name. Anything else (and stdin or a pipe, which can be
-     * read only once) goes through [copyLocal], which loads the selected image and platforms under `dest.reference`.
+     * The metadata of the archive's image when the archive file can be sent to the daemon unchanged: no image selector,
+     * no `--platform` / `--all`, its only image already carries exactly the destination name and has an image for this
+     * machine; `null` otherwise. Anything else (and stdin or a pipe, which can be read only once) goes through
+     * [copyLocal], which loads the selected image and platforms under `dest.reference`.
      */
-    private suspend fun loadsArchiveAsIs(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): Boolean {
+    private suspend fun unchangedLoad(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): ArchiveMetadata? {
         val selects = src.tag != null || platform.platforms.isNotEmpty() || all
-        if (selects || isOnePassPath(src.path)) return false
+        if (selects || isOnePassPath(src.path)) return null
         return withArchive(src.path) { archive ->
             val image = archive.images().singleOrNull()
-            image != null &&
+            val named = image != null &&
                 image.reference == dest.reference &&
                 image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
+            if (!named) return@withArchive null
+            try {
+                archive.metadata(image)
+            } catch (_: PlatformNotFoundException) {
+                null
+            }
         }
     }
 
-    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
+    /**
+     * Sends the archive file to the daemon as it is. The receipt counts the manifest and the blobs ([meta]'s config and
+     * layers) of the image for this machine, like a [copyLocal] load of the same image; the bytes sent are the file's.
+     */
+    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, meta: ArchiveMetadata, effectiveQuiet: Boolean): CopyOutput {
         connectDaemon().use { daemon ->
             Files.newInputStream(src.path).use { input ->
                 daemon.load(input)
@@ -306,7 +319,14 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         if (!effectiveQuiet) {
             System.err.println("Loaded ${src.path} into Docker daemon")
         }
-        return CopyOutput(source = sourceRaw, destination = destinationRaw, action = "loaded")
+        return CopyOutput(
+            source = sourceRaw,
+            destination = destinationRaw,
+            action = "loaded",
+            manifests = 1,
+            blobs = 1 + meta.imageManifest.layers.size,
+            transferredBytes = Files.size(src.path),
+        )
     }
 
     private fun copyReceipt(action: String, result: TransferResult): CopyOutput = CopyOutput(

@@ -26,8 +26,11 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -124,6 +127,38 @@ class CopyToDaemonTest {
                 daemon.loaded.shouldBeEmpty()
             }
         }
+    }
+
+    @Test
+    fun `archive loaded unchanged reports the same counts as a renaming load`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                registry.multiPlatform("app", "latest")
+                val archive = dir.resolve("same.tar")
+                export(registry, archive, "app:latest")
+
+                val unchanged = copyJson(daemon, archive.toString(), "docker-daemon:${registry.authority}/app:latest")
+                val renamed = copyJson(daemon, archive.toString(), "docker-daemon:app:renamed")
+
+                daemon.loaded.first().bytes shouldBe Files.readAllBytes(archive)
+                unchanged.action shouldBe "loaded"
+                (unchanged.manifests to unchanged.blobs) shouldBe (renamed.manifests to renamed.blobs)
+                unchanged.transferredBytes shouldBe Files.size(archive)
+                unchanged.blobs shouldBe 2
+            }
+        }
+    }
+
+    private suspend fun copyJson(daemon: FakeDaemon, vararg args: String): CopyOutput {
+        val buffer = ByteArrayOutputStream()
+        val previous = System.out
+        try {
+            System.setOut(PrintStream(buffer, true, StandardCharsets.UTF_8))
+            daemon.command().parse(listOf("--json", *args))
+        } finally {
+            System.setOut(previous)
+        }
+        return CliJson.decodeFromString(CopyOutput.serializer(), buffer.toString(StandardCharsets.UTF_8).trim())
     }
 
     private fun MiniRegistry.multiPlatform(repository: String, tag: String) {
