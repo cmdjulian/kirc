@@ -125,9 +125,9 @@ public class Headers private constructor(private val entries: Map<String, Entry>
  * `!#$%&'*+-.^_|~`.
  */
 internal fun isHeaderName(name: String): Boolean =
-    name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in TOKEN_SYMBOLS }
+    name.isNotEmpty() && name.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it in HEADER_NAME_SYMBOLS }
 
-private const val TOKEN_SYMBOLS = "!#$%&'*+-.^_`|~"
+private const val HEADER_NAME_SYMBOLS = "!#$%&'*+-.^_`|~"
 
 /** Whether an HTTP header can carry [value]: tab, space, visible ASCII and obs-text (`0x80`-`0xFF`), as the JDK checks. */
 internal fun isHeaderValue(value: String): Boolean = value.all { it == '\t' || it in ' '..'~' || it.code in 0x80..0xFF }
