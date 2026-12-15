@@ -9,7 +9,6 @@ import com.github.ajalt.clikt.parameters.types.choice
 import de.cmdjulian.kirc.KircVersion
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -120,7 +119,7 @@ internal class UpdateCommand(
             .connectTimeout(Duration.ofSeconds(15))
             .build()
 
-        val release = runInterruptible(ioDispatcher) {
+        val release = runInterruptibly(ioDispatcher) {
             fetchTargetRelease(http, githubApiBase, currentVersion, allowPre)
         }
         val latestVersion = release.tagName.removePrefix("v").removePrefix("V")
@@ -180,7 +179,7 @@ internal class UpdateCommand(
         val effectiveQuiet = quiet || globalConfig().quiet
         val showProgress = !effectiveQuiet && !isJsonOutput()
 
-        runInterruptible(ioDispatcher) {
+        runInterruptibly(ioDispatcher) {
             downloadAndReplace(http, asset, checksumAsset, target, currentVersion, showProgress, interactiveConsole)
         }
 
