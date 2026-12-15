@@ -28,6 +28,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.archivers.tar.TarUtils
 import java.io.BufferedInputStream
 import java.io.InputStream
 import java.nio.file.Files
@@ -291,7 +293,7 @@ internal fun readTarEntries(
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     var skipped = 0
-    TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
+    BoundedTarInputStream(BufferedInputStream(input), limits.maxPathLength).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
             if (entries.size >= maxEntries) {
@@ -339,6 +341,59 @@ internal fun readTarEntries(
         )
     }
     return entries
+}
+
+/**
+ * A tar stream that refuses oversized metadata headers before commons-compress buffers their data whole, as large as
+ * the header declares: a GNU long name or long link (`L`, `K`) longer than [maxPathLength] plus [LONG_NAME_SLACK] (the
+ * path would be rejected by the [DiveLimits] anyway), a PAX header (`x`, `X`, `g`) larger than [MAX_PAX_HEADER], and
+ * more than [MAX_METADATA_HEADERS] of them in one layer. Each header record is checked when it is read.
+ */
+private class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
+    private var metadataBytes = 0L
+
+    override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
+
+    private fun checkMetadataHeader(record: ByteArray) {
+        val type = record[TAR_TYPE_OFFSET]
+        val longName = type == TarConstants.LF_GNUTYPE_LONGNAME || type == TarConstants.LF_GNUTYPE_LONGLINK
+        val pax = type == TarConstants.LF_PAX_EXTENDED_HEADER_LC || type == TarConstants.LF_PAX_EXTENDED_HEADER_UC ||
+            type == TarConstants.LF_PAX_GLOBAL_EXTENDED_HEADER
+        if (!longName && !pax) return
+        // a size the stream cannot parse is left to it to report
+        val size = try {
+            TarUtils.parseOctalOrBinary(record, TAR_SIZE_OFFSET, TarConstants.SIZELEN)
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        if (longName && size > maxPathLength + LONG_NAME_SLACK) {
+            throw DiveLimitExceededException(
+                "Layer has a long name header of $size bytes, exceeding the path limit of $maxPathLength " +
+                    "(raise it with --max-path-length)",
+            )
+        }
+        if (pax && size > MAX_PAX_HEADER) {
+            throw DiveLimitExceededException("Layer has a PAX header of $size bytes, at most $MAX_PAX_HEADER are allowed")
+        }
+        metadataBytes += size
+        if (metadataBytes > MAX_METADATA_HEADERS) {
+            throw DiveLimitExceededException("Layer has more than ${MAX_METADATA_HEADERS shr 20} MiB of tar metadata headers")
+        }
+    }
+
+    private companion object {
+        const val TAR_SIZE_OFFSET = 124
+        const val TAR_TYPE_OFFSET = 156
+
+        /** Room for the prefixes ("./", "/") that a normalized path loses and the trailing NUL of a long name. */
+        const val LONG_NAME_SLACK = 512
+
+        /** The largest PAX header accepted (the bound the library's own archive reader uses). */
+        const val MAX_PAX_HEADER = 1L shl 20
+
+        /** The most metadata header bytes accepted in one layer. */
+        const val MAX_METADATA_HEADERS = 64L shl 20
+    }
 }
 
 private fun isWithinTarPathDepth(path: String): Boolean {
