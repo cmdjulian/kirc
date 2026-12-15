@@ -16,10 +16,14 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.PosixFilePermission
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ThreadLocalRandom
 
 /** The file name Skopeo's `dir:` transport uses for the manifest of an index entry. */
 internal fun childManifestFileName(digest: Digest): String = "${digest.hex}.manifest.json"
@@ -95,9 +99,10 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
     override fun writeBlob(descriptor: Descriptor, content: InputStream) {
         Files.createDirectories(directory)
         val target = directory.resolve(descriptor.digest.hex)
-        val tmp = Files.createTempFile(directory, ".blob-", ".tmp")
+        val tmp = createUmaskTempFile(directory, ".blob-", ".tmp")
         try {
             Files.newOutputStream(tmp).use { out -> content.copyTo(out) }
+            existingPosixPermissions(target)?.let { Files.setPosixFilePermissions(tmp, it) }
             Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING)
         } catch (t: Throwable) {
             Files.deleteIfExists(tmp)
@@ -123,10 +128,15 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
         writeAtomically(directory.resolve("manifest.json"), rootBytes)
     }
 
+    /**
+     * Writes [bytes] to [target] through a temporary file that replaces it. The file gets the permissions of the
+     * [target] it replaces, a new one those of the umask (like Skopeo and the `oci:` transport).
+     */
     private fun writeAtomically(target: Path, bytes: ByteArray) {
-        val tmp = Files.createTempFile(directory, ".${target.fileName}.", ".part")
+        val tmp = createUmaskTempFile(directory, ".${target.fileName}.", ".part")
         try {
             Files.write(tmp, bytes)
+            existingPosixPermissions(target)?.let { Files.setPosixFilePermissions(tmp, it) }
             try {
                 Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             } catch (_: AtomicMoveNotSupportedException) {
@@ -138,6 +148,33 @@ internal class DirImageSink(private val directory: Path) : ImageSink {
     }
 
     private companion object {
+        /**
+         * Creates an empty temporary file in [directory] with the permissions of the umask: `Files.createTempFile`
+         * always creates it with `0600`.
+         */
+        fun createUmaskTempFile(directory: Path, prefix: String, suffix: String): Path {
+            while (true) {
+                val candidate = directory.resolve("$prefix${ThreadLocalRandom.current().nextLong().toULong()}$suffix")
+                try {
+                    Files.newByteChannel(candidate, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close()
+                    return candidate
+                } catch (_: FileAlreadyExistsException) {
+                    // retry with another random name
+                }
+            }
+        }
+
+        /** The POSIX permissions of [target] if it exists on a POSIX file system, else `null`. */
+        fun existingPosixPermissions(target: Path): Set<PosixFilePermission>? = try {
+            if ("posix" in target.fileSystem.supportedFileAttributeViews() && Files.exists(target)) {
+                Files.getPosixFilePermissions(target)
+            } else {
+                null
+            }
+        } catch (_: IOException) {
+            null
+        }
+
         /** The exact `version` file content of Skopeo's `dir:` transport, which it compares byte for byte. */
         const val VERSION = "Directory Transport Version: 1.1\n"
     }
