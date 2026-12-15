@@ -76,14 +76,15 @@ internal data class SelfUpdateTarget(
 
 /**
  * Self-updates the `kirc` CLI binary (native executable for the current OS/architecture, standalone fat JAR or the
- * `kirc-jvm` executable JVM binary) in place from GitHub Releases.
+ * `kirc-jvm` executable JVM binary) in place from GitHub Releases. With [interactiveConsole] the download draws a live
+ * progress bar; by default when stderr, where progress goes, is a terminal (see [isStderrTerminal]).
  */
 internal class UpdateCommand(
     private val githubApiBase: String = DEFAULT_GITHUB_API_BASE,
     private val currentVersionProvider: () -> String = { CliVersion.VERSION },
     private val targetResolver: () -> SelfUpdateTarget = ::resolveSelfUpdateTarget,
     private val writableChecker: (SelfUpdateTarget) -> Boolean = ::isTargetWritable,
-    private val interactiveConsole: Boolean = System.console() != null,
+    private val interactiveConsole: Boolean = isStderrTerminal(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CoreSuspendingCliktCommand(name = "update") {
     private val checkOnly: Boolean by option("--check", help = "Check if a newer version is available without updating").flag()
