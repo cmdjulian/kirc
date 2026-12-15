@@ -7,10 +7,12 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ResolvedImage
+import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -20,7 +22,6 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
@@ -133,13 +134,13 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
             raw -> println(directManifest.text())
 
-            configOnly -> println(fetchBlob(client, repository, directImageManifest.config.digest).decodeToString())
+            configOnly -> println(fetchConfig(client, repository, directImageManifest.config).text())
 
             referrersOnly -> printReferrers(client, repository, directManifest.digest)
 
             effectiveJson -> {
                 // an artifact's config is often the empty `{}`, which has no platform
-                val configBytes = fetchBlob(client, repository, directImageManifest.config.digest)
+                val configBytes = fetchConfig(client, repository, directImageManifest.config).bytes()
                 val config = runCatching { ImageConfig.parse(configBytes) }.getOrElse { ImageConfig() }
                 val output = buildInspectOutput(
                     name = repository.toString(),
@@ -203,10 +204,22 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(subject.toString(), entries)))
     }
 
-    private suspend fun fetchBlob(client: SuspendingRegistryClient, repository: RepositoryRef, digest: Digest): ByteArray {
-        val out = ByteArrayOutputStream()
-        client.blob(repository, digest, out)
-        return out.toByteArray()
+    /**
+     * The config [descriptor] of an artifact, read like the library reads image configs: embedded data if present, else
+     * at most [ManifestResponse.MAX_SIZE] bytes of the blob, verified against the digest.
+     *
+     * @throws InvalidManifestException if the descriptor claims or the registry sends more than the limit
+     */
+    private suspend fun fetchConfig(client: SuspendingRegistryClient, repository: RepositoryRef, descriptor: Descriptor): ConfigResponse {
+        descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
+        if (descriptor.size > ManifestResponse.MAX_SIZE) {
+            throw InvalidManifestException(
+                "config ${descriptor.digest} too large: ${descriptor.size} bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
+            )
+        }
+        // reading one byte past the limit lets ConfigResponse reject an oversized blob without buffering all of it
+        val bytes = client.blob(repository, descriptor.digest) { it.readNBytes(ManifestResponse.MAX_SIZE + 1) }
+        return ConfigResponse(bytes, descriptor.digest)
     }
 
     private suspend fun buildPlatformRow(client: SuspendingRegistryClient, reference: ImageReference, desc: Descriptor): PlatformRow {
