@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.IOException
@@ -93,6 +94,10 @@ internal class UpdateCommand(
         help = "Include pre-release versions (enabled automatically when running a pre-release)",
     ).flag()
     private val force: Boolean by option("--force", help = "Re-install even if already on the latest version").flag()
+    private val insecureSkipVerify: Boolean by option(
+        "--insecure-skip-verify",
+        help = "Install even when the release has no <asset>.sha256 to verify the download against (not recommended)",
+    ).flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output JSON").flag()
     private val outputFormat: String by option("--output-format", help = "Output format (text, json)")
@@ -146,7 +151,12 @@ internal class UpdateCommand(
                     asset = target.assetName,
                     target = target.targetPath.toString(),
                 ),
-                message = "Update available: $currentVersion -> $latestVersion (${target.assetName})",
+                // --force only matters for the install, a check still reports the truth
+                message = if (updateAvailable) {
+                    "Update available: $currentVersion -> $latestVersion (${target.assetName})"
+                } else {
+                    "kirc is already up to date ($currentVersion)."
+                },
             )
             return
         }
@@ -159,7 +169,14 @@ internal class UpdateCommand(
         if (!writableChecker(target)) {
             throw CliExecutionError(sudoPromptMessage(target))
         }
+        // every release asset has a .sha256 (jreleaser.yml); a missing one means a partial or tampered release
         val checksumAsset = release.assets.firstOrNull { it.name == "${target.assetName}.sha256" }
+        if (checksumAsset == null && !insecureSkipVerify) {
+            throw CliExecutionError(
+                "release ${release.tagName} does not contain '${target.assetName}.sha256', the download cannot be verified " +
+                    "(re-run with --insecure-skip-verify to install it anyway)",
+            )
+        }
         val effectiveQuiet = quiet || globalConfig().quiet
         val showProgress = !effectiveQuiet && !isJsonOutput()
 
@@ -289,7 +306,7 @@ internal fun fetchTargetRelease(http: HttpClient, apiBase: String, currentVersio
         val latestUrl = "$base/repos/$GITHUB_REPO/releases/latest"
         val res = sendGet(http, latestUrl, currentVersion)
         if (res.statusCode() == 200) {
-            return UpdateJson.decodeFromString(GitHubRelease.serializer(), res.body())
+            return decodeRelease(latestUrl) { UpdateJson.decodeFromString(GitHubRelease.serializer(), res.body()) }
         }
         if (res.statusCode() != 404) {
             throw releaseApiError(res.statusCode(), latestUrl)
@@ -301,12 +318,23 @@ internal fun fetchTargetRelease(http: HttpClient, apiBase: String, currentVersio
     if (res.statusCode() != 200) {
         throw releaseApiError(res.statusCode(), listUrl)
     }
-    val releases = UpdateJson.decodeFromString(ListSerializer(GitHubRelease.serializer()), res.body())
+    val releases = decodeRelease(listUrl) { UpdateJson.decodeFromString(ListSerializer(GitHubRelease.serializer()), res.body()) }
         .filter { !it.draft && (includePrereleases || !it.prerelease) }
 
     return releases.maxWithOrNull { a, b ->
         compareVersions(a.tagName, b.tagName)
     } ?: throw CliExecutionError("no matching GitHub releases found for $GITHUB_REPO")
+}
+
+/**
+ * [decode] of a GitHub response from [url]; a body that is no release JSON (a proxy or captive portal answering
+ * with HTML, for example) is a failed request, not a usage error.
+ */
+@Suppress("SwallowedException") // CliExecutionError carries no cause, the message keeps the parser's
+private inline fun <T> decodeRelease(url: String, decode: () -> T): T = try {
+    decode()
+} catch (e: SerializationException) {
+    throw CliExecutionError("unexpected response from $url (no GitHub release JSON): ${e.message}")
 }
 
 private fun sendGet(http: HttpClient, url: String, currentVersion: String): HttpResponse<String> {

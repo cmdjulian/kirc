@@ -168,6 +168,14 @@ tasks.register("executableJar") {
     }
 }
 
+// MonthlyReleaseWorkflowTest runs the tag selection of this workflow, so a change to it must rerun the tests
+tasks.named<Test>("test") {
+    inputs
+        .file(rootProject.layout.projectDirectory.file(".github/workflows/monthly-release.yml"))
+        .withPropertyName("monthlyReleaseWorkflow")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 val smokeScript = layout.projectDirectory.file("smoke-test.sh").asFile
 val registriesScript = rootProject.layout.projectDirectory.file("integration/registries.sh").asFile
 
@@ -196,4 +204,16 @@ tasks.register<Exec>("smokeTest") {
     description = "Runs every command of the CLI on the JVM against the integration registries (needs Docker)."
     dependsOn(tasks.named("installDist"))
     smokeTest(layout.buildDirectory.file("install/kirc/bin/kirc"), "smoke-jvm")
+}
+
+// InstallScriptTest runs scripts/install.sh with a stubbed curl and uname; SmokeTestScriptTest checks the containers of
+// smoke-test.sh against the Renovate config
+tasks.test {
+    val installScript = rootProject.layout.projectDirectory.file("scripts/install.sh")
+    inputs.file(installScript).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("installScript")
+    systemProperty("kirc.installScript", installScript.asFile.relativeTo(projectDir).path)
+    val renovateConfig = rootProject.layout.projectDirectory.file(".github/renovate.json")
+    inputs.files(smokeScript, renovateConfig).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("smokeTestScriptTest")
+    systemProperty("kirc.smokeScript", smokeScript.relativeTo(projectDir).path)
+    systemProperty("kirc.renovateConfig", renovateConfig.asFile.relativeTo(projectDir).path)
 }

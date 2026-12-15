@@ -23,16 +23,18 @@ import kotlin.system.exitProcess
 // GraalVM TerminalDetection (StackValue) never runs on a virtual thread after coroutine suspension.
 //
 // The command runs as a child job that a shutdown hook cancels on Ctrl+C / SIGTERM (see cancelOnShutdown), so the
-// library's finally blocks delete their temp files before the JVM halts. Exit codes are applied outside runBlocking.
+// library's finally blocks delete their temp files before the JVM halts, and in --json mode writes the `interrupted`
+// error. Exit codes are applied outside runBlocking; on a signal the JVM exits with 128 + signal (130 for SIGINT, 143 for
+// SIGTERM) while it runs the hook, so the 130 below only applies to a cancellation without a signal.
 fun main(args: Array<String>) {
     configureLogging()
     val status = runBlocking {
         val command = async { runCli(args) }
-        val hook = cancelOnShutdown(command)
+        val hook = cancelOnShutdown(command) { reportInterrupted(args, System.err) }
         try {
             command.await()
         } catch (_: CancellationException) {
-            130
+            INTERRUPTED_STATUS
         } finally {
             // throws IllegalStateException while the JVM is already shutting down; the hook then runs anyway
             val _ = runCatching { Runtime.getRuntime().removeShutdownHook(hook) }
@@ -41,9 +43,8 @@ fun main(args: Array<String>) {
     if (status != 0) exitProcess(status)
 }
 
-internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.err): Int {
-    val globalConfig = GlobalCliConfig()
-    val cli = KircCli(globalConfig)
+internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.err, cli: KircCli = KircCli()): Int {
+    val globalConfig = cli.globalConfig
     val jsonMode = { isJsonRequested(args, globalConfig) }
     return try {
         cli.parse(args)
@@ -77,9 +78,19 @@ internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.er
     } catch (e: IllegalArgumentException) {
         reportExecutionError(cli, errOut, jsonMode(), "usage_error", e.message ?: "invalid argument", null, 2)
     } catch (_: InterruptedException) {
-        reportExecutionError(cli, errOut, jsonMode(), "interrupted", "interrupted", null, 130)
+        reportExecutionError(cli, errOut, jsonMode(), "interrupted", "interrupted", null, INTERRUPTED_STATUS)
     }
 }
+
+/** Writes the `interrupted` JSON error for a command stopped by SIGINT/SIGTERM; plain output stays quiet like Ctrl+C. */
+internal fun reportInterrupted(args: Array<String>, errOut: PrintStream) {
+    if (isJsonRequested(args, GlobalCliConfig())) {
+        emitJsonError(errOut, CliErrorOutput("interrupted", "interrupted by a shutdown signal", null, INTERRUPTED_STATUS))
+    }
+}
+
+/** The exit status reported for an interruption: 128 + SIGINT. A SIGTERM exits the process with 143 instead. */
+private const val INTERRUPTED_STATUS = 130
 
 private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, e: CliktError): Int {
     val code = if (e is UsageError) 2 else e.statusCode
@@ -110,7 +121,8 @@ private fun reportExecutionError(
     if (jsonMode) {
         emitJsonError(errOut, CliErrorOutput(errorType, message, hint, statusCode))
     } else {
-        val text = if (hint != null) "$message\nhint: $hint" else message
+        // messages carry registry, archive and layout text: escape control characters before they reach the terminal
+        val text = sanitizeForTerminal(if (hint != null) "$message\nhint: $hint" else message, keepTabs = true, keepNewlines = true)
         cli.echoFormattedHelp(CliExecutionError(text, statusCode = statusCode))
     }
     return statusCode
@@ -138,13 +150,17 @@ private fun splitMessageAndHint(raw: String): Pair<String, String?> {
     }
 }
 
+/** The options of [KircCli] itself; none takes a value, so the first other argument is the subcommand. */
+private val GLOBAL_FLAGS = setOf("--debug", "-q", "--quiet", "--no-input", "--json")
+
 internal fun isJsonRequested(args: Array<String>, globalConfig: GlobalCliConfig): Boolean {
     if (globalConfig.json) return true
+    // `list-tags` expands to `ls --json` wherever the subcommand stands, also after global options
+    if (args.firstOrNull { it !in GLOBAL_FLAGS } == "list-tags") return true
     for (i in args.indices) {
         val arg = args[i]
         if (arg == "--json" || arg == "--output-format=json") return true
         if (arg == "--output-format" && i + 1 < args.size && args[i + 1] == "json") return true
-        if (arg == "list-tags" && i == 0) return true
     }
     return false
 }

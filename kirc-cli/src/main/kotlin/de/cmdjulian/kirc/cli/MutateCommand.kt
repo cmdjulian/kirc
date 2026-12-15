@@ -32,6 +32,8 @@ import java.util.zip.GZIPOutputStream
 
 internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     private val auth by AuthOptions()
+    private val srcAuth by AuthOptions("src-")
+    private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
@@ -65,6 +67,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val parsedLabels = parseKeyValues(labels)
         val parsedAnnotations = parseKeyValues(annotations)
         mergeEnv(emptyList(), envs)
+        rejectAttachWithMutations()
         val isJson = json || globalConfig().json
 
         if (dryRun) {
@@ -72,52 +75,100 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             return
         }
 
-        createClient(auth, tls.verifyTls).use { client ->
-            val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
-            if (src.repositoryRef != dest.repositoryRef && attachFile == null) {
-                client.images().copy(src.withDigest(resolved.digest), dest.repositoryRef.withDigest(resolved.digest))
+        val registries = setOf(src.registry, dest.registry)
+        val credentials = SourceDestinationAuth(auth, srcAuth, destAuth)
+        registryClient(credentials.source(listOf(src.registry), dest.registry), tls.insecure, registries).use { srcClient ->
+            registryClient(credentials.destination(dest.registry), tls.insecure, registries).use { client ->
+                mutate(srcClient, client, src, dest, selected, parsedLabels, parsedAnnotations, isJson)
             }
+        }
+    }
 
-            attachFile?.let { file ->
-                attachArtifact(client, src, dest, resolved, file, isJson)
-                return
+    @Suppress("LongParameterList") // the clients, references and parsed options of the command
+    private suspend fun mutate(
+        srcClient: SuspendingRegistryClient,
+        client: SuspendingRegistryClient,
+        src: ImageReference,
+        dest: ImageReference,
+        selected: Platform?,
+        parsedLabels: Map<String, String>,
+        parsedAnnotations: Map<String, String>,
+        isJson: Boolean,
+    ) {
+        attachFile?.let { file ->
+            // without --platform the artifact refers to what the tag points to (an index as a whole), with
+            // --platform to that platform's image manifest
+            val subject = if (selected != null) {
+                srcClient.images().resolve(src, selected).descriptor.copy(platform = null)
+            } else {
+                srcClient.manifest(src).let { Descriptor(it.mediaType, it.digest, it.size.toLong()) }
             }
+            attachArtifact(client, src, dest, subject, file, isJson)
+            return
+        }
 
-            resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
-            val oldConfig = resolved.config.parsed
-            val oldContainer = oldConfig.config ?: ContainerConfig()
-            val newLabels = oldContainer.labels + parsedLabels
-            val newEnv = mergeEnv(oldContainer.env, envs)
-            val newContainer = oldContainer.copy(
-                labels = newLabels,
-                env = newEnv,
-                entrypoint = entrypoint?.split(',') ?: oldContainer.entrypoint,
-                cmd = cmd?.split(',') ?: oldContainer.cmd,
+        val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
+        if (src.repositoryRef != dest.repositoryRef) {
+            srcClient.images().copy(
+                src.withDigest(resolved.digest),
+                dest.repositoryRef.withDigest(resolved.digest),
+                destinationClient = client,
             )
+        }
 
-            val manifest = resolved.manifest.parsed as ImageManifest
-            val diffIds = oldConfig.rootfs.diffIds.toMutableList()
-            val layers = manifest.layers.toMutableList()
+        resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
+        val oldConfig = resolved.config.parsed
+        val oldContainer = oldConfig.config ?: ContainerConfig()
+        val newLabels = oldContainer.labels + parsedLabels
+        val newEnv = mergeEnv(oldContainer.env, envs)
+        val newContainer = oldContainer.copy(
+            labels = newLabels,
+            env = newEnv,
+            entrypoint = entrypoint?.split(',') ?: oldContainer.entrypoint,
+            cmd = cmd?.split(',') ?: oldContainer.cmd,
+        )
 
-            for (layerPath in appendLayers) {
-                val prepared = prepareAppendedLayer(layerPath)
-                try {
-                    diffIds += prepared.diffId
-                    val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
-                    layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
-                } finally {
-                    if (prepared.temporary) Files.deleteIfExists(prepared.blob)
-                }
+        val manifest = resolved.manifest.parsed as ImageManifest
+        val diffIds = oldConfig.rootfs.diffIds.toMutableList()
+        val layers = manifest.layers.toMutableList()
+
+        for (layerPath in appendLayers) {
+            // off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its temp file
+            val prepared = runInterruptibly { prepareAppendedLayer(layerPath) }
+            try {
+                diffIds += prepared.diffId
+                val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
+                layers += Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, pushedBlob.digest, pushedBlob.size)
+            } finally {
+                if (prepared.temporary) Files.deleteIfExists(prepared.blob)
             }
+        }
 
-            val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
-            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
-            val newManifest = manifest.copy(
-                config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
-                layers = layers,
-                annotations = manifest.annotations + parsedAnnotations,
-            )
-            pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
+        val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
+        val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
+        val newManifest = manifest.copy(
+            config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
+            layers = layers,
+            annotations = manifest.annotations + parsedAnnotations,
+        )
+        pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
+    }
+
+    /**
+     * `--attach` pushes an artifact that refers to the image and leaves the image itself alone, so a config or layer
+     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact.
+     */
+    private fun rejectAttachWithMutations() {
+        if (attachFile == null) return
+        val mutations = buildList {
+            if (labels.isNotEmpty()) add("--label")
+            if (envs.isNotEmpty()) add("--env")
+            if (entrypoint != null) add("--entrypoint")
+            if (cmd != null) add("--cmd")
+            if (appendLayers.isNotEmpty()) add("--append")
+        }
+        if (mutations.isNotEmpty()) {
+            throw UsageError("--attach cannot be combined with ${mutations.joinToString()}; run them as separate mutate commands")
         }
     }
 
@@ -141,18 +192,17 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
     }
 
-    @Suppress("LongParameterList") // source, destination and the resolved image of the command
+    @Suppress("LongParameterList") // source, destination and the subject of the command
     private suspend fun attachArtifact(
         client: SuspendingRegistryClient,
         src: ImageReference,
         dest: ImageReference,
-        resolved: ResolvedImage,
+        subject: Descriptor,
         file: Path,
         isJson: Boolean,
     ) {
         val blob = client.pushBlob(dest.repositoryRef, BlobSource.of(file))
         val cfgBlob = client.pushBlob(dest.repositoryRef, BlobSource.of("{}".encodeToByteArray()))
-        val subject = Descriptor(resolved.manifest.mediaType, resolved.digest, resolved.manifest.size.toLong())
         val artifactManifest = ImageManifest(
             schemaVersion = 2,
             mediaType = MediaTypes.OCI_MANIFEST,
@@ -171,7 +221,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 MediaTypes.OCI_MANIFEST,
             )
         if (pushed.subject == null) {
-            val existing = client.referrers(dest.repositoryRef, resolved.digest)
+            val existing = client.referrers(dest.repositoryRef, subject.digest)
             val entry = Descriptor(
                 mediaType = MediaTypes.OCI_MANIFEST,
                 digest = pushed.digest,
@@ -182,7 +232,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             val updated = existing.filterNot { it.digest == pushed.digest } + entry
             val fallbackIndex = ImageIndex(MediaTypes.OCI_INDEX, updated).encode()
             client.putManifest(
-                dest.repositoryRef.withTag(Tag("sha256-${resolved.digest.hex}")),
+                dest.repositoryRef.withTag(Tag("sha256-${subject.digest.hex}")),
                 fallbackIndex,
                 MediaTypes.OCI_INDEX,
             )
@@ -195,7 +245,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                         source = src.toString(),
                         destination = dest.toString(),
                         attachedDigest = pushed.digest.toString(),
-                        subjectDigest = resolved.digest.toString(),
+                        subjectDigest = subject.digest.toString(),
                     ),
                 ),
             )
@@ -217,20 +267,21 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val manifestBytes = newManifest.encode()
         val index = resolved.index
         if (index == null) {
-            val pushed = client.putManifest(dest, manifestBytes, mediaType)
+            val target = pushTarget(dest, manifestBytes)
+            val pushed = client.putManifest(target, manifestBytes, mediaType)
             if (isJson) {
                 println(
                     CliJson.encodeToString(
                         MutateOutput.serializer(),
                         MutateOutput(
                             source = src.toString(),
-                            destination = dest.toString(),
+                            destination = target.toString(),
                             digest = pushed.digest.toString(),
                         ),
                     ),
                 )
             } else {
-                println("$dest@${pushed.digest}")
+                println(printable(target, pushed.digest))
             }
             return
         }
@@ -244,14 +295,16 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
         )
         val indexMediaType = newIndex.mediaType ?: index.mediaType
-        val pushed = client.putManifest(dest, newIndex.encode(), indexMediaType)
+        val indexBytes = newIndex.encode()
+        val target = pushTarget(dest, indexBytes)
+        val pushed = client.putManifest(target, indexBytes, indexMediaType)
         if (isJson) {
             println(
                 CliJson.encodeToString(
                     MutateOutput.serializer(),
                     MutateOutput(
                         source = src.toString(),
-                        destination = dest.toString(),
+                        destination = target.toString(),
                         digest = pushed.digest.toString(),
                         platform = resolved.platform.toString(),
                         platformDigest = pushedManifest.digest.toString(),
@@ -259,9 +312,23 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 ),
             )
         } else {
-            println("$dest@${pushed.digest} (${resolved.platform} -> ${pushedManifest.digest})")
+            println("${printable(target, pushed.digest)} (${resolved.platform} -> ${pushedManifest.digest})")
         }
     }
+
+    /**
+     * Where the mutated manifest [bytes] go for [dest]: a digest names the image before the mutation, so a digest
+     * destination is pushed to its tag if it has one, otherwise by the digest of the new manifest.
+     */
+    private fun pushTarget(dest: ImageReference, bytes: ByteArray): ImageReference = when {
+        dest.digest == null -> dest
+        dest.tag != null -> ImageReference(dest.registry, dest.repository, dest.tag)
+        else -> dest.repositoryRef.withDigest(Digest.of(bytes))
+    }
+
+    /** [target] with the pushed [digest] appended once. */
+    private fun printable(target: ImageReference, digest: Digest): String =
+        if (target.digest != null) target.toString() else "$target@$digest"
 
     /**
      * [index] with its entry for [old] pointing to [replacement] instead (platform and annotations kept). BuildKit
@@ -319,18 +386,21 @@ internal class AppendedLayer(val diffId: Digest, val blob: Path, val temporary: 
  * Prepares [layerPath] (a tar or tar.gz) for appending, streaming it so memory use stays bounded whatever the layer
  * size: a gzip file is decompressed only to compute its diffID and is pushed as is; a plain tar is gzipped to a temp
  * file while its diffID is computed.
+ *
+ * It stops at the next read once the thread is interrupted (a cancelled command, see [runInterruptibly]) and deletes
+ * the temp file: `Files.newInputStream` itself is uninterruptible.
  */
 internal fun prepareAppendedLayer(layerPath: Path): AppendedLayer {
     val magic = Files.newInputStream(layerPath).use { it.readNBytes(2) }
     val isGzip = magic.size == 2 && magic[0] == 0x1F.toByte() && magic[1] == 0x8B.toByte()
     if (isGzip) {
-        val diffId = GZIPInputStream(Files.newInputStream(layerPath), STREAM_BUFFER).use { Digest.compute(it) }
+        val diffId = GZIPInputStream(Files.newInputStream(layerPath).checkingInterrupts(), STREAM_BUFFER).use { Digest.compute(it) }
         return AppendedLayer(diffId, layerPath, temporary = false)
     }
     val tmp = Files.createTempFile("kirc-layer-", ".tar.gz")
     try {
         val sha = Digest.Algorithm.SHA256.newMessageDigest()
-        DigestInputStream(Files.newInputStream(layerPath), sha).use { input ->
+        DigestInputStream(Files.newInputStream(layerPath).checkingInterrupts(), sha).use { input ->
             GZIPOutputStream(Files.newOutputStream(tmp), STREAM_BUFFER).use { output -> input.transferTo(output) }
         }
         return AppendedLayer(Digest.parse("sha256:" + sha.digest().toHexString()), tmp, temporary = true)

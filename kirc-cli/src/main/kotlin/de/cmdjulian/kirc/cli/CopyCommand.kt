@@ -16,14 +16,19 @@ import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.TransferResult
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
 import java.nio.file.Path
 
-internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
+/** `kirc copy`; [connectDaemon] opens the Docker daemon connection (`DOCKER_HOST`), a fake daemon in tests. */
+internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaemon = { SuspendingDockerDaemon.connect() }) :
+    CoreSuspendingCliktCommand(name = "copy") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
@@ -47,7 +52,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     private val destCompress: Boolean by option("--dest-compress", help = "Compress destination archive layers").flag()
     private val destCompressFormat: String? by option(
         "--dest-compress-format",
-        help = "Compression format for destination archive (gzip, zstd)",
+        help = "Compression format for destination archive (gzip, zstd); default: by file name, see below",
     ).choice("gzip", "zstd")
     private val parallelism: Int by option(
         "-j",
@@ -70,13 +75,17 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdio) | alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdio) | alpine.tar.gz |
+        || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
         |
         |**Formats (`-f` / `--format`)**:
         |- `docker`: Docker 25+ archive (OCI layout + manifest.json, default)
         |- `oci`: Plain OCI layout archive (no manifest.json)
         |- `legacy`: Pre-Docker 25 archive (manifest.json + layer.tar, no index)
+        |
+        |**Compression** of an archive destination: `--dest-compress-format`, otherwise by file name (`.tar.gz` / `.tgz`:
+        |gzip, `.tar.zst` / `.tar.zstd` / `.tzst`: zstd, `.tar`: none). A source archive's compression is detected.
         |
         |**Piping (`-`)**:
         |Use `-` (or `archive:-`) to stream uncompressed tar over stdout/stdin (progress stays on stderr).
@@ -93,7 +102,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             throw UsageError("--json cannot be used when writing an archive to stdout ('-')")
         }
         val compression = resolveCompression()
-        val archiveFormat = resolveArchiveFormat()
+        val archiveFormat = resolveArchiveFormat(dest)
         if (dryRun) {
             if (isJson) {
                 println(
@@ -128,7 +137,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         dest is ImageLocation.RegistryRefLoc ->
             pushToRegistry(src, dest, settings)
 
-        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
+        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc && loadsArchiveAsIs(src, dest) ->
             loadArchiveToDaemon(src, settings.quiet)
 
         src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc ->
@@ -140,8 +149,9 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
     private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc, dest: ImageLocation, settings: CopySettings): CopyOutput =
         when (dest) {
             is ImageLocation.RegistryRefLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
-                    createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { srcClient ->
+                    val destClient = createClient(destAuth, destTls, listOf(dest.reference.registry), authfile, maxParallel = parallelism)
+                    destClient.use {
                         val result = srcClient.images().copy(
                             src.reference,
                             dest.reference,
@@ -158,10 +168,10 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.OciDir -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
-                        dest.path,
+                        NamedSink(ImageSink.ociLayout(dest.path), dest.tag),
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -172,7 +182,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.DirLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
                         DirImageSink(dest.path),
@@ -186,16 +196,17 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.Archive -> {
-                val result = exportArchive(src.reference, dest.path, resolveCompression(dest.path), settings)
+                val result = exportArchive(src.reference, dest, resolveCompression(dest.path), settings)
                 copyReceipt("exported", result)
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-                    SuspendingDockerDaemon.connect().use { daemon ->
+                createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
+                    connectDaemon().use { daemon ->
                         val result = daemon.load(
                             client,
                             src.reference,
+                            savedAs = dest.reference,
                             platforms = settings.filter,
                             compression = settings.compression ?: Compression.NONE,
                             progress = settings.renderer::onEvent,
@@ -208,12 +219,12 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
         }
 
     private suspend fun pushToRegistry(src: ImageLocation, dest: ImageLocation.RegistryRefLoc, settings: CopySettings): CopyOutput =
-        createClient(destAuth, destTls.verifyTls, authfile).use { client ->
+        createClient(destAuth, destTls, listOf(dest.reference.registry), authfile, maxParallel = parallelism).use { client ->
             val layerCompression = settings.compression ?: Compression.GZIP
             val result = when (src) {
                 is ImageLocation.OciDir -> client.images().push(
                     dest.reference,
-                    src.path,
+                    if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path),
                     platforms = settings.filter,
                     layerCompression = layerCompression,
                     parallelism = parallelism,
@@ -243,7 +254,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     copyReceipt("pushed", pushed)
                 }
 
-                is ImageLocation.DockerDaemonLoc -> SuspendingDockerDaemon.connect().use { daemon ->
+                is ImageLocation.DockerDaemonLoc -> connectDaemon().use { daemon ->
                     daemon.source(src.reference).use { source ->
                         client.images().push(
                             dest.reference,
@@ -262,14 +273,26 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             copyReceipt("pushed", result)
         }
 
+    /**
+     * Whether the archive file can be sent to the daemon unchanged: no image selector, no `--platform` / `--all`, and
+     * its only image already carries exactly the destination name. Anything else (and stdin or a pipe, which can be
+     * read only once) goes through [copyLocal], which loads the selected image and platforms under `dest.reference`.
+     */
+    private suspend fun loadsArchiveAsIs(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): Boolean {
+        val selects = src.tag != null || platform.platforms.isNotEmpty() || all
+        if (selects || isOnePassPath(src.path)) return false
+        return withArchive(src.path) { archive ->
+            val image = archive.images().singleOrNull()
+            image != null &&
+                image.reference == dest.reference &&
+                image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
+        }
+    }
+
     private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
-        SuspendingDockerDaemon.connect().use { daemon ->
-            if (src.path == STDIN_STDOUT_PATH) {
-                daemon.load(System.`in`)
-            } else {
-                Files.newInputStream(src.path).use { input ->
-                    daemon.load(input)
-                }
+        connectDaemon().use { daemon ->
+            Files.newInputStream(src.path).use { input ->
+                daemon.load(input)
             }
         }
         if (!effectiveQuiet) {
@@ -295,7 +318,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                     val result = SuspendingImageOperations.copy(
                         source,
                         dest.path,
-                        ref,
+                        dest.tag?.let { ImageReference(ref.registry, ref.repository, it) } ?: ref,
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -332,7 +355,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
 
                 is ImageLocation.Archive -> {
-                    val result = exportLocalArchive(source, ref, dest.path, settings)
+                    val result = exportLocalArchive(source, dest.tag?.let(::parseRef) ?: ref, dest.path, settings)
                     settings.renderer.finish("exported", result)
                     receipt = CopyOutput(
                         source = sourceRaw,
@@ -345,7 +368,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
                 }
 
                 is ImageLocation.DockerDaemonLoc -> {
-                    SuspendingDockerDaemon.connect().use { daemon ->
+                    connectDaemon().use { daemon ->
                         val result = daemon.load(
                             source,
                             dest.reference,
@@ -390,7 +413,7 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                SuspendingDockerDaemon.connect().use { daemon ->
+                connectDaemon().use { daemon ->
                     daemon.source(src.reference).use { source ->
                         block(source, src.reference)
                     }
@@ -430,39 +453,57 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
             )
         }
 
-    private suspend fun exportArchive(reference: ImageReference, target: Path, compression: Compression?, settings: CopySettings) =
-        createClient(srcAuth, srcTls.verifyTls, authfile).use { client ->
-            val result = if (target == STDIN_STDOUT_PATH) {
-                val stdout = stdoutArchiveSink()
-                client.images().export(
-                    reference,
-                    stdout,
-                    format = settings.archiveFormat,
-                    compression = compression,
-                    platforms = settings.filter,
-                    parallelism = parallelism,
-                    progress = settings.renderer::onEvent,
-                ).also { stdout.flush() }
-            } else {
-                client.images().export(
-                    reference,
-                    target,
-                    format = settings.archiveFormat,
-                    compression = compression,
-                    platforms = settings.filter,
-                    parallelism = parallelism,
-                    progress = settings.renderer::onEvent,
-                )
-            }
-            settings.renderer.finish("exported", result)
-            result
+    private suspend fun exportArchive(
+        reference: ImageReference,
+        dest: ImageLocation.Archive,
+        compression: Compression?,
+        settings: CopySettings,
+    ) = createClient(srcAuth, srcTls, listOf(reference.registry), authfile, maxParallel = parallelism).use { client ->
+        val target = dest.path
+        val savedAs = dest.tag?.let(::parseRef)
+        val result = if (target == STDIN_STDOUT_PATH) {
+            val stdout = stdoutArchiveSink()
+            client.images().export(
+                reference,
+                stdout,
+                format = settings.archiveFormat,
+                compression = compression,
+                platforms = settings.filter,
+                savedAs = savedAs,
+                parallelism = parallelism,
+                progress = settings.renderer::onEvent,
+            ).also { stdout.flush() }
+        } else {
+            client.images().export(
+                reference,
+                target,
+                format = settings.archiveFormat,
+                compression = compression,
+                platforms = settings.filter,
+                savedAs = savedAs,
+                parallelism = parallelism,
+                progress = settings.renderer::onEvent,
+            )
         }
+        settings.renderer.finish("exported", result)
+        result
+    }
 
-    private fun resolveArchiveFormat(): ArchiveFormat = when (format) {
-        null, "docker" -> ArchiveFormat.DOCKER_25
-        "oci" -> ArchiveFormat.OCI
-        "legacy" -> ArchiveFormat.LEGACY
-        else -> error("unreachable")
+    /** `--format`, or the format a `docker-archive:` / `oci-archive:` destination fixes; the two must not disagree. */
+    private fun resolveArchiveFormat(dest: ImageLocation): ArchiveFormat {
+        val requested = when (format) {
+            null -> null
+            "docker" -> ArchiveFormat.DOCKER_25
+            "oci" -> ArchiveFormat.OCI
+            "legacy" -> ArchiveFormat.LEGACY
+            else -> error("unreachable")
+        }
+        val transportFormat = (dest as? ImageLocation.Archive)?.format
+        if (requested != null && transportFormat != null && requested != transportFormat) {
+            val prefix = if (transportFormat == ArchiveFormat.OCI) "oci-archive:" else "docker-archive:"
+            throw UsageError("--format $format contradicts $prefix (use archive: to pick the format with --format)")
+        }
+        return requested ?: transportFormat ?: ArchiveFormat.DOCKER_25
     }
 
     private fun resolveCompression(target: Path? = null): Compression? {
@@ -472,12 +513,15 @@ internal class CopyCommand : CoreSuspendingCliktCommand(name = "copy") {
 
             "zstd" -> Compression.ZSTD
 
-            else -> when {
-                destCompress -> Compression.GZIP
-                target == null -> null
-                target.toString().endsWith(".zst") || target.toString().endsWith(".zstd") -> Compression.ZSTD
-                target.toString().endsWith(".gz") || target.toString().endsWith(".tgz") -> Compression.GZIP
-                else -> null
+            else -> {
+                val name = target?.toString()?.lowercase()
+                when {
+                    destCompress -> Compression.GZIP
+                    name == null -> null
+                    listOf(".zst", ".zstd", ".tzst").any(name::endsWith) -> Compression.ZSTD
+                    listOf(".gz", ".tgz").any(name::endsWith) -> Compression.GZIP
+                    else -> null
+                }
             }
         }
     }
@@ -491,3 +535,12 @@ private class CopySettings(
     val renderer: ProgressRenderer,
     val quiet: Boolean,
 )
+
+/**
+ * [delegate] that records the image as [tag] (the tag of an `oci:path:tag` destination) instead of the tag of the
+ * pulled reference; without a tag, it records the pulled reference unchanged.
+ */
+private class NamedSink(private val delegate: ImageSink, private val tag: Tag?) : ImageSink by delegate {
+    override fun finish(reference: ImageReference, root: Descriptor) =
+        delegate.finish(if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference, root)
+}

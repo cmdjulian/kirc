@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.io.IOException
 import java.io.InputStream
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -87,6 +88,27 @@ class BodyOpenerFailureTest {
         val thrown = shouldThrowAny { http.execute(request).close() }
 
         thrown shouldBeSameInstanceAs diskError
+        opens.get() shouldBe 1
+    }
+
+    // V01: a socket read timeout of the source (a SocketTimeoutException is an InterruptedIOException) is no cancel:
+    // it is the source's failure and must surface as is, without retries
+    @Test
+    fun `a SocketTimeoutException thrown while reading the request body is neither retried nor turned into a network error`() {
+        server.handler = { it.respond(201) }
+        val opens = AtomicInteger()
+        val stalled = SocketTimeoutException("Read timed out")
+        val body = RequestBody.stream(5) {
+            opens.incrementAndGet()
+            object : InputStream() {
+                override fun read(): Int = throw stalled
+            }
+        }
+        val request = HttpRequest("PUT", server.uri("/v2/dst/blobs/uploads/1?digest=x"), Headers.EMPTY, body)
+
+        val thrown = shouldThrowAny { http.execute(request).close() }
+
+        thrown shouldBeSameInstanceAs stalled
         opens.get() shouldBe 1
     }
 

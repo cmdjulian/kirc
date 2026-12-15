@@ -577,12 +577,21 @@ public final class de/cmdjulian/kirc/image/ArchiveFormat : java/lang/Enum, de/cm
 }
 
 public final class de/cmdjulian/kirc/image/Compression : java/lang/Enum, de/cmdjulian/kirc/image/ExportOption, de/cmdjulian/kirc/image/PushOption {
+	public static final field Companion Lde/cmdjulian/kirc/image/Compression$Companion;
 	public static final field GZIP Lde/cmdjulian/kirc/image/Compression;
 	public static final field NONE Lde/cmdjulian/kirc/image/Compression;
 	public static final field ZSTD Lde/cmdjulian/kirc/image/Compression;
+	public static final fun decompress (Ljava/io/InputStream;)Ljava/io/InputStream;
+	public static final fun decompress (Ljava/io/InputStream;J)Ljava/io/InputStream;
 	public static fun getEntries ()Lkotlin/enums/EnumEntries;
 	public static fun valueOf (Ljava/lang/String;)Lde/cmdjulian/kirc/image/Compression;
 	public static fun values ()[Lde/cmdjulian/kirc/image/Compression;
+}
+
+public final class de/cmdjulian/kirc/image/Compression$Companion {
+	public final fun decompress (Ljava/io/InputStream;)Ljava/io/InputStream;
+	public final fun decompress (Ljava/io/InputStream;J)Ljava/io/InputStream;
+	public static synthetic fun decompress$default (Lde/cmdjulian/kirc/image/Compression$Companion;Ljava/io/InputStream;JILjava/lang/Object;)Ljava/io/InputStream;
 }
 
 public abstract interface class de/cmdjulian/kirc/image/CopyOption {

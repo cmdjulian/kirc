@@ -3,8 +3,11 @@ package de.cmdjulian.kirc.image
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.archive.ZstdWindowGuard
 import de.cmdjulian.kirc.model.MediaTypes
+import io.airlift.compress.v3.MalformedInputException
 import io.airlift.compress.v3.zstd.ZstdJavaInputStream
 import io.airlift.compress.v3.zstd.ZstdJavaOutputStream
+import java.io.BufferedInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.Deflater
@@ -70,20 +73,39 @@ public enum class Compression :
         ZSTD -> MediaTypes.OCI_LAYER_TAR_ZSTD
     }
 
-    internal companion object {
-        const val BUFFER_SIZE = 64 * 1024
+    public companion object {
+        internal const val BUFFER_SIZE = 64 * 1024
 
         /** The default largest zstd window accepted when decompressing: 128 MiB, the default limit of `zstd -d`. */
-        const val DEFAULT_MAX_ZSTD_WINDOW: Long = 128L shl 20
+        internal const val DEFAULT_MAX_ZSTD_WINDOW: Long = 128L shl 20
 
         /** The number of leading bytes [sniff] needs. */
-        const val MAGIC_SIZE = 4
+        internal const val MAGIC_SIZE = 4
+
+        /**
+         * Wraps [input] so it is decompressed, detecting the compression from its first bytes as kirc does when it
+         * reads archives and layers: gzip, zstd (also a stream that starts with skippable frames, as `pzstd` and the
+         * seekable format write; skippable frames are dropped) or none. A zstd frame whose window is larger than
+         * [maxZstdWindow] (default 128 MiB, the default limit of `zstd -d`) throws [CorruptArchiveException] before
+         * its window is allocated, and corrupt zstd data throws [CorruptArchiveException] too. Closing the result
+         * closes [input].
+         */
+        @JvmStatic
+        @JvmOverloads
+        public fun decompress(input: InputStream, maxZstdWindow: Long = DEFAULT_MAX_ZSTD_WINDOW): InputStream {
+            require(maxZstdWindow > 0) { "maxZstdWindow must be positive" }
+            val buffered = if (input.markSupported()) input else BufferedInputStream(input, BUFFER_SIZE)
+            return when (val compression = sniff(buffered)) {
+                ZSTD -> CorruptZstdMapping(compression.decompress(buffered, maxZstdWindow))
+                else -> compression.decompress(buffered, maxZstdWindow)
+            }
+        }
 
         /**
          * The compression [head] (the first bytes of the content) starts with. A zstd stream may also start with a
          * skippable frame (`0x184D2A5?`, as `pzstd` and the seekable format write).
          */
-        fun sniff(head: ByteArray): Compression {
+        internal fun sniff(head: ByteArray): Compression {
             if (head.size >= 2 && head[0] == 0x1f.toByte() && head[1] == 0x8b.toByte()) return GZIP
             if (head.size < 4) return NONE
             val magic =
@@ -96,7 +118,7 @@ public enum class Compression :
         private const val ZSTD_SKIPPABLE_MAGIC = 0x184D2A50L
 
         /** Reads the first bytes of [input] (marked and reset, so it must support marks) and returns their compression. */
-        fun sniff(input: InputStream): Compression {
+        internal fun sniff(input: InputStream): Compression {
             require(input.markSupported())
             input.mark(MAGIC_SIZE)
             val head = input.readNBytes(MAGIC_SIZE)
@@ -105,7 +127,7 @@ public enum class Compression :
         }
 
         /** The compression a layer [mediaType] declares, `null` for other media types. */
-        fun ofLayer(mediaType: String): Compression? = when (mediaType) {
+        internal fun ofLayer(mediaType: String): Compression? = when (mediaType) {
             MediaTypes.DOCKER_LAYER_TAR,
             MediaTypes.OCI_LAYER_TAR,
             MediaTypes.DOCKER_FOREIGN_LAYER_TAR,
@@ -122,6 +144,21 @@ public enum class Compression :
 
             else -> null
         }
+    }
+}
+
+/** Reports corrupt zstd data, which the decoder rejects with its own runtime exception, as [CorruptArchiveException]. */
+private class CorruptZstdMapping(input: InputStream) : FilterInputStream(input) {
+    override fun read(): Int = mapped { super.read() }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = mapped { super.read(b, off, len) }
+
+    override fun skip(n: Long): Long = mapped { super.skip(n) }
+
+    private inline fun <T> mapped(block: () -> T): T = try {
+        block()
+    } catch (e: MalformedInputException) {
+        throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
     }
 }
 

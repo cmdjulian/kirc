@@ -35,12 +35,24 @@ internal object OciLayout {
 
     fun blobPath(directory: Path, digest: Digest): Path = directory.resolve("blobs").resolve(digest.algorithm.value).resolve(digest.hex)
 
-    /** Writes [target] through a temporary file in the same directory that replaces it once [write] is done. */
+    /**
+     * Writes [target] through a temporary file in the same directory that replaces it once [write] is done. A
+     * [target] that exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such
+     * as `/dev/null`) is written directly: a temporary file would land in `/dev` and replace the pipe or device node.
+     */
     fun writeAtomically(target: Path, write: (OutputStream) -> Unit) {
         val absolute = target.toAbsolutePath()
+        if (isSpecialFile(absolute)) {
+            try {
+                Files.newOutputStream(absolute).use(write)
+            } catch (e: ClosedByInterruptException) {
+                throw InterruptedException(e.message).apply { initCause(e) }
+            }
+            return
+        }
         Files.createDirectories(absolute.parent)
         val existingPerms = existingPosixPermissions(absolute)
-        val temp = createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
+        val temp = createTempFileFor(absolute)
         try {
             Files.newOutputStream(temp).use(write)
             if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
@@ -50,6 +62,28 @@ internal object OciLayout {
         } finally {
             Files.deleteIfExists(temp)
         }
+    }
+
+    /** Whether [path] exists and is neither a regular file nor a directory (symbolic links followed). */
+    private fun isSpecialFile(path: Path): Boolean = Files.exists(path) && !Files.isRegularFile(path) && !Files.isDirectory(path)
+
+    /**
+     * Creates the empty temporary file `.<name>.<token>.part` next to [target] honoring the process umask. `<name>` is
+     * the file name of [target] cut to [TEMP_NAME_BYTES] UTF-8 bytes, so the temporary name stays within the usual
+     * 255-byte limit whenever [target]'s is.
+     */
+    fun createTempFileFor(target: Path): Path {
+        val name = target.fileName.toString()
+        var end = 0
+        var bytes = 0
+        while (end < name.length) {
+            val codePoint = name.codePointAt(end)
+            val size = String(Character.toChars(codePoint)).encodeToByteArray().size
+            if (bytes + size > TEMP_NAME_BYTES) break
+            bytes += size
+            end += Character.charCount(codePoint)
+        }
+        return createUmaskTempFile(target.parent, ".${name.substring(0, end)}.", ".part")
     }
 
     /** Creates an empty temporary file in [directory] honoring the process umask. */
@@ -99,6 +133,9 @@ internal object OciLayout {
     }
 
     const val BUFFER_SIZE = 64 * 1024
+
+    /** The most bytes of a target's file name kept in the name of its temporary file. */
+    private const val TEMP_NAME_BYTES = 64
 }
 
 /**
@@ -136,13 +173,15 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
     }
 
     override fun finish(reference: ImageReference, root: Descriptor) {
+        reference.requireSavableName()
         createLayout()
         withDirectoryLock(directory) {
             val indexFile = directory.resolve(OciLayout.INDEX_FILE)
             val existing = if (Files.exists(indexFile)) ImageIndex.parse(Files.readAllBytes(indexFile)) else null
             val name = reference.toString()
             val annotations = buildMap {
-                putAll(root.annotations)
+                // the source's own names are stale: the image is named after [reference] only
+                putAll(root.annotations - Annotations.REF_NAME - Annotations.CONTAINERD_IMAGE_NAME)
                 put(Annotations.CONTAINERD_IMAGE_NAME, name)
                 reference.tag?.let { put(Annotations.REF_NAME, it.value) }
             }
@@ -211,10 +250,19 @@ internal class OciLayoutSource(private val directory: Path, private val name: St
         }
         val entries = index.manifests
         if (name != null) {
-            return entries.firstOrNull {
+            entries.singleOrNull { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name }?.let { return it }
+            val matches = entries.filter {
                 it.annotations[Annotations.REF_NAME] == name || it.annotations[Annotations.CONTAINERD_IMAGE_NAME] == name
             }
-                ?: throw IllegalArgumentException("no image named $name in $directory, available: ${names(entries)}")
+            return when (matches.size) {
+                0 -> throw IllegalArgumentException("no image named $name in $directory, available: ${names(entries)}")
+
+                1 -> matches.single()
+
+                else -> throw IllegalArgumentException(
+                    "$name names ${matches.size} images in $directory, name the one to use: ${names(matches)}",
+                )
+            }
         }
         return entries.singleOrNull()
             ?: throw IllegalArgumentException("$directory holds ${entries.size} images, name the one to push: ${names(entries)}")

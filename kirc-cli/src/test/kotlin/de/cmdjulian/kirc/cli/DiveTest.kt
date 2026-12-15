@@ -6,6 +6,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.doubles.shouldBeBetween
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
@@ -17,7 +18,7 @@ import java.time.Duration
 
 class DiveTest {
     @Test
-    fun `interactive dive refuses to start when stdout is not a terminal`() {
+    fun `interactive dive refuses to start when stdout is not a terminal`(): Unit = runBlocking {
         val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", emptyList())
         val error = shouldThrow<CliExecutionError> { DiveTui.run(analysis, stdoutIsTerminal = { false }) }
         error.message shouldContain "stdout is not a terminal"
@@ -390,6 +391,19 @@ class DiveTest {
     }
 
     @Test
+    fun `the frame takes the real terminal size, also below 80x24, and 80x24 only when the size is unknown`() {
+        DiveTui.frameSize(70, 20) shouldBe (70 to 20)
+        DiveTui.frameSize(200, 60) shouldBe (200 to 60)
+        DiveTui.frameSize(0, 0) shouldBe (80 to 24)
+        DiveTui.frameSize(-1, 30) shouldBe (80 to 24)
+
+        // renderFrame applies its own floor of 50x16 and addresses no row below the real terminal
+        val state = DiveState(buildDiveAnalysis("example/app:1.0", "sha256:cfg", "amd64", "linux", emptyList()))
+        val frame = renderFrame(state, 70, 20, Terminal(ansiLevel = AnsiLevel.NONE))
+        Regex("\u001B\\[(\\d+);1H").findAll(frame).map { it.groupValues[1].toInt() }.max() shouldBe 20
+    }
+
+    @Test
     fun `renderFrame does not crash on wide terminals with few rows`() {
         val layer = LayerInput(
             index = 0,
@@ -429,6 +443,28 @@ class DiveTest {
         readKey(input) shouldBe DiveKey.Tab
         readKey(input) shouldBe DiveKey.Enter
         readKey(input) shouldBe DiveKey.CtrlC
+        readKey(input) shouldBe null
+    }
+
+    @Test
+    fun `readKey ignores unknown escape sequences and alt combinations instead of turning them into Escape`() {
+        val input = ByteArrayInputStream(
+            (
+                "\u001B[1;5A" + // Ctrl+Up: an arrow key, like the Mordant key source maps it
+                    "\u001B[3~" + // Delete
+                    "\u001BOP" + // F1
+                    "\u001B[1;2C" + // Shift+Right
+                    "\u001B[5;5~" + // Ctrl+PageUp
+                    "\u001Bb" + // Alt+b
+                    "q" +
+                    "\u001B" // a lone Escape
+                ).encodeToByteArray(),
+        )
+        readKey(input) shouldBe DiveKey.Up
+        readKey(input) shouldBe DiveKey.Right
+        readKey(input) shouldBe DiveKey.PageUp
+        readKey(input) shouldBe DiveKey.Char('q')
+        readKey(input) shouldBe DiveKey.Escape
         readKey(input) shouldBe null
     }
 

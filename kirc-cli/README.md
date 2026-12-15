@@ -45,10 +45,11 @@ workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
 gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 ```
 
-`install.sh` runs this check itself when `gh` is installed and logged in.
+`install.sh` runs this check itself when `gh` is installed and logged in. It always checks the `.sha256` and stops
+when it cannot (no `sha256sum`/`shasum`, checksum not downloadable) unless `KIRC_INSECURE_SKIP_VERIFY=1` is set.
 
 `kirc update` replaces whichever variant you run (native, `kirc-jvm` or the JAR) and checks the download against its
-`.sha256`.
+`.sha256`; it refuses a release without one unless you pass `--insecure-skip-verify`.
 
 ### Container image
 
@@ -105,7 +106,8 @@ kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app --ta
 kirc tag registry.example.com/team/app:1.0 latest
 kirc mutate --label org.example=yes --env FOO=bar registry.example.com/team/app:1.0
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/team/app:1.0
-kirc index create registry.example.com/team/app:multi app:amd64 app:arm64
+kirc index create registry.example.com/team/app:multi \
+  registry.example.com/team/app:amd64 registry.example.com/team/app:arm64
 kirc delete registry.example.com/team/app:old
 
 # Housekeeping
@@ -116,6 +118,11 @@ kirc completion zsh
 ```
 
 Run `kirc --help` or `kirc <command> --help` for every option.
+
+`--creds`, `--username` and `--password` are sent only to the registry the command works on (for `mutate -t` and
+`index create`, the destination). Every other registry gets the credentials of the auth file (`--authfile` or the
+Docker config) or none. For a source on another registry, `mutate` and `index create` take `--src-creds`
+(`--src-username`/`--src-password`) like `copy` and `sync`; `--dest-creds` overrides `--creds` for the destination.
 
 <details>
 <summary>CLI demos: <code>help &amp; version</code>, <code>inspect</code>, <code>ls --wide</code>, and <code>copy</code></summary>
@@ -148,10 +155,10 @@ Run `kirc --help` or `kirc <command> --help` for every option.
 | `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall; `--json` is Skopeo `inspect` compatible |
 | `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--json` / `--plain` / `-1` for scripts |
 | `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |
-| `sync` | Mirrors whole repositories or registries, optionally filtered by tag regex (`--dry-run`, `--json`) |
+| `sync` | Mirrors all tags of a repository, optionally filtered by tag regex (`--dry-run`, `--json`) |
 | `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
 | `mutate` | Sets labels, env and annotations, or attaches artifacts (SBOMs, signatures) as OCI 1.1 referrers (`--dry-run`, `--json`) |
-| `index create` | Builds a multi-platform OCI index from single-platform images (`--dry-run`, `--json`) |
+| `index create` | Builds a multi-platform OCI index from images and indexes; multi-platform sources contribute all their manifests, `--platform` selects some, a platform may come from one source only (`--dry-run`, `--json`) |
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`) |
 | `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |
 | `update` | Self-update from GitHub Releases (`--check`, `--json`) |
@@ -164,12 +171,14 @@ Run `kirc --help` or `kirc <command> --help` for every option.
 | Registry | `alpine:3.21`, `docker://ghcr.io/org/app:1.0` |
 | OCI layout | `oci:./layout`, `oci:./layout:app` |
 | Directory | `dir:./image` |
-| Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz`, `app.tar.zst` |
+| Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz` / `app.tgz`, `app.tar.zst` / `app.tar.zstd` / `app.tzst` |
 | Docker daemon | `docker-daemon:myapp:dev` (`unix://`, `tcp://`, `http://`, `https://` via `DOCKER_HOST`) |
 | Stdin / stdout | `-`, `docker-archive:-`, `oci-archive:-` |
 
 Unprefixed locations are local only with explicit path syntax (`./`, `../`, `/` or an archive extension), so a
 same-named file never hijacks an image reference.
+An archive destination is compressed as its name says (`.tar.gz` / `.tgz`: gzip, `.tar.zst` / `.tar.zstd` / `.tzst`:
+zstd, `.tar`: none) unless `--dest-compress-format` picks one.
 
 ### Piping
 
@@ -192,12 +201,13 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
   Docker credential helpers (`docker-credential-*`), exactly like the Docker CLI.
 - **Platform**: commands default to the current machine's platform; `--platform` picks others (comma separated where
   several make sense).
-- **Parallelism**: `-j 8` by default (on an 8 × 16 MiB image against local registries: 0.62 s at `-j 1`, 0.32 s at
-  `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
+- **Parallelism**: `-j` defaults to the number of CPUs, at least 2 and at most 8 (on an 8 × 16 MiB image against
+  local registries: 0.62 s at `-j 1`, 0.32 s at `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
   only that entry is replaced; BuildKit attestations of the replaced image are dropped.
-- **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted.
+- **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted
+  by `SIGINT`, `143` stopped by `SIGTERM` (with `--json` both write an `interrupted` error).
   - `--json` (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on stdout and structured JSON error objects (`error`, `message`, `hint`, `exitCode`) on stderr.
   - `-q` / `--quiet` (global or per-command) suppresses progress output; `--no-input` (global) fails fast instead of blocking on interactive prompts; `--dry-run` previews mutating/destructive operations.
   - See [`docs/SKILL.md`](../docs/SKILL.md) for the agent skill reference.

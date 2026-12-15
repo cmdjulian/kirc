@@ -30,21 +30,27 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
             }
         }
         var interrupted = false
+        // the session to cancel if the upload fails: each response may move the upload to a new Location
+        var latest: UploadSession? = session
         try {
-            session = session ?: client.startUpload(repository)
-            val pushed = upload(session, source)
-            session = null
+            val started = session ?: client.startUpload(repository)
+            latest = started
+            val pushed = upload(started, source) { latest = it }
+            latest = null
             return pushed
         } catch (e: InterruptedException) {
             interrupted = true
             throw e
         } finally {
-            session?.let { release(it, abandoned, interrupted || Thread.currentThread().isInterrupted) }
+            latest?.let { release(it, abandoned, interrupted || Thread.currentThread().isInterrupted) }
         }
     }
 
-    /** Uploads [source] to [session] in the way that fits what is known about it. */
-    private fun upload(session: UploadSession, source: BlobSource): PushedBlob {
+    /**
+     * Uploads [source] to [session] in the way that fits what is known about it, passing every newer session a
+     * response hands out to [moved].
+     */
+    private fun upload(session: UploadSession, source: BlobSource, moved: (UploadSession) -> Unit): PushedBlob {
         val known = source.digest
         val size = source.size
         return when {
@@ -55,9 +61,9 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
                     PushedBlob.Outcome.UPLOADED,
                 )
 
-            chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize)
+            chunkSize != null && size != null -> uploadChunked(session, source, size, chunkSize, moved)
 
-            else -> uploadStreamed(session, source)
+            else -> uploadStreamed(session, source, moved)
         }
     }
 
@@ -77,14 +83,20 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
         }
     }
 
-    private fun uploadChunked(start: UploadSession, source: BlobSource, size: Long, chunkSize: Long): PushedBlob {
+    private fun uploadChunked(
+        start: UploadSession,
+        source: BlobSource,
+        size: Long,
+        chunkSize: Long,
+        moved: (UploadSession) -> Unit,
+    ): PushedBlob {
         val digest = source.digest ?: source.open(0).use { Digest.compute(it) }
         var session = start
         var stalled = 0
         while (session.offset < size) {
             val offset = session.offset
             val length = minOf(chunkSize, size - offset)
-            val next = client.uploadChunk(session, bounded(source.body(offset, length), length, digest))
+            val next = client.uploadChunk(session, bounded(source.body(offset, length), length, digest)).also(moved)
             if (next.offset > size) {
                 throw UnexpectedStatusException(
                     "upload of $digest to ${session.repository}: registry confirmed ${next.offset} of $size bytes",
@@ -100,14 +112,14 @@ internal class BlobPusher(private val client: RegistryClient, private val chunkS
         return PushedBlob(client.completeUpload(session, digest), size, PushedBlob.Outcome.UPLOADED)
     }
 
-    private fun uploadStreamed(session: UploadSession, source: BlobSource): PushedBlob {
+    private fun uploadStreamed(session: UploadSession, source: BlobSource, moved: (UploadSession) -> Unit): PushedBlob {
         val known = source.digest
         val latest = AtomicReference<DigestingInputStream>()
         val body = RequestBody.Stream(source.size, {
             DigestingInputStream(source.open(0), known?.algorithm ?: Digest.Algorithm.SHA256).also(latest::set)
         }, BlobSource.OCTET_STREAM)
         val uploaded = try {
-            client.uploadStream(session, body)
+            client.uploadStream(session, body).also(moved)
         } catch (e: KircException) {
             // the transport refuses a body that is shorter or longer than its declared length
             val sent = latest.get()

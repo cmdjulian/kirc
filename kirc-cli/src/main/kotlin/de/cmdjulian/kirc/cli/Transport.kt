@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.InvalidReferenceException
+import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
@@ -9,7 +10,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
-/** Target location parsed from a transport string (`docker://`, `oci:`, `dir:`, `archive:`, `docker-daemon:`, or unprefixed path/registry reference). */
+/** Target location parsed from a transport string (`docker://`, `oci:`, `dir:`, `archive:`, `docker-archive:`, `oci-archive:`, `docker-daemon:`, or unprefixed path/registry reference). */
 internal sealed interface ImageLocation {
     data class RegistryRefLoc(val reference: ImageReference) : ImageLocation
 
@@ -17,7 +18,7 @@ internal sealed interface ImageLocation {
 
     data class DirLoc(val path: Path) : ImageLocation
 
-    data class Archive(val path: Path, val tag: String?) : ImageLocation
+    data class Archive(val path: Path, val tag: String?, val format: ArchiveFormat? = null) : ImageLocation
 
     data class DockerDaemonLoc(val reference: ImageReference) : ImageLocation
 }
@@ -48,12 +49,22 @@ private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): Im
         ImageLocation.DirLoc(Path.of(path))
     }
 
-    raw.startsWith("archive:") -> {
-        val (path, tag) = splitPathAndTag(raw.removePrefix("archive:"))
-        ImageLocation.Archive(Path.of(path), tag)
-    }
+    raw.startsWith("archive:") -> parseArchive(raw.removePrefix("archive:"), format = null)
+
+    raw.startsWith("docker-archive:") -> parseArchive(raw.removePrefix("docker-archive:"), ArchiveFormat.DOCKER_25)
+
+    raw.startsWith("oci-archive:") -> parseArchive(raw.removePrefix("oci-archive:"), ArchiveFormat.OCI)
 
     else -> detectUnprefixedLocation(raw, isDestination)
+}
+
+/**
+ * `archive:`, or its skopeo spellings `docker-archive:` / `oci-archive:`, which also fix the [format] written to a
+ * destination archive.
+ */
+private fun parseArchive(rest: String, format: ArchiveFormat?): ImageLocation.Archive {
+    val (path, tag) = splitPathAndTag(rest)
+    return ImageLocation.Archive(Path.of(path), tag, format)
 }
 
 private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
@@ -64,7 +75,9 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
     "dockr" to "docker",
 )
 
-private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2", ".tbz2", ".tbz")
+/** The names of image archives; [CopyCommand] picks the compression of a destination by the same suffixes. */
+private val ARCHIVE_EXTENSIONS =
+    listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.zstd", ".tzst", ".tar.bz2", ".tbz2", ".tbz")
 
 private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
 
@@ -193,7 +206,9 @@ private fun parseTag(value: String): Tag = try {
 
 private fun splitPathAndTag(rest: String): Pair<String, String?> {
     if (rest.isEmpty()) throw UsageError("missing path after transport prefix")
-    val colon = rest.indexOf(':')
+    // the colon of a Windows drive (`C:\out`) belongs to the path, the tag separator comes after it
+    val pathStart = if (WINDOWS_DRIVE_PREFIX.containsMatchIn(rest)) 2 else 0
+    val colon = rest.indexOf(':', pathStart)
     return if (colon == -1) {
         rest to null
     } else {
@@ -214,10 +229,11 @@ internal fun isOnePassPath(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
 /**
  * Opens the archive [path] with [fromFile], or with [fromStream] when it can be read only once ([isOnePassPath]). The
  * stream overloads read their input to the end before returning, so a pipe opened here is closed afterwards (stdin is
- * left open).
+ * left open). A stream stops at the next read once the thread is interrupted ([checkingInterrupts]), so a cancelled
+ * command stops spooling it.
  */
 internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T = when {
-    path == STDIN_STDOUT_PATH -> fromStream(System.`in`)
-    isOnePassPath(path) -> Files.newInputStream(path).use(fromStream)
+    path == STDIN_STDOUT_PATH -> fromStream(System.`in`.checkingInterrupts())
+    isOnePassPath(path) -> Files.newInputStream(path).checkingInterrupts().use(fromStream)
     else -> fromFile(path)
 }

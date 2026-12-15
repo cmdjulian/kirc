@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import java.io.IOException
 import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -137,9 +138,9 @@ public class AuthEntry(username: String?, password: String?, identityToken: Stri
  * Reading ([parse], [load]) keeps the keys as they are in the file, ignores unknown fields of `auths` entries and keeps
  * all other top-level fields ([extra], e.g. `proxies` or `currentContext`) so they survive a rewrite. Writing
  * ([toJson], [write]) produces Docker's canonical form: `auth` base64 encoded, map keys sorted, `auths` first. The
- * [builder] normalizes keys like `docker login` stores them: Docker Hub (`docker.io`, `index.docker.io`,
+ * [builder] normalizes the keys it adds like `docker login` stores them: Docker Hub (`docker.io`, `index.docker.io`,
  * `registry-1.docker.io`) as [DOCKER_HUB_KEY], every other registry as its host name (`https://ghcr.io/v2/` becomes
- * `ghcr.io`).
+ * `ghcr.io`); keys already in the file ([toBuilder]) are kept as they are.
  *
  * [authEntry] and [credentialHelper] look up a registry exactly like the Docker CLI (`GetAuthConfig`); use
  * [DockerConfigCredentialProvider] to get the credentials, including those of credential helpers.
@@ -161,8 +162,8 @@ public class DockerConfig private constructor(
     /**
      * The `auths` entry for [registry] like Docker's file store: the entry under [registryKey] exactly, otherwise the
      * first entry whose key's host name (scheme and path stripped, e.g. `http://host:5000/v2/` → `host:5000`) is the
-     * registry. Host names are compared ignoring case, and for Docker Hub every Hub host name matches (`docker.io` keys
-     * written by podman, `index.docker.io`, `registry-1.docker.io`), both beyond what Docker does. `null` if none.
+     * registry. Host names are compared ignoring case, and Docker Hub under any of its host names matches every Hub key
+     * (`docker.io` keys written by podman, `index.docker.io`, `registry-1.docker.io`), both beyond what Docker does. `null` if none.
      */
     public fun authEntry(registry: Registry): AuthEntry? =
         auths[registryKey(registry)] ?: auths.entries.firstOrNull { hostMatches(it.key, registry) }?.value
@@ -182,16 +183,14 @@ public class DockerConfig private constructor(
     public val isEmpty: Boolean get() = auths.isEmpty() && credsStore.isNullOrEmpty() && credHelpers.isEmpty()
 
     /**
-     * A builder with the content of this configuration, keys normalized (see [Builder.auth]); keys without a host name
-     * (e.g. `""`), which Docker never matches, are kept as they are.
+     * A builder with the content of this configuration. Existing `auths` and `credHelpers` keys are kept exactly as
+     * they are (legacy spellings, podman's per-namespace keys like `quay.io/org`, keys without a host name), so a
+     * rewrite changes only what is added or removed through the builder; only those keys are normalized.
      */
     public fun toBuilder(): Builder = Builder().also { builder ->
-        // Entries already under their canonical key win over legacy spellings of the same registry.
-        auths.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, entry) -> builder.auths[canonicalKey(key)] = entry }
+        builder.auths.putAll(auths)
         builder.credsStore(credsStore)
-        credHelpers.entries.sortedBy { canonicalKey(it.key) == it.key }.forEach { (key, helper) ->
-            builder.credHelpers[canonicalKey(key)] = helper
-        }
+        builder.credHelpers.putAll(credHelpers)
         builder.extra.putAll(extra)
     }
 
@@ -213,7 +212,8 @@ public class DockerConfig private constructor(
 
     /**
      * Writes the configuration to [path] atomically like Docker: to a temporary file next to it, then moved over
-     * [path]. If [path] is a symbolic link, its target is replaced instead. Where the file system supports POSIX
+     * [path]. If [path] is a symbolic link, the end of its chain of links is replaced instead (also if that does not
+     * exist yet), like Docker's `EvalSymlinks`. Where the file system supports POSIX
      * permissions, an existing file keeps its permissions and a new one is readable by the owner only. Creates missing
      * parent directories.
      *
@@ -221,8 +221,7 @@ public class DockerConfig private constructor(
      */
     @Throws(IOException::class)
     public fun write(path: Path) {
-        var target = path.toAbsolutePath()
-        if (Files.isSymbolicLink(target)) target = target.resolveSibling(Files.readSymbolicLink(target)).toAbsolutePath()
+        val target = resolveLinks(path)
         Files.createDirectories(target.parent)
         val permissions = try {
             Files.getPosixFilePermissions(target)
@@ -255,6 +254,16 @@ public class DockerConfig private constructor(
         }
     }
 
+    /** Follows the chain of symbolic links starting at [path] to its end, which need not exist. */
+    private fun resolveLinks(path: Path): Path {
+        var target = path.toAbsolutePath()
+        repeat(MAX_SYMLINK_HOPS) {
+            if (!Files.isSymbolicLink(target)) return target
+            target = target.resolveSibling(Files.readSymbolicLink(target)).toAbsolutePath()
+        }
+        throw FileSystemException(path.toString(), null, "too many levels of symbolic links")
+    }
+
     override fun equals(other: Any?): Boolean = other is DockerConfig && other.auths == auths &&
         other.credsStore == credsStore && other.credHelpers == credHelpers && other.extra == extra
 
@@ -285,8 +294,18 @@ public class DockerConfig private constructor(
         /** Stores [entry] for [registry] (a registry name or a `config.json` key, normalized). */
         public fun auth(registry: String, entry: AuthEntry): Builder = apply { auths[normalizeKey(registry)] = entry }
 
-        /** Removes the `auths` entry of [registry] (normalized). */
-        public fun removeAuth(registry: String): Builder = apply { auths.remove(normalizeKey(registry)) }
+        /**
+         * Removes the `auths` entries of [registry] (a registry name or a `config.json` key): the key itself and every
+         * key the lookup ([authEntry]) would match for the same host, ignoring case and treating every Docker Hub host
+         * name alike (`ghcr.io` also removes `GHCR.io` and `https://ghcr.io/v2/`).
+         */
+        public fun removeAuth(registry: String): Builder = apply {
+            auths.remove(registry)
+            val host = trimmedHostname(registry)
+            if (host.isEmpty()) return@apply
+            val canonical = normalizeKey(registry)
+            auths.keys.removeAll { key -> trimmedHostname(key).isNotEmpty() && normalizeKey(key).equals(canonical, ignoreCase = true) }
+        }
 
         /** Sets the default credential helper (`credsStore`, e.g. `desktop`), `null` for none. */
         public fun credsStore(helper: String?): Builder = apply { credsStore = helper }
@@ -339,6 +358,9 @@ public class DockerConfig private constructor(
         private const val CREDS_STORE = "credsStore"
         private const val CRED_HELPERS = "credHelpers"
         private val KNOWN_FIELDS = setOf(AUTHS, CREDS_STORE, CRED_HELPERS)
+
+        // Like Linux's MAXSYMLINKS.
+        private const val MAX_SYMLINK_HOPS = 40
         private val HOSTNAME = Regex("^(?:https?://)?(?<host>[^/]*)")
         private val HUB_HOSTS = setOf("docker.io", "index.docker.io", Registry.DOCKER_HUB_API_HOST)
         private val COMPACT = Json
@@ -368,10 +390,14 @@ public class DockerConfig private constructor(
 
         /**
          * The key Docker uses for [registry] in `auths`, `credHelpers` and towards credential helpers: [DOCKER_HUB_KEY]
-         * for Docker Hub, the registry name (host and port) otherwise.
+         * for Docker Hub under any of its host names (`docker.io`, `index.docker.io`, `registry-1.docker.io`, in any
+         * case), the registry name (host and port) otherwise.
          */
         @JvmStatic
-        public fun registryKey(registry: Registry): String = if (registry.isDockerHub) DOCKER_HUB_KEY else registry.value
+        public fun registryKey(registry: Registry): String = if (isHub(registry)) DOCKER_HUB_KEY else registry.value
+
+        /** Whether [registry] is Docker Hub under any of its host names, ignoring case, like [normalizeKey] sees it. */
+        private fun isHub(registry: Registry): Boolean = registry.isDockerHub || registry.value.lowercase() in HUB_HOSTS
 
         /**
          * The canonical key for [key] (a registry name or any `config.json` key): [DOCKER_HUB_KEY] for Docker Hub host
@@ -386,9 +412,6 @@ public class DockerConfig private constructor(
             return if (host.lowercase() in HUB_HOSTS) DOCKER_HUB_KEY else host
         }
 
-        /** [normalizeKey], or [key] itself if it has no host name. */
-        private fun canonicalKey(key: String): String = if (trimmedHostname(key).isEmpty()) key else normalizeKey(key)
-
         /**
          * The [hostname] of [key] without surrounding whitespace, around the key and around the host name
          * (`"ghcr.io /v2/"`), so that normalizing a normalized key changes nothing.
@@ -400,7 +423,7 @@ public class DockerConfig private constructor(
 
         private fun hostMatches(key: String, registry: Registry): Boolean {
             val host = hostname(key)
-            return if (registry.isDockerHub) host.lowercase() in HUB_HOSTS else host.equals(registry.value, ignoreCase = true)
+            return if (isHub(registry)) host.lowercase() in HUB_HOSTS else host.equals(registry.value, ignoreCase = true)
         }
 
         /**

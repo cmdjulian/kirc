@@ -51,7 +51,8 @@ kirc ls ghcr.io/org/app --wide                           # tags with sizes, plat
 kirc copy alpine:3.21 registry.example.com/alpine:3.21   # registry ↔ registry, OCI layout, archive, Docker daemon
 kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress stays on stderr
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
-kirc mutate --label team=core --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
+kirc mutate --label team=core registry.example.com/app:1.0
+kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 ```
 
 <details>
@@ -85,14 +86,14 @@ kirc mutate --label team=core --attach sbom.json --artifact-type application/spd
 | **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j 8` by default) with bounded memory and on-the-fly digest verification.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
 
 ### Built for AI Agents & CI Automation
 
 `kirc` is designed to be safe and predictable for LLM agents and scripts:
 - **`--json`** (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on `stdout` and structured error objects (`error`, `message`, `hint`, `exitCode`) on `stderr`.
 - **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
-- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` interrupted).
+- **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` on `SIGINT`, `143` on `SIGTERM`).
 - **Agent skill**: drop [`docs/SKILL.md`](docs/SKILL.md) (or `.agents/skills/kirc/SKILL.md`) into your coding agent setup.
 
 ### Install
@@ -310,15 +311,22 @@ In Java: `ReactiveRegistryClient client = KircReactor.reactive(RegistryClient.cr
 
 ### Authentication & Docker Config
 
-Credentials are resolved per registry via `CredentialProvider`:
+Credentials are resolved per registry via one `CredentialProvider`. Each `credentials(...)` / `dockerCredentials()` call
+on the builder replaces the one before, so combine several sources into one provider:
 
 ```kotlin
 RegistryClient.builder()
-    .dockerCredentials()
-    .credentials("registry.example.com", Credentials.basic("user", "secret"))
-    .credentials(CredentialProvider.chain(myProvider, CredentialProvider.dockerConfig()))
+    .credentials(
+        CredentialProvider.chain(
+            CredentialProvider.of(mapOf(Registry("registry.example.com") to Credentials.basic("user", "secret"))),
+            myProvider,
+            CredentialProvider.dockerConfig(),
+        ),
+    )
     .build()
 ```
+
+With `kirc-kotlin`, `RegistryClient { credentials { registry(...); dockerConfig() } }` combines them the same way.
 
 - Supports `Anonymous`, `Basic`, `IdentityToken` (OAuth refresh token), and `RegistryToken` (Bearer). `toString()` masks secrets.
 - Automatically handles `/v2/` challenges (`Basic` / `Bearer` per RFC 7235), caches tokens per scope, refreshes expired tokens, and retries a `401` once.
@@ -335,17 +343,19 @@ DockerConfig.load(path).toBuilder().auth("ghcr.io", "user", "token").build().wri
 Configured per client via `JdkHttpTransport` (never via JVM-wide system properties):
 
 ```kotlin
+val hosts = RegistryHosts.builder().insecure("registry.internal:5000").build()
 val transport = JdkHttpTransport.builder()
     .trustedCertificates(listOf(myCaCertificate)) // or trustStore(...), keyStore(...) for mTLS
     .proxy(ProxySelector.of(InetSocketAddress("proxy", 3128)))
     .proxyCredentials("user", "secret".toCharArray())
     .connectTimeout(Duration.ofSeconds(10))
+    .insecureRegistries(hosts)
     .build()
-val hosts = RegistryHosts.builder().insecure("registry.internal:5000").build()
 val client = RegistryClient.builder()
-    .transport(JdkHttpTransport.builder().insecureRegistries(hosts).build())
+    .transport(transport)
     .registryHosts(hosts)
     .build()
+// the client does not close a transport passed to it: close `transport` after the client
 ```
 
 Like Docker, `localhost`, `127.0.0.0/8`, `::1`, and insecure registries try HTTPS without certificate verification first, then fall back to plain HTTP. `docker.io` routes to `registry-1.docker.io`.
@@ -370,7 +380,7 @@ Like Docker, `localhost`, `127.0.0.0/8`, `::1`, and insecure registries try HTTP
 | `copy(src, dst, CopyOption...)` | Streams registry-to-registry with cross-repo blob mounting (`destinationClient`, `INCLUDE_REFERRERS`, `NO_MOUNT`) |
 | `export(ref(s), OutputStream \| Path, ExportOption...)` | Exports one or more deduplicated images to an archive (`DOCKER_25`, `OCI`, `LEGACY`) |
 
-Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans up partial downloads, and aborts all parallel transfers/upload sessions on failure or cancellation.
+Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans up partial downloads, and aborts all parallel transfers on failure or cancellation. Upload sessions of a failed push are cancelled; those of a cancelled (interrupted) push are left to the registry's upload expiry.
 
 For 1:1 OCI Distribution API calls (`ping`, `catalog`, `tags`, `headManifest`, `manifest`, `putManifest`, `deleteManifest`, `blob`, `blobRange`, `mountBlob`, `pushBlob`, `referrers`), call methods directly on `RegistryClient`.
 
@@ -399,15 +409,16 @@ kirc requires **no reachability metadata** (explicit `kotlinx-serialization` ser
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.
-- Bounded zstd decoder window (`ArchiveOption.maxZstdWindow`, default 128 MiB) and at most 2 concurrent zstd encoders on push.
+- Bounded zstd decoder window (`ArchiveOption.maxZstdWindow`, default 128 MiB; frames announcing a window above
+  8 MiB, as `zstd --long` writes them, are not supported) and at most 2 concurrent zstd encoders on push.
 - Transfers run on virtual threads; the HTTP transport uses a small on-demand `HttpClient` pool.
 - Verified by `resourceTest` / `nativeResourceTest` (2.75 GiB image in a 48 MiB heap with zero leaked files, descriptors, or threads).
 
 ### Error Handling & Retries
-All exceptions extend sealed `KircException` (unchecked), except `InterruptedException` (never wrapped) and `IllegalArgumentException` / `IllegalStateException`:
+All exceptions extend sealed `KircException` (unchecked), except `InterruptedException` (never wrapped), `IllegalArgumentException` / `IllegalStateException`, and `IOException` for local file, archive and request-body I/O where an operation declares it (`@Throws(IOException::class)` on `pull`, `push`, `export`, `copy`; checked for Java callers):
 
 - **Registry errors (`RegistryException`):** `NotFoundException`, `UnauthorizedException`, `DeniedException`, `RateLimitedException` (`retryAfter`), `UnexpectedStatusException`
-- **Transport:** `NetworkException`, `RequestTimeoutException` (idempotent requests retry network errors, 5xx, and 429 honoring `Retry-After`)
+- **Transport:** `NetworkException`, `RequestTimeoutException` (idempotent requests retry network errors, 502, 503, 504, and 429 honoring `Retry-After`; other 5xx are not retried)
 - **Integrity & parsing:** `DigestMismatchException`, `CorruptArchiveException`, `InvalidManifestException`, `PlatformNotFoundException`, `InvalidReferenceException`, `CredentialsException`
 
 ### Logging

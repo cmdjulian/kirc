@@ -7,6 +7,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Tag
 
 internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
@@ -28,7 +29,8 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
         } catch (e: IllegalArgumentException) {
             throw UsageError("invalid tag $newTagRaw: ${e.message}")
         }
-        val dest = src.withTag(newTag)
+        // without the source digest: the destination names the new tag, its digest is printed once after the push
+        val dest = ImageReference(src.registry, src.repository, newTag)
         val isJson = json || globalConfig().json
         if (dryRun) {
             if (isJson) {
@@ -38,7 +40,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
             }
             return
         }
-        createClient(auth, tls.verifyTls).use { client ->
+        createClient(auth, tls, listOf(src.registry)).use { client ->
             val manifest = client.manifest(src)
             val pushed = client.putManifest(dest, manifest)
             if (isJson) {

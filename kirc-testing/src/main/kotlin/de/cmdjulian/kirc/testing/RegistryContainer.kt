@@ -97,12 +97,14 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
     /**
      * Adds the user [username] (letters, digits and `._@-`) with [password] for [Auth.BASIC] and [Auth.TOKEN]. The
      * first user added replaces the default user and is the one [username], [password], [credentials] and [client] use.
+     * Adding a user again changes its password and keeps its position.
      */
     public fun withUser(username: String, password: String): RegistryContainer = apply {
         require(USERNAME.matches(username)) { "invalid user name (letters, digits and ._@- only): $username" }
         require(password.isNotEmpty()) { "the password must not be empty" }
-        users.removeIf { it.name == username }
-        users += User(username, password)
+        // replace in place: the first user stays first
+        val existing = users.indexOfFirst { it.name == username }
+        if (existing >= 0) users[existing] = User(username, password) else users += User(username, password)
     }
 
     /** The image of the token service for [Auth.TOKEN], default [RegistryImages.DOCKER_AUTH] (1.14 or newer). */
@@ -222,13 +224,28 @@ public class RegistryContainer(image: DockerImageName) : GenericContainer<Regist
     /** The `docker_auth` container of [Auth.TOKEN]. */
     private class TokenService(image: DockerImageName) : GenericContainer<TokenService>(image)
 
+    override fun start() {
+        try {
+            super.start()
+        } catch (e: RuntimeException) {
+            // Testcontainers stops a failed container only once it was created (not after an image pull or create
+            // failure), and callers do not stop a container whose start failed: stop the token service of configure()
+            stopTokenService()
+            throw e
+        }
+    }
+
     override fun stop() {
         try {
             super.stop()
         } finally {
-            tokenService?.stop()
-            tokenService = null
+            stopTokenService()
         }
+    }
+
+    private fun stopTokenService() {
+        tokenService?.stop()
+        tokenService = null
     }
 
     public companion object {

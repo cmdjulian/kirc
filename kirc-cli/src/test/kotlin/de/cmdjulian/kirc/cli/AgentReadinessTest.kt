@@ -2,7 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.UsageError
-import com.sun.net.httpserver.HttpExchange
+import com.github.ajalt.clikt.core.context
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.KircVersion
 import de.cmdjulian.kirc.auth.Credentials
@@ -27,17 +27,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import java.util.zip.GZIPOutputStream
 
 class AgentReadinessTest {
@@ -175,13 +168,17 @@ class AgentReadinessTest {
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
         val mutOut = captureStdout {
             MutateCommand().parse(
-                listOf("--dry-run", "--json", "-l", "a=1", "-e", "B=2", "--attach", sbom.toString(), "ghcr.io/org/app:1"),
+                listOf("--dry-run", "--json", "-l", "a=1", "-e", "B=2", "ghcr.io/org/app:1"),
             )
         }
         val mut = CliJson.decodeFromString(MutateOutput.serializer(), mutOut)
         mut.source shouldBe "ghcr.io/org/app:1"
         mut.dryRun.shouldBeTrue()
         shouldThrow<UsageError> { MutateCommand().parse(listOf("--dry-run", "-l", "broken", "ghcr.io/org/app:1")) }
+        val attachOut = captureStdout {
+            MutateCommand().parse(listOf("--dry-run", "--json", "--attach", sbom.toString(), "ghcr.io/org/app:1"))
+        }
+        CliJson.decodeFromString(MutateOutput.serializer(), attachOut).dryRun.shouldBeTrue()
 
         val idxOut = captureStdout {
             IndexCommand().parse(
@@ -338,6 +335,40 @@ class AgentReadinessTest {
         errOut.message shouldContain "--no-input"
     }
 
+    @Test
+    fun `ls --plain escapes control characters in registry-supplied tag and repository names`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.rawJson["/v2/app/tags/list"] =
+                200 to """{"name":"app","tags":["v1\u001b]52;c;cm0gLXJmIH4=\u0007","\u009b2J\u001b[1;1Hlatest\nforged"]}"""
+            registry.rawJson["/v2/_catalog"] = 200 to """{"repositories":["app\u001b[2J\u0008\u0008","b\u009d0;x\u0007"]}"""
+
+            val tags = captureStdout { LsCommand().parse(listOf("--insecure", "--plain", "${registry.authority}/app")) }
+            val repos = captureStdout { LsCommand().parse(listOf("--insecure", "--plain", registry.authority)) }
+
+            for (out in listOf(tags, repos)) {
+                out.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+                out.lines() shouldHaveSize 2
+            }
+            tags shouldContain "v1\\x1b]52;c;cm0gLXJmIH4=\\x07"
+            repos shouldContain "app\\x1b[2J\\x08\\x08"
+        }
+    }
+
+    @Test
+    fun `runCli escapes control characters in error messages printed to the terminal`(@TempDir dir: Path): Unit = runBlocking {
+        val layout = createMinimalOciLayout(dir.resolve("layout"), refName = "1\u001b]0;PWNED\u0007\u009b2J\rforged")
+        val echoed = StringBuilder()
+        val cli = KircCli().apply { context { echoMessage = { _, message, _, _ -> echoed.appendLine(message) } } }
+
+        val code = runCli(arrayOf("copy", "oci:$layout:missing", "dir:${dir.resolve("out")}"), cli = cli)
+
+        code shouldBe 2
+        val text = echoed.toString()
+        text shouldContain "no image named missing"
+        text.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+        text shouldContain "1\\x1b]0;PWNED\\x07\\x9b2J\\x0dforged"
+    }
+
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
         val prev = System.out
@@ -350,7 +381,7 @@ class AgentReadinessTest {
         return buf.toString(StandardCharsets.UTF_8).trim()
     }
 
-    private fun createMinimalOciLayout(dir: Path): Path {
+    private fun createMinimalOciLayout(dir: Path, refName: String = "1"): Path {
         val blobsDir = dir.resolve("blobs/sha256")
         Files.createDirectories(blobsDir)
         val layerBytes = ByteArrayOutputStream().also { raw ->
@@ -379,7 +410,7 @@ class AgentReadinessTest {
                     MediaTypes.OCI_MANIFEST,
                     manifestDigest,
                     manifestBytes.size.toLong(),
-                    annotations = mapOf("org.opencontainers.image.ref.name" to "1"),
+                    annotations = mapOf("org.opencontainers.image.ref.name" to refName),
                 ),
             ),
         ).encode()
@@ -412,221 +443,6 @@ class AgentReadinessTest {
         try {
             block(baseUrl)
         } finally {
-            server.stop(0)
-        }
-    }
-
-    private class MockRegistry : AutoCloseable {
-        private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
-        private val proxy = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
-        private val manifests = ConcurrentHashMap<String, Pair<String, ByteArray>>()
-        private val tagsByRepo = ConcurrentHashMap<String, MutableSet<String>>()
-        private val blobs = ConcurrentHashMap<String, ByteArray>()
-        private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
-
-        val authority: String get() = "127.0.0.1:${proxy.localPort}"
-
-        init {
-            server.executor = Executors.newVirtualThreadPerTaskExecutor()
-            server.createContext("/") { exchange -> exchange.use { handle(it) } }
-            server.start()
-            Thread.startVirtualThread {
-                while (!proxy.isClosed) {
-                    val client = runCatching { proxy.accept() }.getOrNull() ?: break
-                    Thread.startVirtualThread { forwardPlainHttp(client) }
-                }
-            }
-        }
-
-        private fun forwardPlainHttp(client: Socket) {
-            client.use { c ->
-                val cin = c.getInputStream()
-                val first = cin.read()
-                // Reject TLS ClientHello (0x16) immediately so kirc falls back to http:// without a 30s timeout.
-                if (first < 0 || first == 0x16) return
-                Socket(InetAddress.getLoopbackAddress(), server.address.port).use { upstream ->
-                    val uout = upstream.getOutputStream()
-                    uout.write(first)
-                    uout.flush()
-                    val t1 =
-                        Thread.startVirtualThread {
-                            val _ = runCatching { cin.transferTo(uout) }
-                            val _ = runCatching { upstream.shutdownOutput() }
-                        }
-                    val _ = runCatching { upstream.getInputStream().transferTo(c.getOutputStream()) }
-                    val _ = runCatching { c.shutdownOutput() }
-                    t1.join(1000)
-                }
-            }
-        }
-
-        fun seedImage(repo: String, tag: String, platform: Platform) {
-            val layer = ByteArrayOutputStream().also { raw ->
-                GZIPOutputStream(raw).use { it.write("layer-$tag".toByteArray()) }
-            }.toByteArray()
-            val layerDigest = Digest.of(layer)
-            blobs["$repo/$layerDigest"] = layer
-
-            val config = ImageConfig(architecture = platform.architecture, os = platform.os).encode()
-            val configDigest = Digest.of(config)
-            blobs["$repo/$configDigest"] = config
-
-            val manifest = ImageManifest(
-                schemaVersion = 2,
-                mediaType = MediaTypes.OCI_MANIFEST,
-                config = Descriptor(MediaTypes.OCI_CONFIG, configDigest, config.size.toLong()),
-                layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, layerDigest, layer.size.toLong())),
-            ).encode()
-            val manifestDigest = Digest.of(manifest)
-            manifests["$repo/$manifestDigest"] = MediaTypes.OCI_MANIFEST to manifest
-            manifests["$repo/$tag"] = MediaTypes.OCI_MANIFEST to manifest
-            tagsByRepo.getOrPut(repo) { ConcurrentHashMap.newKeySet() } += tag
-        }
-
-        private fun handle(ex: HttpExchange) {
-            val path = ex.requestURI.path
-            if (path == "/v2/" || path == "/v2") {
-                ex.sendResponseHeaders(200, -1)
-                return
-            }
-            val rest = path.removePrefix("/v2/")
-            when {
-                rest.endsWith("/tags/list") -> {
-                    val repo = rest.removeSuffix("/tags/list")
-                    val tags = tagsByRepo[repo]?.sorted().orEmpty()
-                    val body = """{"name":"$repo","tags":[${tags.joinToString(",") { "\"$it\"" }}]}""".toByteArray()
-                    ex.responseHeaders.add("Content-Type", "application/json")
-                    ex.sendResponseHeaders(200, body.size.toLong())
-                    ex.responseBody.use { it.write(body) }
-                }
-
-                "/manifests/" in rest -> handleManifest(ex, rest)
-
-                "/blobs/uploads" in rest -> handleUpload(ex, rest)
-
-                "/blobs/" in rest -> handleBlob(ex, rest)
-
-                else -> ex.sendResponseHeaders(404, -1)
-            }
-        }
-
-        private fun handleManifest(ex: HttpExchange, rest: String) {
-            val (repo, ref) = rest.split("/manifests/", limit = 2)
-            when (ex.requestMethod) {
-                "GET", "HEAD" -> {
-                    val entry = manifests["$repo/$ref"] ?: return ex.sendResponseHeaders(404, -1)
-                    val digest = Digest.of(entry.second).toString()
-                    ex.responseHeaders.add("Content-Type", entry.first)
-                    ex.responseHeaders.add("Docker-Content-Digest", digest)
-                    ex.responseHeaders.add("Content-Length", entry.second.size.toString())
-                    if (ex.requestMethod == "HEAD") {
-                        ex.sendResponseHeaders(200, -1)
-                    } else {
-                        ex.sendResponseHeaders(200, entry.second.size.toLong())
-                        ex.responseBody.use { it.write(entry.second) }
-                    }
-                }
-
-                "PUT" -> {
-                    val bytes = ex.requestBody.readAllBytes()
-                    val mediaType = ex.requestHeaders.getFirst("Content-Type") ?: MediaTypes.OCI_MANIFEST
-                    val digest = Digest.of(bytes).toString()
-                    manifests["$repo/$digest"] = mediaType to bytes
-                    manifests["$repo/$ref"] = mediaType to bytes
-                    if (!ref.startsWith("sha256:")) {
-                        tagsByRepo.getOrPut(repo) { ConcurrentHashMap.newKeySet() } += ref
-                    }
-                    ex.responseHeaders.add("Docker-Content-Digest", digest)
-                    ex.sendResponseHeaders(201, -1)
-                }
-
-                "DELETE" -> {
-                    val removed = manifests.remove("$repo/$ref")
-                    if (removed == null) {
-                        ex.sendResponseHeaders(404, -1)
-                    } else {
-                        tagsByRepo[repo]?.remove(ref)
-                        ex.sendResponseHeaders(202, -1)
-                    }
-                }
-
-                else -> ex.sendResponseHeaders(405, -1)
-            }
-        }
-
-        private fun handleBlob(ex: HttpExchange, rest: String) {
-            val (repo, digest) = rest.split("/blobs/", limit = 2)
-            val bytes = blobs["$repo/$digest"] ?: return ex.sendResponseHeaders(404, -1)
-            ex.responseHeaders.add("Content-Type", "application/octet-stream")
-            if (ex.requestMethod == "HEAD") {
-                ex.responseHeaders.add("Content-Length", bytes.size.toString())
-                ex.sendResponseHeaders(200, -1)
-            } else {
-                ex.sendResponseHeaders(200, bytes.size.toLong())
-                ex.responseBody.use { it.write(bytes) }
-            }
-        }
-
-        private fun handleUpload(ex: HttpExchange, rest: String) {
-            val repo = rest.substringBefore("/blobs/uploads")
-            when (ex.requestMethod) {
-                "POST" -> {
-                    ex.requestBody.readAllBytes()
-                    val query = ex.requestURI.rawQuery.orEmpty()
-                    if ("mount=" in query && "from=" in query) {
-                        val digest = URLDecoder.decode(
-                            query.substringAfter("mount=").substringBefore("&"),
-                            StandardCharsets.UTF_8,
-                        )
-                        val from = URLDecoder.decode(
-                            query.substringAfter("from=").substringBefore("&"),
-                            StandardCharsets.UTF_8,
-                        )
-                        val mounted = blobs["$from/$digest"]
-                        if (mounted != null) {
-                            blobs["$repo/$digest"] = mounted
-                            ex.responseHeaders.add("Location", "/v2/$repo/blobs/$digest")
-                            ex.responseHeaders.add("Docker-Content-Digest", digest)
-                            ex.sendResponseHeaders(201, -1)
-                            return
-                        }
-                    }
-                    val id = UUID.randomUUID().toString()
-                    uploads[id] = ByteArrayOutputStream()
-                    ex.responseHeaders.add("Location", "/v2/$repo/blobs/uploads/$id")
-                    ex.responseHeaders.add("Range", "0-0")
-                    ex.sendResponseHeaders(202, -1)
-                }
-
-                "PATCH" -> {
-                    val id = rest.substringAfterLast("/")
-                    val buf = uploads[id] ?: return ex.sendResponseHeaders(404, -1)
-                    buf.write(ex.requestBody.readAllBytes())
-                    ex.responseHeaders.add("Location", "/v2/$repo/blobs/uploads/$id")
-                    ex.responseHeaders.add("Range", "0-${(buf.size() - 1).coerceAtLeast(0)}")
-                    ex.sendResponseHeaders(202, -1)
-                }
-
-                "PUT" -> {
-                    val id = rest.substringAfterLast("/")
-                    val buf = uploads.remove(id) ?: ByteArrayOutputStream()
-                    buf.write(ex.requestBody.readAllBytes())
-                    val data = buf.toByteArray()
-                    val rawDigest = ex.requestURI.rawQuery?.substringAfter("digest=")?.substringBefore("&")
-                    val digest = rawDigest?.let { URLDecoder.decode(it, StandardCharsets.UTF_8) }
-                        ?: Digest.of(data).toString()
-                    blobs["$repo/$digest"] = data
-                    ex.responseHeaders.add("Location", "/v2/$repo/blobs/$digest")
-                    ex.responseHeaders.add("Docker-Content-Digest", digest)
-                    ex.sendResponseHeaders(201, -1)
-                }
-
-                else -> ex.sendResponseHeaders(405, -1)
-            }
-        }
-
-        override fun close() {
-            val _ = runCatching { proxy.close() }
             server.stop(0)
         }
     }

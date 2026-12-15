@@ -386,7 +386,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val existingPerms = OciLayout.existingPosixPermissions(absolute)
         val temp = try {
             Files.createDirectories(absolute.parent)
-            OciLayout.createUmaskTempFile(absolute.parent, ".${absolute.fileName}.", ".part")
+            OciLayout.createTempFileFor(absolute)
         } catch (e: Throwable) {
             input.abort()
             throw e
@@ -461,7 +461,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         require(offset >= 0) { "negative offset: $offset" }
         require(length == null || length >= 0) { "negative length: $length" }
         if (length == 0L) return InputStream.nullInputStream()
-        return openBlob(repository, digest, offset, length?.let { offset + it })
+        // a length beyond what a Long can address reads to the end, like an HTTP range end beyond the blob size
+        return openBlob(repository, digest, offset, length?.takeIf { it <= Long.MAX_VALUE - offset }?.let { offset + it })
     }
 
     private fun openBlob(repository: RepositoryRef, digest: Digest, start: Long, end: Long?): BlobInputStream {
@@ -803,7 +804,10 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun transport(transport: HttpTransport): Builder = apply { this.transport = transport }
 
-        /** Where credentials come from; anonymous by default. */
+        /**
+         * Where credentials come from; anonymous by default. Each `credentials` / [dockerCredentials] call replaces the
+         * source set before; combine several with [CredentialProvider.chain] and [CredentialProvider.of].
+         */
         public fun credentials(provider: CredentialProvider): Builder = apply { credentials = provider }
 
         /** The same [credentials] for every registry. */
@@ -825,7 +829,12 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun registryHosts(hosts: RegistryHosts): Builder = apply { this.hosts = hosts }
 
-        /** The `User-Agent` header; default `kirc/<version>`. */
+        /**
+         * The `User-Agent` header; default `kirc/<version>`.
+         *
+         * @throws IllegalArgumentException if [userAgent] has characters no header can carry (control characters,
+         *   characters above `0xFF`)
+         */
         public fun userAgent(userAgent: String): Builder = apply { settings = settings.copy(userAgent = userAgent) }
 
         /**
@@ -851,8 +860,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         public fun responseTimeout(timeout: Duration?): Builder = apply { settings = settings.copy(responseTimeout = timeout) }
 
         /**
-         * The maximum number of parallel blob transfers of high-level operations (default 5); also the size of the
-         * default transport's client pool.
+         * The maximum number of parallel blob transfers of each high-level operation (default 5); also the size of the
+         * default transport's client pool. The cap is per operation: concurrent operations each run their own transfers.
          */
         public fun maxParallelTransfers(transfers: Int): Builder = apply {
             require(transfers >= 1) { "maxParallelTransfers must be at least 1" }

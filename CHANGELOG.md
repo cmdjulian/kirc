@@ -33,6 +33,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc copy`, `inspect` and `dive` recognise `app.tar.zstd` and `app.tzst` as zstd archives; they used to be parsed as
+  Docker Hub references (`library/app.tar.zstd`) and failed with 401
+- `kirc copy` accepts the documented `docker-archive:` and `oci-archive:` transports (including `-`) as `archive:`
+  with a fixed format; they used to be parsed as registry references, so `docker-archive:out.tar` pushed to Docker Hub
 - `kirc dive`, `inspect` and `copy` read an archive from a pipe or device path, e.g. a process substitution
   `kirc dive <(docker save alpine)`, instead of failing with `local archive or path not found: /dev/fd/63`
 
@@ -108,7 +112,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   virtual thread of its own that the watchdog interrupts, so the caller's interrupt flag only ever carries the caller's own
   cancel (previously both shared one flag, and a cancel arriving after the watchdog fired was reported as a timeout and lost).
   A response that arrives after the caller was cancelled is closed. Custom `HttpTransport`s no longer see the caller's
-  thread locals in `execute` while a response timeout is set
+  thread locals in `execute`: it always runs on a kirc thread, also without a response timeout
 - `ExportOption.savedAs(RelativeReference)` names the image like `docker save` of a local image: the `index.json`
   `io.containerd.image.name` is now Docker Hub qualified (`docker.io/team/app:1`, `docker.io/library/app:1`), `RepoTags` keep
   the familiar name, and without tag and digest the tag is `latest`. The unqualified annotation made Docker's containerd

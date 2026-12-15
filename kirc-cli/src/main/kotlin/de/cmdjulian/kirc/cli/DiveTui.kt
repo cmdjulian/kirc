@@ -14,6 +14,8 @@ import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.TextStyles.inverse
 import com.github.ajalt.mordant.terminal.Terminal
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
@@ -22,6 +24,8 @@ import java.util.Locale
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.time.Duration.Companion.milliseconds
 
 internal enum class FocusPane {
@@ -560,7 +564,13 @@ private fun decodeUtf8(lead: Int, input: InputStream): DiveKey? {
     }
 }
 
-private fun readEscapeSequence(input: InputStream): DiveKey {
+/**
+ * Decodes what follows an ESC byte: [DiveKey.Escape] only for a lone ESC, the key of a known CSI/SS3 sequence
+ * (arrows, Home/End, Page keys, whatever Ctrl/Shift modifiers they carry, as [toDiveKey] maps them), and `null`
+ * (ignored, like [toDiveKey] ignores them) for other sequences (function keys, Delete, ...) and Alt combinations, so
+ * they do not clear the filter as Escape would.
+ */
+private fun readEscapeSequence(input: InputStream): DiveKey? {
     if (input.available() == 0) {
         // Brief check for trailing escape sequence bytes
         Thread.sleep(15)
@@ -568,26 +578,31 @@ private fun readEscapeSequence(input: InputStream): DiveKey {
     }
     val next = input.read()
     if (next == -1) return DiveKey.Escape
-    if (next != '['.code && next != 'O'.code) return DiveKey.Escape
+    // ESC followed by another byte: Alt+key
+    if (next != '['.code && next != 'O'.code) return null
     val seq = StringBuilder()
     while (true) {
         val c = input.read()
-        if (c == -1) break
+        if (c == -1) return null
         val ch = c.toChar()
         seq.append(ch)
         if (ch.isLetter() || ch == '~') break
-        if (seq.length > 8) break
+        if (seq.length > 8) return null
     }
-    return when (seq.toString()) {
+    // drop modifier parameters: "1;5A" (Ctrl+Up) is "A", "5;5~" (Ctrl+PageUp) is "5~"
+    val final = seq.last()
+    val params = seq.dropLast(1).split(';')
+    val key = if (final == '~') "${params.first()}~" else final.toString()
+    return when (key) {
         "A" -> DiveKey.Up
         "B" -> DiveKey.Down
         "C" -> DiveKey.Right
         "D" -> DiveKey.Left
-        "H", "1~" -> DiveKey.Home
-        "F", "4~" -> DiveKey.End
+        "H", "1~", "7~" -> DiveKey.Home
+        "F", "4~", "8~" -> DiveKey.End
         "5~" -> DiveKey.PageUp
         "6~" -> DiveKey.PageDown
-        else -> DiveKey.Escape
+        else -> null
     }
 }
 
@@ -648,14 +663,14 @@ private fun printableKey(text: String): DiveKey? {
 
 internal object DiveTui {
     /** One poll of the key source: a key, nothing within the poll interval, or the end of input. */
-    private sealed interface Polled {
+    internal sealed interface Polled {
         data class Key(val key: DiveKey) : Polled
         data object Nothing : Polled
         data object Eof : Polled
     }
 
     /** Where dive reads keys and the terminal size from while the terminal is in raw mode. */
-    private interface KeySource : AutoCloseable {
+    internal interface KeySource : AutoCloseable {
         /** Waits up to [POLL_INTERVAL] for the next key. */
         fun poll(): Polled
 
@@ -680,7 +695,7 @@ internal object DiveTui {
 
         override fun size(): Pair<Int, Int> {
             val size = terminal.updateSize()
-            return size.width.coerceAtLeast(MIN_WIDTH) to size.height.coerceAtLeast(MIN_HEIGHT)
+            return frameSize(size.width, size.height)
         }
 
         override fun close() {
@@ -726,7 +741,7 @@ internal object DiveTui {
                 val (rows, cols) = sttySize
                 return cols to rows
             }
-            return terminal.size.width.coerceAtLeast(MIN_WIDTH) to terminal.size.height.coerceAtLeast(MIN_HEIGHT)
+            return frameSize(terminal.size.width, terminal.size.height)
         }
 
         override fun close() {
@@ -751,7 +766,7 @@ internal object DiveTui {
      * Keys come from stdin through Mordant's raw mode ([MordantKeySource]); only when stdin is not the terminal (an
      * archive piped in) does it fall back to `stty` on `/dev/tty` ([SttyKeySource]).
      */
-    fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+    suspend fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
         if (!stdoutIsTerminal()) {
             throw CliExecutionError(
                 "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
@@ -767,64 +782,107 @@ internal object DiveTui {
                 "interactive 'kirc dive' needs a terminal on stdin, or 'stty' when stdin is redirected (use --ci or --json)",
                 statusCode = 2,
             )
-        val restoreHook = Thread { restoreTerminal(out, keys) }
+        val screen = DiveScreen(out, keys)
+        val restoreHook = Thread { screen.restore() }
         Runtime.getRuntime().addShutdownHook(restoreHook)
 
         try {
-            out.print("\u001B[?1049h\u001B[?25l\u001B[?7l")
-            out.flush()
-
-            var lastWidth = -1
-            var lastHeight = -1
-            var needsRender = true
-
-            while (true) {
-                val (width, height) = keys.size()
-                val resized = width != lastWidth || height != lastHeight
-                if (resized) {
-                    lastWidth = width
-                    lastHeight = height
-                    needsRender = true
-                }
-
-                val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
-                if (needsRender) {
-                    state.layerScroll = adjustScroll(
-                        state.selectedLayerIndex,
-                        state.layerScroll,
-                        layersPageSize,
-                        state.analysis.layers.size,
-                    )
-                    state.fileScroll = adjustScroll(
-                        state.selectedFileIndex,
-                        state.fileScroll,
-                        filesPageSize,
-                        state.visibleRows().size,
-                    )
-
-                    val frame = buildString {
-                        if (resized) append("\u001B[2J")
-                        append(renderFrame(state, width, height, terminal))
-                    }
-                    out.print(frame)
-                    out.flush()
-                    needsRender = false
-                }
-
-                when (val polled = keys.poll()) {
-                    Polled.Nothing -> continue
-
-                    Polled.Eof -> break
-
-                    is Polled.Key -> {
-                        if (!state.handleKey(polled.key, filesPageSize, layersPageSize)) break
-                        needsRender = true
-                    }
-                }
-            }
+            screen.enter()
+            explore(state, keys, screen, terminal)
         } finally {
             val _ = runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
-            restoreTerminal(out, keys)
+            screen.restore()
+        }
+    }
+
+    /**
+     * The alternate screen dive draws on: [enter] switches to it, [draw] writes a frame, and [restore] leaves raw mode
+     * and the alternate screen; the shutdown hook and the normal exit both call [restore]. Drawing and restoring hold
+     * one lock, and nothing is drawn once the terminal was restored, so a frame never lands on the main screen when a
+     * shutdown restores the terminal while the loop is still running.
+     */
+    internal class DiveScreen(private val out: PrintStream, private val keys: KeySource) {
+        private val lock = ReentrantLock()
+
+        @Volatile
+        var restored: Boolean = false
+            private set
+
+        fun enter() {
+            out.print("\u001B[?1049h\u001B[?25l\u001B[?7l")
+            out.flush()
+        }
+
+        fun draw(frame: String) = lock.withLock {
+            if (!restored) {
+                out.print(frame)
+                out.flush()
+            }
+        }
+
+        fun restore() = lock.withLock {
+            if (!restored) {
+                restored = true
+                keys.close()
+                out.print(RESTORE_SEQUENCE)
+                out.flush()
+            }
+        }
+    }
+
+    /**
+     * Renders [state] on [screen] and handles the keys from [keys] until the user quits, the input ends, or [screen]
+     * was restored by a shutdown. A cancel of the command (Ctrl+C, SIGTERM, see [cancelOnShutdown]) ends it at the
+     * next poll with a `CancellationException`, so the process does not wait out the shutdown grace period.
+     */
+    internal suspend fun explore(state: DiveState, keys: KeySource, screen: DiveScreen, terminal: Terminal) {
+        var lastWidth = -1
+        var lastHeight = -1
+        var needsRender = true
+
+        while (!screen.restored) {
+            currentCoroutineContext().ensureActive()
+            val (width, height) = keys.size()
+            val resized = width != lastWidth || height != lastHeight
+            if (resized) {
+                lastWidth = width
+                lastHeight = height
+                needsRender = true
+            }
+
+            val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
+            if (needsRender) {
+                state.layerScroll = adjustScroll(
+                    state.selectedLayerIndex,
+                    state.layerScroll,
+                    layersPageSize,
+                    state.analysis.layers.size,
+                )
+                state.fileScroll = adjustScroll(
+                    state.selectedFileIndex,
+                    state.fileScroll,
+                    filesPageSize,
+                    state.visibleRows().size,
+                )
+
+                val frame = buildString {
+                    if (resized) append("\u001B[2J")
+                    append(renderFrame(state, width, height, terminal))
+                }
+                screen.draw(frame)
+                needsRender = false
+            }
+
+            when (val polled = keys.poll()) {
+                Polled.Nothing -> continue
+
+                Polled.Eof -> break
+
+                is Polled.Key -> {
+                    if (!state.handleKey(polled.key, filesPageSize, layersPageSize)) break
+                    needsRender = true
+                }
+            }
         }
     }
 
@@ -844,11 +902,12 @@ internal object DiveTui {
      */
     internal fun isStdoutTerminal(): Boolean = runCatching { Terminal().terminalInfo.outputInteractive }.getOrDefault(false)
 
-    private fun restoreTerminal(out: PrintStream, keys: KeySource) {
-        keys.close()
-        out.print("\u001B[?7h\u001B[?25h\u001B[?1049l")
-        out.flush()
-    }
+    /**
+     * The frame size for a terminal of [width] x [height]: the real size, also below 80x24 ([renderFrame] applies its
+     * own floor of 50x16), so no row is drawn below the last visible one; 80x24 only when the size is unknown.
+     */
+    internal fun frameSize(width: Int, height: Int): Pair<Int, Int> =
+        if (width <= 0 || height <= 0) FALLBACK_WIDTH to FALLBACK_HEIGHT else width to height
 
     private fun runStty(vararg args: String): String? = runCatching {
         val tty = File("/dev/tty")
@@ -864,9 +923,12 @@ internal object DiveTui {
         if (exit == 0) output.ifEmpty { null } else null
     }.getOrNull()
 
+    /** Leaves the alternate screen and shows the cursor again. */
+    internal const val RESTORE_SEQUENCE = "\u001B[?7h\u001B[?25h\u001B[?1049l"
+
     private val POLL_INTERVAL = 100.milliseconds
-    private const val MIN_WIDTH = 80
-    private const val MIN_HEIGHT = 24
+    private const val FALLBACK_WIDTH = 80
+    private const val FALLBACK_HEIGHT = 24
 }
 
 private const val STACKED_LAYOUT_THRESHOLD = 110

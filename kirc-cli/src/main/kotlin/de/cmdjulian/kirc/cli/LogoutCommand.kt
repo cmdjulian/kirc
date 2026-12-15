@@ -11,7 +11,6 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
-import de.cmdjulian.kirc.model.Registry
 import java.nio.file.Path
 
 /**
@@ -20,12 +19,19 @@ import java.nio.file.Path
  *
  * With `--all`, every registry key in `auths` and `credHelpers` is erased from its helper, and every server URL the
  * `credsStore` helper [lists][CredentialHelper.list] is erased from it, like `podman logout --all`. Credentials that
- * could not be erased are reported and the command fails instead of claiming success.
+ * could not be erased are reported and the command fails instead of claiming success; the entries of the auth file are
+ * removed anyway, also for a single registry.
  *
+ * A registry without credentials in the auth file and without a credential helper is reported as not logged in
+ * (`loggedOut: false`), and the auth file is not written.
+ *
+ * @param out prints a line of output (replaceable in tests)
  * @param credentialHelper creates the [CredentialHelper] of a helper name (replaceable in tests)
  */
-internal class LogoutCommand(private val credentialHelper: (String) -> CredentialHelper = CredentialHelper::of) :
-    CoreSuspendingCliktCommand(name = "logout") {
+internal class LogoutCommand(
+    private val out: (String) -> Unit = ::println,
+    private val credentialHelper: (String) -> CredentialHelper = CredentialHelper::of,
+) : CoreSuspendingCliktCommand(name = "logout") {
     private val authfile: Path? by option("--authfile", help = "Path of the authentication file").path()
     private val all: Boolean by option("-a", "--all", help = "Remove credentials for all registries").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
@@ -46,16 +52,38 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
             return
         }
         val raw = registryRaw ?: throw UsageError("specify REGISTRY or --all")
-        val registry = Registry(raw.removePrefix("docker://").trimEnd('/'))
+        val registry = registryArgument(raw)
+        val key = DockerConfig.registryKey(registry)
         val helperName = config.credentialHelper(registry)
-        if (helperName != null) {
-            credentialHelper(helperName).erase(DockerConfig.registryKey(registry))
+        // The file entry is removed even if the helper fails, so no plaintext password stays behind.
+        val helperFailure = if (helperName == null) {
+            null
+        } else {
+            try {
+                credentialHelper(helperName).erase(key)
+                null
+            } catch (e: CredentialsException) {
+                e
+            }
         }
-        config.toBuilder().removeAuth(DockerConfig.registryKey(registry)).build().write(targetFile)
+        val updated = config.toBuilder().removeAuth(key).build()
+        val removedFromFile = updated != config
+        if (removedFromFile) updated.write(targetFile)
+        if (helperFailure != null) {
+            val removed = if (removedFromFile) "removed the credentials of ${registry.value} in $targetFile, but " else ""
+            throw CliExecutionError("${removed}these credentials could not be removed:\n  $key: ${helperFailure.message}")
+        }
+        // A helper cannot tell whether it held credentials (erase ignores missing ones), so an erase counts.
+        val loggedOut = removedFromFile || helperName != null
         if (isJson) {
-            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = registry.value, all = false)))
+            out(
+                CliJson.encodeToString(
+                    LogoutOutput.serializer(),
+                    LogoutOutput(registry = registry.value, all = false, loggedOut = loggedOut),
+                ),
+            )
         } else if (!effectiveQuiet) {
-            println("Removing login credentials for ${registry.value}")
+            out(if (loggedOut) "Removing login credentials for ${registry.value}" else "Not logged in to ${registry.value}")
         }
     }
 
@@ -64,7 +92,8 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
         val credsStore = config.credsStore?.ifEmpty { null }
         // Helper name -> server URLs to erase from it.
         val toErase = LinkedHashMap<String, MutableSet<String>>()
-        for (key in config.auths.keys + config.credHelpers.keys) {
+        // Keys without a host name never match a registry, so no helper holds credentials under them.
+        for (key in (config.auths.keys + config.credHelpers.keys).filter(::hasHost)) {
             val helper = if (key in config.credHelpers) config.credHelpers.getValue(key).ifEmpty { null } else credsStore
             if (helper != null) toErase.getOrPut(helper) { linkedSetOf() } += key
         }
@@ -97,9 +126,16 @@ internal class LogoutCommand(private val credentialHelper: (String) -> Credentia
             )
         }
         if (isJson) {
-            println(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = null, all = true)))
+            out(CliJson.encodeToString(LogoutOutput.serializer(), LogoutOutput(registry = null, all = true)))
         } else if (!effectiveQuiet) {
-            println("Removed login credentials for all registries")
+            out("Removed login credentials for all registries")
         }
+    }
+
+    private fun hasHost(key: String): Boolean = try {
+        DockerConfig.normalizeKey(key)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
     }
 }

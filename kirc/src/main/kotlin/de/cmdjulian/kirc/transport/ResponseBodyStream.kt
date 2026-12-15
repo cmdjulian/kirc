@@ -24,7 +24,7 @@ internal class ResponseBodyStream(
     private val nanoTime: () -> Long = System::nanoTime,
 ) : InputStream(),
     Watched {
-    private val timeoutNanos = idleTimeout?.toNanos() ?: Long.MAX_VALUE
+    private val timeoutNanos = idleTimeout?.saturatedNanos() ?: Long.MAX_VALUE
 
     @Volatile
     private var readingSince = NOT_READING

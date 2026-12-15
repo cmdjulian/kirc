@@ -12,9 +12,14 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -28,6 +33,15 @@ class CliTest {
         val loc = parseImageLocation("alpine:3.21")
         loc.shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
         loc.reference.familiarString shouldBe "alpine:3.21"
+    }
+
+    @Test
+    fun `parseImageLocation treats every archive extension as a local archive, also the zstd spellings`() {
+        listOf("img.tar", "img.tar.gz", "img.tgz", "img.tar.zst", "img.tar.zstd", "img.tzst", "IMG.TAR.ZSTD").forEach { name ->
+            withClue(name) {
+                parseImageLocation(name, isDestination = true).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe Path.of(name)
+            }
+        }
     }
 
     @Test
@@ -175,6 +189,23 @@ class CliTest {
     }
 
     @Test
+    fun `parseImageLocation keeps a Windows drive in archive and oci paths`() {
+        val archive = parseImageLocation("archive:C:\\out\\alpine.tar", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.Archive>()
+        archive.path shouldBe Path.of("C:\\out\\alpine.tar")
+        archive.tag shouldBe null
+
+        val tagged = parseImageLocation("archive:D:/out/alpine.tar:alpine:3.21", isDestination = true)
+            .shouldBeInstanceOf<ImageLocation.Archive>()
+        tagged.path shouldBe Path.of("D:/out/alpine.tar")
+        tagged.tag shouldBe "alpine:3.21"
+
+        val oci = parseImageLocation("oci:C:\\layouts\\alpine:v1", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
+        oci.path shouldBe Path.of("C:\\layouts\\alpine")
+        oci.tag?.value shouldBe "v1"
+    }
+
+    @Test
     fun `buildInspectOutput produces Skopeo JSON fields`() {
         val digest = Digest.parse("sha256:" + "a".repeat(64))
         val layerDigest = Digest.parse("sha256:" + "b".repeat(64))
@@ -189,6 +220,27 @@ class CliTest {
         json shouldContain "\"Digest\": \"${digest}\""
         json shouldContain "\"Architecture\": \"amd64\""
         json shouldContain "\"LayersData\""
+    }
+
+    @Test
+    fun `buildInspectOutput prints Variant like Skopeo and a null Created when the config has none`() {
+        val digest = Digest.parse("sha256:" + "a".repeat(64))
+        val manifest = ImageManifest(config = Descriptor(MediaTypes.OCI_CONFIG, digest, 128L), layers = emptyList())
+
+        val arm = ImageConfig(architecture = "arm", os = "linux", variant = "v7", created = "2026-01-01T00:00:00Z")
+        val armJson = Json.parseToJsonElement(
+            CliJson.encodeToString(InspectOutput.serializer(), buildInspectOutput("app", digest, manifest, arm, emptyList())),
+        ).jsonObject
+        armJson["Variant"]?.jsonPrimitive?.content shouldBe "v7"
+        armJson["Created"]?.jsonPrimitive?.content shouldBe "2026-01-01T00:00:00Z"
+        armJson.keys.toList().let { it.indexOf("Variant") shouldBe it.indexOf("Architecture") + 1 }
+
+        val plain = ImageConfig(architecture = "amd64", os = "linux")
+        val plainJson = Json.parseToJsonElement(
+            CliJson.encodeToString(InspectOutput.serializer(), buildInspectOutput("app", digest, manifest, plain, emptyList())),
+        ).jsonObject
+        plainJson.containsKey("Variant") shouldBe false
+        plainJson["Created"] shouldBe JsonNull
     }
 
     @Test
@@ -366,6 +418,68 @@ class CliTest {
     }
 
     @Test
+    fun `rich inspect and ls tables escape terminal control characters from registry-supplied strings`() {
+        val esc = "\u001b"
+        val bel = "\u0007"
+        val csi = "\u009b"
+        val bs = "\b\b"
+        val hostile = "ok${csi}2J$bs$bel$esc]0;pwned$bel"
+        val view = InspectViewData(
+            repository = "ghcr.io/example/app$csi",
+            reference = "ghcr.io/example/app:1.0.0$csi",
+            digest = "sha256:" + "a".repeat(64),
+            selectedManifestDigest = "sha256:" + "a".repeat(64),
+            isIndex = true,
+            mediaType = MediaTypes.OCI_INDEX,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64$csi",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026$hostile",
+            totalSizeBytes = 2,
+            layers = listOf(LayerRow(0, "sha256:" + "d".repeat(64), MediaTypes.OCI_LAYER_TAR_GZIP, 2)),
+            history = listOf(HistoryRow(0, "x$hostile", false, "RUN $hostile")),
+            repoTags = listOf("tag$hostile"),
+            platforms = listOf(PlatformRow("linux/amd64$hostile", "sha256:" + "a".repeat(64), 1, "m$hostile")),
+            labels = mapOf("k$hostile" to "v$hostile", "org.opencontainers.image.description" to hostile),
+            annotations = mapOf("a" to hostile, "org.opencontainers.image.base.name" to hostile),
+            env = listOf("E=$hostile"),
+            entrypoint = listOf("/bin/sh$hostile"),
+            cmd = listOf("-c$hostile"),
+            workingDir = "/w$hostile",
+            user = "u$hostile",
+            exposedPorts = listOf("80$hostile"),
+            author = "me$hostile",
+            attestations = listOf(AttestationBlob("sbom", "application/json$hostile", "p$hostile", "sha256:" + "c".repeat(64), null)),
+        )
+        val tags = listOf(
+            TagRow(
+                "v1$hostile", "sha256:" + "a".repeat(64), "linux/amd64$hostile", 1, 1, "c$hostile", mapOf("l" to hostile),
+                mapOf(
+                    "a" to hostile,
+                ),
+                listOf("E=$hostile"),
+            ),
+        )
+        val catalog = listOf(CatalogRow(1, "repo$hostile", 1, listOf("t$hostile"), "sha256:x", "p$hostile", 1, "c$hostile"))
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+            CliTables.renderInspect(view)
+            CliTables.renderTagsTable("ghcr.io/example/app$hostile", tags, wide = true, totalTags = 1)
+            CliTables.renderCatalogTable("ghcr.io$hostile", catalog, wide = true, totalRepos = 1)
+            CliTables.renderCatalogTable("ghcr.io", catalog, wide = false, totalRepos = 1)
+        } finally {
+            System.setOut(prev)
+        }
+        val text = buf.toString(Charsets.UTF_8)
+        text.filter { it != '\n' && (it < ' ' || it in '\u007f'..'\u009f') } shouldBe ""
+        text shouldContain "ok\\x9b2J"
+    }
+
+    @Test
     fun `sanitizeForTerminal keeps tabs and optionally newlines but escapes other control characters`() {
         sanitizeForTerminal("a\tb\u001b[0m\u007f", keepTabs = true) shouldBe "a\tb\\x1b[0m\\x7f"
         sanitizeForTerminal("a\tb") shouldBe "a\\x09b"
@@ -395,5 +509,22 @@ class CliTest {
         shouldThrow<UsageError> {
             multiCmd.platform.toFilter(all = true)
         }
+    }
+
+    @Test
+    fun `PlatformOptions splits comma separated --platform values`() {
+        class Cmd : CoreCliktCommand() {
+            val platform by PlatformOptions()
+            override fun run() = Unit
+        }
+
+        val cmd = Cmd().apply { parse(listOf("--platform", "linux/amd64,linux/arm64", "--platform", "linux/arm/v7")) }
+        cmd.platform.toFilter().toString() shouldBe
+            PlatformFilter.matching(Platform.parse("linux/amd64"), Platform.parse("linux/arm64"), Platform.parse("linux/arm/v7"))
+                .toString()
+        shouldThrow<UsageError> { cmd.platform.selectedPlatform() }
+
+        val single = Cmd().apply { parse(listOf("--platform", "linux/arm64,")) }
+        single.platform.selectedPlatform() shouldBe Platform.parse("linux/arm64")
     }
 }

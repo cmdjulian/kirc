@@ -338,7 +338,7 @@ flowchart TB
         j4 --> j5[":kirc-cli:smokeTest"]
         j5 --> j6["JitPack build: publishToMavenLocal<br/>JITPACK=true -Pkirc.integration=false"]
         j6 -.->|always| j7["test results: check 'JVM test results',<br/>annotations, job summary"]
-        j7 -.->|always| j8["coverage: job summary, sticky PR comment,<br/>HTML report artifact"]
+        j7 -.->|always| j8["coverage: HTML report artifact"]
         j8 -.->|build passed, SONAR_TOKEN set| j9["sonar: SonarQube Cloud analysis,<br/>waits for the quality gate"]
         j9 -.->|on failure| j10["upload test reports"]
     end
@@ -373,16 +373,15 @@ Reporting, also when tests fail (unless the run is cancelled):
   results`: `test` and `resourceTest` of all modules; `Native test results`: the `*-native` test binaries) with an
   annotation per failed test, and as a job summary grouped by module.
 - **Coverage:** the aggregated Kover report of the root project (kirc, kirc-kotlin, kirc-coroutines, kirc-reactor,
-  kirc-testing; JaCoCo XML) goes to the job summary and to a sticky pull request comment with total and changed-files
-  coverage (`madrapps/jacoco-report`); the HTML report is the `coverage-report` artifact.
+  kirc-testing; JaCoCo XML) goes to SonarQube Cloud (below); the HTML report is the `coverage-report` artifact.
 - **SonarQube Cloud:** `./gradlew sonar` (`org.sonarqube` plugin, configured in the root `build.gradle.kts`) analyses
   the published modules with the Kover coverage and the JUnit results (`resourceTest` counts as test code; benchmarks
   and samples are not analysed) and waits for the quality gate (`sonar.qualitygate.wait`): a failed gate fails the JVM
   job, which makes it the pull request gate. It needs the `SONAR_TOKEN` secret; without it (pull requests from forks,
   which get no secrets) the step is skipped with a warning in the job summary.
 
-Pull requests from forks get a read-only token: test results are then only annotations and the job summary, coverage
-only the job summary.
+Pull requests from forks get a read-only token: test results are then only annotations and the job summary, and
+coverage only the HTML report artifact.
 
 ## Running locally
 

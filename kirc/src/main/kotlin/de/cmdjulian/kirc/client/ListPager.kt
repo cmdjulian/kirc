@@ -15,7 +15,7 @@ import java.net.URI
 
 /** The paginated lists of the distribution API (catalog and tags): JSON objects with a string array field, `Link` pages. */
 internal class ListPager(private val http: RegistryHttp) {
-    private class RawPage(val items: List<String>, val next: URI?)
+    private class RawPage(val items: List<String>, val next: URI?, val status: Int)
 
     /** One page: the items of [field] of [pathAndQuery] and the `last` to continue with. */
     fun page(registry: Registry, scopes: Set<Scope>, pathAndQuery: String, field: String): Page {
@@ -24,7 +24,10 @@ internal class ListPager(private val http: RegistryHttp) {
         return Page(page.items, last)
     }
 
-    /** All items of [field] of [path], following the `Link` headers of the pages. */
+    /**
+     * All items of [field] of [path], following the `Link` headers of the pages: at most [MAX_PAGES] pages and
+     * [MAX_ITEMS] items, so a registry sending a new `Link` on every page cannot make this loop forever.
+     */
     fun all(registry: Registry, scopes: Set<Scope>, path: String, field: String): List<String> {
         val result = ArrayList<String>()
         val seen = HashSet<URI>()
@@ -32,6 +35,12 @@ internal class ListPager(private val http: RegistryHttp) {
         while (uri != null && seen.add(uri)) {
             val page = fetchPage(registry, scopes, uri, field)
             result += page.items
+            if (result.size > MAX_ITEMS || (page.next != null && seen.size >= MAX_PAGES)) {
+                throw UnexpectedStatusException(
+                    "GET $uri: invalid response, too many pages or items (at most $MAX_PAGES pages and $MAX_ITEMS items)",
+                    page.status,
+                )
+            }
             uri = page.next.takeIf { page.items.isNotEmpty() }
         }
         return result
@@ -50,11 +59,17 @@ internal class ListPager(private val http: RegistryHttp) {
             } ?: throw UnexpectedStatusException("$request: invalid response, not a JSON object", response.status)
             val items = (json[field] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
             val next = Protocol.nextLink(response.headers.values("Link"))?.let { Protocol.resolve(uri, it) }
-            return RawPage(items, next)
+            return RawPage(items, next, response.status)
         }
     }
 
     private companion object {
         const val MAX_LIST_SIZE = 16 * 1024 * 1024
+
+        /** The most pages [all] follows. */
+        const val MAX_PAGES = 10_000
+
+        /** The most items [all] collects. */
+        const val MAX_ITEMS = 1_000_000
     }
 }

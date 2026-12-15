@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.archive
 
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.image.BlobProgress
 import de.cmdjulian.kirc.image.Compression
@@ -60,9 +61,27 @@ internal class ArchiveWriter(
         val platform: Platform,
     )
 
-    /** Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image. */
+    /**
+     * Writes [images] to [output] (not closed); returns the number of blob bytes downloaded for each image.
+     *
+     * @throws IllegalArgumentException in the LEGACY format if an image has no container image, before anything is written
+     */
     fun write(output: OutputStream, images: List<ExportImage>, downloader: BlobDownloader): List<Long> {
+        // the archive names the images after their references, unless saved under another name (checked by SavedAs)
+        if (options.savedAs == null) images.forEach { it.reference.requireSavableName() }
+        // a tar entry and the prefetcher's spool budget need the real size; nothing is written for a broken manifest
+        images.flatMap { it.graph.blobs }.firstOrNull { it.size < 0 }?.let {
+            throw InvalidManifestException("blob ${it.digest} has a negative size: ${it.size}")
+        }
         val platformImages = images.associateWith { platformImages(it) }
+        if (options.format == ArchiveFormat.LEGACY) {
+            platformImages.entries.firstOrNull { it.value.isEmpty() }?.let { (image, _) ->
+                throw IllegalArgumentException(
+                    "${image.reference} has no container image (a manifest with an image config), " +
+                        "the LEGACY archive format can only hold container images, use DOCKER_25 or OCI",
+                )
+            }
+        }
         val compressed = options.compression.compress(BufferedOutputStream(NonClosing(output), Compression.BUFFER_SIZE))
         try {
             return write(TarArchiveOutputStream(compressed), images, platformImages, downloader)
@@ -196,7 +215,8 @@ internal class ArchiveWriter(
             val fullName = saved?.fullName ?: image.reference.toString()
             val tag = if (saved != null) saved.tag else image.reference.tag
             val annotations = buildMap {
-                putAll(image.graph.root.annotations)
+                // the source's own names are stale: the image is named after the reference only
+                putAll(image.graph.root.annotations - Annotations.REF_NAME - Annotations.CONTAINERD_IMAGE_NAME)
                 put(Annotations.CONTAINERD_IMAGE_NAME, fullName)
                 tag?.let { put(Annotations.REF_NAME, it.value) }
             }

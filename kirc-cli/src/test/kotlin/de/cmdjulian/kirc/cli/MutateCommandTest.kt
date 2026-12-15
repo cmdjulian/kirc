@@ -1,10 +1,9 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
+import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Annotations
-import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -13,28 +12,37 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
-import java.net.InetAddress
-import java.net.InetSocketAddress
-import java.net.URLDecoder
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
-import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import kotlin.time.Duration.Companion.seconds
 
 class MutateCommandTest {
     @Test
@@ -74,107 +82,132 @@ class MutateCommandTest {
         }
     }
 
-    /** A tiny in-memory registry: manifests, blobs and chunked uploads, enough for `kirc mutate`. */
-    private class MiniRegistry : AutoCloseable {
-        private val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
-        private val manifests = ConcurrentHashMap<String, Pair<String, ByteArray>>()
-        private val blobs = ConcurrentHashMap<String, ByteArray>()
-        private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
-
-        val authority: String get() = "127.0.0.1:${server.address.port}"
-
-        init {
-            server.createContext("/") { exchange -> exchange.use { handle(it) } }
-            server.start()
-        }
-
-        fun manifest(repository: String, reference: String): Pair<String, ByteArray>? = manifests["$repository/$reference"]
-
-        fun blob(repository: String, digest: Digest): ByteArray? = blobs["$repository/$digest"]
-
-        fun putManifest(repository: String, reference: String, mediaType: String, bytes: ByteArray) {
-            manifests["$repository/${Digest.of(bytes)}"] = mediaType to bytes
-            manifests["$repository/$reference"] = mediaType to bytes
-        }
-
-        /** Stores an image of [platform] in `app` and returns its index descriptor. */
-        fun image(platform: Platform): Descriptor {
-            val layer = "layer-${platform.architecture}".encodeToByteArray()
-            blobs["app/${Digest.of(layer)}"] = layer
-            val config = ImageConfig(architecture = platform.architecture, os = platform.os, config = ContainerConfig()).encode()
-            blobs["app/${Digest.of(config)}"] = config
-            val manifest = ImageManifest(
-                MediaTypes.OCI_MANIFEST,
-                Descriptor(MediaTypes.OCI_CONFIG, Digest.of(config), config.size.toLong()),
-                listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(layer), layer.size.toLong())),
-            ).encode()
-            manifests["app/${Digest.of(manifest)}"] = MediaTypes.OCI_MANIFEST to manifest
-            return Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifest), manifest.size.toLong(), platform = platform)
-        }
-
-        private fun handle(exchange: HttpExchange) {
-            val path = exchange.requestURI.rawPath
-            val method = exchange.requestMethod
-            if (path == "/v2/" || path == "/v2") return exchange.send(200)
-            val query = exchange.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
-                .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
-            when {
-                "/manifests/" in path -> {
-                    val repository = path.substring(4, path.indexOf("/manifests/"))
-                    val reference = path.substringAfter("/manifests/")
-                    if (method == "PUT") {
-                        val bytes = exchange.requestBody.readAllBytes()
-                        putManifest(repository, reference, exchange.requestHeaders.getFirst("Content-Type"), bytes)
-                        return exchange.send(201, headers = mapOf("Docker-Content-Digest" to Digest.of(bytes).toString()))
-                    }
-                    val (mediaType, bytes) = manifest(repository, reference) ?: return exchange.send(404)
-                    val headers = mapOf("Content-Type" to mediaType, "Docker-Content-Digest" to Digest.of(bytes).toString())
-                    exchange.send(200, bytes.takeIf { method != "HEAD" }, headers, bytes.size)
+    @Test
+    fun `cancelling mutate while it gzips an appended layer stops it and deletes the temp layer`(@TempDir dir: Path): Unit = runBlocking {
+        assumeTrue(EndlessFifo.supported, "needs mkfifo")
+        MiniRegistry().use { registry ->
+            val image = registry.image(Platform("linux", "amd64"))
+            val (mediaType, bytes) = registry.manifest("app", image.digest.toString()).shouldNotBeNull()
+            registry.putManifest("app", "latest", mediaType, bytes)
+            // a plain-tar layer that never ends ("xx" for the gzip sniff), so the gzip step runs until it is cancelled
+            val layer = EndlessFifo(dir.resolve("layer.tar"), "xx".encodeToByteArray())
+            val tempLayers = { Files.list(tempDirectory).use { files -> files.filter(::isTempLayer).toList().toSet() } }
+            val before = tempLayers()
+            val failure = AtomicReference<Throwable?>()
+            val scope = CoroutineScope(Job() + Dispatchers.Default)
+            val job = scope.launch {
+                try {
+                    MutateCommand().parse(listOf("--append", layer.path.toString(), "${registry.authority}/app:latest"))
+                } catch (e: Throwable) {
+                    failure.set(e)
+                    throw e
                 }
+            }
+            try {
+                withContext(Dispatchers.IO) { layer.awaitConsuming() }.shouldBeTrue()
 
-                "/blobs/uploads" in path -> {
-                    val repository = path.substring(4, path.indexOf("/blobs/uploads"))
-                    val id = path.substringAfter("/blobs/uploads").removePrefix("/")
-                    if (method == "POST") {
-                        val session = UUID.randomUUID().toString()
-                        uploads[session] = ByteArrayOutputStream()
-                        return exchange.send(202, headers = mapOf("Location" to "/v2/$repository/blobs/uploads/$session", "Range" to "0-0"))
-                    }
-                    val content = uploads[id] ?: return exchange.send(404)
-                    content.write(exchange.requestBody.readAllBytes())
-                    if (method == "PATCH") {
-                        return exchange.send(
-                            202,
-                            headers = mapOf("Location" to "/v2/$repository/blobs/uploads/$id", "Range" to "0-${content.size() - 1}"),
-                        )
-                    }
-                    val digest = query.getValue("digest")
-                    blobs["$repository/$digest"] = content.toByteArray()
-                    exchange.send(201, headers = mapOf("Location" to "/v2/$repository/blobs/$digest", "Docker-Content-Digest" to digest))
-                }
+                job.cancel()
+                withClue("mutate did not stop on cancel") { withTimeout(20.seconds) { job.join() } }
 
-                "/blobs/" in path -> {
-                    val repository = path.substring(4, path.indexOf("/blobs/"))
-                    val bytes = blobs["$repository/${path.substringAfter("/blobs/")}"] ?: return exchange.send(404)
-                    exchange.send(200, bytes.takeIf { method != "HEAD" }, mapOf("Content-Type" to "application/octet-stream"), bytes.size)
-                }
-
-                else -> exchange.send(404)
+                failure.get().shouldBeInstanceOf<CancellationException>()
+                tempLayers() shouldBe before
+            } finally {
+                withContext(Dispatchers.IO) { layer.close() }
+                job.cancelAndJoin()
+                scope.cancel()
             }
         }
+    }
 
-        private fun HttpExchange.send(status: Int, body: ByteArray? = null, headers: Map<String, String> = emptyMap(), length: Int = 0) {
-            headers.forEach { (name, value) -> responseHeaders.add(name, value) }
-            if (body != null) {
-                sendResponseHeaders(status, body.size.toLong())
-                responseBody.write(body)
-            } else {
-                if (length > 0) responseHeaders.add("Content-Length", length.toString())
-                sendResponseHeaders(status, -1)
+    @Test
+    fun `mutate to another registry sends --creds only to the destination registry`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry(basicAuth = "reader:READ").use { source ->
+            MiniRegistry(basicAuth = "me:SECRET").use { destination ->
+                source.tagImage("app", "1", Platform("linux", "amd64"))
+                val authfile = dir.resolve("config.json")
+                DockerConfig.of(source.authority, Credentials.basic("reader", "READ")).write(authfile)
+
+                val result = runCatching {
+                    MutateCommand().parse(
+                        listOf(
+                            "--creds", "me:SECRET", "--authfile", authfile.toString(), "-l", "org.example=1",
+                            "${source.authority}/app:1", "-t", "${destination.authority}/app:1",
+                        ),
+                    )
+                }
+
+                source.authorizations shouldNotContain MiniRegistry.basic("me:SECRET")
+                result.getOrThrow()
+                destination.manifest("app", "1").shouldNotBeNull()
             }
         }
+    }
 
-        override fun close() = server.stop(0)
+    @Test
+    fun `mutate authenticates to the source registry with --src-creds`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry(basicAuth = "reader:READ").use { source ->
+            MiniRegistry(basicAuth = "me:SECRET").use { destination ->
+                source.tagImage("app", "1", Platform("linux", "amd64"))
+                val authfile = dir.resolve("config.json").also { Files.writeString(it, "{}") }
+
+                MutateCommand().parse(
+                    listOf(
+                        "--src-creds", "reader:READ", "--dest-creds", "me:SECRET", "--authfile", authfile.toString(),
+                        "-l", "org.example=1", "${source.authority}/app:1", "-t", "${destination.authority}/app:1",
+                    ),
+                )
+
+                source.authorizations shouldNotContain MiniRegistry.basic("me:SECRET")
+                destination.authorizations shouldNotContain MiniRegistry.basic("reader:READ")
+                destination.manifest("app", "1").shouldNotBeNull()
+            }
+        }
+    }
+
+    @Test
+    fun `attach to a multi-platform tag without --platform uses the index as subject`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val current = registry.image(Platform.current())
+            val other = registry.image(Platform("linux", "s390x"))
+            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(current, other)).encode()
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            MutateCommand().parse(listOf("--attach", sbom.toString(), "${registry.authority}/app:latest"))
+
+            val subject = attachedSubject(registry, Digest.of(index))
+            subject.mediaType shouldBe MediaTypes.OCI_INDEX
+            subject.digest shouldBe Digest.of(index)
+            subject.size shouldBe index.size.toLong()
+        }
+    }
+
+    @Test
+    fun `attach with --platform uses the platform manifest as subject`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val amd64 = registry.image(Platform("linux", "amd64"))
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode()
+            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            MutateCommand().parse(listOf("--platform", "linux/arm64", "--attach", sbom.toString(), "${registry.authority}/app:latest"))
+
+            val subject = attachedSubject(registry, arm64.digest)
+            subject.mediaType shouldBe arm64.mediaType
+            subject.digest shouldBe arm64.digest
+            subject.size shouldBe arm64.size
+            registry.manifest("app", "sha256-${Digest.of(index).hex}") shouldBe null
+        }
+    }
+
+    /** The subject of the single artifact in the referrers fallback tag of [subject]. */
+    private fun attachedSubject(registry: MiniRegistry, subject: Digest): Descriptor {
+        val (fallbackType, fallbackBytes) = registry.manifest("app", "sha256-${subject.hex}").shouldNotBeNull()
+        val referrers = Manifest.parse(fallbackBytes, fallbackType).shouldBeInstanceOf<ImageIndex>().manifests
+        referrers shouldHaveSize 1
+        val (type, bytes) = registry.manifest("app", referrers.single().digest.toString()).shouldNotBeNull()
+        return Manifest.parse(bytes, type).shouldBeInstanceOf<ImageManifest>().subject.shouldNotBeNull()
     }
 
     @Test
@@ -213,3 +246,7 @@ class MutateCommandTest {
         prepared.temporary.shouldBeFalse()
     }
 }
+
+private val tempDirectory: Path = Path.of(System.getProperty("java.io.tmpdir"))
+
+private fun isTempLayer(file: Path): Boolean = file.fileName.toString().let { it.startsWith("kirc-layer-") && it.endsWith(".tar.gz") }

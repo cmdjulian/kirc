@@ -117,10 +117,17 @@ internal class Resolver(private val reader: ContentReader) {
         return ResolvedImage(reference, root, manifest, config(imageOf(manifest).config), candidate.platform)
     }
 
-    /** Throws [PlatformNotFoundException] if the image manifest [root] does not match a strict [filter]. */
+    /**
+     * Throws [PlatformNotFoundException] if the image manifest [root] does not match a strict [filter]. A filter that
+     * is not strict accepts any platform, and a manifest whose config is no image config (an artifact) has none, so
+     * neither reads the config.
+     */
     private fun checkPlatform(root: ManifestResponse, filter: PlatformFilter) {
-        val platform = config(imageOf(root).config).parsed.platform
-        if (filter.strict && filter.matcher?.matches(platform) == false) throw notFound(filter, listOf(platform))
+        if (!filter.strict) return
+        val config = imageOf(root).config
+        if (config.mediaType != MediaTypes.OCI_CONFIG && config.mediaType != MediaTypes.DOCKER_CONFIG) return
+        val platform = config(config).parsed.platform
+        if (filter.matcher?.matches(platform) == false) throw notFound(filter, listOf(platform))
     }
 
     private fun imageOf(manifest: ManifestResponse): ImageManifest = manifest.parsed as? ImageManifest
@@ -188,7 +195,13 @@ internal class Resolver(private val reader: ContentReader) {
 
                 is ImageManifest -> (listOf(parsed.config) + parsed.layers)
                     .filterNot { MediaTypes.isNonDistributable(it.mediaType) }
-                    .forEach { blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null)) }
+                    .forEach {
+                        // every transfer needs the real size (uploads, tar entries, verification); reject it once here
+                        if (it.size < 0) {
+                            throw InvalidManifestException("blob ${it.digest} in ${descriptor.digest} has a negative size: ${it.size}")
+                        }
+                        blobs.putIfAbsent(it.digest, it.copy(urls = emptyList(), platform = null))
+                    }
             }
             // the descriptor's media type wins over a missing or generic Content-Type
             add(

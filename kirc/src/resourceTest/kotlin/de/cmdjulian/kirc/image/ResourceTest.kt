@@ -130,13 +130,16 @@ class ResourceTest {
                     // pushed as they are: the same image
                     imported.digest shouldBe image.root.digest
                     val spooled = DESTINATION.repository("resource-import-stream").withTag(Tag("v1"))
+                    val spoolsBefore = tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }
                     val streamed = step("import NONE from an input stream") {
                         Files.newInputStream(file).use { input ->
                             ImageArchive.open(input).use { client.images().push(spooled, it.source(), compression) }
                         }
                     }
                     streamed.digest shouldBe image.root.digest
-                    withClue("spool files left") { tempDirectoryEntries().filter { it.startsWith("kirc-archive-") }.shouldBeEmpty() }
+                    withClue("spool files left") {
+                        (tempDirectoryEntries().filter { it.startsWith("kirc-archive-") } - spoolsBefore).shouldBeEmpty()
+                    }
                 }
                 Files.delete(file)
             }

@@ -61,6 +61,30 @@ public class SuspendingDockerDaemon private constructor(
     }
 
     /**
+     * Exports [reference] from [client] in Docker 25 format and streams it directly into the Docker daemon
+     * (`POST /images/load`), where it is tagged as [savedAs] instead of [reference] (like `docker pull` + `docker tag`,
+     * see [ExportOption.savedAs]), with [compression] compressing the whole tar stream sent to the daemon and
+     * [progress] running in the caller's coroutine context.
+     */
+    @Suppress("LongParameterList") // mirrors the core's options as parameters with defaults, like the other loads
+    public suspend fun load(
+        client: SuspendingRegistryClient,
+        reference: ImageReference,
+        savedAs: ImageReference,
+        platforms: PlatformFilter? = null,
+        compression: Compression = Compression.NONE,
+        progress: (suspend (ProgressEvent) -> Unit)? = null,
+    ): TransferResult = withProgress(progress) { listener ->
+        val options = buildList<ExportOption> {
+            platforms?.let(::add)
+            if (compression != Compression.NONE) add(compression)
+            add(ExportOption.savedAs(savedAs))
+            listener?.let { add(TransferOption.progress(it)) }
+        }.toTypedArray()
+        threads.onVirtualThread { blocking.load(client.blocking, reference, *options) }
+    }
+
+    /**
      * Exports [source] in Docker 25 format and streams it directly into the Docker daemon (`POST /images/load`),
      * with [compression] compressing the whole tar stream sent to the daemon and [progress] running in the caller's
      * coroutine context.

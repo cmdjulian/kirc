@@ -148,6 +148,7 @@ public class ImageFixture private constructor(
                 architecture = platform.architecture,
                 os = platform.os,
                 osVersion = platform.osVersion,
+                osFeatures = platform.osFeatures,
                 variant = platform.variant,
                 created = "1970-01-01T00:00:00Z",
                 config = configTransform(

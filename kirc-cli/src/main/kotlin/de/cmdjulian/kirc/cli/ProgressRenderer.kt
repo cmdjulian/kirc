@@ -1,15 +1,22 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
+import java.io.File
 import java.io.PrintStream
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Renders [ProgressEvent]s to [out]. On an interactive TTY (`console = true`), draws a throttled ANSI progress bar
+ * Renders [ProgressEvent]s to [out] (stderr). On an interactive TTY (`console = true`, by default whether stderr is a
+ * terminal, see [isStderrTerminal]), draws a throttled ANSI progress bar
  * per in-flight blob (at most [maxLiveLines] lines including a live footer with blob count, transferred bytes, and
  * phase spinner) and prints a finished blob once above them; when redirected (`console = false`), prints one line per
  * completed/existing/mounted blob.
@@ -17,12 +24,13 @@ import java.util.concurrent.atomic.AtomicLong
 @Suppress("LongParameterList") // rendering settings with defaults, passed by name
 internal class ProgressRenderer(
     private val quiet: Boolean,
-    private val console: Boolean = System.console() != null,
+    private val console: Boolean = isStderrTerminal(),
     private val out: PrintStream = System.err,
     private val maxLiveLines: Int = DEFAULT_MAX_LIVE_LINES,
     private val transferringLabel: String = "transferring...",
     private val finalizingLabel: String = "finalizing...",
     private val spinnerIntervalMs: Long = DEFAULT_SPINNER_INTERVAL_MS,
+    private val terminalWidth: () -> Int = ::detectTerminalWidth,
 ) : AutoCloseable {
     init {
         require(maxLiveLines >= 1) { "maxLiveLines must be at least 1" }
@@ -197,17 +205,29 @@ internal class ProgressRenderer(
                     if (!tickerRunning.get()) break
                 }
                 synchronized(lock) {
-                    if (!tickerRunning.get()) return@synchronized
-                    if (active.isNotEmpty()) {
-                        spinnerIndex = (spinnerIndex + 1) % SPINNER_FRAMES.size
-                        redraw(includeFooter = true)
-                    }
+                    if (tickerRunning.get()) tickLocked()
                 }
             }
         }, "kirc-progress-spinner")
         thread.isDaemon = true
         tickerThread = thread
         thread.start()
+    }
+
+    /**
+     * Advances the spinner and redraws the live area, as the spinner thread does every [spinnerIntervalMs] (tests
+     * without a spinner thread, `spinnerIntervalMs = 0`, call it to draw a frame deterministically).
+     */
+    internal fun tick() {
+        if (quiet || !console) return
+        synchronized(lock) { tickLocked() }
+    }
+
+    private fun tickLocked() {
+        if (active.isNotEmpty()) {
+            spinnerIndex = (spinnerIndex + 1) % SPINNER_FRAMES.size
+            redraw(includeFooter = true)
+        }
     }
 
     /**
@@ -222,6 +242,9 @@ internal class ProgressRenderer(
             cursorHidden = true
             ensureShutdownHookLocked()
         }
+        // a line wider than the terminal wraps into two rows, and the cursor-up below would then not reach the top
+        // of the previous frame: clip every line to the width minus one column
+        val maxColumns = terminalWidth().let { if (it > 1) it - 1 else Int.MAX_VALUE }
         val prev = drawnLines.get()
         if (prev > 0) {
             frame.append("\u001B[${prev}A\r")
@@ -232,16 +255,16 @@ internal class ProgressRenderer(
         val shown = if (entries.size <= liveBudget) entries.size else (liveBudget - 1).coerceAtLeast(0)
         var lines = 0
         for (state in entries.take(shown)) {
-            frame.append(formatLine(state)).append("\u001B[K\n")
+            frame.append(clip(formatLine(state), maxColumns)).append("\u001B[K\n")
             lines++
         }
         if (shown < entries.size) {
-            frame.append("  ... ").append(entries.size - shown).append(" more\u001B[K\n")
+            frame.append(clip("  ... ${entries.size - shown} more", maxColumns)).append("\u001B[K\n")
             lines++
         }
         if (footerLines > 0) {
             frame.append("\u001B[K\n")
-            frame.append(formatFooter(entries)).append("\u001B[K\n")
+            frame.append(clip(formatFooter(entries), maxColumns)).append("\u001B[K\n")
             lines += 2
         }
         if (lines < prev) {
@@ -295,6 +318,15 @@ internal class ProgressRenderer(
             error("unreachable")
         }
 
+        /** [line] cut to at most [maxColumns] code points (every character the renderer prints is one column wide). */
+        private fun clip(line: String, maxColumns: Int): String =
+            if (line.codePointCount(0, line.length) <= maxColumns) line else line.substring(0, line.offsetByCodePoints(0, maxColumns))
+
+        private val sizeTerminal: Terminal? by lazy { runCatching { Terminal() }.getOrNull() }
+
+        /** The width of the terminal (Mordant's detection: the terminal size, else `COLUMNS`, else 79 columns). */
+        private fun detectTerminalWidth(): Int = runCatching { sizeTerminal?.updateSize()?.width ?: 0 }.getOrDefault(0)
+
         private fun formatLine(state: BlobProgress): String {
             val status = state.status
             if (status != null) {
@@ -320,3 +352,31 @@ internal class ProgressRenderer(
         }
     }
 }
+
+/**
+ * Whether this process's stderr, where progress is written, is a terminal. [System.console] does not tell: it looks at
+ * stdin and stdout, so `kirc copy ... 2> copy.log` from an interactive shell would get live ANSI frames in the log.
+ *
+ * On Linux this reads where `/proc/self/fd/2` points to (a `/dev/pts/N` or `/dev/ttyN` device), elsewhere on Unix it
+ * asks `sh -c '[ -t 2 ]'` with stderr inherited; on Windows (neither available) it falls back to [System.console].
+ */
+internal fun isStderrTerminal(): Boolean {
+    val fd = Path.of("/proc/self/fd/2")
+    if (Files.exists(fd, LinkOption.NOFOLLOW_LINKS)) {
+        val target = runCatching { Files.readSymbolicLink(fd).toString() }.getOrNull() ?: return false
+        return target.startsWith("/dev/pts/") || target.startsWith("/dev/tty") || target == "/dev/console"
+    }
+    if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) return System.console() != null
+    return runCatching {
+        val process = ProcessBuilder("sh", "-c", "[ -t 2 ]")
+            .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.INHERIT)
+            .start()
+        val exited = process.waitFor(STDERR_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        if (!exited) process.destroyForcibly()
+        exited && process.exitValue() == 0
+    }.getOrDefault(false)
+}
+
+private const val STDERR_PROBE_TIMEOUT_SECONDS = 5L

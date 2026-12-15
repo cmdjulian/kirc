@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.docker
 
 import de.cmdjulian.kirc.CredentialsException
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.transport.saturatedNanos
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -190,7 +191,8 @@ public class CredentialHelper private constructor(builder: Builder) {
             throw CredentialsException("cannot start credential helper $executable: ${e.message}", e)
         }
         try {
-            val deadline = System.nanoTime() + timeout.toNanos()
+            // saturated: a timeout too large for nanoseconds is practically none (the deadline check below wraps safely)
+            val deadline = System.nanoTime() + timeout.saturatedNanos()
             Thread.ofVirtual().start {
                 try {
                     process.outputStream.use { it.write(input) }

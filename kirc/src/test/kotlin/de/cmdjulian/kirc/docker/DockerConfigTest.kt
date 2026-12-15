@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
@@ -51,14 +53,19 @@ class DockerConfigTest {
         "https://index.docker.io/v1, docker.io, true",
         "registry-1.docker.io, docker.io, true",
         "https://registry-1.docker.io/v2/, docker.io, true",
+        // a Docker Hub registry under any of its names, in any case, matches every Docker Hub key
+        "docker.io, registry-1.docker.io, true",
+        "https://index.docker.io/v1/, registry-1.docker.io, true",
+        "https://index.docker.io/v1/, Docker.io, true",
+        "docker.io, Index.Docker.io, true",
+        "registry-1.docker.io, REGISTRY-1.docker.io, true",
         // no match
         "https://index.docker.io/v1/, ghcr.io, false",
         "host:5000, host, false",
         "host, host:5000, false",
         "ftp://host:5000, host:5000, false",
         "ghcr.io, gcr.io, false",
-        "docker.io, registry-1.docker.io, false",
-        "https://index.docker.io/v1/, registry-1.docker.io, false",
+        "https://index.docker.io/v1/, docker.io.example.com, false",
     )
     fun `auths keys are matched exactly, then by host name`(key: String, registry: String, matches: Boolean) {
         val entry = configWithKey(key).authEntry(Registry(registry))
@@ -109,9 +116,28 @@ class DockerConfigTest {
     }
 
     @Test
+    fun `a login under any Docker Hub name is found and removed under every other one`() {
+        val names = listOf("docker.io", "Docker.io", "index.docker.io", "registry-1.docker.io", "https://index.docker.io/v1/")
+        val credentials = Credentials.Basic("user", "pass")
+
+        for (login in names) {
+            val config = DockerConfig.builder().auth(login, credentials).credHelper(login, "hub").build()
+            for (lookup in names.filterNot { it.startsWith("https://") }) {
+                config.authEntry(Registry(lookup))?.credentials() shouldBe credentials
+                config.credentialHelper(Registry(lookup)) shouldBe "hub"
+                val removed = config.toBuilder().removeAuth(lookup).build()
+                removed.authEntry(Registry(lookup)).shouldBeNull()
+                removed.auths.keys.shouldBeEmpty()
+            }
+        }
+    }
+
+    @Test
     fun `registry keys are like Docker's`() {
         DockerConfig.registryKey(Registry.DOCKER_HUB) shouldBe "https://index.docker.io/v1/"
         DockerConfig.registryKey(Registry("index.docker.io")) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("registry-1.docker.io")) shouldBe "https://index.docker.io/v1/"
+        DockerConfig.registryKey(Registry("Docker.io")) shouldBe "https://index.docker.io/v1/"
         DockerConfig.registryKey(Registry("localhost:5000")) shouldBe "localhost:5000"
         DockerConfig.registryKey(Registry("[::1]:5000")) shouldBe "[::1]:5000"
     }
@@ -352,7 +378,7 @@ class DockerConfigTest {
     }
 
     @Test
-    fun `toBuilder normalizes legacy keys, canonical keys win`() {
+    fun `toBuilder keeps legacy keys, added keys are normalized`() {
         val config = DockerConfig.parse(
             """{"auths":{
                  "https://index.docker.io/v1/":{"auth":"${b64("canonical:x")}"},
@@ -361,11 +387,15 @@ class DockerConfigTest {
                },"credHelpers":{"https://gcr.io":"gcloud"},"currentContext":"default"}""",
         )
 
-        val rewritten = config.toBuilder().removeAuth("nothing.io").extra("experimental", JsonPrimitive("enabled")).build()
+        val rewritten = config.toBuilder()
+            .removeAuth("nothing.io")
+            .auth("https://ghcr.io/v2/", "gh", "token")
+            .extra("experimental", JsonPrimitive("enabled"))
+            .build()
 
-        rewritten.auths.keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/", "quay.io")
-        rewritten.auths.getValue("https://index.docker.io/v1/").username shouldBe "canonical"
-        rewritten.credHelpers shouldBe mapOf("gcr.io" to "gcloud")
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("https://index.docker.io/v1/", "docker.io", "https://quay.io/v1/", "ghcr.io")
+        rewritten.authEntry(Registry.DOCKER_HUB)!!.username shouldBe "canonical"
+        rewritten.credHelpers shouldBe mapOf("https://gcr.io" to "gcloud")
         rewritten.extra.keys.toList().shouldContainExactly("currentContext", "experimental")
         val edited = rewritten.toBuilder().extra("auths", JsonPrimitive("ignored")).extra("currentContext", null).build()
         edited.extra.keys.shouldContainExactly("experimental")
@@ -377,9 +407,62 @@ class DockerConfigTest {
 
         val rewritten = config.toBuilder().build()
 
-        rewritten.auths.keys.shouldContainExactlyInAnyOrder("", "https://", "https://index.docker.io/v1/")
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("", "https://", "docker.io")
         rewritten.credHelpers shouldBe mapOf("" to "x")
         DockerConfig.parse(rewritten.toJson()) shouldBe rewritten
+    }
+
+    // V127: toBuilder collapsed podman's per-namespace keys (`quay.io/org-a`, `quay.io/org-b`) into one host key.
+    @Test
+    fun `toBuilder keeps every key as it is, so podman namespace keys survive a rewrite`() {
+        val config = DockerConfig.parse(
+            """{"auths":{
+                 "quay.io/org-a":{"auth":"${b64("robot-a:x")}"},
+                 "quay.io/org-b":{"auth":"${b64("robot-b:y")}"},
+                 "docker.io":{"auth":"${b64("podman:z")}"}
+               },"credHelpers":{"https://gcr.io":"gcloud","quay.io/org-a":"vault"}}""",
+        )
+
+        val rewritten = config.toBuilder().auth("https://ghcr.io/v2/", "gh", "token").build()
+
+        rewritten.auths.keys.shouldContainExactlyInAnyOrder("quay.io/org-a", "quay.io/org-b", "docker.io", "ghcr.io")
+        rewritten.auths.getValue("quay.io/org-a").username shouldBe "robot-a"
+        rewritten.auths.getValue("quay.io/org-b").username shouldBe "robot-b"
+        rewritten.credHelpers shouldBe mapOf("https://gcr.io" to "gcloud", "quay.io/org-a" to "vault")
+    }
+
+    // V130: removeAuth removed only the exact normalized key, while lookups match host names ignoring case.
+    @Test
+    fun `removeAuth removes every entry the lookup finds for the registry`() {
+        val config = DockerConfig.parse(
+            """{"auths":{
+                 "GHCR.io":{"auth":"${b64("upper:x")}"},
+                 "https://ghcr.io/v2/":{"auth":"${b64("legacy:x")}"},
+                 "gcr.io":{"auth":"${b64("other:x")}"},
+                 "docker.io":{"auth":"${b64("podman:x")}"},
+                 "Registry-1.Docker.io":{"auth":"${b64("api:x")}"},
+                 "https://index.docker.io/v1/":{"auth":"${b64("hub:x")}"}
+               }}""",
+        )
+
+        val withoutGhcr = config.toBuilder().removeAuth("ghcr.io").build()
+        withoutGhcr.authEntry(Registry("ghcr.io")).shouldBeNull()
+        withoutGhcr.auths.keys.shouldContainExactlyInAnyOrder("gcr.io", "docker.io", "Registry-1.Docker.io", "https://index.docker.io/v1/")
+
+        val withoutHub = config.toBuilder().removeAuth("https://index.docker.io/v1/").build()
+        withoutHub.authEntry(Registry.DOCKER_HUB).shouldBeNull()
+        withoutHub.auths.keys.shouldContainExactlyInAnyOrder("GHCR.io", "https://ghcr.io/v2/", "gcr.io")
+    }
+
+    // V126: removeAuth threw for keys without a host name, which toBuilder keeps, so `logout --all` could not clear them.
+    @Test
+    fun `removeAuth removes keys without host name instead of throwing`() {
+        val config = DockerConfig.parse("""{"auths":{"":{},"https://":{"auth":"${b64("u:p")}"},"ghcr.io":{}}}""")
+
+        val builder = config.toBuilder()
+        config.auths.keys.forEach(builder::removeAuth)
+
+        builder.build().auths.keys.shouldBeEmpty()
     }
 
     @Test
@@ -423,6 +506,35 @@ class DockerConfigTest {
         DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
         PosixFilePermissions.toString(Files.getPosixFilePermissions(real)) shouldBe "rw-r-----"
         Files.list(link.parent).use { it.count() } shouldBe 1
+    }
+
+    // V129: write followed one symbolic link only and replaced an intermediate link of a chain by a regular file.
+    @Test
+    fun `writing follows a chain of symbolic links to the real file`(@TempDir dir: Path) {
+        if (!dir.fileSystem.supportedFileAttributeViews().contains("posix")) return
+        val real = dir.resolve("dotfiles/docker/config.json")
+        DockerConfig.of("a.io", Credentials.Basic("a", "p")).write(real)
+        val middle = Files.createDirectories(dir.resolve("links")).resolve("config.json")
+        Files.createSymbolicLink(middle, Path.of("../dotfiles/docker/config.json"))
+        val link = Files.createDirectories(dir.resolve(".docker")).resolve("config.json")
+        Files.createSymbolicLink(link, Path.of("../links/config.json"))
+
+        DockerConfig.of("b.io", Credentials.Basic("b", "p")).write(link)
+
+        Files.isSymbolicLink(link).shouldBeTrue()
+        Files.isSymbolicLink(middle).shouldBeTrue()
+        DockerConfig.load(real).auths.keys.shouldContainExactly("b.io")
+    }
+
+    // V129: a link chain without end is an IOException after a bounded number of hops.
+    @Test
+    fun `writing through a symbolic link loop fails instead of spinning`(@TempDir dir: Path) {
+        val a = dir.resolve("a.json")
+        val b = dir.resolve("b.json")
+        Files.createSymbolicLink(a, b.fileName)
+        Files.createSymbolicLink(b, a.fileName)
+
+        shouldThrow<IOException> { DockerConfig.of("b.io", Credentials.Basic("b", "p")).write(a) }
     }
 
     // ------------------------------------------------------------------------------------------------- locations

@@ -339,6 +339,31 @@ class HttpExecutorTest {
     }
 
     @Test
+    fun `OCI error messages lose control characters and are capped like raw bodies`() {
+        val hostile = "x\\u001b]0;pwned\\u0007\\u009b2J\\nINFO fake log line"
+        val many = (1..500).joinToString(",") { """{"code":"C$it","message":"${"m".repeat(100)}"}""" }
+        server.handler = { exchange ->
+            when (exchange.requestURI.path) {
+                "/hostile" -> exchange.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN\u001b[2J","message":"$hostile"}]}""")
+                else -> exchange.json(404, """{"errors":[$many]}""")
+            }
+        }
+        val noRetries = executor(FAST.copy(maxAttempts = 1))
+
+        fun sendTo(path: String) = catchThrowable { noRetries.send(get(path)).close() }.shouldBeInstanceOf<NotFoundException>()
+
+        val hostileError = sendTo("/hostile")
+        hostileError.message.orEmpty().filter(Char::isISOControl) shouldBe ""
+        hostileError.message shouldContain "MANIFEST_UNKNOWN"
+        hostileError.message shouldContain "INFO fake log line"
+        // the structured errors keep the registry's text unchanged
+        hostileError.errors.single().message shouldBe "x\u001b]0;pwned\u0007\u009b2J\nINFO fake log line"
+        val manyError = sendTo("/many")
+        manyError.errors shouldHaveSize 500
+        manyError.message.orEmpty().length shouldBeLessThan 400
+    }
+
+    @Test
     fun `error bodies are read only up to the limit`() {
         val size = 64L * 1024 * 1024
         val written = AtomicInteger()

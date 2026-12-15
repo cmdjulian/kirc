@@ -21,7 +21,8 @@ Always prefer non-interactive, machine-readable flags:
 - `0`: Success.
 - `1`: Execution error (registry 401/403/404, I/O error, `--no-input` prompt guard, `dive --ci` threshold failure).
 - `2`: Usage / argument / flag error.
-- `130`: Interrupted (`SIGINT` / `SIGTERM`).
+- `130`: Interrupted by `SIGINT` (Ctrl+C); `143`: stopped by `SIGTERM` (`docker stop`, `timeout`, Kubernetes). With
+  `--json`, both write an `interrupted` error (its `exitCode` is always `130`).
 
 ## Structured JSON Errors
 

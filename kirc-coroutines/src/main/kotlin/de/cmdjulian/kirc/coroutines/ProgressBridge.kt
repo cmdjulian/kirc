@@ -10,8 +10,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.locks.ReentrantLock
-import kotlin.concurrent.withLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /** A suspending progress callback of the coroutine facade, see [SuspendingImageOperations]. */
 internal typealias SuspendingProgress = suspend (ProgressEvent) -> Unit
@@ -44,55 +44,57 @@ internal suspend fun <T> withProgress(progress: SuspendingProgress?, transfer: s
     }
 }
 
-/** The queue between the transfer threads ([onProgress]) and the delivering coroutine ([deliver]). */
+/**
+ * The queue between the transfer threads ([onProgress]) and the delivering coroutine ([deliver]). It takes no lock: a
+ * lock both sides share would make the coroutine wait for a transfer thread, blocking the caller's dispatcher thread.
+ */
 private class ProgressBridge : ProgressListener {
-    private val lock = ReentrantLock()
-
     /** Events in order; a [Pending] slot holds the latest PROGRESS of a blob until it is delivered. */
-    private val queue = ArrayDeque<Pending>()
+    private val queue = ConcurrentLinkedQueue<Pending>()
 
     /** The undelivered PROGRESS slot of each blob. */
-    private val progressSlots = HashMap<Digest, Pending>()
+    private val progressSlots = ConcurrentHashMap<Digest, Pending>()
     private val signal = Channel<Unit>(Channel.CONFLATED)
+
+    @Volatile
     private var closed = false
 
-    private class Pending(var event: ProgressEvent)
+    private class Pending(@Volatile var event: ProgressEvent)
 
     override fun onProgress(event: ProgressEvent) {
-        lock.withLock {
-            if (event.kind == ProgressEvent.Kind.PROGRESS) {
-                val slot = progressSlots[event.descriptor.digest]
-                if (slot != null) {
-                    slot.event = event
-                    return
-                }
-                Pending(event).also { progressSlots[event.descriptor.digest] = it }.let(queue::addLast)
-            } else {
-                queue.addLast(Pending(event))
+        if (event.kind == ProgressEvent.Kind.PROGRESS) {
+            // the slot of a blob is replaced or queued atomically, so an update never lands in a slot already delivered
+            progressSlots.compute(event.descriptor.digest) { _, slot ->
+                slot?.also { it.event = event } ?: Pending(event).also(queue::add)
             }
+        } else {
+            queue.add(Pending(event))
         }
         signal.trySend(Unit)
     }
 
     /** No more events will come; [deliver] returns once the queue is empty. */
     fun close() {
-        lock.withLock { closed = true }
+        closed = true
         signal.trySend(Unit)
     }
 
     suspend fun deliver(progress: SuspendingProgress) {
         while (true) {
             currentCoroutineContext().ensureActive()
-            val next = lock.withLock {
-                val pending = queue.removeFirstOrNull()
-                if (pending == null && closed) return
-                // a PROGRESS slot taken out of the queue gets no further updates: the next one queues anew
-                if (pending != null && pending.event.kind == ProgressEvent.Kind.PROGRESS) {
-                    progressSlots.remove(pending.event.descriptor.digest)
-                }
-                pending?.event
+            // read before polling: once closed, every event is queued, so an empty queue then stays empty
+            val done = closed
+            val pending = queue.poll()
+            if (pending == null) {
+                if (done) return
+                signal.receive()
+                continue
             }
-            if (next == null) signal.receive() else deliverOne(progress, next)
+            // a PROGRESS slot taken out of the queue gets no further updates once it left the map: the next one queues anew
+            if (pending.event.kind == ProgressEvent.Kind.PROGRESS) {
+                progressSlots.remove(pending.event.descriptor.digest, pending)
+            }
+            deliverOne(progress, pending.event)
         }
     }
 

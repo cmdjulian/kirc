@@ -131,7 +131,8 @@ public fun ImageOperations.copy(
  * @param compression the compression of the whole archive; `null` for [Compression.NONE]
  * @param platforms which platforms to export; `null` for this machine's
  * @param parallelism how many blobs are downloaded at once; `null` for default (3)
- * @param progress receives the progress of every blob, on the transfer thread
+ * @param progress receives the progress of every blob, on the transfer threads (several at once; one thread only with
+ *   `parallelism = 1`)
  */
 public fun ImageOperations.export(
     reference: ImageReference,

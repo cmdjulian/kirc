@@ -28,8 +28,9 @@ release:
     tagName: "v{{projectVersion}}"
     releaseName: "v{{projectVersion}}"
     skipTag: true
-    # the release always exists already (published by hand, or created with generated notes by the monthly workflow):
-    # only attach the assets and keep its notes and prerelease flag (overwrite would delete and recreate it, empty)
+    # a release published by hand exists already: only attach the assets and keep its notes and prerelease flag
+    # (overwrite would delete and recreate it, empty). The monthly release has only its tag: release.yml adds
+    # `draft: true` below skipTag, JReleaser creates it as a draft with the assets, and release.yml publishes it then
     overwrite: false
     update:
       enabled: true

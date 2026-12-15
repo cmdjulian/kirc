@@ -17,13 +17,15 @@ import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Platform
 import kotlinx.coroutines.asCoroutineDispatcher
-import kotlinx.coroutines.withContext
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
-internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
+/** `kirc dive`; [progressRenderer] creates the download progress renderer of a registry image (replaceable in tests). */
+internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
+    CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions()
@@ -66,7 +68,7 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdin) | alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
         || docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
     """.trimMargin()
 
@@ -111,26 +113,30 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
         when (val target = parseImageLocation(targetRaw)) {
             is ImageLocation.RegistryRefLoc -> {
                 withDiveTempDirectory { tempDir ->
-                    val renderer = ProgressRenderer(effectiveQuiet)
-                    createClient(auth, tls.verifyTls).use { client ->
-                        val resolved = if (selectedPlatform != null) {
-                            client.images().resolve(target.reference, selectedPlatform)
-                        } else {
-                            client.images().resolve(target.reference)
+                    // use: a failed pull stops the spinner and shows the cursor before the error is printed
+                    progressRenderer(effectiveQuiet).use { renderer ->
+                        createClient(auth, tls, listOf(target.reference.registry), maxParallel = parallelism).use { client ->
+                            val resolved = if (selectedPlatform != null) {
+                                client.images().resolve(target.reference, selectedPlatform)
+                            } else {
+                                client.images().resolve(target.reference)
+                            }
+                            // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
+                            // the image resolve() chose and no other platform's layers are downloaded
+                            val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
+                            val result = client.images().pull(
+                                digestRef,
+                                tempDir,
+                                platforms = PlatformFilter.all(),
+                                parallelism = parallelism,
+                                progress = renderer::onEvent,
+                            )
+                            renderer.finish("pulled", result)
                         }
-                        // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
-                        // the image resolve() chose and no other platform's layers are downloaded
-                        val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
-                        val result = client.images().pull(
-                            digestRef,
-                            tempDir,
-                            platforms = PlatformFilter.all(),
-                            parallelism = parallelism,
-                            progress = renderer::onEvent,
-                        )
-                        renderer.finish("pulled", result)
                     }
-                    analyzeOciLayout(targetRaw, tempDir, null, selectedPlatform, parallelism, limits)
+                    // resolve() already matched --platform (against the index entry, or the config of a single manifest);
+                    // checking the config again would reject e.g. an arm/v6 entry whose config has no variant
+                    analyzeOciLayout(targetRaw, tempDir, null, null, parallelism, limits)
                 }
             }
 
@@ -147,37 +153,40 @@ internal class DiveCommand : CoreSuspendingCliktCommand(name = "dive") {
             }
 
             is ImageLocation.DockerDaemonLoc -> {
-                Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-daemon-", 0).factory())
-                    .asCoroutineDispatcher()
-                    .use { virtualDispatcher ->
-                        withContext(virtualDispatcher) {
-                            DockerDaemon.connect().use { daemon ->
-                                analyzeOwnedImageSource(
-                                    targetRaw,
-                                    daemon.source(target.reference),
-                                    target.reference,
-                                    selectedPlatform,
-                                    parallelism,
-                                    limits,
-                                )
-                            }
-                        }
-                    }
+                val source = openInterruptibly("kirc-dive-daemon-") {
+                    DockerDaemon.connect().use { daemon -> daemon.source(target.reference) }
+                }
+                analyzeOwnedImageSource(targetRaw, source, target.reference, selectedPlatform, parallelism, limits)
             }
         }
 
     private suspend fun loadArchiveAnalysis(path: Path, tag: String?, selectedPlatform: Platform?): DiveAnalysis {
-        val archive = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("kirc-dive-archive-", 0).factory())
-            .asCoroutineDispatcher()
-            .use { virtualDispatcher ->
-                withContext(virtualDispatcher) {
-                    openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
-                }
-            }
+        val archive = openInterruptibly("kirc-dive-archive-") {
+            openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
+        }
         return archive.use {
             val img = if (tag != null) it.image(tag) else it.image()
             analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism, limits)
         }
+    }
+
+    /**
+     * Runs the blocking [open] (spooling a `docker save` stream or a piped archive) on a virtual thread that a cancel
+     * (Ctrl+C, SIGTERM) interrupts, so the spool is deleted before the JVM halts. A result that a cancel discards is
+     * closed.
+     */
+    private suspend fun <T : AutoCloseable> openInterruptibly(threadName: String, open: () -> T): T {
+        val opened = AtomicReference<T>()
+        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(threadName, 0).factory())
+            .asCoroutineDispatcher()
+            .use { virtualDispatcher ->
+                try {
+                    runInterruptibly(virtualDispatcher) { open().also(opened::set) }
+                } catch (e: Throwable) {
+                    opened.get()?.close()
+                    throw e
+                }
+            }
     }
 
     private fun printCiSummary(analysis: DiveAnalysis): Boolean {

@@ -187,6 +187,17 @@ jobs:
           pattern: kirc-*
           path: build/distributions
           merge-multiple: true
+      # A release published by hand (release event) exists already and JReleaser only attaches the assets. The monthly
+      # release (workflow_call) created only the tag: JReleaser creates the release as a draft (the lookup by tag does
+      # not see drafts, so it cannot be created earlier) and uploads the assets, and the last step publishes it, so
+      # releases/latest never points to a release without assets
+      - name: Configure a draft release (monthly release)
+        if: ${{ inputs.tag_name != '' }}
+        shell: bash
+        run: |
+          mkdir -p build
+          sed 's/^    skipTag: true$/&\n    draft: true/' config/jreleaser/jreleaser.yml > build/jreleaser-draft.yml
+          grep -q '^    draft: true$' build/jreleaser-draft.yml
       - name: Run JReleaser
         uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
         with:
@@ -194,7 +205,9 @@ jobs:
           # the config lives in config/jreleaser; --basedir keeps its paths (build/..., the template directory)
           # relative to the repository root. It must be absolute: with `.` the Maven Central POM check fails with
           # "Unexpected error" (Rules for publishing to Maven Central were not met)
-          arguments: full-release --config-file config/jreleaser/jreleaser.yml --basedir ${{ github.workspace }}
+          arguments: >-
+            full-release --basedir ${{ github.workspace }}
+            --config-file ${{ inputs.tag_name != '' && 'build/jreleaser-draft.yml' || 'config/jreleaser/jreleaser.yml' }}
         env:
           JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
           # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
@@ -208,6 +221,14 @@ jobs:
           JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
           JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
           JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
+      - name: Publish the draft release (monthly release)
+        if: ${{ inputs.tag_name != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag_name }}
+        run: |
+          notes="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "$TAG" --notes "$notes"
 
   container:
     # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables

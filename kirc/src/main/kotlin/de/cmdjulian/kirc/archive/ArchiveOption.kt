@@ -18,6 +18,10 @@ public sealed interface ArchiveOption {
         /**
          * The largest zstd window ([bytes], at least 1 KiB) accepted when decompressing the archive or a layer; a
          * frame asking for more is rejected before memory is allocated for it. Default 128 MiB, like `zstd -d`.
+         * Independent of this limit, the decoder decodes compressed blocks only for a frame window descriptor of at
+         * most 8 MiB: frames that announce more (`zstd --long`, `--ultra`) fail with a
+         * [de.cmdjulian.kirc.CorruptArchiveException] saying so. Single-segment frames, whose window is their content
+         * size, are not affected.
          */
         @JvmStatic
         public fun maxZstdWindow(bytes: Long): ArchiveOption {
@@ -27,7 +31,9 @@ public sealed interface ArchiveOption {
 
         /**
          * How many [bytes] of JSON (manifests, configs, `manifest.json`, …) a compressed archive may keep in memory
-         * after its first read; default 64 MiB. Uncompressed archives read them from the file when needed.
+         * after its first read; default 64 MiB. Uncompressed archives read them from the file when needed. A
+         * compressed stream given to `ImageArchive.open(InputStream)` is bounded too: the JSON read from its
+         * decompressed spool file counts against this limit.
          */
         @JvmStatic
         public fun maxMetadata(bytes: Long): ArchiveOption {

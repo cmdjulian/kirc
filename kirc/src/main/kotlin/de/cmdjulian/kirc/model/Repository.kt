@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.model
 
+import de.cmdjulian.kirc.InvalidReferenceException
+
 /**
  * The repository path of an image reference, without the registry, e.g. `library/ubuntu` or `cmdjulian/kirc`.
  *
@@ -23,6 +25,23 @@ public class Repository(public val path: String) {
     override fun hashCode(): Int = path.hashCode()
 
     override fun toString(): String = path
+}
+
+/**
+ * [repository] on [registry]: a single component repository on Docker Hub gets the `library/` prefix.
+ *
+ * @throws InvalidReferenceException if the prefixed path is longer than [ReferenceGrammar.NAME_TOTAL_LENGTH_MAX]
+ */
+internal fun normalizedRepository(registry: Registry, repository: Repository): Repository {
+    if (!registry.isDockerHub || '/' in repository.path) return repository
+    val path = "library/${repository.path}"
+    if (path.length > ReferenceGrammar.NAME_TOTAL_LENGTH_MAX) {
+        throw InvalidReferenceException(
+            "$registry/${repository.path}",
+            "repository name must not be more than ${ReferenceGrammar.NAME_TOTAL_LENGTH_MAX} characters",
+        )
+    }
+    return Repository(path)
 }
 
 /**

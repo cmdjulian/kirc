@@ -13,11 +13,11 @@ import de.cmdjulian.kirc.InvalidReferenceException
  *
  * @property registry the registry
  * @property repository the repository path, e.g. `library/ubuntu`
+ * @throws InvalidReferenceException if the repository with the `library/` prefix is longer than 255 characters
  */
 public class RepositoryRef(registry: Registry, repository: Repository) {
     public val registry: Registry = registry
-    public val repository: Repository =
-        if (registry.isDockerHub && '/' !in repository.path) Repository("library/${repository.path}") else repository
+    public val repository: Repository = normalizedRepository(registry, repository)
 
     /** A reference to [tag] in this repository. */
     public fun withTag(tag: Tag): ImageReference = ImageReference(registry, repository, tag, null)

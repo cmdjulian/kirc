@@ -50,13 +50,20 @@ internal object Protocol {
     }
 
     /**
-     * Resolves a `Location` or `Link` target [value] against the URI of the request it answered.
+     * Resolves a `Location` or `Link` target [value] against the URI of the request it answered, by RFC 3986 rules:
+     * unlike [URI.resolve] (RFC 2396), a reference of only a query keeps the whole path of [base].
      *
      * @throws NetworkException if [value] is not a valid http(s) URI reference
      */
     fun resolve(base: URI, value: String): URI {
         val resolved = try {
-            base.resolve(URI(value.trim()))
+            val reference = URI(value.trim())
+            if (isQueryOnly(reference)) {
+                val fragment = reference.rawFragment?.let { "#$it" }.orEmpty()
+                URI("${base.scheme}://${base.rawAuthority}${base.rawPath.orEmpty()}?${reference.rawQuery}$fragment")
+            } else {
+                base.resolve(reference)
+            }
         } catch (e: URISyntaxException) {
             throw NetworkException("invalid location from ${base.host}: ${e.message}", e)
         } catch (e: IllegalArgumentException) {
@@ -67,6 +74,10 @@ internal object Protocol {
         }
         return resolved
     }
+
+    /** Whether [reference] is only a query (and maybe a fragment): no scheme, no authority, an empty path. */
+    private fun isQueryOnly(reference: URI): Boolean =
+        reference.scheme == null && reference.rawAuthority == null && reference.rawPath.isNullOrEmpty() && reference.rawQuery != null
 
     /** [uri] with `name=value` appended to its query, keeping all existing parameters. */
     fun withQueryParameter(uri: URI, name: String, value: String): URI {
@@ -100,9 +111,9 @@ internal object Protocol {
     fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8)
 
     /**
-     * The upload offset a `Range: 0-<end>` header of an upload response confirms: `end + 1`. `0-0` is ambiguous
-     * (distribution sends it for empty uploads too), it means 0 unless [atLeast] says the registry has at least one
-     * byte. Returns `null` if the header is missing or malformed.
+     * The upload offset a `Range: 0-<end>` header of an upload response confirms: `end + 1`, saturated at
+     * [Long.MAX_VALUE]. `0-0` is ambiguous (distribution sends it for empty uploads too), it means 0 unless [atLeast]
+     * says the registry has at least one byte. Returns `null` if the header is missing or malformed.
      */
     fun uploadOffset(range: String?, atLeast: Long): Long? {
         val value = range?.trim()?.removePrefix("bytes=") ?: return null
@@ -111,7 +122,8 @@ internal object Protocol {
         val end = value.substring(separator + 1).toLongOrNull() ?: return null
         if (end < 0) return 0
         if (end == 0L && atLeast <= 0) return 0
-        return end + 1
+        // saturates instead of overflowing to a negative offset; callers reject an offset beyond the blob
+        return if (end == Long.MAX_VALUE) Long.MAX_VALUE else end + 1
     }
 
     /** The media type of a `Content-Type` header without parameters, `null` if absent or empty. */

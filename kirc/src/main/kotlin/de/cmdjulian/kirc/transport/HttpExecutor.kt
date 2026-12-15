@@ -12,15 +12,21 @@ import de.cmdjulian.kirc.UnexpectedStatusException
 import de.cmdjulian.kirc.auth.Authorizer
 import de.cmdjulian.kirc.auth.Scope
 import de.cmdjulian.kirc.kircLogger
+import de.cmdjulian.kirc.model.ErrorDetail
 import de.cmdjulian.kirc.model.ErrorResponse
 import de.cmdjulian.kirc.model.Registry
 import io.github.oshai.kotlinlogging.KLogger
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.net.ConnectException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.UnknownHostException
@@ -143,8 +149,11 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     /**
      * Maps an error [response] to the matching [RegistryException], reading at most [HttpSettings.errorBodyLimit]
      * bytes of its body for the OCI error codes. Closes [response].
+     *
+     * @param redact keep only error codes (OCI codes or the OAuth2 `error` code), never the messages or the raw body:
+     *   for services that may echo the submitted secrets, like a token service
      */
-    fun errorOf(request: HttpRequest, response: HttpResponse): RegistryException {
+    fun errorOf(request: HttpRequest, response: HttpResponse, redact: Boolean = false): RegistryException {
         val body = response.use {
             try {
                 it.body.readNBytes(settings.errorBodyLimit)
@@ -154,16 +163,20 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
                 ByteArray(0)
             }
         }
-        val errors = ErrorResponse.parseOrNull(body)?.errors.orEmpty()
+        val parsed = ErrorResponse.parseOrNull(body)?.errors.orEmpty()
+        val errors = if (redact) parsed.map { ErrorDetail(it.code) } else parsed
         val status = response.status
         val message = buildString {
             append(request).append(": ").append(status)
+            // the registry's text is untrusted: strip control characters (terminal escapes, forged log lines) and cap it
             if (errors.isNotEmpty()) {
                 append(": ").append(
-                    errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() },
+                    errorSummary(errors.joinToString("; ") { err -> err.code.value + err.message?.let { ": $it" }.orEmpty() }),
                 )
+            } else if (redact) {
+                oauthErrorCode(body)?.let { append(": ").append(it) }
             } else if (body.isNotEmpty()) {
-                append(": ").append(body.decodeToString().take(200).map { if (it.isISOControl()) ' ' else it }.joinToString("").trim())
+                append(": ").append(errorSummary(body.decodeToString()))
             }
         }
         return when (status) {
@@ -173,6 +186,11 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
             429 -> RateLimitedException(message, status, errors, retryAfter(response.headers))
             else -> UnexpectedStatusException(message, status, errors)
         }
+    }
+
+    private fun errorSummary(text: String): String {
+        val clean = text.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim()
+        return if (clean.length > ERROR_SUMMARY_LIMIT) clean.take(ERROR_SUMMARY_LIMIT).trimEnd() + "…" else clean
     }
 
     private fun shouldHandleUnauthorized(status: Int, sameOrigin: Boolean, authRetried: Boolean): Boolean =
@@ -225,7 +243,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         val timeout = settings.responseTimeout?.takeIf { watchdog != null }
         val outcome = AtomicReference<Result<HttpResponse>>()
         val done = CountDownLatch(1)
-        val pending = PendingExchange(timeout?.toNanos() ?: Long.MAX_VALUE) { exchange ->
+        val pending = PendingExchange(timeout?.saturatedNanos() ?: Long.MAX_VALUE) { exchange ->
             val body = if (timeout != null) tracked(request.body, exchange) else request.body
             outcome.set(runCatching { transport.execute(HttpRequest(request.method, request.uri, request.headers, body)) })
             done.countDown()
@@ -416,7 +434,12 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
      * @throws IllegalStateException if the executor is closed
      */
     private fun watched(request: HttpRequest, response: HttpResponse): HttpResponse {
-        val body = ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        val body = try {
+            ResponseBodyStream(response.body, request.toString(), watchdog, settings.idleTimeout, openBodies::remove)
+        } catch (e: RuntimeException) {
+            response.close()
+            throw e
+        }
         openBodies.add(body)
         // close() may have run between the add and here; it either aborted the body already or we do it now
         if (closed.get()) {
@@ -464,13 +487,33 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
     }
 
     internal companion object {
+        private val OAUTH_ERROR_CODE = Regex("[A-Za-z0-9_.-]{1,64}")
+
+        /** The OAuth2 `error` code of an error [body] (RFC 6749 section 5.2), if it has a plain one. */
+        private fun oauthErrorCode(body: ByteArray): String? {
+            val json = try {
+                Json.parseToJsonElement(body.decodeToString()) as? JsonObject
+            } catch (_: SerializationException) {
+                null
+            }
+            val error = json?.get("error") as? JsonPrimitive
+            return error?.takeIf { it.isString }?.content?.takeIf(OAUTH_ERROR_CODE::matches)
+        }
+
+        // a SocketTimeoutException is an InterruptedIOException but no cancel: it is the source's own failure
         private inline fun <T> recorded(failure: AtomicReference<IOException>, block: () -> T): T = try {
             block()
-        } catch (e: InterruptedIOException) {
-            throw e
         } catch (e: ClosedByInterruptException) {
             throw e
+        } catch (e: SocketTimeoutException) {
+            record(failure, e)
+        } catch (e: InterruptedIOException) {
+            throw e
         } catch (e: IOException) {
+            record(failure, e)
+        }
+
+        private fun record(failure: AtomicReference<IOException>, e: IOException): Nothing {
             if (!Thread.currentThread().isInterrupted) failure.compareAndSet(null, e)
             throw e
         }
@@ -481,6 +524,7 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private const val DISCARD_LIMIT = 64 * 1024
         private const val BYTES_TRACKING_THRESHOLD = 64 * 1024
+        private const val ERROR_SUMMARY_LIMIT = 200
 
         /** Reads a little of the body so the connection can be reused, then closes it. */
         fun discard(response: HttpResponse) {

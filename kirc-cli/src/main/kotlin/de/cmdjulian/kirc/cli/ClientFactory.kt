@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.coroutines.suspending
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.transport.JdkHttpTransport
 import java.nio.file.Path
 
@@ -27,16 +28,22 @@ internal class AuthOptions(prefix: String = "") :
     val noCreds: Boolean by option("--${prefix}no-creds", help = "Do not use credentials").flag()
     val authfile: Path? by option("--${prefix}authfile", help = "Path to Docker/containers auth file").path()
 
-    fun resolveProvider(fallbackAuthfile: Path? = null): CredentialProvider {
+    /** Whether any explicit credential option (`--creds`, `--username`, `--password`) or `--no-creds` was given. */
+    val isExplicit: Boolean get() = noCreds || creds != null || username != null || password != null
+
+    /**
+     * The credentials of these options. Explicit credentials (`--creds`, `--username`, `--password`) are bound to
+     * [registry]: every other registry gets the auth file chain, so a password meant for one registry is never sent
+     * to another one the client talks to (e.g. the source of a cross-registry copy or its token realm). Without
+     * [registry] they apply to every registry.
+     */
+    fun resolveProvider(fallbackAuthfile: Path? = null, registry: Registry? = null): CredentialProvider {
         if (noCreds) return CredentialProvider.anonymous()
-        val explicit = parseExplicitCredentials()
-        if (explicit != null) return CredentialProvider { explicit }
         val file = authfile ?: fallbackAuthfile
-        return if (file != null) {
-            CredentialProvider.fromDockerConfig(file)
-        } else {
-            CredentialProvider.dockerConfig()
-        }
+        val chain = if (file != null) CredentialProvider.fromDockerConfig(file) else CredentialProvider.dockerConfig()
+        val explicit = parseExplicitCredentials() ?: return chain
+        if (registry == null) return CredentialProvider.of(explicit)
+        return CredentialProvider { if (it == registry) explicit else chain.credentials(it) }
     }
 
     private fun parseExplicitCredentials(): Credentials? {
@@ -59,19 +66,20 @@ internal class TlsOptions(prefix: String = "") :
     OptionGroup(
         name = if (prefix.isEmpty()) "TLS" else "${prefix.removeSuffix("-").replaceFirstChar(Char::uppercase)} TLS",
     ) {
-    private val insecure: Boolean by option(
+    val insecure: Boolean by option(
         "--${prefix}insecure",
         help = "Allow HTTP or skip TLS certificate verification",
     ).flag()
-
-    val verifyTls: Boolean get() = !insecure
 }
 
 internal class PlatformOptions : OptionGroup(name = "Platform") {
-    val platforms: List<String> by option(
+    private val rawPlatforms: List<String> by option(
         "--platform",
-        help = "Target platform (os/arch[/variant]); repeat to select multiple (default: current platform)",
+        help = "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: current platform)",
     ).multiple()
+
+    /** The `--platform` values, comma separated values split into one entry each. */
+    val platforms: List<String> get() = rawPlatforms.flatMap { it.split(',') }.map(String::trim).filter(String::isNotEmpty)
 
     fun toFilter(all: Boolean = false): PlatformFilter {
         if (all) {
@@ -94,12 +102,72 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
     private fun parsePlatform(value: String): Platform = Platform.parseOrNull(value) ?: throw UsageError("invalid platform: $value")
 }
 
-internal fun createClient(auth: AuthOptions, tlsVerify: Boolean, fallbackAuthfile: Path? = null): SuspendingRegistryClient =
-    RegistryClient {
-        credentials {
-            provider(auth.resolveProvider(fallbackAuthfile))
+/**
+ * Creates the client for [registries]; with [tls] insecure they may be reached over plain HTTP, see [registryClient].
+ * [maxParallel] is the command's `-j/--parallelism`, see [registryClient].
+ */
+internal fun createClient(
+    auth: AuthOptions,
+    tls: TlsOptions,
+    registries: Collection<Registry>,
+    fallbackAuthfile: Path? = null,
+    maxParallel: Int? = null,
+): SuspendingRegistryClient = registryClient(auth.resolveProvider(fallbackAuthfile), tls.insecure, registries, maxParallel)
+
+/**
+ * Creates a client using [credentials]. With [insecure] (`--insecure`) every one of [registries] is marked insecure,
+ * so plain `http` is tried after `https` failed, and TLS certificates are not verified. [maxParallel] is the command's
+ * `-j/--parallelism`: the library clamps the parallelism of each transfer to the client's `maxParallelTransfers`
+ * (5 by default), so the client gets the command's value.
+ */
+internal fun registryClient(
+    credentials: CredentialProvider,
+    insecure: Boolean,
+    registries: Collection<Registry>,
+    maxParallel: Int? = null,
+): SuspendingRegistryClient = RegistryClient {
+    credentials {
+        provider(credentials)
+    }
+    if (maxParallel != null) {
+        if (maxParallel < 1) throw UsageError("--parallelism must be at least 1")
+        transfers { this.maxParallel = maxParallel }
+    }
+    if (insecure) {
+        hosts {
+            registries.forEach(::insecure)
         }
-        if (!tlsVerify) {
-            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+        transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
+    }
+}.suspending()
+
+/**
+ * The credentials of a command that reads source images and writes the result to one destination registry
+ * (`index create`, `mutate`). The unprefixed [auth] options apply to the destination only; `--dest-*` win over them.
+ * `--src-*` apply to the source registry. Explicit credentials are bound to their registry, so a password is never
+ * sent to another registry the command talks to: without `--src-*`, a source on the destination registry gets the
+ * destination credentials and any other registry the auth file chain (`--authfile` or the Docker config).
+ */
+internal class SourceDestinationAuth(private val auth: AuthOptions, private val srcAuth: AuthOptions, private val destAuth: AuthOptions) {
+    private val fallbackAuthfile: Path? get() = destAuth.authfile ?: auth.authfile
+
+    /** The credentials for the [destination] registry, the auth file chain for other registries. */
+    fun destination(destination: Registry): CredentialProvider =
+        (if (destAuth.isExplicit) destAuth else auth).resolveProvider(fallbackAuthfile, destination)
+
+    /** The credentials for the [sources] read for a result pushed to [destination]. */
+    fun source(sources: Collection<Registry>, destination: Registry): CredentialProvider {
+        val registries = sources.distinct()
+        if (srcAuth.isExplicit) {
+            if (!srcAuth.noCreds && registries.size > 1) {
+                throw UsageError(
+                    "--src-creds, --src-username and --src-password need all sources on one registry, got ${registries.joinToString()}",
+                )
+            }
+            return srcAuth.resolveProvider(auth.authfile, registries.singleOrNull())
         }
-    }.suspending()
+        val destinationProvider = destination(destination)
+        val chain = srcAuth.resolveProvider(auth.authfile)
+        return CredentialProvider { if (it == destination) destinationProvider.credentials(it) else chain.credentials(it) }
+    }
+}

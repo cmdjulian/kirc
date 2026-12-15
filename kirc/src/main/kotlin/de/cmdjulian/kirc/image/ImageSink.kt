@@ -42,7 +42,9 @@ public interface ImageSink {
          * touches nothing, so a failing pull of a missing reference leaves no directory behind). Blobs it has already are
          * not downloaded again; blobs are written to temporary files first and moved into place once verified.
          * [finish] adds the image to `index.json` with the annotations `io.containerd.image.name` (the full
-         * reference) and `org.opencontainers.image.ref.name` (the tag), replacing an entry of the same name. Pulls
+         * reference) and `org.opencontainers.image.ref.name` (the tag), replacing an entry of the same full name. Images
+         * of several repositories with the same tag are all kept; their tag alone is then ambiguous, so they are read
+         * back by full name (see [ImageSource.ociLayout]). Pulls
          * into the same directory may run concurrently within one JVM; other processes must not write it meanwhile.
          */
         @JvmStatic

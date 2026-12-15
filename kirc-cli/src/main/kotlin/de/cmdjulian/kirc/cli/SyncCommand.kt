@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Path
 
@@ -71,7 +72,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private suspend fun syncWithRenderer(filter: PlatformFilter?, renderer: ProgressRenderer, isJson: Boolean): SyncOutput {
         val srcRepo = parseRepo(sourceRaw.removePrefix("docker://"))
 
-        createClient(srcAuth, srcTls.verifyTls, authfile).use { srcClient ->
+        createClient(srcAuth, srcTls, listOf(srcRepo.registry), authfile, maxParallel = parallelism).use { srcClient ->
             val tagPattern = tagRegexRaw?.let {
                 @Suppress("SwallowedException")
                 try {
@@ -85,7 +86,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             if (dryRun) {
                 val entries = tags.map { tag ->
                     val srcRef = srcRepo.withTag(Tag(tag)).toString()
-                    val destRef = "$destinationRaw:$tag"
+                    val destRef = destinationOf(tag)
                     if (!isJson) {
                         println("DRY-RUN: would sync $srcRef -> $destRef")
                     }
@@ -96,8 +97,8 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             val synced = ArrayList<SyncTagEntry>(tags.size)
             when (destTransport) {
                 "docker" -> {
-                    val destRepo = parseRepo(destinationRaw.removePrefix("docker://"))
-                    createClient(destAuth, destTls.verifyTls, authfile).use { destClient ->
+                    val destRepo = destinationRepository()
+                    createClient(destAuth, destTls, listOf(destRepo.registry), authfile, maxParallel = parallelism).use { destClient ->
                         for (tagName in tags) {
                             val t = Tag(tagName)
                             val srcRef = srcRepo.withTag(t)
@@ -125,11 +126,10 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
                 }
 
                 "oci" -> {
-                    val baseDir = Path.of(destinationRaw)
                     for (tagName in tags) {
                         val t = Tag(tagName)
                         val srcRef = srcRepo.withTag(t)
-                        val targetDir = baseDir.resolve(tagName)
+                        val targetDir = ociDestination(tagName)
                         val result = srcClient.images().pull(
                             srcRef,
                             targetDir,
@@ -154,4 +154,16 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             return SyncOutput(source = sourceRaw, destination = destinationRaw, dryRun = false, tags = synced)
         }
     }
+
+    /** Where tag [tag] is synced to, as the real sync reports it, so a dry run names the same destinations. */
+    private fun destinationOf(tag: String): String = when (destTransport) {
+        "docker" -> destinationRepository().withTag(Tag(tag)).toString()
+        "oci" -> ociDestination(tag).toString()
+        else -> throw UsageError("unsupported --dest transport: $destTransport")
+    }
+
+    private fun destinationRepository(): RepositoryRef = parseRepo(destinationRaw.removePrefix("docker://"))
+
+    /** One OCI layout per tag below the destination directory. */
+    private fun ociDestination(tag: String): Path = Path.of(destinationRaw).resolve(tag)
 }

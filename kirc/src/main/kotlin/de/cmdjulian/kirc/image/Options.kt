@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.InvalidReferenceException
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Registry
@@ -21,7 +22,7 @@ import de.cmdjulian.kirc.model.Tag
  * - [TransferOption.progress]: receives the progress of every blob
  *
  * ```kotlin
- * images.pull("busybox:1.37.0", target, PlatformFilter.all(), TransferOption.parallelism(4))
+ * images.pull(ImageReference.parse("busybox:1.37.0"), target, PlatformFilter.all(), TransferOption.parallelism(4))
  * ```
  */
 public sealed interface PullOption
@@ -115,6 +116,9 @@ public sealed interface ExportOption {
         /**
          * Writes [reference] into the archive's `manifest.json` (`RepoTags`), `repositories`, and `index.json`
          * annotations while still pulling from the source reference. Only valid when exporting a single image.
+         *
+         * @throws IllegalArgumentException if [reference]'s name does not parse back to it (a registry like `registry`,
+         *   see [ImageReference])
          */
         @JvmStatic
         public fun savedAs(reference: ImageReference): ExportOption = SavedAs(reference)
@@ -124,6 +128,9 @@ public sealed interface ExportOption {
          * pulling from the source reference: `RepoTags` and `repositories` get the familiar name (`team/app:1`, `app:1`),
          * the `index.json` annotation the name Docker loads it as (`docker.io/team/app:1`, `docker.io/library/app:1`).
          * Without tag and digest the tag is `latest`. Only valid when exporting a single image.
+         *
+         * @throws InvalidReferenceException if a single component [reference] is too long for Docker Hub's `library/`
+         *   prefix (more than 255 characters with it)
          */
         @JvmStatic
         public fun savedAs(reference: RelativeReference): ExportOption = SavedAs(reference)
@@ -189,7 +196,9 @@ internal class DestinationClient(val client: RegistryClient) : CopyOption {
 }
 
 internal class SavedAs private constructor(val familiarName: String, val fullName: String, val tag: Tag?) : ExportOption {
-    constructor(reference: ImageReference) : this(reference.familiarName, reference.toString(), reference.tag)
+    constructor(reference: ImageReference) : this(reference.familiarName, reference.toString(), reference.tag) {
+        reference.requireSavableName()
+    }
 
     // like `docker save` of a local image: Docker files a registry-less name under Docker Hub, and the containerd image
     // store names the image after the fully qualified `io.containerd.image.name`, so it is written qualified

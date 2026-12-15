@@ -98,7 +98,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             }
             val headers = Headers.builder()
             response.headers().map().forEach { (name, values) ->
-                if (!name.startsWith(':')) values.forEach { headers.add(name, it) }
+                // a value no request could carry is dropped rather than failing the whole response
+                if (!name.startsWith(':')) values.filter(::isHeaderValue).forEach { headers.add(name, it) }
             }
             // The body is null when the proxy refused a CONNECT tunnel (e.g. 407); the response is the proxy's then.
             val body = response.body() ?: InputStream.nullInputStream()
@@ -204,19 +205,26 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         }
     }
 
-    /** Aborts running exchanges and releases all clients and their threads. */
+    /**
+     * Rejects later exchanges, then aborts the running ones and releases all clients and their threads without waiting:
+     * that happens on a virtual thread, as a caller may be a thread that must not block, such as a coroutine dispatcher
+     * or a Reactor scheduler.
+     */
     override fun close() {
         val toClose = lock.withLock {
             closed = true
             slots.also { slots = emptyList() }
         }
-        toClose.forEach { it.client.shutdownNow() }
-        try {
-            toClose.forEach { it.client.awaitTermination(Duration.ofSeconds(5)) }
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        // even shutdownNow waits, for a lock of the client's selector thread
+        Thread.ofVirtual().name("kirc-transport-close").start {
+            toClose.forEach { it.client.shutdownNow() }
+            try {
+                toClose.forEach { it.client.awaitTermination(Duration.ofSeconds(5)) }
+            } catch (_: InterruptedException) {
+                // nothing else to wait for: the executor is shut down below either way
+            }
+            executor.shutdownNow()
         }
-        executor.shutdownNow()
     }
 
     /**

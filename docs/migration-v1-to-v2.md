@@ -162,7 +162,10 @@ The registry comes from the reference. To reach a registry at a different addres
 with `http://`), configure `RegistryHosts`: `RegistryHosts.builder().endpoint("registry.example.com",
 URI("http://10.0.0.5:5000"))` or `.insecure("registry.example.com")` (https without verification, then http, like the
 Docker daemon; `localhost` and `127.0.0.1` are insecure by default). `tmpPath` is gone: pulls write into the target,
-exports stream, and only `ImageArchive.open(InputStream)` spools to `java.io.tmpdir`.
+and temporary files go to `java.io.tmpdir`. Exports with parallelism above 1 (the default, 3) prefetch up to 512 MiB of
+blobs into owner-only spool files there; `TransferOption.parallelism(1)` streams every blob without temporary files.
+`ImageArchive.open(InputStream)` and images streamed from the Docker daemon spool the archive there too. To use another
+volume, set `java.io.tmpdir`.
 
 ## Behavioural changes
 
@@ -270,13 +273,14 @@ class KircJacksonModule : SimpleModule("kirc") {
 ```
 
 The same pattern works for `Registry` (`Registry(text)` / `value`), `Digest` (`Digest.parse` / `toString`) and
-`Platform` (`Platform.parse` / `format()`).
+`Platform` (`Platform.parse` / `formatAll()`; `format()` drops the OS version and features, and a platform without an
+os or architecture does not round-trip, see `Platform.formatAll`).
 
 ## Common migration recipes
 
 | 1.x pattern | 2.0 |
 |---|---|
-| A factory-built client per registry, with `url`, `skipTlsVerify` and `timeout` | one `RegistryClient` for all registries: `credentials(host, Credentials.basic(…))` per registry, `JdkHttpTransport.builder().insecureSkipTlsVerify(…).connectTimeout(…)`, `RegistryHosts` for non-default endpoints; make it a long-lived (singleton) object and `close()` it on shutdown |
+| A factory-built client per registry, with `url`, `skipTlsVerify` and `timeout` | one `RegistryClient` for all registries: one `credentials(CredentialProvider.of(mapOf(Registry(host) to Credentials.basic(…), …)))` (each `credentials(…)` call replaces the one before; `CredentialProvider.chain` adds `dockerConfig()` etc.), `JdkHttpTransport.builder().insecureSkipTlsVerify(…).connectTimeout(…)`, `RegistryHosts` for non-default endpoints; make it a long-lived (singleton) object and `close()` it on shutdown |
 | Gzip an uploaded archive yourself, then `client.upload(repo, ref, tar)` | `client.images().push(reference, archivePath)`: the `Path` is read in place, gzip and zstd are detected, uncompressed layers are gzip-compressed on push |
 | Return `client.download(repo, ref)` as a download (e.g. an HTTP response body) | stream into the response: `client.images().export(reference, outputStream)` (e.g. Spring's `StreamingResponseBody`), or export to a temporary `Path` |
 | Read labels or the tag of an uploaded archive with `ImageExtractor(path, isGzipped).metadata(platform)` | `ImageArchive.open(path).use { it.metadata(platform) }`: `repoTags`, `config.parsed.config?.labels`; catch `PlatformNotFoundException`, `CorruptArchiveException` |

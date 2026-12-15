@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.client
 import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.InvalidManifestException
+import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.NotFoundException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.UnexpectedStatusException
@@ -217,6 +218,54 @@ class RegistryClientTest {
 
         client.catalog(registry).shouldContainExactly("a/b", "c", "d")
         client.catalogPage(registry, 5).last shouldBe "c"
+    }
+
+    @Test
+    fun `a query-only next link keeps the path of the page`() {
+        route("GET", "/v2/foo/bar/tags/list") { exchange ->
+            when (exchange.requestURI.rawQuery) {
+                null -> exchange.json(200, """{"name":"foo/bar","tags":["a"]}""", "Link" to "<?n=1&last=a>; rel=\"next\"")
+                "n=1&last=a" -> exchange.json(200, """{"name":"foo/bar","tags":["b"]}""")
+                else -> exchange.respond(400)
+            }
+        }
+
+        client.tags(repository).shouldContainExactly("a", "b")
+        Protocol.resolve(URI("https://h/v2/r/tags/list"), "?n=1&last=y") shouldBe URI("https://h/v2/r/tags/list?n=1&last=y")
+        Protocol.resolve(URI("https://h/v2/r/tags/list?n=1"), "?last=y#f") shouldBe URI("https://h/v2/r/tags/list?last=y#f")
+        Protocol.resolve(URI("https://h/v2/r/tags/list"), "list2?x=1") shouldBe URI("https://h/v2/r/tags/list2?x=1")
+    }
+
+    @Test
+    fun `tags stop with an error when a registry sends more items than a list may hold`() {
+        val pageSize = 100_000
+        route("GET", "/v2/foo/bar/tags/list") { exchange ->
+            val page = Protocol.queryParameter(exchange.requestURI, "page")?.toInt() ?: 0
+            val tags = (0 until pageSize).joinToString(",") { "\"t${page}x$it\"" }
+            // a Link that changes on every page: the seen-URI check never stops it
+            val next = if (page < 12) arrayOf("Link" to "</v2/foo/bar/tags/list?page=${page + 1}>; rel=\"next\"") else emptyArray()
+            exchange.json(200, """{"name":"foo/bar","tags":[$tags]}""", *next)
+        }
+
+        shouldThrow<UnexpectedStatusException> { client.tags(repository) }.message shouldContain "too many"
+        requests("GET", "/v2/foo/bar/tags/list").size shouldBe 11
+    }
+
+    @Test
+    fun `referrers stop on an empty page even if its Link changes every time`() {
+        val path = "/v2/foo/bar/referrers/$manifestDigest"
+        val count = AtomicInteger()
+        route("GET", path) { exchange ->
+            val n = count.incrementAndGet()
+            if (n > 50) {
+                exchange.respond(500)
+            } else {
+                exchange.respond(200, index(), "Content-Type" to MediaTypes.OCI_INDEX, "Link" to "<$path?page=$n>; rel=\"next\"")
+            }
+        }
+
+        client.referrers(repository, manifestDigest).shouldBeEmpty()
+        requests("GET", path) shouldHaveSize 1
     }
 
     @Test
@@ -457,6 +506,17 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a blob is downloaded to a target with a long valid file name`(@TempDir dir: Path) {
+        // V136: 250 bytes is a valid name (NAME_MAX 255), its temporary file must be too
+        route("GET", blobPath(blobDigest)) { it.respond(200, blobContent) }
+        val target = dir.resolve("b".repeat(250))
+
+        client.blob(repository, blobDigest, target) shouldBe blobContent.size.toLong()
+
+        Files.readAllBytes(target) shouldBe blobContent
+    }
+
+    @Test
     fun `a negative expected blob size is treated as unknown`() {
         route("GET", blobPath(blobDigest)) { exchange ->
             // length 0 makes the server stream the body chunked, without Content-Length
@@ -521,6 +581,81 @@ class RegistryClientTest {
         client.blobRange(repository, blobDigest, 100, 50).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(100, 150)
         client.blobRange(repository, blobDigest, 1000).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(1000, blobContent.size)
         requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=100-149", "bytes=1000-")
+    }
+
+    @Test
+    fun `a blob range longer than the rest of the blob reads to its end`() {
+        // like registry:2 / S3 storage: a malformed range is answered with 416
+        route("GET", blobPath(blobDigest)) { exchange ->
+            val match = Regex("bytes=(\\d+)-(\\d*)").matchEntire(exchange.requestHeaders.getFirst("Range").orEmpty())
+            if (match == null) {
+                exchange.respond(416, "", "Content-Range" to "bytes */${blobContent.size}")
+            } else {
+                val start = match.groupValues[1].toInt()
+                val last = match.groupValues[2].toLongOrNull()?.coerceAtMost(blobContent.size - 1L)?.toInt() ?: (blobContent.size - 1)
+                exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
+                exchange.respond(206, blobContent.copyOfRange(start, last + 1))
+            }
+        }
+
+        client.blobRange(repository, blobDigest, 10, Long.MAX_VALUE).use { it.readAllBytes() } shouldBe
+            blobContent.copyOfRange(10, blobContent.size)
+        client.blobRange(repository, blobDigest, 0, Long.MAX_VALUE).use { it.readAllBytes() } shouldBe blobContent
+        requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.shouldContainExactly("bytes=10-", "bytes=0-${Long.MAX_VALUE - 1}")
+    }
+
+    /** A registry or CDN that answers every range with at most [cap] bytes, as RFC 9110 allows for a 206. */
+    private fun cappedRanges(cap: Int) = route("GET", blobPath(blobDigest)) { exchange ->
+        val range = exchange.requestHeaders.getFirst("Range")
+        if (range == null) {
+            exchange.respond(200, blobContent)
+        } else {
+            val [start, end] = range.removePrefix("bytes=").split('-')
+            val last = minOf(end.toIntOrNull() ?: (blobContent.size - 1), start.toInt() + cap - 1)
+            exchange.responseHeaders.add("Content-Range", "bytes $start-$last/${blobContent.size}")
+            exchange.respond(206, blobContent.copyOfRange(start.toInt(), last + 1))
+        }
+    }
+
+    @Test
+    fun `a blob range answered with shorter partial responses requests the rest`() {
+        cappedRanges(30_000)
+
+        client.blobRange(repository, blobDigest, 500).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(500, blobContent.size)
+        client.blobRange(repository, blobDigest, 100, 50_000).use { it.readAllBytes() } shouldBe blobContent.copyOfRange(100, 50_100)
+        requests("GET", blobPath(blobDigest)).map { it.headers["Range"] }.take(3)
+            .shouldContainExactly("bytes=500-", "bytes=30500-", "bytes=60500-")
+    }
+
+    @Test
+    fun `a resumed download answered with a shorter partial response requests the rest`() {
+        val first = AtomicInteger()
+        cappedRanges(30_000)
+        val capped = routes.getValue("GET ${blobPath(blobDigest)}")
+        route("GET", blobPath(blobDigest)) { exchange ->
+            if (first.getAndIncrement() == 0) {
+                exchange.sendResponseHeaders(200, blobContent.size.toLong())
+                exchange.responseBody.write(blobContent, 0, 1000)
+                exchange.responseBody.flush()
+                // closing the exchange before the announced length breaks the connection
+            } else {
+                capped(exchange)
+            }
+        }
+
+        client { maxAttempts(2) }.blob(repository, blobDigest).use { it.readAllBytes() } shouldBe blobContent
+    }
+
+    @Test
+    fun `a partial response that ends before its Content-Range end is a network error`() {
+        route("GET", blobPath(blobDigest)) { exchange ->
+            exchange.responseHeaders.add("Content-Range", "bytes 100-${blobContent.size - 1}/${blobContent.size}")
+            // the body is announced (chunked) without a length, so only Content-Range tells it is short
+            exchange.sendResponseHeaders(206, 0)
+            exchange.responseBody.use { it.write(blobContent, 100, 1000) }
+        }
+
+        shouldThrow<NetworkException> { client.blobRange(repository, blobDigest, 100).use { it.readAllBytes() } }
     }
 
     @Test
@@ -807,6 +942,35 @@ class RegistryClientTest {
         }
         server.requests.map { it.method }.shouldNotContain("PUT") shouldContain "DELETE"
         uploads.sessions.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a failed upload cancels the session of the last Location`() {
+        route("POST", "/v2/foo/bar/blobs/uploads/") { it.respond(202, "", "Location" to "/upload/first", "Range" to "0-0") }
+        route("PATCH", "/upload/first") {
+            val size = it.requestBody.readAllBytes().size
+            it.respond(202, "", "Location" to "/upload/moved?token=abc", "Range" to "0-${size - 1}")
+        }
+        route("PATCH", "/upload/moved") {
+            it.requestBody.readAllBytes()
+            it.respond(500)
+        }
+        route("DELETE", "/upload/first") { it.respond(404) }
+        route("DELETE", "/upload/moved") { it.respond(204) }
+
+        // streamed: the digest of the content is not the one declared
+        shouldThrow<DigestMismatchException> {
+            client.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(Random.nextBytes(1000)) }, null, Digest.of(byteArrayOf(1))))
+        }
+        requests("DELETE", "/upload/moved").single().uri.rawQuery shouldBe "token=abc"
+        requests("DELETE", "/upload/first").shouldBeEmpty()
+
+        // chunked: the second chunk fails
+        shouldThrow<UnexpectedStatusException> {
+            client { chunkSize(500) }.pushBlob(repository, BlobSource.of({ ByteArrayInputStream(ByteArray(1000)) }, 1000, null))
+        }
+        requests("DELETE", "/upload/moved") shouldHaveSize 2
+        requests("DELETE", "/upload/first").shouldBeEmpty()
     }
 
     @Test

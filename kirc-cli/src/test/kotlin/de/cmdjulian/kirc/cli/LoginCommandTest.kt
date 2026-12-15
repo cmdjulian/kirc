@@ -11,6 +11,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -195,6 +196,49 @@ class LoginCommandTest {
 
         Files.readString(dir.resolve("bin/stored")) shouldContain "\"Username\":\"bob\""
         DockerConfig.load(file).auths.keys.shouldBeEmpty()
+    }
+
+    // V105: a login into a credential helper left the old plaintext password in auths.
+    @Test
+    fun `a login into a credential helper removes the plaintext entry of the registry`(@TempDir dir: Path) {
+        val file = authfile(dir, """{"auths": {"reg.example": {"auth": "dTpvbGQ="}, "other.example": {}}, "credsStore": "fake"}""")
+        val helper = CredentialHelper.builder("fake").searchPath(writeHelper(dir).toString()).build()
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+
+        runBlocking {
+            LoginCommand({ helper }, FakeIo(terminal = false, stdin = "pw"), registry::verify)
+                .parse(listOf("--authfile", file.toString(), "-u", "bob", "reg.example"))
+        }
+
+        Files.readString(dir.resolve("bin/stored")) shouldContain "\"Username\":\"bob\""
+        DockerConfig.load(file).auths.keys.toList().shouldContainExactly("other.example")
+    }
+
+    // V108: `https://host` and `https://index.docker.io/v1/` were rejected as usage errors, unlike docker login.
+    @Test
+    fun `registry URLs are accepted like docker login`(@TempDir dir: Path) {
+        val file = authfile(dir)
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "https://index.docker.io/v1/")
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "https://reg.example/v2/")
+
+        DockerConfig.load(file).auths.keys.toList() shouldContainExactlyInAnyOrder listOf(DockerConfig.DOCKER_HUB_KEY, "reg.example")
+    }
+
+    // V128: Docker Hub aliases were stored under the Hub key, but looked up under their own name.
+    @Test
+    fun `Docker Hub aliases log in to Docker Hub`(@TempDir dir: Path) {
+        val file = authfile(dir)
+        val registry = FakeRegistry(valid = Credentials.basic("bob", "pw"))
+        login(FakeIo(terminal = false, stdin = "pw"), registry, "--authfile", file.toString(), "-u", "bob", "registry-1.docker.io")
+        val io = FakeIo()
+
+        login(io, registry, "--authfile", file.toString(), "Docker.io")
+
+        io.prompts.shouldBeEmpty()
+        io.stdout.shouldContainExactly("Authenticating with existing credentials... [Username: bob]", "Login Succeeded")
+        DockerConfig.load(file).auths.keys.toList().shouldContainExactly(DockerConfig.DOCKER_HUB_KEY)
     }
 
     private fun writeHelper(dir: Path): Path {
