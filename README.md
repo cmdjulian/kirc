@@ -95,6 +95,38 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 - **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
 - **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` on `SIGINT`, `143` on `SIGTERM`).
 - **Agent skill**: `kirc skill install` detects your coding agents (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, `.agents/skills`) and installs the [kirc skill](.agents/skills/kirc/SKILL.md) of this kirc version for them, for your user or one project, as one shared copy with symlinks or as copies. Non-interactive: `kirc skill install --all-detected --yes` (or `--agent claude --scope project --mode copy`); `kirc skill uninstall` removes it again.
+- **MCP server**: `kirc mcp` serves the same operations as tools over the Model Context Protocol, see below.
+
+### Use with AI Agents (MCP)
+
+`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns the same structured result as the `--json` receipt plus a short text summary, and is annotated as read-only or destructive. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
+
+- **`--read-only`** exposes only the tools that never change anything.
+- **Credentials** come from the Docker config and credential helpers, as for every other command (`kirc login` first). There are no login tools, and tools never take passwords.
+- **stdout carries only the protocol**. Logs go to stderr. Archives cannot be read from stdin or written to stdout (`-`) while serving.
+
+```shell
+claude mcp add kirc -- kirc mcp                     # Claude Code
+claude mcp add kirc-ro -- kirc mcp --read-only      # Claude Code, read-only tools only
+```
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) and other clients that use `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "kirc": { "command": "kirc", "args": ["mcp"] }
+  }
+}
+```
+
+OpenAI Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.kirc]
+command = "kirc"
+args = ["mcp"]
+```
 
 ### Install
 

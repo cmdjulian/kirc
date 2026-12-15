@@ -59,6 +59,11 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
 | `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
 | `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
+| `kirc mcp [--read-only]` | Serve these operations as MCP tools over stdio (see below) | JSON-RPC on stdout, logs on stderr |
+
+## MCP Server
+
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out: `inspect`, `list`, `dive`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
 

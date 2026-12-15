@@ -17,6 +17,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `kirc skill uninstall` removes the kirc skill entries (never other skills or other files), `kirc skill show`
   prints the skill
 - `.agents/skills/kirc/SKILL.md` is the one copy of the agent skill; `docs/SKILL.md` is a symlink to it
+- `kirc mcp` serves the CLI operations as Model Context Protocol tools over stdio (official MCP Kotlin SDK, works in
+  the native binary): `inspect`, `list`, `dive`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`,
+  `index_create`, with JSON Schemas, read-only/destructive annotations, structured results equal to the `--json`
+  receipts, progress notifications, cancellation and structured error results. `--read-only` exposes only the
+  read-only tools. Credentials come from the Docker config and credential helpers; there are no login tools. stdout
+  carries only JSON-RPC, logs go to stderr
 
 ### Changed
 
