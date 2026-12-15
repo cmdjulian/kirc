@@ -11,6 +11,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -52,6 +53,23 @@ class InspectCommandTest {
         }
     }
 
+    @Test
+    fun `inspect --raw of a multi-platform tag prints the index that --digest names, and the platform manifest with --platform`(): Unit =
+        runBlocking {
+            MockRegistry().use { registry ->
+                val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+                val image = "${registry.authority}/app:v1"
+
+                val digest = captureStdout { InspectCommand().parse(listOf("--digest", "--insecure", image)) }
+                val raw = captureStdout { InspectCommand().parse(listOf("--raw", "--insecure", image)) }
+                digest shouldBe index.toString()
+                Digest.of(raw.encodeToByteArray()) shouldBe index
+
+                val arm = captureStdout { InspectCommand().parse(listOf("--raw", "--insecure", "--platform", "linux/arm64", image)) }
+                Digest.of(arm.encodeToByteArray()) shouldBe manifests.getValue(ARM64)
+            }
+        }
+
     /** Pushes an SBOM artifact manifest with [config] to `app` and returns its digest. */
     private fun artifact(registry: MockRegistry, config: Descriptor): Digest {
         val sbom = """{"spdxVersion":"SPDX-2.3"}""".encodeToByteArray()
@@ -62,6 +80,37 @@ class InspectCommandTest {
             layers = listOf(Descriptor("application/spdx+json", registry.putBlob("app", sbom), sbom.size.toLong())),
         ).encode()
         return registry.putManifest("app", MediaTypes.OCI_MANIFEST, manifest)
+    }
+
+    /**
+     * Pushes one single-layer image per platform of [platforms] and an index of them as [repo]:[tag]; returns the index
+     * digest and the manifest digest of each platform.
+     */
+    private fun seedIndex(
+        registry: MockRegistry,
+        repo: String,
+        tag: String,
+        platforms: List<Platform>,
+    ): Pair<Digest, Map<Platform, Digest>> {
+        val descriptors = platforms.associateWith { platform ->
+            val layer = ByteArrayOutputStream().also { raw ->
+                GZIPOutputStream(raw).use { it.write("layer-$platform".encodeToByteArray()) }
+            }.toByteArray()
+            val config = ImageConfig(architecture = platform.architecture, os = platform.os, variant = platform.variant).encode()
+            val manifest = ImageManifest(
+                mediaType = MediaTypes.OCI_MANIFEST,
+                config = Descriptor(MediaTypes.OCI_CONFIG, registry.putBlob(repo, config), config.size.toLong()),
+                layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, registry.putBlob(repo, layer), layer.size.toLong())),
+            ).encode()
+            Descriptor(
+                MediaTypes.OCI_MANIFEST,
+                registry.putManifest(repo, MediaTypes.OCI_MANIFEST, manifest),
+                manifest.size.toLong(),
+                platform = platform,
+            )
+        }
+        val index = ImageIndex(MediaTypes.OCI_INDEX, descriptors.values.toList()).encode()
+        return registry.putManifest(repo, MediaTypes.OCI_INDEX, index, tag) to descriptors.mapValues { it.value.digest }
     }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {
@@ -78,5 +127,7 @@ class InspectCommandTest {
 
     private companion object {
         const val MAX_SIZE = ManifestResponse.MAX_SIZE
+        val AMD64 = Platform("linux", "amd64")
+        val ARM64 = Platform("linux", "arm64")
     }
 }

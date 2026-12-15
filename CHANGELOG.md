@@ -42,6 +42,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   with a fixed format; they used to be parsed as registry references, so `docker-archive:out.tar` pushed to Docker Hub
 - `kirc dive`, `inspect` and `copy` read an archive from a pipe or device path, e.g. a process substitution
   `kirc dive <(docker save alpine)`, instead of failing with `local archive or path not found: /dev/fd/63`
+- `kirc inspect --raw` of a multi-platform image prints the index, whose digest `--digest` prints, like
+  `skopeo inspect --raw`; with `--platform` it prints that platform's manifest. It used to print the manifest of the
+  current platform
 
 ## [2.0.0-RC7]
 

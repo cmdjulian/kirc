@@ -30,9 +30,16 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val platform by PlatformOptions()
     private val jsonOutput: Boolean by option("--json", help = "Output Skopeo-compatible JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain key-value lines").flag()
-    private val raw: Boolean by option("--raw", help = "Output raw manifest JSON").flag()
+    private val raw: Boolean by option(
+        "--raw",
+        help = "Output the raw JSON of the manifest the image points to (the index of a multi-platform image; with --platform, " +
+            "that platform's manifest)",
+    ).flag()
     private val configOnly: Boolean by option("--config", help = "Output raw image configuration JSON").flag()
-    private val digestOnly: Boolean by option("--digest", help = "Print only the manifest sha256 digest").flag()
+    private val digestOnly: Boolean by option(
+        "--digest",
+        help = "Print only the digest of the manifest the image points to (the index of a multi-platform image)",
+    ).flag()
     private val referrersOnly: Boolean by option("--referrers", help = "List OCI 1.1 referrers and BuildKit attestations").flag()
     private val noTags: Boolean by option("-n", "--no-tags", help = "Do not list repository tags").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
@@ -71,6 +78,11 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             val directImageManifest = directManifest?.parsed as? ImageManifest
             if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
                 renderDirectAttestation(client, target.reference, directManifest, directImageManifest, effectiveJson)
+                return
+            }
+            if (raw && selected == null) {
+                // the manifest the reference points to, like skopeo: the index of a multi-platform image
+                println((directManifest ?: client.manifest(target.reference)).text())
                 return
             }
             val resolved = if (selected != null) {
