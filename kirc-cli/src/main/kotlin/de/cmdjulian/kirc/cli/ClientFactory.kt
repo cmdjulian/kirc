@@ -72,10 +72,11 @@ internal class TlsOptions(prefix: String = "") :
     ).flag()
 }
 
-internal class PlatformOptions : OptionGroup(name = "Platform") {
+/** The `--platform` option; [default] is what the help names as the selection without `--platform`. */
+internal class PlatformOptions(default: String = "current platform") : OptionGroup(name = "Platform") {
     private val rawPlatforms: List<String> by option(
         "--platform",
-        help = "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: current platform)",
+        help = "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: $default)",
     ).multiple()
 
     /** The `--platform` values, comma separated values split into one entry each. */

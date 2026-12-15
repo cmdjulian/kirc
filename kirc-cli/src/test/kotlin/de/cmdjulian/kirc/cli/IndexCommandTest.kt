@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.docker.DockerConfig
@@ -18,6 +19,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
@@ -197,6 +199,15 @@ class IndexCommandTest {
 
             createdIndex(registry).manifests shouldBe listOf(amd64, arm64, attestation)
         }
+    }
+
+    @Test
+    fun `index create --platform help names all platforms as the default`(): Unit = runBlocking {
+        val help = shouldThrow<PrintHelpMessage> { IndexCommand().parse(listOf("create", "--help")) }
+            .context.shouldNotBeNull().command.getFormattedHelp().orEmpty().replace(Regex("\\s+"), " ")
+
+        help shouldContain "(default: all platforms)"
+        help shouldNotContain "current platform"
     }
 
     private fun createdIndex(registry: MiniRegistry): ImageIndex {

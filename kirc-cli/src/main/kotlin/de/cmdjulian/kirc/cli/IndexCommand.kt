@@ -33,7 +33,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions(default = "all platforms")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
     private val destinationRaw: String by argument("DESTINATION", help = "Destination index reference")
