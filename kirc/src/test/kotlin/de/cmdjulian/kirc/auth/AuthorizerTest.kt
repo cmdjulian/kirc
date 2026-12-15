@@ -32,6 +32,7 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import java.net.URI
 import java.net.URLDecoder
 import java.time.Clock
 import java.time.Duration
@@ -479,6 +480,80 @@ class AuthorizerTest {
         asked.get() shouldBe 2
         mock.tokenRequests shouldHaveSize 2
         server.requests(path = "/v2/a/manifests/latest").shouldBeEmpty()
+    }
+
+    @Test
+    fun `a retry with credentials provided again does not join a token fetch made with the rejected ones`() {
+        // W56: B's token fetch is rejected; before B asks for the credentials again, A (which read the old credentials
+        // before they were forgotten) starts a fetch with them. B's retry must send the new credentials, not wait for A.
+        val pingHeld = CountDownLatch(1)
+        val releasePing = CountDownLatch(1)
+        val oldFetchHeld = CountDownLatch(1)
+        val newFetchSent = CountDownLatch(1)
+        val oldFetches = AtomicInteger()
+        server.handler = { exchange ->
+            when (exchange.requestURI.path) {
+                "/v2/" -> {
+                    if (exchange.requestHeaders.getFirst("Host").orEmpty().startsWith("localhost")) {
+                        pingHeld.countDown()
+                        releasePing.await(30, TimeUnit.SECONDS)
+                    }
+                    exchange.respond(401, "", "WWW-Authenticate" to bearer())
+                }
+
+                "/token" -> if (exchange.requestHeaders.getFirst("Authorization") == basicHeader("user", "new")) {
+                    newFetchSent.countDown()
+                    exchange.json(200, """{"token":"good"}""")
+                } else {
+                    if (oldFetches.incrementAndGet() == 2) {
+                        oldFetchHeld.countDown()
+                        // held until B sent its own fetch with the new credentials (or long enough for B to join it)
+                        newFetchSent.await(5, TimeUnit.SECONDS)
+                    }
+                    exchange.respond(401, "")
+                }
+
+                else -> exchange.respond(404)
+            }
+        }
+        val asked = AtomicInteger()
+        val inProvider = CountDownLatch(1)
+        val releaseProvider = CountDownLatch(1)
+        val authorizer = Authorizer(http, {
+            if (asked.incrementAndGet() == 1) {
+                Credentials.Basic("user", "old")
+            } else {
+                inProvider.countDown()
+                releaseProvider.await(30, TimeUnit.SECONDS)
+                Credentials.Basic("user", "new")
+            }
+        }, clock = clock)
+        val scopes = setOf(Scope.pull("a"))
+        val pool = Executors.newCachedThreadPool()
+        try {
+            // A reads the old credentials, then waits for its ping on another origin of the same registry
+            val a = pool.submit<HttpRequest> {
+                authorizer.authorize(HttpRequest("GET", URI("http://localhost:${server.port}/v2/a/manifests/latest")), registry, scopes)
+            }
+            pingHeld.await(30, TimeUnit.SECONDS).shouldBeTrue()
+            // B's fetch with the old credentials is rejected; B forgets them and asks the provider again
+            val b =
+                pool.submit<HttpRequest> {
+                    authorizer.authorize(HttpRequest("GET", server.uri("/v2/a/manifests/latest")), registry, scopes)
+                }
+            inProvider.await(30, TimeUnit.SECONDS).shouldBeTrue()
+            // now A starts its fetch with the old credentials it read before they were forgotten
+            releasePing.countDown()
+            oldFetchHeld.await(30, TimeUnit.SECONDS).shouldBeTrue()
+            releaseProvider.countDown()
+
+            b.get(30, TimeUnit.SECONDS).headers["Authorization"] shouldBe "Bearer good"
+            a.get(30, TimeUnit.SECONDS).headers["Authorization"] shouldBe "Bearer good"
+        } finally {
+            releasePing.countDown()
+            releaseProvider.countDown()
+            pool.shutdownNow()
+        }
     }
 
     @Test
