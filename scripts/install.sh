@@ -155,7 +155,8 @@ has_provenance() {
 }
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+NEW_BIN=""
+trap 'rm -rf "$TMP_DIR"; [ -z "$NEW_BIN" ] || rm -f "$NEW_BIN"' EXIT INT TERM
 
 resolve_download_url() {
   if [ -n "$VERSION" ]; then
@@ -249,14 +250,19 @@ if command -v gh >/dev/null 2>&1 && has_provenance "$TAG"; then
   fi
 fi
 
-chmod 0755 "$BIN_TMP"
-mv -f "$BIN_TMP" "$DEST"
-
-echo "Installed kirc to $DEST"
-if ! "$DEST" version; then
-  echo "kirc install: $DEST does not run on this system (see the error above); use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
+# try the new binary next to its destination (not in TMP_DIR, which may be mounted noexec) before it replaces the
+# installed kirc: one that cannot start on this system leaves the old kirc in place
+NEW_BIN="$INSTALL_DIR/.kirc.new.$$"
+mv -f "$BIN_TMP" "$NEW_BIN"
+chmod 0755 "$NEW_BIN"
+if ! "$NEW_BIN" version; then
+  echo "kirc install: $ASSET does not run on this system (see the error above), $DEST is left unchanged; use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
   exit 1
 fi
+mv -f "$NEW_BIN" "$DEST"
+NEW_BIN=""
+
+echo "Installed kirc to $DEST"
 
 case ":${PATH:-}:" in
   *":$INSTALL_DIR:"*) ;;

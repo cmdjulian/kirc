@@ -4,6 +4,7 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -204,5 +205,21 @@ class InstallScriptTest {
 
         result.exitCode shouldNotBe 0
         result.output shouldContain "does not run"
+    }
+
+    @Test
+    fun `keeps the installed kirc when the new binary does not run`(@TempDir root: Path) {
+        val env = env(root)
+        Files.createDirectories(env.installDir)
+        executable(env.installed, "#!/bin/sh\necho 'kirc 1.0.0'\n")
+        publish(env, "kirc-linux-amd64", body = "echo 'kirc: not found' >&2; exit 127")
+
+        val result = run(env)
+
+        result.exitCode shouldNotBe 0
+        result.output shouldContain "does not run"
+        result.output shouldNotContain "Installed kirc to"
+        Files.readString(env.installed) shouldContain "kirc 1.0.0"
+        Files.list(env.installDir).use { files -> files.map { it.fileName.toString() }.toList() } shouldBe listOf("kirc")
     }
 }
