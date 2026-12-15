@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.archive
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.archive.ArchiveBuilder.Saved
 import de.cmdjulian.kirc.image.Compression
+import de.cmdjulian.kirc.image.CorruptZstd
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
@@ -31,5 +32,17 @@ class CorruptZstdArchiveTest {
     @Test
     fun `a corrupt zstd archive stream throws CorruptArchiveException`() {
         shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(corruptZstdArchive())).use { it.verify() } }
+    }
+
+    @Test
+    fun `zstd data the decoder rejects with an index error is a corrupt archive file`(@TempDir dir: Path) {
+        // W49: the decoder's ArrayIndexOutOfBoundsException escaped the archive indexing unmapped
+        val path = ArchiveBuilder.write(dir, "app.tar.zst", CorruptZstd.huffmanTable)
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(path).use { it.verify() } }
+    }
+
+    @Test
+    fun `zstd data the decoder rejects with an index error is a corrupt archive stream`() {
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(CorruptZstd.huffmanTable)).use { it.verify() } }
     }
 }

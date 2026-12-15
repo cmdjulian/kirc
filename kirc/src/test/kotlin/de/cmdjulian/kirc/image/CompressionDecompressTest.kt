@@ -46,6 +46,12 @@ class CompressionDecompressTest {
         shouldThrow<IllegalArgumentException> { Compression.decompress(content.inputStream(), 0) }
     }
 
+    @Test
+    fun `corrupt zstd data the decoder rejects with an index error is a corrupt archive`() {
+        // W49: the decoder's ArrayIndexOutOfBoundsException escaped, although corrupt zstd data promises CorruptArchiveException
+        shouldThrow<CorruptArchiveException> { Compression.decompress(CorruptZstd.huffmanTable.inputStream()).readAllBytes() }
+    }
+
     private fun zstd(bytes: ByteArray): ByteArray =
         ByteArrayOutputStream().also { out -> ZstdJavaOutputStream(out).use { it.write(bytes) } }.toByteArray()
 }
