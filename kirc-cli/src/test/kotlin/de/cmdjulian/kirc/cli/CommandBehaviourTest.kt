@@ -225,6 +225,14 @@ class CommandBehaviourTest {
     }
 
     @Test
+    fun `copy help says --dest-compress gzips the whole destination archive`(): Unit = runBlocking {
+        val help = helpOf(CopyCommand())
+
+        help shouldNotContain "archive layers"
+        help shouldContain "--dest-compress Compress the destination archive with gzip"
+    }
+
+    @Test
     fun `mutate --attach combined with an image mutation is a usage error`(@TempDir dir: Path): Unit = runBlocking {
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
         val layer = dir.resolve("layer.tar").also { Files.writeString(it, "") }

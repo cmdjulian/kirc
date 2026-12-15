@@ -178,7 +178,8 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 Unprefixed locations are local only with explicit path syntax (`./`, `../`, `/` or an archive extension), so a
 same-named file never hijacks an image reference.
 An archive destination is compressed as its name says (`.tar.gz` / `.tgz`: gzip, `.tar.zst` / `.tar.zstd` / `.tzst`:
-zstd, `.tar`: none) unless `--dest-compress-format` picks one.
+zstd, `.tar`: none) unless `--dest-compress-format` picks one, or `--dest-compress` picks gzip for the whole archive
+(unlike skopeo, it does not compress the layers inside the archive).
 
 ### Piping
 

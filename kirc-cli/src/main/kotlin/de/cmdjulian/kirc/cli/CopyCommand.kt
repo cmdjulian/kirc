@@ -49,7 +49,10 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         "oci",
         "legacy",
     )
-    private val destCompress: Boolean by option("--dest-compress", help = "Compress destination archive layers").flag()
+    private val destCompress: Boolean by option(
+        "--dest-compress",
+        help = "Compress the destination archive with gzip (like a .tar.gz name), not its layers",
+    ).flag()
     private val destCompressFormat: String? by option(
         "--dest-compress-format",
         help = "Compression format for destination archive (gzip, zstd); default: by file name, see below",
