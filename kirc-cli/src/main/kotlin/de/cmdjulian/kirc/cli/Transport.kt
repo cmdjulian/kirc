@@ -31,7 +31,22 @@ internal sealed interface RepositoryLocation {
 }
 
 internal fun parseImageLocation(raw: String, isDestination: Boolean = false): ImageLocation =
-    parseImageLocationUnchecked(raw, isDestination).also { if (isDestination) rejectUnsupportedCompression(it) }
+    parseImageLocationUnchecked(raw, isDestination).also {
+        if (isDestination) {
+            rejectUnsupportedCompression(it)
+            rejectDaemonDigest(it, raw)
+        }
+    }
+
+/**
+ * The daemon names a loaded image only by its tags (`RepoTags`), so a digest in a `docker-daemon:` destination would
+ * load an untagged image that the given name cannot find; like skopeo, it is rejected.
+ */
+private fun rejectDaemonDigest(location: ImageLocation, raw: String) {
+    if (location is ImageLocation.DockerDaemonLoc && location.reference.digest != null) {
+        throw UsageError("a docker-daemon: destination must be name[:tag], not a digest: $raw")
+    }
+}
 
 private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): ImageLocation = when {
     raw.startsWith("docker://") -> ImageLocation.RegistryRefLoc(parseRef(raw.removePrefix("docker://")))

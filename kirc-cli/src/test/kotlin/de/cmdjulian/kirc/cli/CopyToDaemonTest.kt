@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
@@ -10,6 +11,8 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
@@ -99,6 +102,26 @@ class CopyToDaemonTest {
                 daemon.command().parse(listOf("-q", archive.toString(), "docker-daemon:${registry.authority}/app:latest"))
 
                 daemon.loaded.single().bytes shouldBe Files.readAllBytes(archive)
+            }
+        }
+    }
+
+    // W66: a digest in the daemon name was accepted, but the archive carries only tags, so the image loaded untagged.
+    @Test
+    fun `a digest in the daemon destination is rejected before anything is loaded`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                registry.multiPlatform("app", "latest")
+                val digest = "sha256:" + "a".repeat(64)
+
+                for (destination in listOf("docker-daemon:myapp@$digest", "docker-daemon:myapp:dev@$digest")) {
+                    val error = shouldThrow<UsageError> {
+                        daemon.command().parse(listOf("-q", "${registry.authority}/app:latest", destination))
+                    }
+                    error.message shouldBe "a docker-daemon: destination must be name[:tag], not a digest: $destination"
+                }
+
+                daemon.loaded.shouldBeEmpty()
             }
         }
     }
