@@ -587,9 +587,18 @@ private fun drainQuietly(input: InputStream) {
  * nested indexes are flattened, attestations and artifacts are skipped. With [selectedPlatform], the best match of
  * [PlatformMatcher.only] (a single image manifest must match it), failing with [PlatformNotFoundException]; without,
  * the best match of [PlatformMatcher.current], else the first image of the index.
+ *
+ * A single image manifest whose root descriptor (its `index.json` or archive index entry) carries a platform matching
+ * [selectedPlatform] is taken as it is, like a registry index entry: its config may name a less specific platform,
+ * e.g. an arm/v6 image whose config has no variant (which normalizes to arm/v7).
  */
 private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
     if (selectedPlatform != null) {
+        val root = source.root()
+        val rootPlatform = root.platform
+        if (!MediaTypes.isIndex(root.mediaType) && rootPlatform != null && PlatformMatcher.only(selectedPlatform).matches(rootPlatform)) {
+            return PlatformFilter.all() to resolveWith(source, PlatformFilter.all())
+        }
         val filter = PlatformFilter.single(selectedPlatform)
         return filter to resolveWith(source, filter)
     }
