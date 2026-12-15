@@ -199,7 +199,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             }
             BodyPublishers.ofByteArray(ByteArray(0))
         } else {
-            val stream = BodyPublishers.ofInputStream {
+            // our chunk size, not the JVM-wide jdk.httpclient.bufsize of BodyPublishers.ofInputStream
+            val stream = StreamBodyPublisher({
                 val raw = try {
                     body.opener.open()
                 } catch (e: Throwable) {
@@ -210,8 +211,8 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
                 bodies.add(interruptible)
                 if (exchangeEnded.get() && bodies.remove(interruptible)) interruptible.close()
                 interruptible
-            }
-            if (body.length == null) stream else BodyPublishers.fromPublisher(stream, body.length)
+            })
+            if (body.length == null) BodyPublishers.fromPublisher(stream) else BodyPublishers.fromPublisher(stream, body.length)
         }
     }
 
