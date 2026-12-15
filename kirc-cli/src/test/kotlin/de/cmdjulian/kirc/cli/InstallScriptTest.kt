@@ -222,4 +222,44 @@ class InstallScriptTest {
         Files.readString(env.installed) shouldContain "kirc 1.0.0"
         Files.list(env.installDir).use { files -> files.map { it.fileName.toString() }.toList() } shouldBe listOf("kirc")
     }
+
+    @Test
+    fun `installs linux-arm64 on glibc that also has the musl loader installed`(@TempDir root: Path) {
+        val env = env(root, arch = "aarch64")
+        // Debian's musl package (musl-tools) installs /lib/ld-musl-aarch64.so.1 on a glibc system
+        val loader = Files.writeString(root.resolve("ld-musl-aarch64.so.1"), "")
+        executable(env.bin.resolve("ldd"), "#!/bin/sh\necho 'ldd (Ubuntu GLIBC 2.39-0ubuntu8) 2.39'\n")
+        publish(env, "kirc-linux-arm64")
+
+        val result = run(env, "KIRC_MUSL_LOADER" to loader.toString())
+
+        result.exitCode shouldBe 0
+        result.output shouldContain "kirc 9.9.9"
+    }
+
+    @Test
+    fun `installs linux-arm64 when getconf reports glibc and the musl loader exists`(@TempDir root: Path) {
+        val env = env(root, arch = "aarch64")
+        val loader = Files.writeString(root.resolve("ld-musl-aarch64.so.1"), "")
+        executable(env.bin.resolve("getconf"), "#!/bin/sh\n[ \"${'$'}1\" = GNU_LIBC_VERSION ] && echo 'glibc 2.39'\n")
+        publish(env, "kirc-linux-arm64")
+
+        val result = run(env, "KIRC_MUSL_LOADER" to loader.toString())
+
+        result.exitCode shouldBe 0
+        result.output shouldContain "kirc 9.9.9"
+    }
+
+    @Test
+    fun `refuses linux-arm64 when only the musl loader tells the libc`(@TempDir root: Path) {
+        val env = env(root, arch = "aarch64")
+        val loader = Files.writeString(root.resolve("ld-musl-aarch64.so.1"), "")
+        publish(env, "kirc-linux-arm64")
+
+        val result = run(env, "KIRC_MUSL_LOADER" to loader.toString())
+
+        result.exitCode shouldNotBe 0
+        result.output shouldContain "musl"
+        Files.exists(env.installed).shouldBeFalse()
+    }
 }

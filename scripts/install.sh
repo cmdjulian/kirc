@@ -105,9 +105,19 @@ if [ "$ASSET" = "kirc-darwin-amd64" ]; then
 fi
 
 # GraalVM builds musl binaries for amd64 only: kirc-linux-arm64 needs glibc (2.34+) and cannot start on Alpine & co.
+# The system's libc decides: Debian's musl package (musl-tools) puts the musl loader on glibc systems too, so the
+# loader file counts only when neither getconf nor ldd tell the libc. KIRC_MUSL_LOADER: its path (tests set it).
+MUSL_LOADER="${KIRC_MUSL_LOADER:-/lib/ld-musl-aarch64.so.1}"
 is_musl() {
-  [ -e /lib/ld-musl-aarch64.so.1 ] && return 0
-  command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl
+  command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1 && return 1
+  if command -v ldd >/dev/null 2>&1; then
+    ldd_version="$(ldd --version 2>&1 || true)"
+    case "$ldd_version" in
+      *[Mm][Uu][Ss][Ll]*) return 0 ;;
+      *GLIBC*|*[Gg][Nn][Uu]\ [Ll]ibc*|*glibc*) return 1 ;;
+    esac
+  fi
+  [ -e "$MUSL_LOADER" ]
 }
 
 if [ "$ASSET" = "kirc-linux-arm64" ] && is_musl; then
