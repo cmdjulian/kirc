@@ -10,16 +10,15 @@ import java.io.BufferedInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
-import java.util.zip.Deflater
 import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 
 /**
  * A compression of image archives (`docker save | gzip`) and layers: none, gzip (JDK) or zstd (aircompressor, pure
  * Java). When reading, kirc detects it by its magic bytes, whatever the file name or media type says.
  *
  * Compressed output is deterministic: gzip without file name and with modification time 0 at level 6 (the default of
- * gzip and Go), zstd at level 3 (the default of zstd).
+ * gzip and Go), compressed in blocks on several cores like `pigz` (see [ParallelGzipOutputStream]), zstd at level 3
+ * (the default of zstd).
  *
  * As an option it sets the compression of the whole archive of an export (`export(ref, path, Compression.GZIP)`,
  * default [NONE]) and of the uncompressed layers of an image archive while they are pushed (default [GZIP], see
@@ -41,16 +40,16 @@ public enum class Compression :
     /** Wraps [output] so what is written to it is compressed; closing the result finishes and closes [output]. */
     internal fun compress(output: OutputStream): OutputStream = when (this) {
         NONE -> output
-        GZIP -> DeterministicGzipOutputStream(output)
+        GZIP -> ParallelGzipOutputStream(output)
         ZSTD -> ZstdJavaOutputStream(output)
     }
 
     /**
-     * Releases what [output] (returned by [compress]) holds, e.g. the native memory of gzip's deflater, without
-     * writing anything more to it: for an output that is abandoned after a failure.
+     * Releases what [output] (returned by [compress]) holds, e.g. gzip's blocks in flight and the native memory of its
+     * deflaters, without writing anything more to it: for an output that is abandoned after a failure.
      */
     internal fun abort(output: OutputStream) {
-        (output as? DeterministicGzipOutputStream)?.abort()
+        (output as? ParallelGzipOutputStream)?.abort()
     }
 
     /**
@@ -160,14 +159,4 @@ private class CorruptZstdMapping(input: InputStream) : FilterInputStream(input) 
     } catch (e: MalformedInputException) {
         throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
     }
-}
-
-/** gzip with a fixed header (no name, modification time 0) at level 6, so equal input gives equal output. */
-private class DeterministicGzipOutputStream(output: OutputStream) : GZIPOutputStream(output, Compression.BUFFER_SIZE) {
-    init {
-        def.setLevel(Deflater.DEFAULT_COMPRESSION)
-    }
-
-    /** Frees the deflater; nothing can be written afterwards. */
-    fun abort() = def.end()
 }

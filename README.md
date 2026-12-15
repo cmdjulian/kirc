@@ -397,7 +397,7 @@ client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compress
 ```
 
 - Reads `docker save` archives (Docker 25+ OCI-in-save and legacy), plain OCI tar archives, gzip/zstd compressed archives, and partial multi-platform containerd archives without extracting to disk.
-- Compresses uncompressed layers on the fly during push (gzip or zstd) with deterministic digests matching `docker push`.
+- Compresses uncompressed layers on the fly during push (gzip on all cores, or zstd) with deterministic digests: the same input always gives the same blob. Digests match `docker push` for blobs that are already compressed and passed through.
 - Exports `DOCKER_25` (default, compatible with `docker load`), `OCI`, or `LEGACY` archives.
 
 ---

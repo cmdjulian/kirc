@@ -7,6 +7,7 @@ import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.image.Conversion
 import de.cmdjulian.kirc.image.ImageGraph
 import de.cmdjulian.kirc.image.ImageSource
+import de.cmdjulian.kirc.image.ParallelGzipOutputStream
 import de.cmdjulian.kirc.image.Resolver
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.DigestingInputStream
@@ -86,6 +87,7 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
  * many). aircompressor's encoder buffers four windows of input (8 MiB at level 3), grown in doubling steps that are
  * humongous (old generation) arrays in G1, so each running encoder costs about 15 MiB of old generation until a
  * collection; more than two at once in one push would not fit a small heap (`resourceTest` runs one push at a time
- * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip keeps a 32 KiB window and needs no limit.
+ * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip needs no limit: it holds a bounded window of
+ * 128 KiB blocks (about 256 KiB each, two per core, see [ParallelGzipOutputStream]) in small arrays.
  */
 internal const val MAX_ZSTD_ENCODERS: Int = 2

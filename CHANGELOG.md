@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- gzip compresses on all cores, like `pigz` (128 KiB blocks, each primed with the 32 KiB before it): exporting a
+  `.tar.gz` and pushing an uncompressed layer as gzip are several times faster. The gzip output of layers kirc
+  compresses itself changes once; image IDs and pass-through copies are unaffected
 - `install.sh` needs no sudo: without root it installs into `/usr/local/bin` when writable, otherwise `~/.local/bin`
   (it prints the `PATH` line when that directory is missing from `PATH`); `| sudo sh` still installs system-wide. With
   `gh` installed and logged in it also verifies the binary's build provenance
