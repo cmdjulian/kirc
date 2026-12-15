@@ -64,7 +64,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         |**Locations:**
         |
         || Prefix / Syntax | Target | Example |
-        ||---|---|---|---|
+        ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |

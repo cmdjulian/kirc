@@ -42,7 +42,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         |**Locations:**
         |
         || Prefix / Syntax | Target | Example |
-        ||---|---|---|---|
+        ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
     """.trimMargin()
