@@ -75,7 +75,9 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
     "dockr" to "docker",
 )
 
-private val ARCHIVE_EXTENSIONS = listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.bz2", ".tbz2", ".tbz")
+/** The names of image archives; [CopyCommand] picks the compression of a destination by the same suffixes. */
+private val ARCHIVE_EXTENSIONS =
+    listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.zstd", ".tzst", ".tar.bz2", ".tbz2", ".tbz")
 
 private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
 

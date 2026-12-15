@@ -171,12 +171,14 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | Registry | `alpine:3.21`, `docker://ghcr.io/org/app:1.0` |
 | OCI layout | `oci:./layout`, `oci:./layout:app` |
 | Directory | `dir:./image` |
-| Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz`, `app.tar.zst` |
+| Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz` / `app.tgz`, `app.tar.zst` / `app.tar.zstd` / `app.tzst` |
 | Docker daemon | `docker-daemon:myapp:dev` (`unix://`, `tcp://`, `http://`, `https://` via `DOCKER_HOST`) |
 | Stdin / stdout | `-`, `docker-archive:-`, `oci-archive:-` |
 
 Unprefixed locations are local only with explicit path syntax (`./`, `../`, `/` or an archive extension), so a
 same-named file never hijacks an image reference.
+An archive destination is compressed as its name says (`.tar.gz` / `.tgz`: gzip, `.tar.zst` / `.tar.zstd` / `.tzst`:
+zstd, `.tar`: none) unless `--dest-compress-format` picks one.
 
 ### Piping
 

@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
@@ -32,6 +33,15 @@ class CliTest {
         val loc = parseImageLocation("alpine:3.21")
         loc.shouldBeInstanceOf<ImageLocation.RegistryRefLoc>()
         loc.reference.familiarString shouldBe "alpine:3.21"
+    }
+
+    @Test
+    fun `parseImageLocation treats every archive extension as a local archive, also the zstd spellings`() {
+        listOf("img.tar", "img.tar.gz", "img.tgz", "img.tar.zst", "img.tar.zstd", "img.tzst", "IMG.TAR.ZSTD").forEach { name ->
+            withClue(name) {
+                parseImageLocation(name, isDestination = true).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe Path.of(name)
+            }
+        }
     }
 
     @Test

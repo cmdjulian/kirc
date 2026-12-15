@@ -68,7 +68,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdin) | alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
         || docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
     """.trimMargin()
 

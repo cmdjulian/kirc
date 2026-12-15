@@ -52,7 +52,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val destCompress: Boolean by option("--dest-compress", help = "Compress destination archive layers").flag()
     private val destCompressFormat: String? by option(
         "--dest-compress-format",
-        help = "Compression format for destination archive (gzip, zstd)",
+        help = "Compression format for destination archive (gzip, zstd); default: by file name, see below",
     ).choice("gzip", "zstd")
     private val parallelism: Int by option(
         "-j",
@@ -75,7 +75,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz, .tar.zst, or - for stdio) | alpine.tar.gz |
+        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdio) | alpine.tar.gz |
         || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
         || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
         |
@@ -83,6 +83,9 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         |- `docker`: Docker 25+ archive (OCI layout + manifest.json, default)
         |- `oci`: Plain OCI layout archive (no manifest.json)
         |- `legacy`: Pre-Docker 25 archive (manifest.json + layer.tar, no index)
+        |
+        |**Compression** of an archive destination: `--dest-compress-format`, otherwise by file name (`.tar.gz` / `.tgz`:
+        |gzip, `.tar.zst` / `.tar.zstd` / `.tzst`: zstd, `.tar`: none). A source archive's compression is detected.
         |
         |**Piping (`-`)**:
         |Use `-` (or `archive:-`) to stream uncompressed tar over stdout/stdin (progress stays on stderr).
@@ -510,12 +513,15 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
 
             "zstd" -> Compression.ZSTD
 
-            else -> when {
-                destCompress -> Compression.GZIP
-                target == null -> null
-                target.toString().endsWith(".zst") || target.toString().endsWith(".zstd") -> Compression.ZSTD
-                target.toString().endsWith(".gz") || target.toString().endsWith(".tgz") -> Compression.GZIP
-                else -> null
+            else -> {
+                val name = target?.toString()?.lowercase()
+                when {
+                    destCompress -> Compression.GZIP
+                    name == null -> null
+                    listOf(".zst", ".zstd", ".tzst").any(name::endsWith) -> Compression.ZSTD
+                    listOf(".gz", ".tgz").any(name::endsWith) -> Compression.GZIP
+                    else -> null
+                }
             }
         }
     }
