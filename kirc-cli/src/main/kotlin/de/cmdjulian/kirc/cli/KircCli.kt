@@ -26,6 +26,12 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     init {
         context {
             helpFormatter = { MordantMarkdownHelpFormatter(it, showDefaultValues = true) }
+            // Clikt-core's default echoer prints everything to stdout; errors and warnings belong on stderr so they
+            // never end up in a piped result such as the tar stream of `kirc copy img -`
+            echoMessage = { _, message, trailingNewline, err ->
+                val out = if (err) System.err else System.out
+                if (trailingNewline) out.println(message) else out.print(message)
+            }
         }
         subcommands(
             CopyCommand(),
