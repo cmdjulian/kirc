@@ -126,8 +126,14 @@ public class ImageReference private constructor(parts: Parts) {
         for (form in listOf(toString(), familiarString)) {
             val back = parseOrNull(form)
             require(back == this) {
-                "$this cannot be saved by name: $form reads back as ${back ?: "an invalid reference"}; " +
+                val parts = back?.let { "$it (registry ${it.registry}, repository ${it.repository})" } ?: "an invalid reference"
+                val hint = if (registry.isDockerHub) {
+                    "the first component of the Docker Hub repository $repository reads as a registry, so no short " +
+                        "form names it; save it under another repository"
+                } else {
                     "name the registry with a '.' or a port (e.g. registry.local or registry:443)"
+                }
+                "$this cannot be saved by name: $form reads back as $parts; $hint"
             }
         }
     }
