@@ -27,6 +27,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -290,6 +291,34 @@ class ImageArchiveTest {
         }
     }
 
+    @Test
+    fun `an OCI ref name shared by several images is ambiguous`(@TempDir dir: Path) {
+        // W04: the first image named latest was taken silently, while an OCI layout directory refuses the name
+        val one = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("one")))
+        val two = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("two")))
+        archive(dir, ArchiveBuilder.oci(Saved(one, "one:latest"), Saved(two, "two:latest"))).use { archive ->
+            val error = shouldThrow<ArchiveException> { archive.image("latest") }
+            error.message shouldContain "latest names 2 images"
+            error.message shouldContain "one:latest"
+            error.message shouldContain "two:latest"
+            archive.image("one:latest").root.digest shouldBe one.digest
+            archive.image("docker.io/library/two:latest").root.digest shouldBe two.digest
+        }
+    }
+
+    @Test
+    fun `an image tagged twice is found by each of its OCI ref names`(@TempDir dir: Path) {
+        // W63: docker save writes one index entry per tag; only the first entry's ref name was matched
+        val image = ImageBuilder.image(amd64)
+        archive(dir, ArchiveBuilder.docker25(Saved(image, "app:latest"), Saved(image, "app:t2"))).use { archive ->
+            archive.images() shouldHaveSize 1
+            archive.image("latest").root.digest shouldBe image.digest
+            archive.image("t2").root.digest shouldBe image.digest
+            archive.image("app:t2").root.digest shouldBe image.digest
+            shouldThrow<ArchiveException> { archive.image("t3") }.message shouldContain "app:latest, app:t2"
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------- input stream
 
     @ParameterizedTest(name = "{0}")
@@ -309,6 +338,20 @@ class ImageArchiveTest {
 
         shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(bytes.copyOf(bytes.size / 2))) }
         withClue("no spool left after a failure") { kircTempFiles() shouldBe before }
+    }
+
+    @Test
+    fun `errors of an input stream name the stream, not its deleted spool file`() {
+        // W28: the messages named the temporary spool file, which is deleted when opening fails
+        val notAnArchive = ArchiveBuilder.tar(mapOf("hello.txt" to "hi".encodeToByteArray()))
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(notAnArchive)) }.message.let {
+            it shouldContain "<stream> is no image archive"
+            it shouldNotContain "kirc-archive-"
+        }
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(Random(5).nextBytes(10_000))) }.message.let {
+            it shouldContain "<stream>"
+            it shouldNotContain "kirc-archive-"
+        }
     }
 
     private fun kircTempFiles(): Set<String> =

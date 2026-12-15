@@ -48,6 +48,7 @@ internal data class InspectViewData(
     val configSizeBytes: Long,
     val architecture: String,
     val os: String,
+    val variant: String? = null,
     val platformSelection: String,
     val created: String,
     val totalSizeBytes: Long,
@@ -92,7 +93,8 @@ internal data class TagRow(
 )
 
 internal object CliTables {
-    private val terminal = Terminal()
+    // a pipe or CI log has no size to detect; like other tools, follow COLUMNS there instead of Mordant's 79
+    private val terminal = Terminal(nonInteractiveWidth = columnsWidth(System::getenv))
 
     /**
      * Rich rendering for `inspect`. Every registry-supplied string is passed through [sanitizeForTerminal] first:
@@ -144,7 +146,7 @@ internal object CliTables {
                 row(gray("Kind"), yellow(kindText))
                 row(gray("Digest"), data.digest)
                 row(gray("Media Type"), data.mediaType)
-                row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
+                row(gray("Platform"), "${platformText(data.os, data.architecture, data.variant)} ${gray("(${data.platformSelection})")}")
                 val baseName = data.ociMeta("org.opencontainers.image.base.name")
                 val baseDigest = data.ociMeta("org.opencontainers.image.base.digest")
                 if (baseName != null || baseDigest != null) {
@@ -233,7 +235,7 @@ internal object CliTables {
         emit("Reference: ${data.reference}")
         emit("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
         emit("Digest: ${data.digest}")
-        emit("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
+        emit("Platform: ${platformText(data.os, data.architecture, data.variant)} (${data.platformSelection})")
         data.ociMeta("org.opencontainers.image.title")?.let { emit("Title: $it") }
         data.ociMeta("org.opencontainers.image.description")?.let { emit("Description: $it") }
         data.ociMeta("org.opencontainers.image.version")?.let { emit("Version: $it") }
@@ -277,74 +279,54 @@ internal object CliTables {
         val registry = sanitizeForTerminal(registryName)
         val rows = catalogRows.map { it.sanitizedForTerminal() }
         printSectionTitle("Repositories in $registry ($totalRepos)")
-        printIndented(
-            sectionTable {
-                column(0) { whitespace = Whitespace.NOWRAP }
-                column(1) { whitespace = Whitespace.NOWRAP }
-                column(2) { whitespace = Whitespace.NOWRAP }
-                if (wide) {
-                    column(3) { whitespace = Whitespace.NOWRAP }
-                    column(4) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    column(5) { whitespace = Whitespace.NOWRAP }
-                    column(6) { whitespace = Whitespace.NOWRAP }
-                    column(7) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(
-                            bold("#"),
-                            bold("Repository"),
-                            bold("Tags"),
-                            bold("Latest Digest"),
-                            bold("Platforms"),
-                            bold("Size"),
-                            bold("Created"),
-                            bold("Latest Tags"),
-                        )
-                    }
-                    body {
-                        for (r in rows) {
-                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
-                            val shortDigest = if (r.latestDigest.isNotEmpty()) r.latestDigest.removePrefix("sha256:").take(12) else "-"
-                            val sizeText = r.latestSizeBytes?.let { green(ProgressRenderer.formatBytes(it)) } ?: gray("-")
-                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
-                            row(
-                                gray(r.index.toString()),
-                                cyan(r.repository),
-                                countText,
-                                gray(shortDigest),
-                                r.latestPlatforms.ifEmpty { "-" },
-                                sizeText,
-                                gray(r.latestCreated.ifEmpty { "-" }),
-                                sampleText,
-                            )
-                        }
-                    }
-                } else {
-                    column(3) {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                    header {
-                        row(bold("#"), bold("Repository"), bold("Tags"), bold("Latest Tags"))
-                    }
-                    body {
-                        for (r in rows) {
-                            val countText = r.tagCount?.let { green(it.toString()) } ?: gray("-")
-                            val sampleText = if (r.sampleTags.isEmpty()) gray("-") else r.sampleTags.joinToString(", ")
-                            row(gray(r.index.toString()), cyan(r.repository), countText, sampleText)
-                        }
-                    }
-                }
-                if (rows.size < totalRepos) {
-                    captionBottom(yellow("Showing ${rows.size} of $totalRepos repositories (use --all or --limit to show more)"))
-                }
-            },
-        )
+        val dash: (String) -> String = { if (it == "-") gray(it) else green(it) }
+        val columns = if (wide) {
+            listOf(
+                TableColumn("#", whole = true, style = { gray(it) }),
+                TableColumn("Repository", style = { cyan(it) }),
+                TableColumn("Tags", whole = true, style = dash),
+                TableColumn("Latest Digest", whole = true, style = { gray(it) }),
+                TableColumn("Platforms"),
+                TableColumn("Size", whole = true, style = dash),
+                TableColumn("Created", style = { gray(it) }),
+                TableColumn("Latest Tags", secondary = true, style = { if (it == "-") gray(it) else it }),
+            )
+        } else {
+            listOf(
+                TableColumn("#", whole = true, style = { gray(it) }),
+                TableColumn("Repository", style = { cyan(it) }),
+                TableColumn("Tags", whole = true, style = dash),
+                TableColumn("Latest Tags", secondary = true, style = { if (it == "-") gray(it) else it }),
+            )
+        }
+        val cells = rows.map { r ->
+            val count = r.tagCount?.toString() ?: "-"
+            val sample = r.sampleTags.joinToString(", ").ifEmpty { "-" }
+            if (wide) {
+                val shortDigest = r.latestDigest.removePrefix("sha256:").take(12).ifEmpty { "-" }
+                val size = r.latestSizeBytes?.let { ProgressRenderer.formatBytes(it) } ?: "-"
+                listOf(
+                    r.index.toString(),
+                    r.repository,
+                    count,
+                    shortDigest,
+                    r.latestPlatforms.ifEmpty { "-" },
+                    size,
+                    r.latestCreated.ifEmpty { "-" },
+                    sample,
+                )
+            } else {
+                listOf(r.index.toString(), r.repository, count, sample)
+            }
+        }
+        val caption = if (rows.size <
+            totalRepos
+        ) {
+            "Showing ${rows.size} of $totalRepos repositories (use --all or --limit to show more)"
+        } else {
+            null
+        }
+        printIndented(fittedTable(columns, cells, caption))
         terminal.println()
     }
 
@@ -353,31 +335,26 @@ internal object CliTables {
         val repo = sanitizeForTerminal(repoName)
         val rows = tagRows.map { it.sanitizedForTerminal() }
         printSectionTitle("Tags in $repo ($totalTags)")
-        printIndented(
-            sectionTable {
-                header {
-                    row(bold("Tag"), bold("Digest"), bold("Platforms"), bold("Size"), bold("Layers"), bold("Created"))
-                }
-                body {
-                    for (r in rows) {
-                        val sizeText = r.sizeBytes?.let { green(ProgressRenderer.formatBytes(it)) } ?: gray("-")
-                        val layersText = r.layerCount?.toString() ?: "-"
-                        val shortDigest = r.digest.removePrefix("sha256:").take(12)
-                        row(
-                            cyan(r.tag),
-                            gray(shortDigest),
-                            r.platforms,
-                            sizeText,
-                            layersText,
-                            gray(r.created.ifEmpty { "-" }),
-                        )
-                    }
-                }
-                if (rows.size < totalTags) {
-                    captionBottom(yellow("Showing ${rows.size} of $totalTags tags (use --all or --limit to show more)"))
-                }
-            },
+        val columns = listOf(
+            TableColumn("Tag", style = { cyan(it) }),
+            TableColumn("Digest", whole = true, style = { gray(it) }),
+            TableColumn("Platforms"),
+            TableColumn("Size", whole = true, style = { if (it == "-") gray(it) else green(it) }),
+            TableColumn("Layers", whole = true),
+            TableColumn("Created", style = { gray(it) }),
         )
+        val cells = rows.map { r ->
+            listOf(
+                r.tag,
+                r.digest.removePrefix("sha256:").take(12),
+                r.platforms,
+                r.sizeBytes?.let { ProgressRenderer.formatBytes(it) } ?: "-",
+                r.layerCount?.toString() ?: "-",
+                r.created.ifEmpty { "-" },
+            )
+        }
+        val caption = if (rows.size < totalTags) "Showing ${rows.size} of $totalTags tags (use --all or --limit to show more)" else null
+        printIndented(fittedTable(columns, cells, caption))
         if (wide) {
             for (r in rows) {
                 if (r.labels.isEmpty() && r.annotations.isEmpty() && r.env.isEmpty()) continue
@@ -601,8 +578,7 @@ internal object CliTables {
     }
 
     private fun printIndented(widget: Widget) {
-        val contentWidth = (terminal.size.width - 8).coerceAtLeast(40)
-        val scoped = Terminal(ansiLevel = terminal.terminalInfo.ansiLevel, width = contentWidth)
+        val scoped = Terminal(ansiLevel = terminal.terminalInfo.ansiLevel, width = contentWidth())
         for (line in scoped.render(widget).lines()) {
             val trimmed = line.trimEnd()
             terminal.println(if (trimmed.isEmpty()) "" else "  $trimmed")
@@ -617,6 +593,43 @@ internal object CliTables {
         val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
         terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
     }
+
+    /**
+     * A [sectionTable] of [cells] (plain text, one list per row) whose columns fit the terminal: the [TableColumn.whole]
+     * columns keep their full width, the others share the rest (see [fitColumnWidths]) and wrap, inside a word if needed.
+     * Nothing is cut off or dropped, also not at the 80 columns of a pipe.
+     */
+    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget {
+        val natural = columns.mapIndexed { i, column -> maxOf(column.header.length, cells.maxOfOrNull { it[i].length } ?: 0) }
+        val widths = fitColumnWidths(
+            natural,
+            whole = columns.indices.filter { columns[it].whole }.toSet(),
+            secondary = columns.indices.filter { columns[it].secondary }.toSet(),
+            available = contentWidth() - CELL_PADDING * columns.size,
+        )
+        return sectionTable {
+            columns.forEachIndexed { i, column ->
+                column(i) {
+                    // fixed, each with its own priority: Mordant splits the width of a priority among its columns by
+                    // float shares, which can move a character from one fixed column to another
+                    width = ColumnWidth(priority = columns.size - i, width = widths[i])
+                    if (column.whole) {
+                        whitespace = Whitespace.NOWRAP
+                    } else {
+                        whitespace = Whitespace.NORMAL
+                        overflowWrap = OverflowWrap.BREAK_WORD
+                    }
+                }
+            }
+            header { rowFrom(columns.map { bold(it.header) }) }
+            body {
+                for (row in cells) rowFrom(row.mapIndexed { i, text -> columns[i].style(text) })
+            }
+            if (caption != null) captionBottom(yellow(caption))
+        }
+    }
+
+    private fun contentWidth(): Int = (terminal.size.width - 8).coerceAtLeast(40)
 
     private fun sectionTable(init: TableBuilder.() -> Unit) = table {
         borderType = BorderType.SQUARE
@@ -680,6 +693,56 @@ internal object CliTables {
     }
 }
 
+/** A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ. */
+internal fun platformText(os: String, architecture: String, variant: String?): String =
+    "$os/$architecture" + variant?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+
+/** The width the `COLUMNS` environment variable of [env] sets, `null` if it is unset or not a positive number. */
+internal fun columnsWidth(env: (String) -> String?): Int? = env("COLUMNS")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+
+/**
+ * A column of a [CliTables] table: its [header], the [style] of its cells, and how it gets its width: a [whole] column
+ * keeps its full width, a [secondary] one (a list such as sample tags) gets what the other columns leave.
+ */
+private class TableColumn(
+    val header: String,
+    val whole: Boolean = false,
+    val secondary: Boolean = false,
+    val style: (String) -> String = { it },
+)
+
+/** The left and right padding of a table cell, which Mordant adds to a fixed column width. */
+private const val CELL_PADDING = 2
+
+/** The narrowest a column that is not kept whole gets, even when the others take all of the width. */
+private const val MIN_SHARED_COLUMN_WIDTH = 6
+
+/**
+ * Content widths for the columns of a table [available] characters wide (cell padding excluded) whose content needs
+ * [natural] characters each. The [whole] columns (short values such as a digest or a size) keep their full width; the
+ * others share the rest max-min fairly, the [secondary] ones after all others: a column gets all it needs when that is
+ * at most an equal share, so short values are not wrapped because another column has long ones.
+ */
+internal fun fitColumnWidths(natural: List<Int>, whole: Set<Int>, secondary: Set<Int>, available: Int): List<Int> {
+    val widths = natural.toMutableList()
+
+    /** Shares [width] among [columns], narrowest need first; returns what is left. */
+    fun share(columns: List<Int>, width: Int): Int {
+        var remaining = width
+        columns.sortedBy { natural[it] }.forEachIndexed { n, i ->
+            widths[i] = minOf(natural[i], (remaining / (columns.size - n)).coerceAtLeast(MIN_SHARED_COLUMN_WIDTH))
+            remaining -= widths[i]
+        }
+        return remaining
+    }
+
+    val primary = natural.indices.filter { it !in whole && it !in secondary }
+    val reserved = secondary.size * MIN_SHARED_COLUMN_WIDTH
+    val left = share(primary, available - whole.sumOf { natural[it] } - reserved)
+    share(secondary.toList(), left + reserved)
+    return widths
+}
+
 private fun clean(text: String): String = sanitizeForTerminal(text)
 
 private fun Map<String, String>.cleaned(): Map<String, String> = entries.associate { (k, v) -> clean(k) to clean(v) }
@@ -694,6 +757,7 @@ private fun InspectViewData.sanitizedForTerminal(): InspectViewData = copy(
     configDigest = clean(configDigest),
     architecture = clean(architecture),
     os = clean(os),
+    variant = variant?.let(::clean),
     platformSelection = clean(platformSelection),
     created = clean(created),
     layers = layers.map { it.copy(digest = clean(it.digest), mediaType = clean(it.mediaType)) },

@@ -54,12 +54,12 @@ public enum class Compression :
 
     /**
      * Wraps [input] so it is decompressed. A zstd frame whose window is larger than [maxZstdWindow] throws
-     * [CorruptArchiveException] before its window is allocated.
+     * [CorruptArchiveException] before its window is allocated, and so does corrupt zstd data.
      */
     internal fun decompress(input: InputStream, maxZstdWindow: Long): InputStream = when (this) {
         NONE -> input
         GZIP -> GZIPInputStream(input, BUFFER_SIZE)
-        ZSTD -> ZstdJavaInputStream(ZstdWindowGuard(input, maxZstdWindow))
+        ZSTD -> CorruptZstdMapping(ZstdJavaInputStream(ZstdWindowGuard(input, maxZstdWindow)))
     }
 
     /** The media type of a layer compressed this way, in a Docker ([docker]) or OCI manifest. */
@@ -94,10 +94,7 @@ public enum class Compression :
         public fun decompress(input: InputStream, maxZstdWindow: Long = DEFAULT_MAX_ZSTD_WINDOW): InputStream {
             require(maxZstdWindow > 0) { "maxZstdWindow must be positive" }
             val buffered = if (input.markSupported()) input else BufferedInputStream(input, BUFFER_SIZE)
-            return when (val compression = sniff(buffered)) {
-                ZSTD -> CorruptZstdMapping(compression.decompress(buffered, maxZstdWindow))
-                else -> compression.decompress(buffered, maxZstdWindow)
-            }
+            return sniff(buffered).decompress(buffered, maxZstdWindow)
         }
 
         /**
@@ -146,7 +143,11 @@ public enum class Compression :
     }
 }
 
-/** Reports corrupt zstd data, which the decoder rejects with its own runtime exception, as [CorruptArchiveException]. */
+/**
+ * Reports corrupt zstd data as [CorruptArchiveException]. The decoder rejects it with its own
+ * [MalformedInputException], but also fails on some corrupt input (e.g. a broken Huffman table) with an index or
+ * arithmetic error.
+ */
 private class CorruptZstdMapping(input: InputStream) : FilterInputStream(input) {
     override fun read(): Int = mapped { super.read() }
 
@@ -157,6 +158,12 @@ private class CorruptZstdMapping(input: InputStream) : FilterInputStream(input) 
     private inline fun <T> mapped(block: () -> T): T = try {
         block()
     } catch (e: MalformedInputException) {
+        throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
+    } catch (e: IndexOutOfBoundsException) {
+        throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
+    } catch (e: ArithmeticException) {
+        throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
+    } catch (e: NegativeArraySizeException) {
         throw CorruptArchiveException("corrupt zstd data: ${e.message}", e)
     }
 }

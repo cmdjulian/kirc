@@ -55,6 +55,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     override suspend fun run() {
         val effectiveJson = json || globalConfig().json
         if (effectiveJson && plain) throw UsageError("--json and --plain exclude each other")
+        if (limit < 0) throw UsageError("--limit must not be negative")
+        if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
         val clean = targetRaw.removePrefix("docker://").trimEnd('/')
         val target = if ('/' in clean) parseRepo(clean).registry else Registry(clean)
         createClient(auth, tls, listOf(target)).use { client ->
@@ -68,7 +70,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
 
                     else -> {
                         val selectedRepos = if (all) repos else repos.take(limit)
-                        val semaphore = Semaphore(parallelism.coerceAtLeast(1))
+                        val semaphore = Semaphore(parallelism)
                         val rows = coroutineScope {
                             selectedRepos.mapIndexed { idx, repoName ->
                                 async {
@@ -109,7 +111,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
 
                     else -> {
                         val selectedTags = if (all) tags else tags.take(limit)
-                        val semaphore = Semaphore(parallelism.coerceAtLeast(1))
+                        val semaphore = Semaphore(parallelism)
                         val rows = coroutineScope {
                             selectedTags.map { tagName ->
                                 async {
@@ -133,12 +135,13 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         val resolved = client.images().resolve(ref)
         val manifest = resolved.manifest.parsed as ImageManifest
         val config = resolved.config.parsed
+        val configPlatform = platformText(config.os, config.architecture, config.variant)
         val platforms = if (index != null) {
             index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
-                .joinToString(", ") { "${it.os}/${it.architecture}" }
-                .ifEmpty { "${config.os}/${config.architecture}" }
+                .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }
+                .ifEmpty { configPlatform }
         } else {
-            "${config.os}/${config.architecture}"
+            configPlatform
         }
         val sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size }
         TagRow(

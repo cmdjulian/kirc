@@ -1,6 +1,9 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
@@ -50,8 +53,32 @@ class DivePlatformSelectionTest {
         single.architecture shouldBe "amd64"
     }
 
+    @Test
+    fun `an explicit platform matched by the root entry of a single manifest layout is analysed although its config has no variant`() {
+        // `kirc copy --platform linux/arm/v6 REG/img oci:dir` writes such a layout: the index.json entry says arm/v6,
+        // the config of a classic builder image just arm (normalized to arm/v7)
+        writeLayout(indexed = false, architecture = "arm", entryPlatform = """{"architecture":"arm","os":"linux","variant":"v6"}""")
+        val armV6 = Platform(os = "linux", architecture = "arm", variant = "v6")
+
+        val fromLayout = runBlocking { analyzeOciLayout("oci:$dir", dir, null, armV6, 1) }
+        fromLayout.architecture shouldBe "arm"
+
+        // archives and the docker daemon go through an image source
+        val fromSource = runBlocking { analyzeImageSource("oci:$dir", ImageSource.ociLayout(dir), null, armV6, 1) }
+        fromSource.architecture shouldBe "arm"
+        fromSource.layers.single().addedCount shouldBe 1
+    }
+
+    @Test
+    fun `a second --platform is rejected naming dive`(): Unit = runBlocking {
+        val e = shouldThrow<UsageError> {
+            DiveCommand().parse(listOf("--json", "--platform", "linux/amd64,linux/arm64", "oci:$dir"))
+        }
+        e.message!! shouldContain "dive accepts at most one --platform"
+    }
+
     /** Writes an OCI layout with one linux/amd64 image, its root either an index or the image manifest itself. */
-    private fun writeLayout(indexed: Boolean) {
+    private fun writeLayout(indexed: Boolean, architecture: String = "amd64", entryPlatform: String? = null) {
         val layer = ByteArrayOutputStream().also { out ->
             TarArchiveOutputStream(out).use { tar ->
                 val payload = "hi".encodeToByteArray()
@@ -63,7 +90,7 @@ class DivePlatformSelectionTest {
             }
         }.toByteArray()
         val layerDigest = blob(layer)
-        val config = """{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["$layerDigest"]},""" +
+        val config = """{"architecture":"$architecture","os":"linux","rootfs":{"type":"layers","diff_ids":["$layerDigest"]},""" +
             """"history":[{"created_by":"COPY hello.txt /"}]}"""
         val configBytes = config.encodeToByteArray()
         val configDigest = blob(configBytes)
@@ -72,7 +99,11 @@ class DivePlatformSelectionTest {
             """"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"$layerDigest","size":${layer.size}}]}"""
         val manifestBytes = manifest.encodeToByteArray()
         val manifestDigest = blob(manifestBytes)
-        val platform = if (indexed) ""","platform":{"architecture":"amd64","os":"linux"}""" else ""
+        val platform = when {
+            entryPlatform != null -> ""","platform":$entryPlatform"""
+            indexed -> ""","platform":{"architecture":"$architecture","os":"linux"}"""
+            else -> ""
+        }
         val manifestDesc = """{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"$manifestDigest",""" +
             """"size":${manifestBytes.size}$platform}"""
         val rootDesc = if (indexed) {

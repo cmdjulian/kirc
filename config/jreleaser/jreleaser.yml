@@ -31,6 +31,7 @@ release:
     # a release published by hand exists already: only attach the assets and keep its notes and prerelease flag
     # (overwrite would delete and recreate it, empty). The monthly release has only its tag: release.yml adds
     # `draft: true` below skipTag, JReleaser creates it as a draft with the assets, and release.yml publishes it then
+    # and only after that the Homebrew formula and Scoop manifest, which download from the release
     overwrite: false
     update:
       enabled: true

@@ -454,6 +454,40 @@ class DockerConfigTest {
         withoutHub.auths.keys.shouldContainExactlyInAnyOrder("GHCR.io", "https://ghcr.io/v2/", "gcr.io")
     }
 
+    // W05: removeAuth("quay.io") also removed podman's namespace keys, so `kirc login quay.io` erased them.
+    @Test
+    fun `removeAuth of a host keeps podman namespace keys below it`() {
+        val config = DockerConfig.parse(
+            """{"auths":{
+                 "quay.io/org-a":{"auth":"${b64("robot-a:x")}"},
+                 "quay.io/org-b":{"auth":"${b64("robot-b:y")}"},
+                 "Quay.io":{"auth":"${b64("upper:x")}"},
+                 "https://quay.io/v1/":{"auth":"${b64("legacy:x")}"},
+                 "https://quay.io/v2":{"auth":"${b64("legacy2:x")}"},
+                 "quay.io/":{"auth":"${b64("slash:x")}"},
+                 "docker.io/library":{"auth":"${b64("ns:x")}"},
+                 "docker.io":{"auth":"${b64("podman:x")}"}
+               }}""",
+        )
+
+        val withoutQuay = config.toBuilder().removeAuth("quay.io").build()
+        withoutQuay.auths.keys.shouldContainExactlyInAnyOrder("quay.io/org-a", "quay.io/org-b", "docker.io/library", "docker.io")
+
+        val withoutHub = config.toBuilder().removeAuth("https://index.docker.io/v1/").build()
+        withoutHub.auths.keys.shouldContainExactlyInAnyOrder(
+            "quay.io/org-a",
+            "quay.io/org-b",
+            "Quay.io",
+            "https://quay.io/v1/",
+            "https://quay.io/v2",
+            "quay.io/",
+            "docker.io/library",
+        )
+
+        // A namespace key itself is still removed when asked for.
+        config.toBuilder().removeAuth("quay.io/org-a").build().auths.containsKey("quay.io/org-a") shouldBe false
+    }
+
     // V126: removeAuth threw for keys without a host name, which toBuilder keeps, so `logout --all` could not clear them.
     @Test
     fun `removeAuth removes keys without host name instead of throwing`() {

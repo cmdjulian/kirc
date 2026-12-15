@@ -4,6 +4,7 @@ import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
 import java.io.File
+import java.io.IOException
 import java.io.PrintStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
@@ -300,6 +301,7 @@ internal class ProgressRenderer(
 
         private val BYTE_UNITS = listOf("KiB", "MiB", "GiB")
         private const val ROUNDED_UNIT_OVERFLOW = "1024.0"
+        private const val WIDTH_REFRESH_NANOS = 1_000_000_000L
 
         /**
          * Formats [bytes] with one decimal in the largest binary unit (up to GiB) that keeps the value below 1024.
@@ -324,8 +326,61 @@ internal class ProgressRenderer(
 
         private val sizeTerminal: Terminal? by lazy { runCatching { Terminal() }.getOrNull() }
 
-        /** The width of the terminal (Mordant's detection: the terminal size, else `COLUMNS`, else 79 columns). */
-        private fun detectTerminalWidth(): Int = runCatching { sizeTerminal?.updateSize()?.width ?: 0 }.getOrDefault(0)
+        /**
+         * The width of the terminal stderr (where progress goes) is attached to. Mordant measures the terminal of stdin,
+         * so its answer is only used when stdin is that same terminal; with stdin redirected (`kirc copy - reg/x <
+         * image.tar`) the width is asked from stderr's terminal, see [stderrTerminalWidth]. Falls back to Mordant's
+         * detection (the terminal size, else `COLUMNS`, else 79 columns).
+         */
+        private fun detectTerminalWidth(): Int {
+            if (!stdinIsStderrTerminal()) stderrTerminalWidth()?.let { return it }
+            return runCatching { sizeTerminal?.updateSize()?.width ?: 0 }.getOrDefault(0)
+        }
+
+        /** Whether stdin and stderr are the same terminal device; `false` where `/proc/self/fd` cannot tell. */
+        private fun stdinIsStderrTerminal(): Boolean {
+            fun target(fd: Int) = runCatching { Files.readSymbolicLink(Path.of("/proc/self/fd/$fd")).toString() }.getOrNull()
+            val stdin = target(0) ?: return false
+            return stdin == target(2)
+        }
+
+        @Volatile
+        private var stderrWidth: Int? = null
+
+        @Volatile
+        private var stderrWidthCheckedNanos = 0L
+
+        /**
+         * The width of stderr's terminal from `stty size` run with stdin on stderr, asked at most every
+         * [WIDTH_REFRESH_NANOS] (a resized window is picked up after that); `null` when unknown (Windows, no `stty`).
+         */
+        private fun stderrTerminalWidth(): Int? {
+            val now = System.nanoTime()
+            if (stderrWidthCheckedNanos != 0L && now - stderrWidthCheckedNanos < WIDTH_REFRESH_NANOS) return stderrWidth
+            val width = if (System.getProperty("os.name").orEmpty().lowercase().contains("win")) null else queryStderrWidth()
+            stderrWidth = width
+            stderrWidthCheckedNanos = now
+            return width
+        }
+
+        private fun queryStderrWidth(): Int? = try {
+            val process = ProcessBuilder("sh", "-c", "stty size <&2 2>/dev/null")
+                .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
+                .redirectError(ProcessBuilder.Redirect.INHERIT)
+                .start()
+            if (process.waitFor(STDERR_PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                // "<rows> <columns>"
+                process.inputStream.readAllBytes().decodeToString().trim().split(' ').getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+            } else {
+                process.destroyForcibly()
+                null
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (_: IOException) {
+            null
+        }
 
         private fun formatLine(state: BlobProgress): String {
             val status = state.status

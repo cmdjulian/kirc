@@ -9,10 +9,20 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotBeEmpty
+import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
+import java.io.OutputStream
 import java.io.PrintStream
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -23,6 +33,10 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
 import java.util.Properties
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.time.Duration.Companion.seconds
 
 class UpdateCommandTest {
     @Test
@@ -479,6 +493,73 @@ class UpdateCommandTest {
         val stderr = errBuf.toString()
         stderr shouldContain "kirc-linux-amd64"
         stderr shouldContain "done (128.0 KiB)"
+    }
+
+    @Test
+    fun `cancelling update while it downloads is a cancel, not an I O error`(@TempDir dir: Path): Unit = runBlocking {
+        val jarFile = dir.resolve("kirc.jar")
+        Files.writeString(jarFile, "old-jar-bytes")
+        val release = CountDownLatch(1)
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val baseUrl = "http://127.0.0.1:${server.address.port}"
+        server.createContext("/repos/cmdjulian/kirc/releases/latest") { ex ->
+            val body = """{"tag_name":"v2.0.0","assets":[{"name":"kirc.jar","size":1048576,"browser_download_url":"$baseUrl/download"}]}"""
+                .encodeToByteArray()
+            ex.sendResponseHeaders(200, body.size.toLong())
+            ex.responseBody.use { it.write(body) }
+        }
+        // sends the headers and a first chunk, then stalls until the test is done
+        server.createContext("/download") { ex ->
+            ex.sendResponseHeaders(200, 1024L * 1024L)
+            ex.responseBody.write(ByteArray(1024))
+            ex.responseBody.flush()
+            release.await(30, TimeUnit.SECONDS)
+            ex.close()
+        }
+        server.start()
+        val downloading = CountDownLatch(1)
+        val prevErr = System.err
+        System.setErr(
+            PrintStream(
+                object : OutputStream() {
+                    override fun write(b: Int) = Unit
+
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        if ("Downloading" in String(b, off, len)) downloading.countDown()
+                    }
+                },
+                true,
+            ),
+        )
+        val failure = AtomicReference<Throwable?>()
+        val scope = CoroutineScope(Job() + Dispatchers.Default)
+        try {
+            val job = scope.launch {
+                try {
+                    UpdateCommand(
+                        githubApiBase = baseUrl,
+                        currentVersionProvider = { "1.7.0" },
+                        targetResolver = { SelfUpdateTarget(isNative = false, assetName = "kirc.jar", targetPath = jarFile) },
+                        interactiveConsole = false,
+                    ).parse(listOf("--insecure-skip-verify"))
+                } catch (e: Throwable) {
+                    failure.set(e)
+                    throw e
+                }
+            }
+            withContext(Dispatchers.IO) { downloading.await(30, TimeUnit.SECONDS) }.shouldBeTrue()
+
+            job.cancel()
+            withTimeout(20.seconds) { job.join() }
+
+            failure.get().shouldBeInstanceOf<CancellationException>()
+            Files.readString(jarFile) shouldBe "old-jar-bytes"
+        } finally {
+            System.setErr(prevErr)
+            release.countDown()
+            scope.cancel()
+            server.stop(0)
+        }
     }
 
     private suspend fun withMockGitHub(

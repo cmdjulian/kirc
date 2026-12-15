@@ -27,15 +27,18 @@ import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
+/** [layerPreparer] prepares an `--append` layer file, see [prepareAppendedLayer]; tests replace it. */
+internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer = ::prepareAppendedLayer) :
+    CoreSuspendingCliktCommand(name = "mutate") {
     private val auth by AuthOptions()
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("mutate", default = "current platform; with --attach: the image or index IMAGE points to")
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
     private val envs: List<String> by option("-e", "--env", help = "Set env VAR=VALUE (repeatable)").multiple()
     private val annotations: List<String> by option("--annotation", help = "Set manifest annotation KEY=VALUE (repeatable)").multiple()
@@ -53,7 +56,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         "--artifact-type",
         help = "Artifact media type for --attach",
     ).default("application/vnd.oci.artifact.v1")
-    private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE)")
+    private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE; not with --attach)")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
@@ -133,8 +136,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val layers = manifest.layers.toMutableList()
 
         for (layerPath in appendLayers) {
-            // off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its temp file
-            val prepared = runInterruptibly { prepareAppendedLayer(layerPath) }
+            val prepared = prepareInterruptibly(layerPath)
             try {
                 diffIds += prepared.diffId
                 val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
@@ -155,8 +157,24 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     }
 
     /**
+     * Prepares [layerPath] off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its
+     * temp file. A temp file that a cancel discards after the gzip finished (the result is dropped when the command is
+     * cancelled before it resumes) is deleted too.
+     */
+    private suspend fun prepareInterruptibly(layerPath: Path): AppendedLayer {
+        val prepared = AtomicReference<AppendedLayer>()
+        try {
+            return runInterruptibly { layerPreparer(layerPath).also(prepared::set) }
+        } catch (e: Throwable) {
+            prepared.get()?.takeIf { it.temporary }?.let { Files.deleteIfExists(it.blob) }
+            throw e
+        }
+    }
+
+    /**
      * `--attach` pushes an artifact that refers to the image and leaves the image itself alone, so a config or layer
-     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact.
+     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact. The
+     * artifact goes next to the image by digest, so a `--tag` would neither be created nor hold the image.
      */
     private fun rejectAttachWithMutations() {
         if (attachFile == null) return
@@ -169,6 +187,9 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
         if (mutations.isNotEmpty()) {
             throw UsageError("--attach cannot be combined with ${mutations.joinToString()}; run them as separate mutate commands")
+        }
+        if (tag != null) {
+            throw UsageError("--attach pushes the artifact into the repository of IMAGE and creates no tag, so it takes no --tag")
         }
     }
 
@@ -250,7 +271,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 ),
             )
         } else {
-            println("attached ${pushed.digest} -> $subject")
+            println("attached ${pushed.digest} -> ${dest.repositoryRef.withDigest(subject.digest)}")
         }
     }
 

@@ -65,4 +65,50 @@ class OciLayoutSpecialTargetTest {
         val bytes = read.get(10, TimeUnit.SECONDS)
         ImageArchive.open(ByteArrayInputStream(bytes)).use { it.image().source().root().digest shouldBe image.digest }
     }
+
+    @Test
+    fun `writing atomically through symbolic links replaces the file at their end and keeps the links`() {
+        // W02: renaming the temporary file onto the link replaced the link instead of the file it points to
+        val real = Files.createDirectories(directory.resolve("real")).resolve("archive.tar")
+        Files.write(real, "old".encodeToByteArray())
+        val absolute = Files.createSymbolicLink(directory.resolve("absolute.tar"), real)
+        val relative = Files.createSymbolicLink(directory.resolve("relative.tar"), Path.of("absolute.tar"))
+
+        OciLayout.writeAtomically(relative) { it.write("new".encodeToByteArray()) }
+
+        Files.isSymbolicLink(relative) shouldBe true
+        Files.isSymbolicLink(absolute) shouldBe true
+        Files.readAllBytes(real).decodeToString() shouldBe "new"
+        Files.list(real.parent).use { it.toList() } shouldBe listOf(real)
+        Files.list(directory).use { it.count() } shouldBe 3
+    }
+
+    @Test
+    fun `writing atomically through a link with a parent target reached through a linked directory replaces its real target`() {
+        // W02 review: `..` of a link target was collapsed lexically, so `a/link` → `../f` with `a` → `x/y` replaced
+        // `<dir>/f` instead of `<dir>/x/f`, the file the kernel resolves the link to
+        val inner = Files.createDirectories(directory.resolve("x").resolve("y"))
+        val real = directory.resolve("x").resolve("f")
+        Files.write(real, "old".encodeToByteArray())
+        val linkedDirectory = Files.createSymbolicLink(directory.resolve("a"), inner)
+        Files.createSymbolicLink(inner.resolve("link"), Path.of("..", "f"))
+        val target = linkedDirectory.resolve("link")
+
+        OciLayout.writeAtomically(target) { it.write("new".encodeToByteArray()) }
+
+        Files.isSymbolicLink(inner.resolve("link")) shouldBe true
+        Files.readAllBytes(real).decodeToString() shouldBe "new"
+        Files.exists(directory.resolve("f")) shouldBe false
+    }
+
+    @Test
+    fun `writing atomically through a dangling symbolic link creates the file it points to`() {
+        val real = directory.resolve("missing").resolve("archive.tar")
+        val link = Files.createSymbolicLink(directory.resolve("link.tar"), real)
+
+        OciLayout.writeAtomically(link) { it.write("new".encodeToByteArray()) }
+
+        Files.isSymbolicLink(link) shouldBe true
+        Files.readAllBytes(real).decodeToString() shouldBe "new"
+    }
 }

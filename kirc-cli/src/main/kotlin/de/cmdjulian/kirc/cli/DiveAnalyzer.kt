@@ -28,7 +28,10 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
+import org.apache.commons.compress.archivers.tar.TarUtils
 import java.io.BufferedInputStream
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -36,6 +39,7 @@ import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.EmptyCoroutineContext
 
 /** Diff classification of a filesystem entry in a given layer. */
 internal enum class ChangeType {
@@ -146,6 +150,7 @@ internal data class DiveAnalysis(
     val digest: String,
     val architecture: String,
     val os: String,
+    val variant: String? = null,
     val totalSizeBytes: Long,
     val totalLayerBytes: Long,
     val wastedBytes: Long,
@@ -290,7 +295,7 @@ internal fun readTarEntries(
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     var skipped = 0
-    TarArchiveInputStream(BufferedInputStream(input)).use { tar ->
+    BoundedTarInputStream(BufferedInputStream(input), limits.maxPathLength).use { tar ->
         while (true) {
             val entry = tar.nextEntry ?: break
             if (entries.size >= maxEntries) {
@@ -338,6 +343,59 @@ internal fun readTarEntries(
         )
     }
     return entries
+}
+
+/**
+ * A tar stream that refuses oversized metadata headers before commons-compress buffers their data whole, as large as
+ * the header declares: a GNU long name or long link (`L`, `K`) longer than [maxPathLength] plus [LONG_NAME_SLACK] (the
+ * path would be rejected by the [DiveLimits] anyway), a PAX header (`x`, `X`, `g`) larger than [MAX_PAX_HEADER], and
+ * more than [MAX_METADATA_HEADERS] of them in one layer. Each header record is checked when it is read.
+ */
+private class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
+    private var metadataBytes = 0L
+
+    override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
+
+    private fun checkMetadataHeader(record: ByteArray) {
+        val type = record[TAR_TYPE_OFFSET]
+        val longName = type == TarConstants.LF_GNUTYPE_LONGNAME || type == TarConstants.LF_GNUTYPE_LONGLINK
+        val pax = type == TarConstants.LF_PAX_EXTENDED_HEADER_LC || type == TarConstants.LF_PAX_EXTENDED_HEADER_UC ||
+            type == TarConstants.LF_PAX_GLOBAL_EXTENDED_HEADER
+        if (!longName && !pax) return
+        // a size the stream cannot parse is left to it to report
+        val size = try {
+            TarUtils.parseOctalOrBinary(record, TAR_SIZE_OFFSET, TarConstants.SIZELEN)
+        } catch (_: IllegalArgumentException) {
+            return
+        }
+        if (longName && size > maxPathLength + LONG_NAME_SLACK) {
+            throw DiveLimitExceededException(
+                "Layer has a long name header of $size bytes, exceeding the path limit of $maxPathLength " +
+                    "(raise it with --max-path-length)",
+            )
+        }
+        if (pax && size > MAX_PAX_HEADER) {
+            throw DiveLimitExceededException("Layer has a PAX header of $size bytes, at most $MAX_PAX_HEADER are allowed")
+        }
+        metadataBytes += size
+        if (metadataBytes > MAX_METADATA_HEADERS) {
+            throw DiveLimitExceededException("Layer has more than ${MAX_METADATA_HEADERS shr 20} MiB of tar metadata headers")
+        }
+    }
+
+    private companion object {
+        const val TAR_SIZE_OFFSET = 124
+        const val TAR_TYPE_OFFSET = 156
+
+        /** Room for the prefixes ("./", "/") that a normalized path loses and the trailing NUL of a long name. */
+        const val LONG_NAME_SLACK = 512
+
+        /** The largest PAX header accepted (the bound the library's own archive reader uses). */
+        const val MAX_PAX_HEADER = 1L shl 20
+
+        /** The most metadata header bytes accepted in one layer. */
+        const val MAX_METADATA_HEADERS = 64L shl 20
+    }
 }
 
 private fun isWithinTarPathDepth(path: String): Boolean {
@@ -414,6 +472,7 @@ internal suspend fun analyzeOciLayout(
     }
     val (_, manifestDesc) = resolveImage(layoutSource, selectedPlatform)
     val manifest = ImageManifest.parse(layoutSource.manifest(manifestDesc))
+    requireContainerImage(imageName, manifest)
     val configBytes = readVerifiedBlob(blobPath(manifest.config), manifest.config)
     val config = ImageConfig.parse(configBytes)
     return analyzeLayersFromFiles(
@@ -438,6 +497,7 @@ internal suspend fun analyzeDirLayout(
     val dirSource = DirImageSource(directory)
     val (_, manifestDesc) = resolveImage(dirSource, selectedPlatform)
     val manifest = ImageManifest.parse(verifyBytes(dirSource.manifest(manifestDesc), manifestDesc))
+    requireContainerImage(imageName, manifest)
     val configBytes = readVerifiedBlob(directory.resolve(manifest.config.digest.hex), manifest.config)
     val config = ImageConfig.parse(configBytes)
     return analyzeLayersFromFiles(
@@ -453,11 +513,34 @@ internal suspend fun analyzeDirLayout(
 }
 
 /**
+ * Throws a [CliExecutionError] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
+ * zstd, also foreign ones). An artifact such as a signature or an attestation (an empty or custom config, JSON layers)
+ * would otherwise be analysed as an empty image with 100% efficiency, which passes a `--ci` gate.
+ */
+internal fun requireContainerImage(imageName: String, manifest: ImageManifest) {
+    val configType = manifest.config.mediaType
+    val nonTarLayer = manifest.layers.firstOrNull { !isTarLayer(it.mediaType) }
+    if (configType != MediaTypes.OCI_CONFIG && configType != MediaTypes.DOCKER_CONFIG) {
+        val type = manifest.artifactType ?: configType
+        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+    }
+    if (nonTarLayer != null) {
+        val type = manifest.artifactType ?: nonTarLayer.mediaType
+        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+    }
+}
+
+/** Whether [mediaType] is a tar layer (`...tar`, `...tar+gzip`, `...tar.gzip`, `...tar+zstd`, ...) of OCI or Docker. */
+private fun isTarLayer(mediaType: String): Boolean = TAR_LAYER.matches(mediaType)
+
+private val TAR_LAYER = Regex("""application/vnd\.(oci\.image\.layer|docker\.image\.rootfs)\.[a-z0-9.]*tar([+.][a-z0-9]+)?""")
+
+/**
  * Opens a local layout blob so that it is checked against [descriptor]: a truncated, oversized or tampered file
  * throws [DigestMismatchException] while reading or on close (close drains the rest and verifies it,
  * because tar readers stop at the end-of-archive marker or at a header-aligned EOF).
  */
-private fun openVerifiedBlob(path: Path, descriptor: Descriptor): InputStream =
+private fun openVerifiedBlob(path: Path, descriptor: Descriptor): DigestingInputStream =
     DigestingInputStream(Files.newInputStream(path), descriptor.digest, descriptor.size)
 
 private fun readVerifiedBlob(path: Path, descriptor: Descriptor): ByteArray = openVerifiedBlob(path, descriptor).use { it.readAllBytes() }
@@ -492,6 +575,7 @@ internal suspend fun analyzeImageSource(
 ): DiveAnalysis {
     val (filter, manifestDesc) = resolveImage(source, selectedPlatform)
     val manifest = ImageManifest.parse(source.manifest(manifestDesc))
+    requireContainerImage(imageName, manifest)
     val layerDigests = manifest.layers.map { it.digest }.toSet()
     val sink = DiveImageSink(manifest.config.digest, layerDigests, limits)
     // the filter resolveImage() used picks the same image again, so the sink gets exactly its config and layers
@@ -558,6 +642,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
             os = config.os,
             layers = layerInputs,
             maxEntries = limits.maxEntries,
+            variant = variantOf(config, manifestDesc),
         )
     }
 }
@@ -585,9 +670,18 @@ private fun drainQuietly(input: InputStream) {
  * nested indexes are flattened, attestations and artifacts are skipped. With [selectedPlatform], the best match of
  * [PlatformMatcher.only] (a single image manifest must match it), failing with [PlatformNotFoundException]; without,
  * the best match of [PlatformMatcher.current], else the first image of the index.
+ *
+ * A single image manifest whose root descriptor (its `index.json` or archive index entry) carries a platform matching
+ * [selectedPlatform] is taken as it is, like a registry index entry: its config may name a less specific platform,
+ * e.g. an arm/v6 image whose config has no variant (which normalizes to arm/v7).
  */
 private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
     if (selectedPlatform != null) {
+        val root = source.root()
+        val rootPlatform = root.platform
+        if (!MediaTypes.isIndex(root.mediaType) && rootPlatform != null && PlatformMatcher.only(selectedPlatform).matches(rootPlatform)) {
+            return PlatformFilter.all() to resolveWith(source, PlatformFilter.all())
+        }
         val filter = PlatformFilter.single(selectedPlatform)
         return filter to resolveWith(source, filter)
     }
@@ -637,7 +731,7 @@ private suspend fun analyzeLayersFromFiles(
     config: ImageConfig,
     parallelism: Int,
     limits: DiveLimits,
-    openLayer: (Descriptor) -> InputStream,
+    openLayer: (Descriptor) -> DigestingInputStream,
 ): DiveAnalysis = coroutineScope {
     val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
     val gate = Semaphore(parallelism.coerceAtLeast(1))
@@ -652,11 +746,9 @@ private suspend fun analyzeLayersFromFiles(
                         val entries = if (foreign) {
                             emptyList()
                         } else {
-                            openLayer(layerDesc).use { raw ->
-                                decompressLayerStream(raw).use { decompressed ->
-                                    readTarEntries(decompressed, limits)
-                                }
-                            }
+                            // a cancel (Ctrl+C, SIGTERM) interrupts the read: the file streams ignore interrupts, so
+                            // the stream checks for one on every read
+                            runInterruptibly(EmptyCoroutineContext) { readLayerEntries(openLayer(layerDesc), limits) }
                         }
                         val command = layerCommand(layerDesc, nonEmptyCommands, index)
                         LayerInput(
@@ -678,7 +770,33 @@ private suspend fun analyzeLayersFromFiles(
         os = config.os,
         layers = layerInputs,
         maxEntries = limits.maxEntries,
+        variant = variantOf(config, manifestDesc),
     )
+}
+
+/** The variant of the analysed image: the config's, else that of the index entry [manifestDesc] for the same os/architecture. */
+private fun variantOf(config: ImageConfig, manifestDesc: Descriptor): String? = config.variant?.takeIf { it.isNotEmpty() }
+    ?: manifestDesc.platform?.takeIf { it.os == config.os && it.architecture == config.architecture }?.variant
+
+/**
+ * The entries of the layer [raw], verified against its digest on close. A failed read (also an interrupt) aborts [raw]
+ * instead of closing it, as closing would read the whole rest of the layer to verify it first; so the tar reader and
+ * the decompressor, which close their input, get a view of [raw] that leaves it open.
+ */
+@Suppress("TooGenericExceptionCaught") // any failure, also an interrupt, aborts the stream and is rethrown
+private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): List<TarFileEntry> {
+    val entries = try {
+        val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
+            override fun close() = Unit
+        }
+        decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+    } catch (e: Throwable) {
+        raw.abort()
+        throw e
+    }
+    // reads the rest of the layer and verifies it
+    raw.close()
+    return entries
 }
 
 /** Accumulates wasted-space statistics while layers are applied in order. */
@@ -946,6 +1064,7 @@ internal fun buildDiveAnalysis(
     os: String,
     layers: List<LayerInput>,
     maxEntries: Long = DiveLimits.DEFAULT_MAX_ENTRIES,
+    variant: String? = null,
 ): DiveAnalysis {
     val totalEntries = layers.sumOf { it.entries.size.toLong() }
     if (totalEntries > maxEntries) {
@@ -1004,6 +1123,7 @@ internal fun buildDiveAnalysis(
         digest = digest,
         architecture = architecture,
         os = os,
+        variant = variant,
         totalSizeBytes = totalImageSize,
         totalLayerBytes = totalLayerBytes,
         wastedBytes = wastedBytes,

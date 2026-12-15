@@ -42,6 +42,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   with a fixed format; they used to be parsed as registry references, so `docker-archive:out.tar` pushed to Docker Hub
 - `kirc dive`, `inspect` and `copy` read an archive from a pipe or device path, e.g. a process substitution
   `kirc dive <(docker save alpine)`, instead of failing with `local archive or path not found: /dev/fd/63`
+- `kirc inspect --raw` of a multi-platform image prints the index, whose digest `--digest` prints, like
+  `skopeo inspect --raw`; with `--platform` it prints that platform's manifest. It used to print the manifest of the
+  current platform
+- `kirc inspect --referrers --platform <p>` lists the referrers of that platform's manifest; it used to ignore
+  `--platform` and always list those of the index
+- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc mutate
+  --attach`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
+  attestations
+- `kirc inspect` of a multi-platform archive reports the index like for the registry image: `--digest`, `--json`
+  `Digest` and the view's digest are the index digest, `--raw` prints the index, and the view shows `Kind:
+  Multi-platform Index` with its entries. It used to report the selected platform manifest as a single image
+- The `kirc ls` tables fit the width: short columns (digest, size, layers, counts) keep their full text and long ones
+  (tags, repositories, platforms) wrap, so a narrow terminal or a pipe no longer drops the Size and Layers columns or
+  cuts names until they are ambiguous; output that is no terminal follows `COLUMNS`
+- `kirc ls`, `inspect` and `dive` name platforms with their variant (`linux/arm/v6`, `linux/arm/v7`), like `--platform`
+  takes them; both used to print as `linux/arm`
+- `kirc copy` and `dive` accept a full image name after `oci:path:` (`oci:./layout:ghcr.io/org/app:v1`),
+  so an image can be picked from a layout that holds the same tag for several repositories; a tag alone is ambiguous
+  there
+- `kirc copy` out of an OCI layout keeps the name the layout records (`io.containerd.image.name`, else its
+  `org.opencontainers.image.ref.name` as tag) for an archive or layout destination, instead of `localhost/local:latest`
+- `kirc copy archive:x.tar:NAME` to a layout or archive names the copy NAME, not the selected image's first tag
+- `kirc copy` and `kirc sync` refuse `--include-referrers` unless both sides are registries; layouts and archives
+  silently got no attestations, SBOMs or signatures
+- `kirc copy --json` of an archive into the daemon under its own name reports the manifest and blob counts of the
+  image for this machine and the archive size, not zeros; an archive with no image for this machine still loads
+  unchanged
+- `kirc mutate` and `kirc index create` use `--dest-authfile` for the destination even with `--authfile`, and
+  `--src-authfile` for a source on the destination registry
 
 ## [2.0.0-RC7]
 

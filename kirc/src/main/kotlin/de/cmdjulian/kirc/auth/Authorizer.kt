@@ -71,7 +71,17 @@ internal class Authorizer(
     private val tokens = ConcurrentHashMap<TokenKey, CompletableFuture<Token>>()
     private val refreshTokens = ConcurrentHashMap<RefreshKey, String>()
 
-    private data class TokenKey(val registry: Registry, val realm: String, val service: String?, val scopes: List<String>)
+    /**
+     * A token is fetched once per key. The [credentials] are part of it, so a retry with credentials provided again
+     * never joins a fetch still running with the rejected ones.
+     */
+    private data class TokenKey(
+        val registry: Registry,
+        val realm: String,
+        val service: String?,
+        val scopes: List<String>,
+        val credentials: Credentials,
+    )
 
     private data class RefreshKey(val registry: Registry, val realm: String, val service: String?)
 
@@ -181,7 +191,7 @@ internal class Authorizer(
     private fun token(registry: Registry, challenge: AuthChallenge, scopes: Set<Scope>, credentials: Credentials): String {
         val realm = challenge.realm!!
         val sortedScopes = Scope.merge(scopes).map(Scope::toString)
-        val key = TokenKey(registry, realm, challenge.service, sortedScopes)
+        val key = TokenKey(registry, realm, challenge.service, sortedScopes, credentials)
         val token = coalesce(tokens, key, valid = { clock.instant() < it.refreshAt }, keep = { true }) {
             pruneExpired()
             val refreshKey = RefreshKey(registry, realm, challenge.service)

@@ -8,14 +8,17 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.throwables.shouldThrowAny
+import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
 
 class DirTransportTest {
     private val reference = ImageReference("registry.example.com/test:latest")
@@ -108,5 +111,33 @@ class DirTransportTest {
         Files.readAllBytes(dir.resolve("manifest.json")) shouldBe previous
         Files.exists(dir.resolve("version")) shouldBe false
         Files.list(dir).use { files -> files.filter { it.fileName.toString().endsWith(".part") }.count() } shouldBe 0L
+    }
+
+    @Test
+    fun `manifests, version and blobs honour the umask like Skopeo and the oci transport`(@TempDir dir: Path) {
+        assumeTrue("posix" in dir.fileSystem.supportedFileAttributeViews(), "needs POSIX permissions")
+        val expected = Files.getPosixFilePermissions(Files.createFile(dir.resolve("probe")))
+        assumeTrue(expected != PosixFilePermissions.fromString("rw-------"), "umask 077 cannot tell the difference")
+        val image = dir.resolve("image")
+        val blob = "blob".encodeToByteArray()
+
+        DirImageSink(image).writeBlob(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(blob), 4), blob.inputStream())
+        writeIndex(image)
+
+        for (name in listOf("manifest.json", "version", "${childDescriptor.digest.hex}.manifest.json", Digest.of(blob).hex)) {
+            withClue(name) { Files.getPosixFilePermissions(image.resolve(name)) shouldBe expected }
+        }
+    }
+
+    @Test
+    fun `rewriting a dir image keeps the permissions of its existing files`(@TempDir dir: Path) {
+        assumeTrue("posix" in dir.fileSystem.supportedFileAttributeViews(), "needs POSIX permissions")
+        writeIndex(dir)
+        val manifest = dir.resolve("manifest.json")
+        Files.setPosixFilePermissions(manifest, PosixFilePermissions.fromString("rw-r-----"))
+
+        writeIndex(dir)
+
+        Files.getPosixFilePermissions(manifest) shouldBe PosixFilePermissions.fromString("rw-r-----")
     }
 }

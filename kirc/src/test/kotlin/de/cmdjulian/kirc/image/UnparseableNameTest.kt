@@ -13,6 +13,7 @@ import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.paths.shouldNotExist
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
@@ -77,5 +78,45 @@ class UnparseableNameTest {
         }
         names.last() shouldContain (Annotations.CONTAINERD_IMAGE_NAME to "localhost/team/app:1")
         names.size shouldBe 3
+    }
+
+    @Test
+    fun `a copy into an OCI layout refuses such a name before it writes anything`(@TempDir dir: Path) {
+        // W65: the name was checked only in finish, after every blob had been written into the layout
+        val layout = dir.resolve("layout")
+
+        shouldThrow<IllegalArgumentException> { ImageOperations.copy(image.source(), layout, inCluster) }
+
+        layout.shouldNotExist()
+    }
+
+    @Test
+    fun `an OCI layout keeps a Docker Hub name whose repository starts like a registry`(@TempDir dir: Path) {
+        // W65: the layout stores only the full name, which reads back, but its short form was required to read back too
+        val hub = ImageReference.parse("docker.io/localhost/app:1")
+
+        ImageOperations.copy(image.source(), dir, hub)
+
+        ImageSource.ociLayout(dir, hub.toString()).root().digest shouldBe image.digest
+    }
+
+    @Test
+    fun `the refusal of a Docker Hub repository that starts like a registry names its cause`() {
+        // W67: the message read "localhost/app:1 reads back as localhost/app:1" and told to name the registry
+        val hub = ImageReference.parse("docker.io/localhost/app:1")
+
+        val error = shouldThrow<IllegalArgumentException> { ExportOption.savedAs(hub) }
+
+        error.message shouldContain "reads back as localhost/app:1 (registry localhost, repository app)"
+        error.message shouldContain "first component"
+        error.message shouldNotContain "name the registry"
+    }
+
+    @Test
+    fun `the refusal of an in-cluster registry tells to name the registry`() {
+        val error = shouldThrow<IllegalArgumentException> { ExportOption.savedAs(inCluster) }
+
+        error.message shouldContain "(registry docker.io, repository registry/team/app)"
+        error.message shouldContain "name the registry with a '.' or a port"
     }
 }

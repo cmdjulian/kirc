@@ -517,6 +517,21 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `a blob downloaded through a symbolic link replaces the file it points to and keeps the link`(@TempDir dir: Path) {
+        // W02: the temporary file was renamed onto the link, replacing the link instead of the file
+        route("GET", blobPath(blobDigest)) { it.respond(200, blobContent) }
+        val real = Files.createDirectories(dir.resolve("real")).resolve("blob")
+        Files.write(real, byteArrayOf(1, 2, 3))
+        val link = Files.createSymbolicLink(dir.resolve("link"), real)
+
+        client.blob(repository, blobDigest, link) shouldBe blobContent.size.toLong()
+
+        Files.isSymbolicLink(link).shouldBeTrue()
+        Files.readAllBytes(real) shouldBe blobContent
+        Files.list(real.parent).use { it.toList() } shouldContainExactly listOf(real)
+    }
+
+    @Test
     fun `a negative expected blob size is treated as unknown`() {
         route("GET", blobPath(blobDigest)) { exchange ->
             // length 0 makes the server stream the body chunked, without Content-Length

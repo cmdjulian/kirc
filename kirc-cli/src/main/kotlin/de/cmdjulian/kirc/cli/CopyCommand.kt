@@ -11,6 +11,8 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
@@ -20,6 +22,7 @@ import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.TransferResult
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Tag
@@ -38,7 +41,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures of a multi-platform index").flag()
     private val includeReferrers: Boolean by option(
         "--include-referrers",
-        help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures)",
+        help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures); registry to registry only",
     ).flag()
     private val format: String? by option(
         "-f",
@@ -49,7 +52,10 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         "oci",
         "legacy",
     )
-    private val destCompress: Boolean by option("--dest-compress", help = "Compress destination archive layers").flag()
+    private val destCompress: Boolean by option(
+        "--dest-compress",
+        help = "Compress the destination archive with gzip (like a .tar.gz name), not its layers",
+    ).flag()
     private val destCompressFormat: String? by option(
         "--dest-compress-format",
         help = "Compression format for destination archive (gzip, zstd); default: by file name, see below",
@@ -73,7 +79,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         || Prefix / Syntax | Target | Example |
         ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
+        || ./dir / oci: | Local OCI image layout directory (oci:path:tag or oci:path:full/name:tag) | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
         || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdio) | alpine.tar.gz |
         || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
@@ -98,8 +104,11 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         val filter = platform.toFilter(all)
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
-        if (isJson && dest is ImageLocation.Archive && dest.path == STDIN_STDOUT_PATH) {
-            throw UsageError("--json cannot be used when writing an archive to stdout ('-')")
+        if (isJson && dest is ImageLocation.Archive && writesToStdout(dest.path)) {
+            throw UsageError("--json cannot be used when writing an archive to stdout ('${dest.path}')")
+        }
+        if (includeReferrers && (src !is ImageLocation.RegistryRefLoc || dest !is ImageLocation.RegistryRefLoc)) {
+            throw UsageError("--include-referrers needs a registry source and destination, layouts and archives hold no referrers")
         }
         val compression = resolveCompression()
         val archiveFormat = resolveArchiveFormat(dest)
@@ -137,8 +146,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         dest is ImageLocation.RegistryRefLoc ->
             pushToRegistry(src, dest, settings)
 
-        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc && loadsArchiveAsIs(src, dest) ->
-            loadArchiveToDaemon(src, settings.quiet)
+        src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
+            unchangedLoad(src, dest)?.let { loadArchiveToDaemon(src, it, settings.quiet) } ?: copyLocal(src, dest, settings)
 
         src !is ImageLocation.RegistryRefLoc && dest !is ImageLocation.RegistryRefLoc ->
             copyLocal(src, dest, settings)
@@ -171,7 +180,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
                 createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
-                        NamedSink(ImageSink.ociLayout(dest.path), dest.tag),
+                        NamedSink(ImageSink.ociLayout(dest.path), dest.tag, dest.reference),
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -224,7 +233,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             val result = when (src) {
                 is ImageLocation.OciDir -> client.images().push(
                     dest.reference,
-                    if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path),
+                    ociLayoutSource(src),
                     platforms = settings.filter,
                     layerCompression = layerCompression,
                     parallelism = parallelism,
@@ -274,22 +283,39 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         }
 
     /**
-     * Whether the archive file can be sent to the daemon unchanged: no image selector, no `--platform` / `--all`, and
-     * its only image already carries exactly the destination name. Anything else (and stdin or a pipe, which can be
-     * read only once) goes through [copyLocal], which loads the selected image and platforms under `dest.reference`.
+     * The receipt counts of an archive file that can be sent to the daemon unchanged: no image selector, no
+     * `--platform` / `--all`, and its only image already carries exactly the destination name; `null` otherwise.
+     * Anything else (and stdin or a pipe, which can be read only once) goes through [copyLocal], which loads the
+     * selected image and platforms under `dest.reference`. The counts never decide whether the file is sent unchanged.
      */
-    private suspend fun loadsArchiveAsIs(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): Boolean {
+    private suspend fun unchangedLoad(src: ImageLocation.Archive, dest: ImageLocation.DockerDaemonLoc): UnchangedLoad? {
         val selects = src.tag != null || platform.platforms.isNotEmpty() || all
-        if (selects || isOnePassPath(src.path)) return false
+        if (selects || isOnePassPath(src.path)) return null
         return withArchive(src.path) { archive ->
             val image = archive.images().singleOrNull()
-            image != null &&
+            val named = image != null &&
                 image.reference == dest.reference &&
                 image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
+            if (!named) return@withArchive null
+            try {
+                val meta = archive.metadata(image)
+                UnchangedLoad(manifests = 1, blobs = 1 + meta.imageManifest.layers.size)
+            } catch (_: KircException) {
+                // no image for this machine, or metadata the daemon may still accept: the load goes ahead uncounted
+                UnchangedLoad(manifests = 0, blobs = 0)
+            }
         }
     }
 
-    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, effectiveQuiet: Boolean): CopyOutput {
+    /** The manifests and blobs a receipt of an unchanged archive load reports. */
+    private data class UnchangedLoad(val manifests: Int, val blobs: Int)
+
+    /**
+     * Sends the archive file to the daemon as it is. The receipt counts the manifest and the blobs (config and layers)
+     * of the image for this machine, like a [copyLocal] load of the same image, or none when the archive has no image
+     * for this machine; the bytes sent are the file's.
+     */
+    private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, counts: UnchangedLoad, effectiveQuiet: Boolean): CopyOutput {
         connectDaemon().use { daemon ->
             Files.newInputStream(src.path).use { input ->
                 daemon.load(input)
@@ -298,7 +324,14 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         if (!effectiveQuiet) {
             System.err.println("Loaded ${src.path} into Docker daemon")
         }
-        return CopyOutput(source = sourceRaw, destination = destinationRaw, action = "loaded")
+        return CopyOutput(
+            source = sourceRaw,
+            destination = destinationRaw,
+            action = "loaded",
+            manifests = counts.manifests,
+            blobs = counts.blobs,
+            transferredBytes = Files.size(src.path),
+        )
     }
 
     private fun copyReceipt(action: String, result: TransferResult): CopyOutput = CopyOutput(
@@ -318,7 +351,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
                     val result = SuspendingImageOperations.copy(
                         source,
                         dest.path,
-                        dest.tag?.let { ImageReference(ref.registry, ref.repository, it) } ?: ref,
+                        dest.reference ?: dest.tag?.let { ImageReference(ref.registry, ref.repository, it) } ?: ref,
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -398,9 +431,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         val fallbackRef = ImageReference.parse("localhost/local:latest")
         when (src) {
             is ImageLocation.OciDir -> {
-                val source = if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path)
-                val ref = src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
-                block(source, ref)
+                val source = ociLayoutSource(src)
+                block(source, src.reference ?: layoutName(source.root()) ?: fallbackRef)
             }
 
             is ImageLocation.DirLoc -> block(DirImageSource(src.path), fallbackRef)
@@ -408,7 +440,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             is ImageLocation.Archive -> {
                 withArchive(src.path) { archive ->
                     val image = if (src.tag != null) archive.image(src.tag) else archive.image()
-                    block(image.source(), image.reference ?: fallbackRef)
+                    block(image.source(), src.tag?.let { selectedName(image, it) } ?: image.reference ?: fallbackRef)
                 }
             }
 
@@ -423,6 +455,35 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             is ImageLocation.RegistryRefLoc -> error("unreachable")
         }
     }
+
+    /**
+     * The name an OCI layout records for its image [root]: its `io.containerd.image.name`, else its
+     * `org.opencontainers.image.ref.name` as the tag of `localhost/local`; `null` if it records neither.
+     */
+    private fun layoutName(root: Descriptor): ImageReference? {
+        root.annotations[Annotations.CONTAINERD_IMAGE_NAME]
+            ?.let(ImageReference::parseOrNull)
+            ?.takeIf { it.tag != null && it.digest == null }
+            ?.let { return it }
+        val refName = root.annotations[Annotations.REF_NAME] ?: return null
+        return ImageReference.parseOrNull("localhost/local:$refName")?.takeIf { it.tag?.value == refName }
+    }
+
+    /**
+     * The name [selector] (of `archive:path:selector`) gives [image]: the repository tag it names, normalized, or for
+     * an OCI ref name (`v1`) the image's repository with that tag; `null` if it names the image otherwise.
+     */
+    private fun selectedName(image: ArchiveImage, selector: String): ImageReference? {
+        if (image.refName == selector) {
+            val repository = image.reference?.let { "${it.registry}/${it.repository}" } ?: "localhost/local"
+            return ImageReference.parseOrNull("$repository:$selector")?.takeIf { it.tag?.value == selector }
+        }
+        val named = ImageReference.parseOrNull(selector) ?: return null
+        return named.takeIf { image.repoTags.any { tag -> ImageReference.parseOrNull(tag) == named } }
+    }
+
+    private fun ociLayoutSource(src: ImageLocation.OciDir): ImageSource =
+        src.selector?.let { ImageSource.ociLayout(src.path, it) } ?: ImageSource.ociLayout(src.path)
 
     private suspend fun <T> withArchive(path: Path, block: suspend (SuspendingImageArchive) -> T): T {
         val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
@@ -537,10 +598,13 @@ private class CopySettings(
 )
 
 /**
- * [delegate] that records the image as [tag] (the tag of an `oci:path:tag` destination) instead of the tag of the
- * pulled reference; without a tag, it records the pulled reference unchanged.
+ * [delegate] that records the image as [name] (the full name of an `oci:path:name` destination) or as [tag] (the tag of
+ * an `oci:path:tag` destination) instead of the pulled reference; without either, it records the pulled reference.
  */
-private class NamedSink(private val delegate: ImageSink, private val tag: Tag?) : ImageSink by delegate {
-    override fun finish(reference: ImageReference, root: Descriptor) =
-        delegate.finish(if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference, root)
+private class NamedSink(private val delegate: ImageSink, private val tag: Tag?, private val name: ImageReference?) :
+    ImageSink by delegate {
+    override fun finish(reference: ImageReference, root: Descriptor) = delegate.finish(
+        name ?: if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference,
+        root,
+    )
 }

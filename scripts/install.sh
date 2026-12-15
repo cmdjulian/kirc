@@ -105,9 +105,19 @@ if [ "$ASSET" = "kirc-darwin-amd64" ]; then
 fi
 
 # GraalVM builds musl binaries for amd64 only: kirc-linux-arm64 needs glibc (2.34+) and cannot start on Alpine & co.
+# The system's libc decides: Debian's musl package (musl-tools) puts the musl loader on glibc systems too, so the
+# loader file counts only when neither getconf nor ldd tell the libc. KIRC_MUSL_LOADER: its path (tests set it).
+MUSL_LOADER="${KIRC_MUSL_LOADER:-/lib/ld-musl-aarch64.so.1}"
 is_musl() {
-  [ -e /lib/ld-musl-aarch64.so.1 ] && return 0
-  command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl
+  command -v getconf >/dev/null 2>&1 && getconf GNU_LIBC_VERSION >/dev/null 2>&1 && return 1
+  if command -v ldd >/dev/null 2>&1; then
+    ldd_version="$(ldd --version 2>&1 || true)"
+    case "$ldd_version" in
+      *[Mm][Uu][Ss][Ll]*) return 0 ;;
+      *GLIBC*|*[Gg][Nn][Uu]\ [Ll]ibc*|*glibc*) return 1 ;;
+    esac
+  fi
+  [ -e "$MUSL_LOADER" ]
 }
 
 if [ "$ASSET" = "kirc-linux-arm64" ] && is_musl; then
@@ -155,7 +165,8 @@ has_provenance() {
 }
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT INT TERM
+NEW_BIN=""
+trap 'rm -rf "$TMP_DIR"; [ -z "$NEW_BIN" ] || rm -f "$NEW_BIN"' EXIT INT TERM
 
 resolve_download_url() {
   if [ -n "$VERSION" ]; then
@@ -249,14 +260,19 @@ if command -v gh >/dev/null 2>&1 && has_provenance "$TAG"; then
   fi
 fi
 
-chmod 0755 "$BIN_TMP"
-mv -f "$BIN_TMP" "$DEST"
-
-echo "Installed kirc to $DEST"
-if ! "$DEST" version; then
-  echo "kirc install: $DEST does not run on this system (see the error above); use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
+# try the new binary next to its destination (not in TMP_DIR, which may be mounted noexec) before it replaces the
+# installed kirc: one that cannot start on this system leaves the old kirc in place
+NEW_BIN="$INSTALL_DIR/.kirc.new.$$"
+mv -f "$BIN_TMP" "$NEW_BIN"
+chmod 0755 "$NEW_BIN"
+if ! "$NEW_BIN" version; then
+  echo "kirc install: $ASSET does not run on this system (see the error above), $DEST is left unchanged; use kirc.jar (Java 25+) from https://github.com/$REPO/releases" >&2
   exit 1
 fi
+mv -f "$NEW_BIN" "$DEST"
+NEW_BIN=""
+
+echo "Installed kirc to $DEST"
 
 case ":${PATH:-}:" in
   *":$INSTALL_DIR:"*) ;;

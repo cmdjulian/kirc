@@ -23,14 +23,17 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val destTls by TlsOptions("dest-")
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
-    private val srcTransport: String by option("--src", help = "Source transport (docker, oci)").choice("docker", "oci").default("docker")
-    private val destTransport: String by option("--dest", help = "Destination transport (docker, oci)").choice("docker", "oci").default(
-        "docker",
-    )
+
+    @Suppress("unused") // only docker is supported; the option stays for skopeo's `--src docker`
+    private val srcTransport: String by option("--src", help = "Source transport (docker)").choice("docker").default("docker")
+    private val destTransportOption: String? by option(
+        "--dest",
+        help = "Destination transport (docker, oci); default: oci for an oci: destination, docker otherwise",
+    ).choice("docker", "oci")
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures").flag()
     private val includeReferrers: Boolean by option(
         "--include-referrers",
-        help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures)",
+        help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures); --dest docker only",
     ).flag()
     private val tagRegexRaw: String? by option("--tag-regex", help = "Only sync tags matching this regular expression")
     private val parallelism: Int by option(
@@ -41,7 +44,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
-    private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
+    private val sourceRaw: String by argument("SOURCE", help = "Source repository, without a tag or digest (all its tags are synced)")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
     override fun help(context: Context): String =
@@ -53,11 +56,28 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
         || Transport | Side | Target | Example |
         ||---|---|---|---|
         || docker | src, dest | Remote OCI/Docker repository | ghcr.io/org/alpine |
-        || oci | dest | Local directory (one OCI layout per tag) | /tmp/alpine-mirror |
+        || oci | dest | Local directory (one OCI layout per tag), also picked by an `oci:` prefix | oci:/tmp/alpine-mirror |
     """.trimMargin()
 
+    /** `--dest`, or the transport the destination's `oci:` / `docker://` prefix names; the two must not disagree. */
+    private val destTransport: String by lazy {
+        val prefixed = when {
+            destinationRaw.startsWith("oci:") -> "oci"
+            destinationRaw.startsWith("docker://") -> "docker"
+            else -> null
+        }
+        val requested = destTransportOption
+        if (requested != null && prefixed != null && requested != prefixed) {
+            throw UsageError("--dest $requested contradicts the destination $destinationRaw")
+        }
+        requested ?: prefixed ?: "docker"
+    }
+
     override suspend fun run() {
-        if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
+        val _ = destTransport // a --dest that contradicts the destination fails before any request
+        if (includeReferrers && destTransport != "docker") {
+            throw UsageError("--include-referrers needs --dest docker, OCI layouts hold no referrers")
+        }
         val filter = platform.toFilter(all)
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
@@ -165,5 +185,5 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private fun destinationRepository(): RepositoryRef = parseRepo(destinationRaw.removePrefix("docker://"))
 
     /** One OCI layout per tag below the destination directory. */
-    private fun ociDestination(tag: String): Path = Path.of(destinationRaw).resolve(tag)
+    private fun ociDestination(tag: String): Path = Path.of(destinationRaw.removePrefix("oci:")).resolve(tag)
 }

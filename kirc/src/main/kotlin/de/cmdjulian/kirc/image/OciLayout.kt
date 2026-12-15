@@ -16,6 +16,7 @@ import java.io.OutputStream
 import java.nio.channels.ClosedByInterruptException
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.FileAlreadyExistsException
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
@@ -36,13 +37,13 @@ internal object OciLayout {
     fun blobPath(directory: Path, digest: Digest): Path = directory.resolve("blobs").resolve(digest.algorithm.value).resolve(digest.hex)
 
     /**
-     * Writes [target] through a temporary file in the same directory that replaces it once [write] is done. A
-     * [target] that exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such
-     * as `/dev/null`) is written directly: a temporary file would land in `/dev` and replace the pipe or device node.
+     * Writes [target] through a temporary file next to the file it names that replaces that file once [write] is
+     * done; see [atomicTarget] for symbolic links and for the targets that are written directly.
      */
     fun writeAtomically(target: Path, write: (OutputStream) -> Unit) {
         val absolute = target.toAbsolutePath()
-        if (isSpecialFile(absolute)) {
+        val file = atomicTarget(absolute)
+        if (file == null) {
             try {
                 Files.newOutputStream(absolute).use(write)
             } catch (e: ClosedByInterruptException) {
@@ -50,13 +51,13 @@ internal object OciLayout {
             }
             return
         }
-        Files.createDirectories(absolute.parent)
-        val existingPerms = existingPosixPermissions(absolute)
-        val temp = createTempFileFor(absolute)
+        Files.createDirectories(file.parent)
+        val existingPerms = existingPosixPermissions(file)
+        val temp = createTempFileFor(file)
         try {
             Files.newOutputStream(temp).use(write)
             if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
-            moveReplacing(temp, absolute)
+            moveReplacing(temp, file)
         } catch (e: ClosedByInterruptException) {
             throw InterruptedException(e.message).apply { initCause(e) }
         } finally {
@@ -64,8 +65,24 @@ internal object OciLayout {
         }
     }
 
-    /** Whether [path] exists and is neither a regular file nor a directory (symbolic links followed). */
-    private fun isSpecialFile(path: Path): Boolean = Files.exists(path) && !Files.isRegularFile(path) && !Files.isDirectory(path)
+    /**
+     * The file an atomic write of [target] (absolute) replaces: [target] itself, or the end of its chain of symbolic
+     * links, so the links are kept and the file they point to is replaced. `null` if [target] is to be written directly
+     * instead: it exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such as
+     * `/dev/null`), or one of its links points into `/proc` (`/dev/stdout` → `/proc/self/fd/1`, an open file
+     * descriptor). A temporary file would land in `/dev` or `/proc` then and replace the link, pipe or device node.
+     * Link targets are not normalized: a `..` after a linked directory is the OS's to resolve, not to drop lexically.
+     */
+    fun atomicTarget(target: Path): Path? {
+        if (Files.exists(target) && !Files.isRegularFile(target) && !Files.isDirectory(target)) return null
+        var file = target
+        repeat(MAX_SYMLINK_HOPS) {
+            if (!Files.isSymbolicLink(file)) return file
+            file = file.resolveSibling(Files.readSymbolicLink(file)).toAbsolutePath()
+            if (file.startsWith(PROC)) return null
+        }
+        throw FileSystemException(target.toString(), null, "too many levels of symbolic links")
+    }
 
     /**
      * Creates the empty temporary file `.<name>.<token>.part` next to [target] honoring the process umask. `<name>` is
@@ -136,6 +153,11 @@ internal object OciLayout {
 
     /** The most bytes of a target's file name kept in the name of its temporary file. */
     private const val TEMP_NAME_BYTES = 64
+
+    /** The most symbolic links [atomicTarget] follows, Linux's limit. */
+    private const val MAX_SYMLINK_HOPS = 40
+
+    private val PROC: Path = Path.of("/proc")
 }
 
 /**
@@ -172,8 +194,14 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
         OciLayout.writeAtomically(path) { it.write(bytes) }
     }
 
+    /**
+     * Throws [IllegalArgumentException] unless [reference] can be stored by name; checked before a pull or copy
+     * writes anything, and again by [finish].
+     */
+    fun requireStorable(reference: ImageReference) = reference.requireSavableFullName()
+
     override fun finish(reference: ImageReference, root: Descriptor) {
-        reference.requireSavableName()
+        requireStorable(reference)
         createLayout()
         withDirectoryLock(directory) {
             val indexFile = directory.resolve(OciLayout.INDEX_FILE)

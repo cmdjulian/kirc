@@ -37,9 +37,12 @@ internal class AuthOptions(prefix: String = "") :
      * to another one the client talks to (e.g. the source of a cross-registry copy or its token realm). Without
      * [registry] they apply to every registry.
      */
-    fun resolveProvider(fallbackAuthfile: Path? = null, registry: Registry? = null): CredentialProvider {
+    fun resolveProvider(fallbackAuthfile: Path? = null, registry: Registry? = null): CredentialProvider =
+        providerWithAuthfile(authfile ?: fallbackAuthfile, registry)
+
+    /** Like [resolveProvider], with the auth file chain read from [file] (the Docker config if `null`), not from [authfile]. */
+    fun providerWithAuthfile(file: Path?, registry: Registry? = null): CredentialProvider {
         if (noCreds) return CredentialProvider.anonymous()
-        val file = authfile ?: fallbackAuthfile
         val chain = if (file != null) CredentialProvider.fromDockerConfig(file) else CredentialProvider.dockerConfig()
         val explicit = parseExplicitCredentials() ?: return chain
         if (registry == null) return CredentialProvider.of(explicit)
@@ -72,10 +75,19 @@ internal class TlsOptions(prefix: String = "") :
     ).flag()
 }
 
-internal class PlatformOptions : OptionGroup(name = "Platform") {
+/**
+ * The `--platform` option. A [singleFor] command (its name) takes at most one platform, see [selectedPlatform]; the
+ * others select several. [default] is what the help names as the selection without `--platform`.
+ */
+internal class PlatformOptions(private val singleFor: String? = null, default: String = "current platform") :
+    OptionGroup(name = "Platform") {
     private val rawPlatforms: List<String> by option(
         "--platform",
-        help = "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: current platform)",
+        help = if (singleFor != null) {
+            "Target platform (os/arch[/variant]) (default: $default)"
+        } else {
+            "Target platform (os/arch[/variant]); repeat or separate with commas to select multiple (default: $default)"
+        },
     ).multiple()
 
     /** The `--platform` values, comma separated values split into one entry each. */
@@ -95,7 +107,7 @@ internal class PlatformOptions : OptionGroup(name = "Platform") {
     }
 
     fun selectedPlatform(): Platform? {
-        if (platforms.size > 1) throw UsageError("inspect accepts at most one --platform")
+        if (platforms.size > 1) throw UsageError("${singleFor ?: "this command"} accepts at most one --platform")
         return platforms.singleOrNull()?.let(::parsePlatform)
     }
 
@@ -145,21 +157,26 @@ internal fun registryClient(
  * The credentials of a command that reads source images and writes the result to one destination registry
  * (`index create`, `mutate`). The unprefixed [auth] options apply to the destination only; `--dest-*` win over them.
  * `--src-*` apply to the source registry. Explicit credentials are bound to their registry, so a password is never
- * sent to another registry the command talks to: without `--src-*`, a source on the destination registry gets the
- * destination credentials and any other registry the auth file chain (`--authfile` or the Docker config).
+ * sent to another registry the command talks to: without `--src-*` (`--src-authfile` included), a source on the
+ * destination registry gets the destination credentials and any other registry the auth file chain (`--authfile` or
+ * the Docker config).
  */
 internal class SourceDestinationAuth(private val auth: AuthOptions, private val srcAuth: AuthOptions, private val destAuth: AuthOptions) {
-    private val fallbackAuthfile: Path? get() = destAuth.authfile ?: auth.authfile
+    /** `--dest-authfile` wins over `--authfile`, whichever option group gives explicit credentials. */
+    private val destinationAuthfile: Path? get() = destAuth.authfile ?: auth.authfile
+
+    /** Whether any `--src-*` option, `--src-authfile` included, was given. */
+    private val hasSourceOptions: Boolean get() = srcAuth.isExplicit || srcAuth.authfile != null
 
     /** The credentials for the [destination] registry, the auth file chain for other registries. */
     fun destination(destination: Registry): CredentialProvider =
-        (if (destAuth.isExplicit) destAuth else auth).resolveProvider(fallbackAuthfile, destination)
+        (if (destAuth.isExplicit) destAuth else auth).providerWithAuthfile(destinationAuthfile, destination)
 
     /** The credentials for the [sources] read for a result pushed to [destination]. */
     fun source(sources: Collection<Registry>, destination: Registry): CredentialProvider {
         val registries = sources.distinct()
-        if (srcAuth.isExplicit) {
-            if (!srcAuth.noCreds && registries.size > 1) {
+        if (hasSourceOptions) {
+            if (srcAuth.isExplicit && !srcAuth.noCreds && registries.size > 1) {
                 throw UsageError(
                     "--src-creds, --src-username and --src-password need all sources on one registry, got ${registries.joinToString()}",
                 )

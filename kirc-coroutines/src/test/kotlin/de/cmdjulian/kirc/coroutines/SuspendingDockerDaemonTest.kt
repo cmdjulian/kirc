@@ -7,9 +7,9 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.spoolFiles
 import de.cmdjulian.kirc.tempFileDirectory
+import de.cmdjulian.kirc.waitUntil
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeTrue
-import io.kotest.matchers.collections.shouldBeEmpty
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -36,7 +36,9 @@ class SuspendingDockerDaemonTest {
         // The caller's coroutine runs on this single thread. A task on it runs only once the coroutine has suspended in
         // withContext; the fake daemon answers only after such a task, so the blocking call can never complete before the
         // caller suspended (which would return the result without a dispatch, and the cancel below would never land).
-        val callerThread = Executors.newSingleThreadExecutor()
+        // It is named like the test thread: blockingTest counts it as a thread that must not block (like a
+        // Dispatchers.Default worker), so a cleanup that blocks it (W75) fails there.
+        val callerThread = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("Test worker-daemon-caller").factory())
         val base = callerThread.asCoroutineDispatcher()
         val server = ServerSocket(0, 50, InetAddress.getLoopbackAddress()).apply { soTimeout = 10_000 }
         val serverThread = Thread.ofPlatform().daemon().start {
@@ -85,7 +87,8 @@ class SuspendingDockerDaemonTest {
             }
             withClue("the cancellation landed after the source was opened") { cancelled.get().shouldBeTrue() }
             withClue("the job was cancelled") { job.isCancelled.shouldBeTrue() }
-            withClue("spool files left") { (spoolFiles() - spooled).shouldBeEmpty() }
+            // the discarded source is closed (its spool file deleted) on a virtual thread, without waiting
+            withClue("spool files left") { waitUntil { (spoolFiles() - spooled).isEmpty() } }
         } finally {
             (spoolFiles() - spooled).forEach { Files.deleteIfExists(tempFileDirectory.resolve(it)) }
             base.close()

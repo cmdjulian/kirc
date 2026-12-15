@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 
 class AuthOptionsTest {
     private class Command : CoreSuspendingCliktCommand(name = "test") {
@@ -74,5 +75,38 @@ class AuthOptionsTest {
         val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
 
         shouldThrow<UsageError> { auth.source(listOf(other, target), target) }
+    }
+
+    @Test
+    fun `--dest-authfile wins over --authfile for the destination`(@TempDir dir: Path) {
+        val rw = authfile(dir, "rw.json", "writer:WRITE")
+        val command = parse(dir, "--dest-authfile", rw.toString())
+        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+
+        auth.destination(target).credentials(target) shouldBe Credentials.basic("writer", "WRITE")
+    }
+
+    @Test
+    fun `--src-authfile applies to a source on the destination registry`(@TempDir dir: Path) {
+        val src = authfile(dir, "src.json", "reader:READ")
+        val command = parse(dir, "--src-authfile", src.toString())
+        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+
+        auth.source(listOf(target), target).credentials(target) shouldBe Credentials.basic("reader", "READ")
+    }
+
+    @Test
+    fun `without --src options a source on the destination registry shares the --dest-authfile credentials`(@TempDir dir: Path) {
+        val rw = authfile(dir, "rw.json", "writer:WRITE")
+        val command = parse(dir, "--dest-authfile", rw.toString())
+        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+
+        auth.source(listOf(target), target).credentials(target) shouldBe Credentials.basic("writer", "WRITE")
+    }
+
+    /** An auth file [name] in [dir] holding [userAndPassword] for [target]. */
+    private fun authfile(dir: Path, name: String, userAndPassword: String): Path {
+        val encoded = Base64.getEncoder().encodeToString(userAndPassword.encodeToByteArray())
+        return dir.resolve(name).also { Files.writeString(it, """{"auths":{"$target":{"auth":"$encoded"}}}""") }
     }
 }

@@ -44,7 +44,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | Command | Purpose | Key `--json` Fields |
 |---|---|---|
 | `kirc inspect <image> --json` | Image metadata (Skopeo-compatible) | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
-| `kirc inspect <image> --referrers` | OCI 1.1 referrers & attestations | `subject`, `referrers[]` |
+| `kirc inspect <image> --referrers` | OCI 1.1 referrers (signatures, SBOMs, attached artifacts) | `subject`, `referrers[]` |
 | `kirc ls <registry\|repo> --json` | Catalog repositories or list tags | `Registry`/`Repositories[]` or `Repository`/`Tags[]` |
 | `kirc dive <image> --json` | Layer tree & efficiency analysis | `efficiencyPercent`, `wastedBytes`, `layers[]` |
 | `kirc copy <src> <dest> --json` | Copy between any two transports | `source`, `destination`, `action`, `manifests`, `blobs`, `transferredBytes`, `dryRun` |

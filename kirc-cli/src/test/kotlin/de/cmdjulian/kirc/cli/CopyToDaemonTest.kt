@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
@@ -10,6 +11,8 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
@@ -23,8 +26,11 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CopyOnWriteArrayList
@@ -101,6 +107,76 @@ class CopyToDaemonTest {
                 daemon.loaded.single().bytes shouldBe Files.readAllBytes(archive)
             }
         }
+    }
+
+    // W66: a digest in the daemon name was accepted, but the archive carries only tags, so the image loaded untagged.
+    @Test
+    fun `a digest in the daemon destination is rejected before anything is loaded`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                registry.multiPlatform("app", "latest")
+                val digest = "sha256:" + "a".repeat(64)
+
+                for (destination in listOf("docker-daemon:myapp@$digest", "docker-daemon:myapp:dev@$digest")) {
+                    val error = shouldThrow<UsageError> {
+                        daemon.command().parse(listOf("-q", "${registry.authority}/app:latest", destination))
+                    }
+                    error.message shouldBe "a docker-daemon: destination must be name[:tag], not a digest: $destination"
+                }
+
+                daemon.loaded.shouldBeEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun `archive loaded unchanged reports the same counts as a renaming load`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                registry.multiPlatform("app", "latest")
+                val archive = dir.resolve("same.tar")
+                export(registry, archive, "app:latest")
+
+                val unchanged = copyJson(daemon, archive.toString(), "docker-daemon:${registry.authority}/app:latest")
+                val renamed = copyJson(daemon, archive.toString(), "docker-daemon:app:renamed")
+
+                daemon.loaded.first().bytes shouldBe Files.readAllBytes(archive)
+                unchanged.action shouldBe "loaded"
+                (unchanged.manifests to unchanged.blobs) shouldBe (renamed.manifests to renamed.blobs)
+                unchanged.transferredBytes shouldBe Files.size(archive)
+                unchanged.blobs shouldBe 2
+            }
+        }
+    }
+
+    @Test
+    fun `archive without an image for this machine still loads unchanged under its own name`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            FakeDaemon().use { daemon ->
+                val db = registry.image(Platform("linux", "s390x"), "db")
+                registry.putManifest("db", "1", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(db)).encode())
+                val archive = dir.resolve("db.tar")
+                export(registry, archive, "db:1")
+
+                val receipt = copyJson(daemon, archive.toString(), "docker-daemon:${registry.authority}/db:1")
+
+                daemon.loaded.single().bytes shouldBe Files.readAllBytes(archive)
+                receipt.action shouldBe "loaded"
+                receipt.transferredBytes shouldBe Files.size(archive)
+            }
+        }
+    }
+
+    private suspend fun copyJson(daemon: FakeDaemon, vararg args: String): CopyOutput {
+        val buffer = ByteArrayOutputStream()
+        val previous = System.out
+        try {
+            System.setOut(PrintStream(buffer, true, StandardCharsets.UTF_8))
+            daemon.command().parse(listOf("--json", *args))
+        } finally {
+            System.setOut(previous)
+        }
+        return CliJson.decodeFromString(CopyOutput.serializer(), buffer.toString(StandardCharsets.UTF_8).trim())
     }
 
     private fun MiniRegistry.multiPlatform(repository: String, tag: String) {

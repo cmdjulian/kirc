@@ -7,6 +7,7 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.apache.commons.compress.archivers.tar.TarConstants
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -36,6 +37,35 @@ class DiveDeepPathTest {
         shouldThrow<DiveLimitExceededException> {
             readTarEntries(ByteArrayInputStream(tarOf(deepName, "ok/file")))
         }.message shouldContain "--max-path-length"
+    }
+
+    /** W62: commons-compress buffers the data of a GNU long name or PAX header whole, as large as the header declares. */
+    @Test
+    fun `readTarEntries refuses a GNU long name header larger than the path limit before reading its data`() {
+        // a long name header declaring 2.2 GB, followed by a few KiB only: without the bound it is read until EOF
+        val header = ByteArray(512).also {
+            TarArchiveEntry("././@LongLink", TarConstants.LF_GNUTYPE_LONGNAME).apply { size = 2_200_000_000L }.writeEntryHeader(it)
+        }
+        val layer = header + ByteArray(8192) { 'a'.code.toByte() }
+
+        shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(layer))
+        }.message shouldContain "--max-path-length"
+    }
+
+    @Test
+    fun `readTarEntries refuses a PAX header larger than 1 MiB`() {
+        val baos = ByteArrayOutputStream()
+        TarArchiveOutputStream(baos).use { tar ->
+            val entry = TarArchiveEntry("file").apply { size = 0L }
+            entry.addPaxHeader("comment", "a".repeat(2 shl 20))
+            tar.putArchiveEntry(entry)
+            tar.closeArchiveEntry()
+        }
+
+        shouldThrow<DiveLimitExceededException> {
+            readTarEntries(ByteArrayInputStream(baos.toByteArray()))
+        }.message shouldContain "PAX"
     }
 
     @Test

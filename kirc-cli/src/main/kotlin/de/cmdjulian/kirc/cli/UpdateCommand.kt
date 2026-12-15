@@ -9,7 +9,6 @@ import com.github.ajalt.clikt.parameters.types.choice
 import de.cmdjulian.kirc.KircVersion
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -77,14 +76,15 @@ internal data class SelfUpdateTarget(
 
 /**
  * Self-updates the `kirc` CLI binary (native executable for the current OS/architecture, standalone fat JAR or the
- * `kirc-jvm` executable JVM binary) in place from GitHub Releases.
+ * `kirc-jvm` executable JVM binary) in place from GitHub Releases. With [interactiveConsole] the download draws a live
+ * progress bar; by default when stderr, where progress goes, is a terminal (see [isStderrTerminal]).
  */
 internal class UpdateCommand(
     private val githubApiBase: String = DEFAULT_GITHUB_API_BASE,
     private val currentVersionProvider: () -> String = { CliVersion.VERSION },
     private val targetResolver: () -> SelfUpdateTarget = ::resolveSelfUpdateTarget,
     private val writableChecker: (SelfUpdateTarget) -> Boolean = ::isTargetWritable,
-    private val interactiveConsole: Boolean = System.console() != null,
+    private val interactiveConsole: Boolean = isStderrTerminal(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : CoreSuspendingCliktCommand(name = "update") {
     private val checkOnly: Boolean by option("--check", help = "Check if a newer version is available without updating").flag()
@@ -120,7 +120,7 @@ internal class UpdateCommand(
             .connectTimeout(Duration.ofSeconds(15))
             .build()
 
-        val release = runInterruptible(ioDispatcher) {
+        val release = runInterruptibly(ioDispatcher) {
             fetchTargetRelease(http, githubApiBase, currentVersion, allowPre)
         }
         val latestVersion = release.tagName.removePrefix("v").removePrefix("V")
@@ -180,7 +180,7 @@ internal class UpdateCommand(
         val effectiveQuiet = quiet || globalConfig().quiet
         val showProgress = !effectiveQuiet && !isJsonOutput()
 
-        runInterruptible(ioDispatcher) {
+        runInterruptibly(ioDispatcher) {
             downloadAndReplace(http, asset, checksumAsset, target, currentVersion, showProgress, interactiveConsole)
         }
 

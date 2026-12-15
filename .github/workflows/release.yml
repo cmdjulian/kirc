@@ -189,8 +189,10 @@ jobs:
           merge-multiple: true
       # A release published by hand (release event) exists already and JReleaser only attaches the assets. The monthly
       # release (workflow_call) created only the tag: JReleaser creates the release as a draft (the lookup by tag does
-      # not see drafts, so it cannot be created earlier) and uploads the assets, and the last step publishes it, so
-      # releases/latest never points to a release without assets
+      # not see drafts, so it cannot be created earlier) and uploads the assets, and a later step publishes it, so
+      # releases/latest never points to a release without assets. The Homebrew formula and the Scoop manifest download
+      # from the release, which returns 404 while it is a draft: the monthly run leaves them out and the last step
+      # publishes them once the release is
       - name: Configure a draft release (monthly release)
         if: ${{ inputs.tag_name != '' }}
         shell: bash
@@ -208,6 +210,7 @@ jobs:
           arguments: >-
             full-release --basedir ${{ github.workspace }}
             --config-file ${{ inputs.tag_name != '' && 'build/jreleaser-draft.yml' || 'config/jreleaser/jreleaser.yml' }}
+            ${{ inputs.tag_name != '' && '--exclude-packager brew --exclude-packager scoop' || '' }}
         env:
           JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
           # JReleaser reads tokens from these variables only (jreleaser.yml values are not templated):
@@ -229,6 +232,27 @@ jobs:
         run: |
           notes="$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$TAG" --jq .body)"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest --title "$TAG" --notes "$notes"
+      # only once the release is published (not when that failed): the formula and manifest point at its downloads.
+      # `publish` runs checksum, prepare, package and publish of these two packagers; no deploy, no release
+      - name: Publish the Homebrew formula and Scoop manifest (monthly release)
+        if: ${{ inputs.tag_name != '' }}
+        uses: jreleaser/release-action@97b5e2f0e845de2fe1dbbdf451ac6a21233fafff # v2
+        with:
+          version: "1.18.0"
+          arguments: >-
+            publish --basedir ${{ github.workspace }} --config-file config/jreleaser/jreleaser.yml
+            --packager brew --packager scoop
+        env:
+          JRELEASER_PROJECT_VERSION: ${{ env.RELEASE_VERSION }}
+          JRELEASER_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          JRELEASER_HOMEBREW_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
+          JRELEASER_SCOOP_GITHUB_TOKEN: ${{ secrets.JRELEASER_GITHUB_TOKEN }}
+          # the whole configuration is validated, signing and Maven Central included
+          JRELEASER_MAVENCENTRAL_USERNAME: ${{ secrets.JRELEASER_MAVENCENTRAL_USERNAME }}
+          JRELEASER_MAVENCENTRAL_PASSWORD: ${{ secrets.JRELEASER_MAVENCENTRAL_PASSWORD }}
+          JRELEASER_GPG_PUBLIC_KEY: ${{ secrets.JRELEASER_GPG_PUBLIC_KEY }}
+          JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
+          JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
 
   container:
     # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables

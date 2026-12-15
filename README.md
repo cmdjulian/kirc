@@ -80,7 +80,7 @@ kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.ex
 
 | Instead of | `kirc` gives you |
 |---|---|
-| **`skopeo`** | `copy`, `sync`, `inspect`, `delete`, `login`/`logout` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:` (with Skopeo-compatible `--json`) |
+| **`skopeo`** | `copy` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:`; `sync` (registry to registry or OCI layouts), `inspect` (registry images and archives), `delete` (registry and Docker daemon), and `login`/`logout`; with Skopeo-compatible `--json` |
 | **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform indexes |
 | **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
 | **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |

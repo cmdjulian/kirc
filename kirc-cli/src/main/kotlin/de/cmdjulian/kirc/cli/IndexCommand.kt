@@ -33,7 +33,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions(default = "all platforms")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
     private val destinationRaw: String by argument("DESTINATION", help = "Destination index reference")
@@ -124,9 +124,11 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     ) {
         val descriptors = ArrayList<Descriptor>()
         val origins = HashMap<Platform, Pair<ImageReference, Digest>>()
+        // an entry two sources share (an attestation of two tags of one image) is added once
+        val added = HashSet<Digest>()
         for (src in sources) {
             for (entry in sourceEntries(srcClient, src, wanted)) {
-                if (!claimPlatform(origins, entry, src)) continue
+                if (!claimPlatform(origins, entry, src) || !added.add(entry.digest)) continue
                 if (src.repositoryRef != dest.repositoryRef) {
                     srcClient.images().copy(
                         src.withDigest(entry.digest),

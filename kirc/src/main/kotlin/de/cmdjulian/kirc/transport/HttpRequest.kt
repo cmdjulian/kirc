@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.transport
 
 import java.net.URI
+import java.net.URISyntaxException
 
 /**
  * An HTTP request handed to an [HttpTransport].
@@ -46,3 +47,23 @@ internal fun URI.redacted(): String = buildString {
     }
     append(rawPath ?: "")
 }
+
+/**
+ * Resolves the URI reference [value] (a `Location` or `Link` target, trimmed) against this URI by RFC 3986 rules:
+ * unlike [URI.resolve] (RFC 2396), a reference of only a query keeps the whole path of this URI.
+ *
+ * @throws URISyntaxException if [value] is no URI reference
+ * @throws IllegalArgumentException if [value] cannot be resolved against this URI
+ */
+internal fun URI.resolveReference(value: String): URI {
+    val reference = URI(value.trim())
+    return if (reference.isQueryOnly()) {
+        val fragment = reference.rawFragment?.let { "#$it" }.orEmpty()
+        URI("$scheme://$rawAuthority${rawPath.orEmpty()}?${reference.rawQuery}$fragment")
+    } else {
+        resolve(reference)
+    }
+}
+
+/** Whether this reference is only a query (and maybe a fragment): no scheme, no authority, an empty path. */
+private fun URI.isQueryOnly(): Boolean = scheme == null && rawAuthority == null && rawPath.isNullOrEmpty() && rawQuery != null

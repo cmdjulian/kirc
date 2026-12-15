@@ -168,11 +168,16 @@ tasks.register("executableJar") {
     }
 }
 
-// MonthlyReleaseWorkflowTest runs the tag selection of this workflow, so a change to it must rerun the tests
+// MonthlyReleaseWorkflowTest runs the tag selection of this workflow and ReleaseWorkflowTest checks the step order of
+// the release workflow, so a change to either must rerun the tests
 tasks.named<Test>("test") {
     inputs
         .file(rootProject.layout.projectDirectory.file(".github/workflows/monthly-release.yml"))
         .withPropertyName("monthlyReleaseWorkflow")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(rootProject.layout.projectDirectory.file(".github/workflows/release.yml"))
+        .withPropertyName("releaseWorkflow")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
@@ -207,7 +212,7 @@ tasks.register<Exec>("smokeTest") {
 }
 
 // InstallScriptTest runs scripts/install.sh with a stubbed curl and uname; SmokeTestScriptTest checks the containers of
-// smoke-test.sh against the Renovate config
+// smoke-test.sh against the Renovate config; ReadmeClaimsTest checks the README's transport claims against the commands
 tasks.test {
     val installScript = rootProject.layout.projectDirectory.file("scripts/install.sh")
     inputs.file(installScript).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("installScript")
@@ -216,4 +221,7 @@ tasks.test {
     inputs.files(smokeScript, renovateConfig).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("smokeTestScriptTest")
     systemProperty("kirc.smokeScript", smokeScript.relativeTo(projectDir).path)
     systemProperty("kirc.renovateConfig", renovateConfig.asFile.relativeTo(projectDir).path)
+    val readme = rootProject.layout.projectDirectory.file("README.md")
+    inputs.file(readme).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("readme")
+    systemProperty("kirc.readme", readme.asFile.relativeTo(projectDir).path)
 }

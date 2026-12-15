@@ -38,8 +38,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
-import java.nio.channels.ClosedByInterruptException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
@@ -373,7 +371,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     /**
      * Downloads blob [digest] of [repository] to [target], verifying it. The blob is written to a temporary file next
-     * to [target] that replaces [target] once the blob is verified, so [target] is left untouched on failure.
+     * to [target] that replaces [target] once the blob is verified, so [target] is left untouched on failure. A
+     * symbolic link [target] is kept: the file it points to is replaced. A pipe or device (`/dev/stdout`, `/dev/fd/63`,
+     * `/dev/null`) is written directly, as it streams in.
      *
      * @return the size of the blob
      * @throws NotFoundException if the blob does not exist
@@ -382,25 +382,15 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Long {
         val input = verifyingBlob(repository, digest)
-        val absolute = target.toAbsolutePath()
-        val existingPerms = OciLayout.existingPosixPermissions(absolute)
-        val temp = try {
-            Files.createDirectories(absolute.parent)
-            OciLayout.createTempFileFor(absolute)
+        var size = 0L
+        try {
+            // verified inside the write, so a mismatch deletes the temporary file and leaves target untouched
+            OciLayout.writeAtomically(target) { output -> size = read(input) { verified -> copy(verified, output) } }
         } catch (e: Throwable) {
             input.abort()
             throw e
         }
-        try {
-            val size = read(input) { verified -> Files.newOutputStream(temp).use { copy(verified, it) } }
-            if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
-            OciLayout.moveReplacing(temp, absolute)
-            return size
-        } catch (e: ClosedByInterruptException) {
-            throw InterruptedException(e.message).apply { initCause(e) }
-        } finally {
-            Files.deleteIfExists(temp)
-        }
+        return size
     }
 
     /**
@@ -473,7 +463,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             } else {
                 Headers.EMPTY
             }
-            http.send(repository.registry, pull(repository), request("GET", repository, "blobs/$digest", headers))
+            val request = request("GET", repository, "blobs/$digest", headers)
+            val response = http.execute(repository.registry, pull(repository), request)
+            when {
+                response.status in 200..299 -> response
+
+                // registry:2 and S3 answer a range starting at the end of the blob with 416 and its size: nothing is left
+                response.status == 416 && unsatisfiedRangeSize(response.headers["Content-Range"]) == offset -> {
+                    HttpExecutor.discard(response)
+                    null
+                }
+
+                else -> throw executor.errorOf(request, response)
+            }
         }
         return stream.connect()
     }
@@ -844,7 +846,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun maxAttempts(attempts: Int): Builder = apply { settings = settings.copy(maxAttempts = attempts) }
 
-        /** The connect timeout of the default transport (default 30 s); `null` waits forever. */
+        /** The connect timeout of the default transport (default 30 s); `null` or `ChronoUnit.FOREVER` waits forever. */
         public fun connectTimeout(timeout: Duration?): Builder = apply { connectTimeout = timeout }
 
         /**

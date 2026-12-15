@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
@@ -111,6 +112,32 @@ internal class MockRegistry : AutoCloseable {
         manifests["$repo/$tag"] = MediaTypes.OCI_MANIFEST to manifest
         tagsByRepo.getOrPut(repo) { ConcurrentHashMap.newKeySet() } += tag
         return manifestDigest
+    }
+
+    /**
+     * Pushes one single-layer image per platform of [platforms] and an index of them as [repo]:[tag]; returns the index
+     * digest and the manifest digest of each platform.
+     */
+    fun seedIndex(repo: String, tag: String, platforms: List<Platform>): Pair<Digest, Map<Platform, Digest>> {
+        val descriptors = platforms.associateWith { platform ->
+            val layer = ByteArrayOutputStream().also { raw ->
+                GZIPOutputStream(raw).use { it.write("layer-$platform".encodeToByteArray()) }
+            }.toByteArray()
+            val config = ImageConfig(architecture = platform.architecture, os = platform.os, variant = platform.variant).encode()
+            val manifest = ImageManifest(
+                mediaType = MediaTypes.OCI_MANIFEST,
+                config = Descriptor(MediaTypes.OCI_CONFIG, putBlob(repo, config), config.size.toLong()),
+                layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, putBlob(repo, layer), layer.size.toLong())),
+            ).encode()
+            Descriptor(
+                MediaTypes.OCI_MANIFEST,
+                putManifest(repo, MediaTypes.OCI_MANIFEST, manifest),
+                manifest.size.toLong(),
+                platform = platform,
+            )
+        }
+        val index = ImageIndex(MediaTypes.OCI_INDEX, descriptors.values.toList()).encode()
+        return putManifest(repo, MediaTypes.OCI_INDEX, index, tag) to descriptors.mapValues { it.value.digest }
     }
 
     private fun handle(ex: HttpExchange) {

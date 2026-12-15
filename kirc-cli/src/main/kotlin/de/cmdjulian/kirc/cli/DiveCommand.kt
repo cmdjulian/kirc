@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.PlatformFilter
@@ -28,7 +29,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("dive")
     private val ci: Boolean by option("--ci", help = "Run in non-interactive CI mode and print efficiency summary").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output layer and efficiency analysis as JSON").flag()
     private val lowestEfficiency: Double? by option(
@@ -64,7 +65,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         |**Locations:**
         |
         || Prefix / Syntax | Target | Example |
-        ||---|---|---|---|
+        ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
@@ -80,9 +81,12 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
         if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
         if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
-        if (global.noInput && !ci && !effectiveJson) {
+        val interactive = !ci && !effectiveJson
+        if (global.noInput && interactive) {
             throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")
         }
+        // fail before the image is pulled and analysed, which can take minutes for a large one
+        if (interactive) DiveTui.requireStdoutTerminal()
 
         val selectedPlatform = platform.selectedPlatform()
 
@@ -119,7 +123,13 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
                             val resolved = if (selectedPlatform != null) {
                                 client.images().resolve(target.reference, selectedPlatform)
                             } else {
-                                client.images().resolve(target.reference)
+                                // like the local paths (resolveImage): the host platform, else the first image of the index
+                                try {
+                                    client.images().resolve(target.reference)
+                                } catch (e: PlatformNotFoundException) {
+                                    val first = e.available.firstOrNull() ?: throw e
+                                    client.images().resolve(target.reference, first)
+                                }
                             }
                             // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
                             // the image resolve() chose and no other platform's layers are downloaded
@@ -141,7 +151,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
             }
 
             is ImageLocation.OciDir -> {
-                analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
+                analyzeOciLayout(targetRaw, target.path, target.selector, selectedPlatform, parallelism, limits)
             }
 
             is ImageLocation.DirLoc -> {
@@ -266,7 +276,7 @@ internal suspend fun <T> withDiveTempDirectory(
 
 /** Human-readable `--ci` summary lines for [analysis]; untrusted image strings are passed through [sanitizeForTerminal]. */
 internal fun ciSummaryLines(analysis: DiveAnalysis): List<String> = buildList {
-    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${analysis.os}/${analysis.architecture})")}")
+    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${platformText(analysis.os, analysis.architecture, analysis.variant)})")}")
     add("Digest: ${analysis.digest}")
     add("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
     add("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")

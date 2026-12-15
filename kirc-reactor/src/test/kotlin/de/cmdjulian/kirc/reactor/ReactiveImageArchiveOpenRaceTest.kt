@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.image.FakeRegistry
 import de.cmdjulian.kirc.image.ImageBuilder
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.spoolFiles
+import de.cmdjulian.kirc.waitUntil
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
@@ -101,8 +102,9 @@ class ReactiveImageArchiveOpenRaceTest {
         passed.await(20, TimeUnit.SECONDS).shouldBeTrue()
 
         received.shouldBeEmpty()
+        // the facade's close() deletes the spool file on a virtual thread, without waiting
         withClue("the spool file of the archive opened for the disposed subscription is deleted") {
-            (spoolFiles() - spooled).shouldBeEmpty()
+            waitUntil { (spoolFiles() - spooled).isEmpty() }
         }
     }
 

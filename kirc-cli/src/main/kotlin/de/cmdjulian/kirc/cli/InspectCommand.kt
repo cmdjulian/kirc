@@ -7,10 +7,12 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ResolvedImage
+import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
@@ -20,19 +22,28 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
-import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("inspect")
     private val jsonOutput: Boolean by option("--json", help = "Output Skopeo-compatible JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain key-value lines").flag()
-    private val raw: Boolean by option("--raw", help = "Output raw manifest JSON").flag()
+    private val raw: Boolean by option(
+        "--raw",
+        help = "Output the raw JSON of the manifest the image points to (the index of a multi-platform image; with --platform, " +
+            "that platform's manifest)",
+    ).flag()
     private val configOnly: Boolean by option("--config", help = "Output raw image configuration JSON").flag()
-    private val digestOnly: Boolean by option("--digest", help = "Print only the manifest sha256 digest").flag()
-    private val referrersOnly: Boolean by option("--referrers", help = "List OCI 1.1 referrers and BuildKit attestations").flag()
+    private val digestOnly: Boolean by option(
+        "--digest",
+        help = "Print only the digest of the manifest the image points to (the index of a multi-platform image)",
+    ).flag()
+    private val referrersOnly: Boolean by option(
+        "--referrers",
+        help = "List the OCI 1.1 referrers (signatures, SBOMs, attached artifacts) of the manifest as JSON",
+    ).flag()
     private val noTags: Boolean by option("-n", "--no-tags", help = "Do not list repository tags").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
@@ -42,7 +53,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         |**Locations:**
         |
         || Prefix / Syntax | Target | Example |
-        ||---|---|---|---|
+        ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
         || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
     """.trimMargin()
@@ -72,12 +83,17 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 renderDirectAttestation(client, target.reference, directManifest, directImageManifest, effectiveJson)
                 return
             }
+            if (raw && selected == null) {
+                // the manifest the reference points to, like skopeo: the index of a multi-platform image
+                println((directManifest ?: client.manifest(target.reference)).text())
+                return
+            }
             val resolved = if (selected != null) {
                 client.images().resolve(target.reference, selected)
             } else {
                 client.images().resolve(target.reference)
             }
-            if (printRegistrySpecialOutput(client, target.reference, resolved)) return
+            if (printRegistrySpecialOutput(client, target.reference, resolved, selected)) return
 
             val tags = if (noTags) {
                 emptyList()
@@ -102,6 +118,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             val platformRows = index?.manifests.orEmpty().map { desc -> buildPlatformRow(client, target.reference, desc) }
             val annotations = (index?.annotations.orEmpty()) + manifest.annotations
             val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
+            val subjects = listOf(topLevel?.digest ?: resolved.digest, resolved.manifestDigest).distinct()
+            val attestations = fetchReferrerAttestations(client, target.reference.repositoryRef, subjects)
             val viewData = buildViewData(
                 repository = target.reference.repositoryRef.toString(),
                 reference = target.reference.familiarString,
@@ -115,8 +133,32 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 repoTags = tags,
                 platforms = platformRows,
                 annotations = annotations,
+                attestations = attestations,
+                platform = resolved.platform,
             )
             if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
+        }
+    }
+
+    /**
+     * Best effort: the attestations and SBOMs attached as OCI 1.1 referrers to the manifests [subjects] (the index and
+     * the selected platform manifest), at most [MAX_REFERRERS_SHOWN] referrers. A registry that cannot list referrers,
+     * or a referrer that cannot be read, shows nothing instead of failing the inspect.
+     */
+    private suspend fun fetchReferrerAttestations(
+        client: SuspendingRegistryClient,
+        repository: RepositoryRef,
+        subjects: List<Digest>,
+    ): List<AttestationBlob> {
+        val referrers = subjects
+            .flatMap { subject -> runCatchingUnlessCancelled { client.referrers(repository, subject) }.getOrDefault(emptyList()) }
+            .distinctBy { it.digest }
+            .take(MAX_REFERRERS_SHOWN)
+        return referrers.flatMap { referrer ->
+            runCatchingUnlessCancelled {
+                val manifest = client.manifest(repository.withDigest(referrer.digest)).parsed as? ImageManifest
+                manifest?.let { fetchManifestAttestationBlobs(client, repository, it) }.orEmpty()
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -133,13 +175,13 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
             raw -> println(directManifest.text())
 
-            configOnly -> println(fetchBlob(client, repository, directImageManifest.config.digest).decodeToString())
+            configOnly -> println(fetchConfig(client, repository, directImageManifest.config).text())
 
             referrersOnly -> printReferrers(client, repository, directManifest.digest)
 
             effectiveJson -> {
                 // an artifact's config is often the empty `{}`, which has no platform
-                val configBytes = fetchBlob(client, repository, directImageManifest.config.digest)
+                val configBytes = fetchConfig(client, repository, directImageManifest.config).bytes()
                 val config = runCatching { ImageConfig.parse(configBytes) }.getOrElse { ImageConfig() }
                 val output = buildInspectOutput(
                     name = repository.toString(),
@@ -185,12 +227,22 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         client: SuspendingRegistryClient,
         reference: ImageReference,
         resolved: ResolvedImage,
+        selected: Platform?,
     ): Boolean {
         when {
             digestOnly -> println(resolved.digest)
-            referrersOnly -> printReferrers(client, reference.repositoryRef, resolved.digest)
+
+            // --platform asks about that platform's manifest, which per-platform signatures and SBOMs refer to
+            referrersOnly -> printReferrers(
+                client,
+                reference.repositoryRef,
+                if (selected != null) resolved.manifestDigest else resolved.digest,
+            )
+
             raw -> println(resolved.manifest.text())
+
             configOnly -> println(resolved.config.text())
+
             else -> return false
         }
         return true
@@ -203,21 +255,27 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         println(CliJson.encodeToString(ReferrersOutput.serializer(), ReferrersOutput(subject.toString(), entries)))
     }
 
-    private suspend fun fetchBlob(client: SuspendingRegistryClient, repository: RepositoryRef, digest: Digest): ByteArray {
-        val out = ByteArrayOutputStream()
-        client.blob(repository, digest, out)
-        return out.toByteArray()
+    /**
+     * The config [descriptor] of an artifact, read like the library reads image configs: embedded data if present, else
+     * at most [ManifestResponse.MAX_SIZE] bytes of the blob, verified against the digest.
+     *
+     * @throws InvalidManifestException if the descriptor claims or the registry sends more than the limit
+     */
+    private suspend fun fetchConfig(client: SuspendingRegistryClient, repository: RepositoryRef, descriptor: Descriptor): ConfigResponse {
+        descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
+        if (descriptor.size > ManifestResponse.MAX_SIZE) {
+            throw InvalidManifestException(
+                "config ${descriptor.digest} too large: ${descriptor.size} bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
+            )
+        }
+        // reading one byte past the limit lets ConfigResponse reject an oversized blob without buffering all of it
+        val bytes = client.blob(repository, descriptor.digest) { it.readNBytes(ManifestResponse.MAX_SIZE + 1) }
+        return ConfigResponse(bytes, descriptor.digest)
     }
 
     private suspend fun buildPlatformRow(client: SuspendingRegistryClient, reference: ImageReference, desc: Descriptor): PlatformRow {
-        val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
-            (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
-        val plat = if (isAttestation) {
-            val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
-            if (refDigest != null) "attestation ($refDigest)" else "attestation"
-        } else {
-            desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
-        }
+        val isAttestation = isAttestationEntry(desc)
+        val plat = platformLabel(desc)
         val media = if (isAttestation) {
             val attManifest = runCatchingUnlessCancelled {
                 client.manifest(reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
@@ -240,6 +298,24 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         return PlatformRow(plat, desc.digest.toString(), desc.size, media)
     }
 
+    /** A row of the manifest tree for index entry [desc] of an archive, which has no attestation kinds to look up. */
+    private fun archivePlatformRow(desc: Descriptor): PlatformRow = PlatformRow(
+        platformLabel(desc),
+        desc.digest.toString(),
+        desc.size,
+        if (isAttestationEntry(desc)) "BuildKit attestation" else desc.mediaType,
+    )
+
+    private fun isAttestationEntry(desc: Descriptor): Boolean = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+        (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
+
+    private fun platformLabel(desc: Descriptor): String = if (isAttestationEntry(desc)) {
+        val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
+        if (refDigest != null) "attestation ($refDigest)" else "attestation"
+    } else {
+        desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
+    }
+
     private suspend fun inspectArchive(target: ImageLocation.Archive, selected: Platform?, effectiveJson: Boolean) {
         // an archive has no registry to ask for referrers
         if (referrersOnly) throw UsageError("--referrers needs a registry image, not an archive")
@@ -249,10 +325,13 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         archive.use { opened ->
             val image = if (tag != null) opened.image(tag) else opened.image()
             val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
+            // like the registry view: the digest is the index's, the manifest tree lists its entries
+            val topLevel = meta.index ?: meta.manifest
+            val index = meta.index?.parsed as? ImageIndex
             when {
-                digestOnly -> println(meta.manifest.digest)
+                digestOnly -> println(topLevel.digest)
 
-                raw -> println(meta.manifest.text())
+                raw -> println(if (selected != null) meta.manifest.text() else topLevel.text())
 
                 configOnly -> println(meta.config.text())
 
@@ -260,7 +339,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     val manifest = meta.imageManifest
                     val output = buildInspectOutput(
                         name = image.reference?.repositoryRef?.toString() ?: path.toString(),
-                        digest = meta.manifest.digest,
+                        digest = topLevel.digest,
                         manifest = manifest,
                         config = meta.config.parsed,
                         repoTags = meta.repoTags,
@@ -274,16 +353,17 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     val viewData = buildViewData(
                         repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
                         reference = image.reference?.familiarString ?: path.toString(),
-                        digest = meta.manifest.digest.toString(),
+                        digest = topLevel.digest.toString(),
                         selectedManifestDigest = meta.manifest.digest.toString(),
-                        isIndex = false,
-                        mediaType = manifest.mediaType.orEmpty(),
+                        isIndex = index != null,
+                        mediaType = topLevel.mediaType,
                         platformSelection = platformSelection,
                         manifest = manifest,
                         config = meta.config.parsed,
                         repoTags = meta.repoTags,
-                        platforms = emptyList(),
-                        annotations = manifest.annotations,
+                        platforms = index?.manifests.orEmpty().map(::archivePlatformRow),
+                        annotations = index?.annotations.orEmpty() + manifest.annotations,
+                        platform = meta.platform,
                     )
                     if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
                 }
@@ -307,6 +387,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         annotations: Map<String, String>,
         attestations: List<AttestationBlob> = emptyList(),
         isAttestationOnly: Boolean = false,
+        platform: Platform? = null,
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
             LayerRow(idx + 1, layer.digest.toString(), layer.mediaType, layer.size)
@@ -327,6 +408,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             configSizeBytes = manifest.config.size,
             architecture = config.architecture,
             os = config.os,
+            // a config without a variant (classic builders) takes the index entry's
+            variant = config.variant ?: platform?.takeIf { it.os == config.os && it.architecture == config.architecture }?.variant,
             platformSelection = platformSelection,
             created = config.created.orEmpty(),
             totalSizeBytes = totalSize,
@@ -407,5 +490,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
     private companion object {
         private const val MAX_ATTESTATION_BYTES = 512L * 1024L
+        private const val MAX_REFERRERS_SHOWN = 16
     }
 }

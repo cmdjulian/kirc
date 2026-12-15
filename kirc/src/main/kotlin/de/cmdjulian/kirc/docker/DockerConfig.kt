@@ -296,15 +296,18 @@ public class DockerConfig private constructor(
 
         /**
          * Removes the `auths` entries of [registry] (a registry name or a `config.json` key): the key itself and every
-         * key the lookup ([authEntry]) would match for the same host, ignoring case and treating every Docker Hub host
-         * name alike (`ghcr.io` also removes `GHCR.io` and `https://ghcr.io/v2/`).
+         * other spelling of the same host, ignoring case and treating every Docker Hub host name alike (`ghcr.io` also
+         * removes `GHCR.io` and `https://ghcr.io/v2/`). Keys with a path below the host, such as podman's
+         * per-namespace keys (`quay.io/org`), are kept unless [registry] is that key itself.
          */
         public fun removeAuth(registry: String): Builder = apply {
             auths.remove(registry)
             val host = trimmedHostname(registry)
             if (host.isEmpty()) return@apply
             val canonical = normalizeKey(registry)
-            auths.keys.removeAll { key -> trimmedHostname(key).isNotEmpty() && normalizeKey(key).equals(canonical, ignoreCase = true) }
+            auths.keys.removeAll { key ->
+                isHostKey(key) && trimmedHostname(key).isNotEmpty() && normalizeKey(key).equals(canonical, ignoreCase = true)
+            }
         }
 
         /** Sets the default credential helper (`credsStore`, e.g. `desktop`), `null` for none. */
@@ -417,6 +420,16 @@ public class DockerConfig private constructor(
          * (`"ghcr.io /v2/"`), so that normalizing a normalized key changes nothing.
          */
         private fun trimmedHostname(key: String): String = hostname(key.trim()).trim()
+
+        /**
+         * Whether [key] names a whole host: no path after the host name except a legacy API version (`/v1/`, `/v2`),
+         * unlike podman's per-namespace keys (`quay.io/org`).
+         */
+        private fun isHostKey(key: String): Boolean {
+            val trimmed = key.trim()
+            val path = trimmed.substring(HOSTNAME.find(trimmed)!!.range.last + 1).trim().trimEnd('/')
+            return path.isEmpty() || path == "/v1" || path == "/v2"
+        }
 
         /** Docker's `ConvertToHostname`: strips `http://` or `https://` and everything from the first `/`. */
         internal fun hostname(key: String): String = HOSTNAME.find(key)!!.groups["host"]!!.value

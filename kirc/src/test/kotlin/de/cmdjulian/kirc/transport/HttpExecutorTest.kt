@@ -90,6 +90,21 @@ class HttpExecutorTest {
     }
 
     @Test
+    fun `a redirect to a query-only location keeps the whole path, by RFC 3986`() {
+        // W54: java.net.URI.resolve (RFC 2396) would drop the last segment and redirect to /v2/a/blobs/?sig=1
+        server.handler = { exchange ->
+            when (exchange.requestURI.rawQuery) {
+                null -> exchange.respond(307, "", "Location" to "?sig=1")
+                else -> exchange.respond(200, "blob")
+            }
+        }
+
+        http.execute(get("/v2/a/blobs/x")).use { it.body.readAllBytes().decodeToString() shouldBe "blob" }
+
+        server.requests.map { it.uri.toString() }.shouldContainExactly("/v2/a/blobs/x", "/v2/a/blobs/x?sig=1")
+    }
+
+    @Test
     fun `drops Authorization on a redirect to another host`() {
         val cdn = TestServer.http().closeLater()
         cdn.handler = { it.respond(200, "from cdn") }

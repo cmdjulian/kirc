@@ -4,6 +4,7 @@ import nl.altindag.ssl.SSLFactory
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.Socket
@@ -70,10 +71,17 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         val exchangeEnded = AtomicBoolean()
         val received = AtomicReference<BodySubscriber<InputStream>>()
         try {
+            // built before sending: an invalid request is the caller's IllegalArgumentException, not a response error
+            val jdkRequest = toJdk(request, caller, bodies, bodyFailure, exchangeEnded)
             val response = try {
-                slot.client.send(toJdk(request, caller, bodies, bodyFailure, exchangeEnded)) {
+                slot.client.send(jdkRequest) {
                     BodySubscribers.ofInputStream().also(received::set)
                 }
+            } catch (e: IllegalArgumentException) {
+                // The JDK rethrows a failure of the exchange with the original as cause, e.g. the NumberFormatException
+                // of a malformed Content-Length: a protocol error of the server, retried and reported as network error.
+                if (e.cause !is IllegalArgumentException) throw e
+                throw ProtocolException("invalid response from ${request.uri.redacted()}: ${e.message}").apply { initCause(e) }
             } catch (e: InterruptedException) {
                 // send() cancels the exchange, which does nothing if its response arrived just before the interrupt:
                 // close that response's body, or its connection stays open and the server keeps sending
@@ -138,7 +146,9 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             .followRedirects(HttpClient.Redirect.NEVER)
             .executor(executor)
             .sslContext(sslContext)
-        connectTimeout?.let(builder::connectTimeout)
+        // a timeout too large for nanoseconds (ChronoUnit.FOREVER) means none, like the idle and response timeouts: the
+        // JDK would fail every connect that does not finish at once with "long overflow"
+        connectTimeout?.takeIf { it.saturatedNanos() < Long.MAX_VALUE }?.let(builder::connectTimeout)
         proxy?.let(builder::proxy)
         return builder.build()
     }
@@ -339,7 +349,10 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             clients = count
         }
 
-        /** The TCP connect timeout, default 30 s; `null` waits as long as the operating system does. */
+        /**
+         * The TCP connect timeout, default 30 s; `null`, or a timeout too large for nanoseconds (beyond about 292 years,
+         * e.g. `ChronoUnit.FOREVER`), waits as long as the operating system does.
+         */
         public fun connectTimeout(timeout: Duration?): Builder = apply {
             require(timeout == null || (!timeout.isNegative && !timeout.isZero)) { "invalid connect timeout: $timeout" }
             connectTimeout = timeout

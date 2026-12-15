@@ -20,6 +20,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
@@ -248,6 +249,25 @@ class DockerDaemonTest {
             serverSocket.close()
             thread.interrupt()
         }
+    }
+
+    // W68: java.net.URI has no host for a name with '_' (a compose service), so parse rejected it as hostless.
+    @Test
+    fun `DockerEngineClient accepts a docker host name with an underscore`() {
+        val address = DockerEngineClient.parse("tcp://my_docker:2375", emptyMap()).address as InetSocketAddress
+        address.hostString shouldBe "my_docker"
+        address.port shouldBe 2375
+        val withPath = DockerEngineClient.parse("http://ci_dind_1:2376/", emptyMap()).address as InetSocketAddress
+        withPath.hostString shouldBe "ci_dind_1"
+        withPath.port shouldBe 2376
+        val ipv6 = DockerEngineClient.parse("tcp://[::1]:2375", emptyMap()).address as InetSocketAddress
+        ipv6.port shouldBe 2375
+
+        shouldThrow<IllegalArgumentException> { DockerEngineClient.parse("tcp://my_docker", emptyMap()) }
+            .message shouldBe "docker host must include a port: tcp://my_docker"
+        shouldThrow<IllegalArgumentException> { DockerEngineClient.parse("tcp://my_docker:x", emptyMap()) }
+        shouldThrow<IllegalArgumentException> { DockerEngineClient.parse("tcp://:2375", emptyMap()) }
+            .message shouldBe "docker host must include a host name: tcp://:2375"
     }
 
     @Test

@@ -15,7 +15,8 @@ internal val CliJson: Json = Json {
 }
 
 /**
- * Skopeo's `inspect` output: `Created` is null when the config has no creation time, `Variant` is left out when empty.
+ * Skopeo's `inspect` output: `Created` is null when the config has no creation time, `Labels` and `Env` are null when the
+ * config has none, `Variant` is left out when empty.
  */
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
@@ -25,13 +26,13 @@ internal data class InspectOutput(
     @SerialName("RepoTags") val repoTags: List<String>,
     @SerialName("Created") val created: String?,
     @SerialName("DockerVersion") val dockerVersion: String,
-    @SerialName("Labels") val labels: Map<String, String>,
+    @SerialName("Labels") val labels: Map<String, String>?,
     @SerialName("Architecture") val architecture: String,
     @EncodeDefault(EncodeDefault.Mode.NEVER) @SerialName("Variant") val variant: String? = null,
     @SerialName("Os") val os: String,
     @SerialName("Layers") val layers: List<String>,
     @SerialName("LayersData") val layersData: List<LayerData>,
-    @SerialName("Env") val env: List<String>,
+    @SerialName("Env") val env: List<String>?,
 )
 
 @Serializable
@@ -135,7 +136,7 @@ internal fun buildInspectOutput(
     repoTags = repoTags,
     created = config.created?.takeIf { it.isNotEmpty() },
     dockerVersion = "",
-    labels = config.config?.labels.orEmpty(),
+    labels = config.config?.labels?.takeIf { it.isNotEmpty() },
     architecture = config.architecture,
     variant = config.variant?.takeIf { it.isNotEmpty() },
     os = config.os,
@@ -148,5 +149,5 @@ internal fun buildInspectOutput(
             annotations = layer.annotations.takeIf { it.isNotEmpty() },
         )
     },
-    env = config.config?.env.orEmpty(),
+    env = config.config?.env?.takeIf { it.isNotEmpty() },
 )

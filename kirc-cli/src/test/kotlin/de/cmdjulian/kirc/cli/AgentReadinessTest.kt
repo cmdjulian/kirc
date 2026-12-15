@@ -369,6 +369,32 @@ class AgentReadinessTest {
         text shouldContain "1\\x1b]0;PWNED\\x07\\x9b2J\\x0dforged"
     }
 
+    @Test
+    fun `runCli prints usage and execution errors to stderr, never to stdout`(@TempDir dir: Path): Unit = runBlocking {
+        val out = ByteArrayOutputStream()
+        val err = ByteArrayOutputStream()
+        val prevOut = System.out
+        val prevErr = System.err
+        val (usageCode, executionCode) = try {
+            System.setOut(PrintStream(out, true, StandardCharsets.UTF_8))
+            System.setErr(PrintStream(err, true, StandardCharsets.UTF_8))
+            val usage = runCli(arrayOf("copy", "only-one-argument"))
+            val layout = createMinimalOciLayout(dir.resolve("layout"), refName = "1")
+            val execution = runCli(arrayOf("copy", "oci:$layout:missing", "dir:${dir.resolve("out")}"))
+            usage to execution
+        } finally {
+            System.setOut(prevOut)
+            System.setErr(prevErr)
+        }
+
+        usageCode shouldBe 2
+        executionCode shouldBe 2
+        out.toString(StandardCharsets.UTF_8).shouldBeEmpty()
+        val errText = err.toString(StandardCharsets.UTF_8)
+        errText shouldContain "missing argument"
+        errText shouldContain "no image named missing"
+    }
+
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
         val prev = System.out
