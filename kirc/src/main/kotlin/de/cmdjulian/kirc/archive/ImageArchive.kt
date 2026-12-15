@@ -106,8 +106,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     /**
      * The image named [name]: a repository tag (`busybox:1.37.0`, compared normalized, so
-     * `docker.io/library/busybox:1.37.0` matches too) or the `org.opencontainers.image.ref.name` of an OCI layout
-     * (e.g. `latest`).
+     * `docker.io/library/busybox:1.37.0` matches too) or an `org.opencontainers.image.ref.name` of an OCI layout
+     * (e.g. `latest`; any of them if the image is listed once per tag).
      *
      * A repository tag of a single image wins; otherwise a name that matches several images (e.g. the ref name
      * `latest` of images of several repositories) is ambiguous.
@@ -120,7 +120,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
             image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
         }
         tagged.singleOrNull()?.let { return it }
-        val matches = images.filter { it in tagged || it.refName == name }
+        val matches = images.filter { it in tagged || name in it.refNames }
         return when (matches.size) {
             0 -> throw ArchiveException("no image named $name in $file, available: ${names()}")
             1 -> matches.single()
@@ -128,8 +128,10 @@ public class ImageArchive private constructor(private val content: TarContent, p
         }
     }
 
-    private fun names(of: List<ArchiveImage> = images): String =
-        of.joinToString { it.repoTags.firstOrNull() ?: it.refName ?: it.root.digest.toString() }
+    /** Every name of the images [of]: their repository tags, else their ref names, else their digest. */
+    private fun names(of: List<ArchiveImage> = images): String = of.flatMap { image ->
+        image.repoTags.ifEmpty { image.refNames }.ifEmpty { listOf(image.root.digest.toString()) }
+    }.joinToString()
 
     /** The metadata of the only image for this machine, see [ArchiveImage.metadata]. */
     @Throws(IOException::class)
@@ -303,13 +305,14 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val names = entries.mapNotNull { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] }
             val tags =
                 names.mapNotNull { ImageReference.parseOrNull(it) }.filter { it.tag != null && it.digest == null }.map { it.familiarString }
-            val image = ArchiveImage(root, tags, names.firstOrNull(), entries.firstNotNullOfOrNull { it.annotations[Annotations.REF_NAME] })
+            val refNames = entries.mapNotNull { it.annotations[Annotations.REF_NAME] }.distinct()
+            val image = ArchiveImage(root, tags, names.firstOrNull(), refNames.firstOrNull(), refNames)
             if (manifestJson.isEmpty()) return@map image
             // Docker also lists the tags in manifest.json, per config
             val configs = configsOf(root)
             val listed =
                 manifestJson.filter { entry -> configs.any { "${it.algorithm.value}/${it.hex}" == entry.config.removePrefix("blobs/") } }
-            ArchiveImage(root, (tags + listed.flatMap { it.repoTags.orEmpty() }).distinct(), image.name, image.refName)
+            ArchiveImage(root, (tags + listed.flatMap { it.repoTags.orEmpty() }).distinct(), image.name, image.refName, refNames)
         }
     }
 
@@ -479,13 +482,16 @@ public class ImageArchive private constructor(private val content: TarContent, p
      *   the platforms it has.
      * @property repoTags its repository tags, e.g. `busybox:1.37.0`, from `manifest.json` or the
      *   `io.containerd.image.name` annotations; empty if it has none
-     * @property refName the `org.opencontainers.image.ref.name` annotation of an OCI layout, e.g. `latest`
+     * @property refName the `org.opencontainers.image.ref.name` annotation of an OCI layout, e.g. `latest`; the first
+     *   one if the image is listed several times (`docker save` writes one entry per tag)
      */
     public inner class ArchiveImage internal constructor(
         public val root: Descriptor,
         public val repoTags: List<String>,
         internal val name: String?,
         public val refName: String?,
+        /** Every `org.opencontainers.image.ref.name` of the image, [refName] first. */
+        internal val refNames: List<String> = listOfNotNull(refName),
     ) {
         /**
          * The reference the image was saved as: its first repository tag or `io.containerd.image.name`, normalized

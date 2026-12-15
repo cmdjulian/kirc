@@ -305,6 +305,19 @@ class ImageArchiveTest {
         }
     }
 
+    @Test
+    fun `an image tagged twice is found by each of its OCI ref names`(@TempDir dir: Path) {
+        // W63: docker save writes one index entry per tag; only the first entry's ref name was matched
+        val image = ImageBuilder.image(amd64)
+        archive(dir, ArchiveBuilder.docker25(Saved(image, "app:latest"), Saved(image, "app:t2"))).use { archive ->
+            archive.images() shouldHaveSize 1
+            archive.image("latest").root.digest shouldBe image.digest
+            archive.image("t2").root.digest shouldBe image.digest
+            archive.image("app:t2").root.digest shouldBe image.digest
+            shouldThrow<ArchiveException> { archive.image("t3") }.message shouldContain "app:latest, app:t2"
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------- input stream
 
     @ParameterizedTest(name = "{0}")
