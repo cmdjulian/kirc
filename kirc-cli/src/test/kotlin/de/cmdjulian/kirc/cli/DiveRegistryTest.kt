@@ -97,6 +97,18 @@ class DiveRegistryTest {
         }
     }
 
+    @Test
+    fun `interactive dive with stdout not a terminal fails before the image is pulled`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            // no image is stored: a pull would fail with 404, so only an up-front terminal check gets the usage error
+            val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+            val e = shouldThrow<CliExecutionError> { dive.parse(listOf("-q", "--insecure", "${registry.authority}/$REPO:1")) }
+
+            e.message!! shouldContain "needs a terminal"
+            e.statusCode shouldBe 2
+        }
+    }
+
     private fun tar(vararg files: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
         TarArchiveOutputStream(out).use { tar ->
             for ((name, content) in files) {

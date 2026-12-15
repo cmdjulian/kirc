@@ -767,12 +767,7 @@ internal object DiveTui {
      * archive piped in) does it fall back to `stty` on `/dev/tty` ([SttyKeySource]).
      */
     suspend fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
-        if (!stdoutIsTerminal()) {
-            throw CliExecutionError(
-                "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
-                statusCode = 2,
-            )
-        }
+        requireStdoutTerminal(stdoutIsTerminal)
         val terminal = Terminal()
         val state = DiveState(analysis)
         val out = System.out
@@ -894,6 +889,19 @@ internal object DiveTui {
         }
         val savedStty = runStty("-g") ?: return null
         return SttyKeySource(terminal, savedStty)
+    }
+
+    /**
+     * Throws a [CliExecutionError] (exit code 2) unless [stdoutIsTerminal]: the explorer draws its frames on stdout.
+     * `kirc dive` checks this before it loads the image, so `kirc dive img > out.txt` fails at once.
+     */
+    fun requireStdoutTerminal(stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+        if (!stdoutIsTerminal()) {
+            throw CliExecutionError(
+                "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
+                statusCode = 2,
+            )
+        }
     }
 
     /**

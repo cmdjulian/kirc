@@ -80,9 +80,12 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
         if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
         if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
-        if (global.noInput && !ci && !effectiveJson) {
+        val interactive = !ci && !effectiveJson
+        if (global.noInput && interactive) {
             throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")
         }
+        // fail before the image is pulled and analysed, which can take minutes for a large one
+        if (interactive) DiveTui.requireStdoutTerminal()
 
         val selectedPlatform = platform.selectedPlatform()
 
