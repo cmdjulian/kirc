@@ -128,7 +128,7 @@ public final class de/cmdjulian/kirc/archive/ArchiveMetadata {
 
 public abstract interface class de/cmdjulian/kirc/archive/ArchiveOption {
 	public static final field Companion Lde/cmdjulian/kirc/archive/ArchiveOption$Companion;
-	public static final field NO_DIFF_ID_VERIFICATION Lde/cmdjulian/kirc/archive/ArchiveOption;
+	public static final field VERIFY_DIFF_IDS Lde/cmdjulian/kirc/archive/ArchiveOption;
 	public static fun maxEntries (I)Lde/cmdjulian/kirc/archive/ArchiveOption;
 	public static fun maxMetadata (J)Lde/cmdjulian/kirc/archive/ArchiveOption;
 	public static fun maxZstdWindow (J)Lde/cmdjulian/kirc/archive/ArchiveOption;

@@ -19,15 +19,14 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
 
     override fun manifest(descriptor: Descriptor): ByteArray = archive.resolver.manifest(descriptor).bytes()
 
-    /** The blob as it is in the archive; it can be opened at any offset (a compressed archive skips to it). */
+    /** The blob as it is in the archive; it can be opened at any offset. */
     override fun blob(descriptor: Descriptor): BlobSource =
         BlobSource.ranged({ offset, _ -> archive.open(descriptor.digest, offset) }, descriptor.size, descriptor.digest)
 
     /**
-     * Prepares the push of [graph] (built from this source by [resolver]): checks the diff ids of its layers (see
-     * [ArchiveOption.NO_DIFF_ID_VERIFICATION]) and returns the blobs, uncompressed layers compressed with [compression] unless
-     * it is [Compression.NONE]. A compressed archive is read one blob after the other in archive order
-     * ([PushPlan.maxParallel] 1), so its blobs come in that order.
+     * Prepares the push of [graph] (built from this source by [resolver]): checks the diff ids of its compressed layers
+     * if asked to (see [ArchiveOption.VERIFY_DIFF_IDS]) and returns the blobs, uncompressed layers compressed with
+     * [compression] unless it is [Compression.NONE].
      */
     fun plan(graph: ImageGraph, resolver: Resolver, compression: Compression): PushPlan {
         val layers = archive.diffIds(graph.manifests.map { it.descriptor })
@@ -61,23 +60,15 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
                 }
             }
         }
-        val sequential = !archive.randomAccess
-        val ordered =
-            if (sequential) ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archive.ordinal(it.digest) }) else graph
-        val maxParallel = when {
-            sequential -> 1
-            compression == Compression.ZSTD && graph.blobs.any(::converts) -> MAX_ZSTD_ENCODERS
-            else -> Int.MAX_VALUE
-        }
-        return PushPlan(ordered, blobs, maxParallel)
+        val maxParallel = if (compression == Compression.ZSTD && graph.blobs.any(::converts)) MAX_ZSTD_ENCODERS else Int.MAX_VALUE
+        return PushPlan(graph, blobs, maxParallel)
     }
 
     override fun toString(): String = "ArchiveImageSource($archive, $image)"
 
     /**
-     * How to push an archive's image: the graph (blobs in reading order), the blobs and how many of them may be pushed
-     * at once at most: one for a compressed archive (read one blob after the other), [MAX_ZSTD_ENCODERS] if layers are
-     * compressed with zstd on the fly.
+     * How to push an archive's image: the graph, the blobs and how many of them may be pushed at once at most:
+     * [MAX_ZSTD_ENCODERS] if layers are compressed with zstd on the fly.
      */
     class PushPlan(val graph: ImageGraph, val blobs: BlobProvider, val maxParallel: Int)
 }

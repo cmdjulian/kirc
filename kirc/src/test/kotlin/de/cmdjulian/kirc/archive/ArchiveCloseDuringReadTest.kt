@@ -17,10 +17,10 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
-/** F63: closing a compressed archive while a blob read is running must not report the archive as corrupt. */
+/** F63: closing an archive while a blob read is running must not report the archive as corrupt. */
 class ArchiveCloseDuringReadTest {
     @ParameterizedTest(name = "{0}")
-    @EnumSource(Compression::class, names = ["GZIP", "ZSTD"])
+    @EnumSource(Compression::class)
     fun `closing the archive during a blob read aborts the read with IllegalStateException, not a corruption report`(
         compression: Compression,
         @TempDir dir: Path,
@@ -46,7 +46,7 @@ class ArchiveCloseDuringReadTest {
      * errors into a corruption report; a concurrent close must still surface as IllegalStateException there.
      */
     @ParameterizedTest(name = "{0}")
-    @EnumSource(Compression::class, names = ["GZIP", "ZSTD"])
+    @EnumSource(Compression::class)
     fun `closing the archive while verify hashes a layer aborts verify with IllegalStateException, not a corruption report`(
         compression: Compression,
         @TempDir dir: Path,
@@ -61,11 +61,12 @@ class ArchiveCloseDuringReadTest {
         var hit: Throwable? = null
         for (_ in 1..ATTEMPTS) {
             val archive = ImageArchive.open(path)
+            val opened = archive.openedBytes
             val started = CountDownLatch(1)
             val closer = thread {
                 started.await()
-                // the index pass is pass 1, verify's read of the layer starts pass 2
-                while (archive.passCount < 2) Thread.onSpinWait()
+                // verify reads the manifest and config first; the close should land once the layer is opened
+                while (archive.openedBytes - opened < layer.descriptor.size) Thread.onSpinWait()
                 archive.close()
             }
             val failure = runCatching {
@@ -85,7 +86,8 @@ class ArchiveCloseDuringReadTest {
     private fun Throwable.chain(): Sequence<Throwable> = generateSequence(this) { it.cause }
 
     /** Thrown by a read of the opened layer stream (decompressing and hashing it), not by opening it. */
-    private fun Throwable.fromLayerStream(): Boolean = stackTrace.any { it.methodName == "read" && it.className.endsWith("\$PassStream") }
+    private fun Throwable.fromLayerStream(): Boolean =
+        stackTrace.any { it.methodName == "read" && it.className.endsWith("\$ChannelStream") }
 
     private companion object {
         const val ATTEMPTS = 20

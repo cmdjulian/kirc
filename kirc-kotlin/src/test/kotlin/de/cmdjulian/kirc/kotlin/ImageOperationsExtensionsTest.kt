@@ -217,7 +217,7 @@ class ImageOperationsExtensionsTest {
         images.export(registry.reference("a:v1"), file)
 
         ImageArchive.open(file).use { it.images() shouldHaveSize 1 }
-        ImageArchive.open(file, verifyDiffIds = false, maxZstdWindow = 1L shl 20, maxMetadata = 1L shl 20).use {
+        ImageArchive.open(file, verifyDiffIds = true, maxZstdWindow = 1L shl 20, maxMetadata = 1L shl 20).use {
             it.images() shouldHaveSize 1
         }
         shouldThrow<CorruptArchiveException> { ImageArchive.open(file, maxEntries = 1) }.message shouldContain "entries"

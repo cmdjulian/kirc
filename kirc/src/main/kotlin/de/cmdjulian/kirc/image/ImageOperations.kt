@@ -452,23 +452,12 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val root = source.root()
             val resolver = Resolver(SourceReader(source))
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
-            val archiveSource = when (source) {
-                is ArchiveImageSource -> source
-                is DaemonImageSource -> source.archiveSource
-                else -> null
-            }
-            val sequential = archiveSource != null && !archiveSource.archive.randomAccess
-            val ordered = if (sequential) {
-                ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archiveSource.archive.ordinal(it.digest) })
-            } else {
-                graph
-            }
             return pullGraph(
                 reference,
-                ordered,
+                graph,
                 resolver,
                 sink,
-                if (sequential) 1 else (settings.parallelism ?: DOWNLOADS),
+                settings.parallelism ?: DOWNLOADS,
                 settings.progress,
             ) { descriptor, consumer ->
                 readVerified(resolver, source, descriptor, consumer)
@@ -504,21 +493,11 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val root = source.root()
             val resolver = Resolver(SourceReader(source))
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
-            val archiveSource = when (source) {
-                is ArchiveImageSource -> source
-                is DaemonImageSource -> source.archiveSource
-                else -> null
-            }
-            val ordered = if (archiveSource != null && !archiveSource.archive.randomAccess) {
-                ImageGraph(graph.root, graph.manifests, graph.blobs.sortedBy { archiveSource.archive.ordinal(it.digest) })
-            } else {
-                graph
-            }
             val transferred =
-                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, ordered, resolver))) { _, descriptor, consumer ->
+                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
                     readVerified(resolver, source, descriptor, consumer)
                 }
-            return TransferResult(reference, ordered.root, ordered.manifests.map { it.descriptor }, ordered.blobs, transferred.single())
+            return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.single())
         }
 
         private fun readVerified(resolver: Resolver, source: ImageSource, descriptor: Descriptor, consumer: (InputStream) -> Unit) {

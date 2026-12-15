@@ -72,7 +72,7 @@ class ReactiveJavaApiTest {
                 assertThat(exported.getDigest()).isEqualTo(image.getDigest());
 
                 String digest = Flux.usingWhen(
-                        ReactiveImageArchive.open(file, ArchiveOption.maxEntries(1_000), ArchiveOption.NO_DIFF_ID_VERIFICATION),
+                        ReactiveImageArchive.open(file, ArchiveOption.maxEntries(1_000), ArchiveOption.VERIFY_DIFF_IDS),
                         archive -> {
                             Mono<Void> verified = archive.verify();
                             return verified.then(archive.metadata()).map(metadata -> metadata.getManifest().getDigest().toString());

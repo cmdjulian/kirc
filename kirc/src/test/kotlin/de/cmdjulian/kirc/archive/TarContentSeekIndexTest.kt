@@ -1,7 +1,6 @@
 package de.cmdjulian.kirc.archive
 
 import de.cmdjulian.kirc.CorruptArchiveException
-import de.cmdjulian.kirc.image.Compression
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.longs.shouldBeLessThan
@@ -35,7 +34,7 @@ class TarContentSeekIndexTest {
             entry(tar, "last.txt", 5) { it.write("hello".encodeToByteArray()) }
         }
 
-        TarContent.open(file, Compression.NONE, ArchiveSettings.DEFAULT, deleteOnClose = false).use { content ->
+        TarContent.open(file, ArchiveSettings.DEFAULT, deleteOnClose = false).use { content ->
             content.names.toList() shouldContainExactly listOf("first.bin", longName, "odd.bin", "last.txt")
             // 2 x 64 MiB of data were skipped; headers, padding and heads are a few KiB
             content.indexedBytes shouldBeLessThan 256L * 1024
@@ -58,7 +57,7 @@ class TarContentSeekIndexTest {
         FileChannel.open(file, StandardOpenOption.WRITE).use { it.truncate(512L + 4 * CHUNK.size + 512 + CHUNK.size) }
 
         shouldThrow<CorruptArchiveException> {
-            TarContent.open(file, Compression.NONE, ArchiveSettings.DEFAULT, deleteOnClose = false).close()
+            TarContent.open(file, ArchiveSettings.DEFAULT, deleteOnClose = false).close()
         }.message shouldContain "truncated"
     }
 

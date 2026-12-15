@@ -13,16 +13,16 @@ import java.nio.file.Path
  * the same defaults.
  *
  * @param verifyDiffIds whether pushing an image of the archive first checks every compressed layer against the diff
- *   id of its config, see [ArchiveOption.NO_DIFF_ID_VERIFICATION]
+ *   id of its config, see [ArchiveOption.VERIFY_DIFF_IDS]
  * @param maxZstdWindow the largest zstd window accepted, see [ArchiveOption.maxZstdWindow]; `null` for 128 MiB
- * @param maxMetadata how many bytes of JSON a compressed archive may keep in memory, see [ArchiveOption.maxMetadata];
+ * @param maxMetadata how many bytes of JSON may be read from the spool of a compressed archive, see [ArchiveOption.maxMetadata];
  *   `null` for 64 MiB
  * @param maxEntries how many file and link entries the archive may have, see [ArchiveOption.maxEntries]; `null` for
  *   100,000
  */
 public fun ImageArchive.Companion.open(
     path: Path,
-    verifyDiffIds: Boolean = true,
+    verifyDiffIds: Boolean = false,
     maxZstdWindow: Long? = null,
     maxMetadata: Long? = null,
     maxEntries: Int? = null,
@@ -34,7 +34,7 @@ public fun ImageArchive.Companion.open(
  */
 public fun ImageArchive.Companion.open(
     input: InputStream,
-    verifyDiffIds: Boolean = true,
+    verifyDiffIds: Boolean = false,
     maxZstdWindow: Long? = null,
     maxMetadata: Long? = null,
     maxEntries: Int? = null,
@@ -42,7 +42,7 @@ public fun ImageArchive.Companion.open(
 
 private fun archiveOptions(verifyDiffIds: Boolean, maxZstdWindow: Long?, maxMetadata: Long?, maxEntries: Int?): Array<ArchiveOption> =
     listOfNotNull(
-        ArchiveOption.NO_DIFF_ID_VERIFICATION.takeUnless { verifyDiffIds },
+        ArchiveOption.VERIFY_DIFF_IDS.takeIf { verifyDiffIds },
         maxZstdWindow?.let(ArchiveOption::maxZstdWindow),
         maxMetadata?.let(ArchiveOption::maxMetadata),
         maxEntries?.let(ArchiveOption::maxEntries),

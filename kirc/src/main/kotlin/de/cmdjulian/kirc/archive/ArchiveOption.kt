@@ -2,18 +2,19 @@ package de.cmdjulian.kirc.archive
 
 /**
  * An option of [ImageArchive.open], passed as trailing argument like the options of `java.nio.file.Files`:
- * `ImageArchive.open(path, ArchiveOption.maxEntries(10_000), ArchiveOption.NO_DIFF_ID_VERIFICATION)`. Options left
+ * `ImageArchive.open(path, ArchiveOption.maxEntries(10_000), ArchiveOption.VERIFY_DIFF_IDS)`. Options left
  * out keep their defaults; each kind may be given once.
  */
 public sealed interface ArchiveOption {
     public companion object {
         /**
-         * Pushing an image of the archive does not first check every compressed layer against the diff id its config
-         * lists. By default it does (decompressing and hashing each such layer, one more read of it). Uncompressed
-         * layers are always checked while they are read, compressed ones always against their digest.
+         * Pushing an image of the archive first checks every compressed layer against the diff id its config lists,
+         * decompressing and hashing each such layer (one more read of it, before the upload starts). Off by default,
+         * like `skopeo`: uncompressed layers are always checked while they are read, compressed ones always against
+         * their digest.
          */
         @JvmField
-        public val NO_DIFF_ID_VERIFICATION: ArchiveOption = NoDiffIdVerification
+        public val VERIFY_DIFF_IDS: ArchiveOption = VerifyDiffIds
 
         /**
          * The largest zstd window ([bytes], at least 1 KiB) accepted when decompressing the archive or a layer; a
@@ -30,10 +31,9 @@ public sealed interface ArchiveOption {
         }
 
         /**
-         * How many [bytes] of JSON (manifests, configs, `manifest.json`, …) a compressed archive may keep in memory
-         * after its first read; default 64 MiB. Uncompressed archives read them from the file when needed. A
-         * compressed stream given to `ImageArchive.open(InputStream)` is bounded too: the JSON read from its
-         * decompressed spool file counts against this limit.
+         * How many [bytes] of JSON (manifests, configs, `manifest.json`, …) may be read from the decompressed spool
+         * file of a compressed archive (file or stream); default 64 MiB. Uncompressed archives read them from the file
+         * when needed, unbounded.
          */
         @JvmStatic
         public fun maxMetadata(bytes: Long): ArchiveOption {
@@ -53,8 +53,8 @@ public sealed interface ArchiveOption {
     }
 }
 
-internal data object NoDiffIdVerification : ArchiveOption {
-    override fun toString(): String = "ArchiveOption.NO_DIFF_ID_VERIFICATION"
+internal data object VerifyDiffIds : ArchiveOption {
+    override fun toString(): String = "ArchiveOption.VERIFY_DIFF_IDS"
 }
 
 internal data class MaxZstdWindow(val bytes: Long) : ArchiveOption {

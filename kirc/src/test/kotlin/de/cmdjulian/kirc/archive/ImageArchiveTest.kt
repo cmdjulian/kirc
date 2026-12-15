@@ -330,7 +330,7 @@ class ImageArchiveTest {
         val archive = ImageArchive.open(ByteArrayInputStream(bytes))
         kircTempFiles() - before shouldHaveSize 1
         archive.use {
-            it.compression shouldBe Compression.NONE
+            it.compression shouldBe compression
             it.metadata().manifest.digest shouldBe image.digest
             it.verify()
         }
@@ -483,10 +483,12 @@ class ImageArchiveTest {
             val error = shouldThrow<CorruptArchiveException> { archive(Files.createTempDirectory(dir, "a"), entries, compression) }
             error.message shouldContain "manifest.json"
         }
-        // a compressed archive keeps its JSON in memory, up to maxMetadata
+        // the JSON read from the decompressed spool of a compressed archive is bounded by maxMetadata
         val small = ArchiveOption.maxMetadata(1024)
         shouldThrow<CorruptArchiveException> {
-            archive(dir, ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.GZIP, options = arrayOf(small))
+            archive(dir, ArchiveBuilder.docker25(Saved(image, "app:v1")), Compression.GZIP, options = arrayOf(small)).use {
+                it.image().metadata()
+            }
         }.message shouldContain
             "metadata"
         archive(
