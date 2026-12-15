@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.cli.service.OperationFailedException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.Compression
@@ -513,7 +514,7 @@ internal suspend fun analyzeDirLayout(
 }
 
 /**
- * Throws a [CliExecutionError] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
+ * Throws a [OperationFailedException] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
  * zstd, also foreign ones). An artifact such as a signature or an attestation (an empty or custom config, JSON layers)
  * would otherwise be analysed as an empty image with 100% efficiency, which passes a `--ci` gate.
  */
@@ -522,11 +523,11 @@ internal fun requireContainerImage(imageName: String, manifest: ImageManifest) {
     val nonTarLayer = manifest.layers.firstOrNull { !isTarLayer(it.mediaType) }
     if (configType != MediaTypes.OCI_CONFIG && configType != MediaTypes.DOCKER_CONFIG) {
         val type = manifest.artifactType ?: configType
-        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+        throw OperationFailedException("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
     }
     if (nonTarLayer != null) {
         val type = manifest.artifactType ?: nonTarLayer.mediaType
-        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+        throw OperationFailedException("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
     }
 }
 
@@ -623,7 +624,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
     fun buildAnalysis(imageName: String, manifestDesc: Descriptor, manifest: ImageManifest): DiveAnalysis {
         val configBytes = configs[manifest.config.digest]
-            ?: throw CliExecutionError("Missing config blob ${manifest.config.digest}")
+            ?: throw OperationFailedException("Missing config blob ${manifest.config.digest}")
         val config = ImageConfig.parse(configBytes)
         val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
         val layerInputs = manifest.layers.mapIndexed { index, layerDesc ->
@@ -688,7 +689,7 @@ private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform
     return try {
         PlatformFilter.current() to resolveWith(source, PlatformFilter.current())
     } catch (e: PlatformNotFoundException) {
-        val first = e.available.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
+        val first = e.available.firstOrNull() ?: throw OperationFailedException("No image manifest found in image index")
         val filter = PlatformFilter.single(first)
         filter to resolveWith(source, filter)
     }
@@ -704,7 +705,7 @@ private suspend fun resolveWith(source: ImageSource, filter: PlatformFilter): De
         platforms = filter,
         parallelism = 1,
     )
-    return sink.root ?: throw CliExecutionError("No image manifest found")
+    return sink.root ?: throw OperationFailedException("No image manifest found")
 }
 
 /** Claims to hold every blob, so a copy into it only resolves the image graph and reads no blob; remembers its root. */

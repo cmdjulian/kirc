@@ -4,6 +4,8 @@ import com.github.ajalt.clikt.core.CoreCliktCommand
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.OperationFailedException
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -77,8 +79,8 @@ class CliTest {
 
     @Test
     fun `parseImageLocation rejects empty path after prefix`() {
-        shouldThrow<UsageError> { parseImageLocation("oci:") }
-        shouldThrow<UsageError> { parseImageLocation("oci::tag") }
+        shouldThrow<InvalidRequestException> { parseImageLocation("oci:") }
+        shouldThrow<InvalidRequestException> { parseImageLocation("oci::tag") }
     }
 
     @Test
@@ -120,12 +122,12 @@ class CliTest {
     @Test
     fun `parseImageLocation refuses to clobber existing non-layout directories and non-archive files`(@TempDir dir: Path) {
         val sourceDir = Files.createDirectory(dir.resolve("node")).also { Files.writeString(it.resolve("index.js"), "x") }
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation(sourceDir.toString(), isDestination = true)
         }.message shouldContain "oci:"
 
         val binary = dir.resolve("app").also { Files.writeString(it, "binary") }
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation(binary.toString(), isDestination = true)
         }.message shouldContain "archive:"
 
@@ -136,20 +138,20 @@ class CliTest {
 
     @Test
     fun `parseImageLocation rejects bzip2 archive destinations instead of writing an uncompressed tar`(@TempDir dir: Path) {
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation(dir.resolve("alpine.tar.bz2").toString(), isDestination = true)
         }.message shouldContain "bzip2 is not supported"
 
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("alpine.tbz2", isDestination = true)
         }.message shouldContain "bzip2 is not supported"
 
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("archive:${dir.resolve("alpine.tar.bz2")}", isDestination = true)
         }.message shouldContain "bzip2 is not supported"
 
         val existing = dir.resolve("existing.tar.bz2").also { Files.writeString(it, "dummy") }
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("archive:$existing", isDestination = true)
         }.message shouldContain "bzip2 is not supported"
     }
@@ -157,9 +159,11 @@ class CliTest {
     @Test
     fun `xz archive names are archives, rejected as destinations instead of read as Docker Hub references`(@TempDir dir: Path) {
         for (name in listOf("out.tar.xz", "out.txz", "backup/OUT.TAR.XZ", "archive:out.tar.xz")) {
-            shouldThrow<UsageError> { parseImageLocation(name, isDestination = true) }.message shouldContain "xz is not supported"
+            shouldThrow<InvalidRequestException> { parseImageLocation(name, isDestination = true) }.message shouldContain
+                "xz is not supported"
         }
-        shouldThrow<UsageError> { parseImageLocation("missing.tar.xz") }.message shouldContain "local archive or path not found"
+        shouldThrow<InvalidRequestException> { parseImageLocation("missing.tar.xz") }.message shouldContain
+            "local archive or path not found"
         val existing = Files.write(dir.resolve("image.txz"), XZ_MAGIC)
         parseImageLocation(existing.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe existing
     }
@@ -169,7 +173,7 @@ class CliTest {
         val xz = Files.write(dir.resolve("image.tar.xz"), XZ_MAGIC + ByteArray(64))
         val bzip2 = Files.write(dir.resolve("image.tar"), "BZh91AY&SY".toByteArray() + ByteArray(64))
         for ((archive, compression) in listOf(xz to "xz", bzip2 to "bzip2")) {
-            shouldThrow<CliExecutionError> {
+            shouldThrow<OperationFailedException> {
                 openArchive(archive, { "streamed" }, { "by path" })
             }.message shouldContain "$compression compressed archives are not supported"
         }
@@ -180,11 +184,11 @@ class CliTest {
 
     @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("archieve:backend.tar")
         }.message shouldContain "archive:"
 
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("missing-image-5.0.4.tar")
         }.message shouldContain "local archive or path not found"
     }
@@ -201,10 +205,10 @@ class CliTest {
         parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
         parseImageLocation("C:\\out\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
 
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation("C:\\missing\\alpine.tar")
         }.message shouldContain "local archive or path not found"
-        shouldThrow<UsageError> {
+        shouldThrow<InvalidRequestException> {
             parseImageLocation(".\\missing-layout")
         }.message shouldContain "local archive or path not found"
 

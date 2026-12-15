@@ -1,0 +1,137 @@
+package de.cmdjulian.kirc.cli.service
+
+import de.cmdjulian.kirc.cli.CatalogOutput
+import de.cmdjulian.kirc.cli.CatalogRow
+import de.cmdjulian.kirc.cli.DEFAULT_PARALLELISM
+import de.cmdjulian.kirc.cli.ListTagsOutput
+import de.cmdjulian.kirc.cli.TagRow
+import de.cmdjulian.kirc.cli.parseRepo
+import de.cmdjulian.kirc.cli.platformText
+import de.cmdjulian.kirc.cli.runCatchingUnlessCancelled
+import de.cmdjulian.kirc.cli.sortTagsNewestFirst
+import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.Repository
+import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+/** The default number of tags or repositories whose metadata `ls` fetches. */
+internal const val DEFAULT_LS_LIMIT = 20
+
+/**
+ * Lists the repositories of a registry ([target] without a `/`, e.g. `ghcr.io`) or the tags of a repository
+ * (`ghcr.io/org/app`), newest first. With [details] the metadata of the first [limit] entries (all with [all]) is
+ * fetched with [parallelism] concurrent requests; [wide] also fetches labels, annotations and env of each entry.
+ */
+internal data class LsRequest(
+    val target: String,
+    val access: RegistryAccess = RegistryAccess(),
+    val details: Boolean = false,
+    val wide: Boolean = false,
+    val limit: Int = DEFAULT_LS_LIMIT,
+    val all: Boolean = false,
+    val parallelism: Int = DEFAULT_PARALLELISM,
+)
+
+/** What `ls` found: the repositories of a registry or the tags of a repository, with their metadata rows if asked for. */
+internal sealed interface LsResult {
+    /** The repositories of a registry; [rows] holds the metadata of the selected ones (only with `details`). */
+    data class Catalog(val output: CatalogOutput, val rows: List<CatalogRow>?) : LsResult
+
+    /** The tags of a repository, newest first; [rows] holds the metadata of the selected ones (only with `details`). */
+    data class Tags(val output: ListTagsOutput, val rows: List<TagRow>?) : LsResult
+}
+
+/** Lists the target of [request]. */
+internal suspend fun listTarget(request: LsRequest): LsResult {
+    if (request.limit < 0) throw InvalidRequestException("--limit must not be negative")
+    if (request.parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
+    val clean = request.target.removePrefix("docker://").trimEnd('/')
+    val isRepository = '/' in clean
+    val registry = if (isRepository) parseRepo(clean).registry else Registry(clean)
+    return createClient(request.access, listOf(registry)).use { client ->
+        val lister = Lister(client, request)
+        if (isRepository) lister.tags(parseRepo(clean)) else lister.catalog(registry)
+    }
+}
+
+private class Lister(private val client: SuspendingRegistryClient, private val request: LsRequest) {
+    private val semaphore = Semaphore(request.parallelism)
+
+    suspend fun catalog(registry: Registry): LsResult.Catalog {
+        val repos = client.catalog(registry)
+        val output = CatalogOutput(registry.value, repos)
+        if (!request.details) return LsResult.Catalog(output, null)
+        val selected = if (request.all) repos else repos.take(request.limit)
+        val rows = coroutineScope {
+            selected.mapIndexed { idx, repoName ->
+                async { semaphore.withPermit { catalogRow(registry, idx, repoName) } }
+            }.awaitAll()
+        }
+        return LsResult.Catalog(output, rows)
+    }
+
+    suspend fun tags(repo: RepositoryRef): LsResult.Tags {
+        val tags = sortTagsNewestFirst(client.tags(repo))
+        val output = ListTagsOutput(repo.toString(), tags)
+        if (!request.details) return LsResult.Tags(output, null)
+        val selected = if (request.all) tags else tags.take(request.limit)
+        val rows = coroutineScope {
+            selected.map { tagName -> async { semaphore.withPermit { tagRow(repo, tagName) } } }.awaitAll()
+        }
+        return LsResult.Tags(output, rows)
+    }
+
+    private suspend fun catalogRow(registry: Registry, idx: Int, repoName: String): CatalogRow {
+        val repoRef = RepositoryRef(registry, Repository(repoName))
+        val tags = runCatchingUnlessCancelled { sortTagsNewestFirst(client.tags(repoRef)) }.getOrNull()
+        val newest = if (request.wide && !tags.isNullOrEmpty()) tagRow(repoRef, tags.first()) else null
+        return CatalogRow(
+            index = idx + 1,
+            repository = repoName,
+            tagCount = tags?.size,
+            sampleTags = tags.orEmpty().take(if (request.wide) 6 else 3),
+            latestDigest = newest?.digest.orEmpty(),
+            latestPlatforms = newest?.platforms.orEmpty(),
+            latestSizeBytes = newest?.sizeBytes,
+            latestCreated = newest?.created.orEmpty(),
+        )
+    }
+
+    private suspend fun tagRow(repo: RepositoryRef, tagName: String): TagRow = runCatchingUnlessCancelled {
+        val ref = repo.withTag(Tag(tagName))
+        val topLevel = client.manifest(ref)
+        val index = topLevel.parsed as? ImageIndex
+        val resolved = client.images().resolve(ref)
+        val manifest = resolved.manifest.parsed as ImageManifest
+        val config = resolved.config.parsed
+        val configPlatform = platformText(config.os, config.architecture, config.variant)
+        val platforms = if (index != null) {
+            index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
+                .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }
+                .ifEmpty { configPlatform }
+        } else {
+            configPlatform
+        }
+        TagRow(
+            tag = tagName,
+            digest = topLevel.digest.toString(),
+            platforms = platforms,
+            sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size },
+            layerCount = manifest.layers.size,
+            created = config.created.orEmpty(),
+            labels = config.config?.labels.orEmpty(),
+            annotations = (index?.annotations.orEmpty()) + manifest.annotations,
+            env = config.config?.env.orEmpty(),
+        )
+    }.getOrElse {
+        TagRow(tagName, "(error)", "-", null, null, "", emptyMap(), emptyMap(), emptyList())
+    }
+}

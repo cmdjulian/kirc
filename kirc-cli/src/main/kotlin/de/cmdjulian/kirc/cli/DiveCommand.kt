@@ -12,17 +12,13 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
-import de.cmdjulian.kirc.PlatformNotFoundException
-import de.cmdjulian.kirc.archive.ImageArchive
-import de.cmdjulian.kirc.docker.DockerDaemon
-import de.cmdjulian.kirc.image.PlatformFilter
-import de.cmdjulian.kirc.model.Platform
-import kotlinx.coroutines.asCoroutineDispatcher
+import de.cmdjulian.kirc.cli.service.DiveRequest
+import de.cmdjulian.kirc.cli.service.DiveThresholds
+import de.cmdjulian.kirc.cli.service.analyzeImage
+import de.cmdjulian.kirc.cli.service.diveFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 
 /** `kirc dive`; [progressRenderer] creates the download progress renderer of a registry image (replaceable in tests). */
 internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
@@ -77,25 +73,26 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         val global = globalConfig()
         val effectiveJson = jsonOutput || global.json
         val effectiveQuiet = quiet || global.quiet || effectiveJson
-        if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
+        val request = DiveRequest(
+            image = targetRaw,
+            platform = platform.platforms.singleOrNull(),
+            parallelism = parallelism,
+            maxEntries = maxEntries,
+            maxPathLength = maxPathLength,
+            access = registryAccess(auth, tls),
+        )
+        usageErrors { request.validate() }
         if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
-        if (maxEntries < 1) throw UsageError("--max-entries must be at least 1")
-        if (maxPathLength < 1) throw UsageError("--max-path-length must be at least 1")
         val interactive = !ci && !effectiveJson
         if (global.noInput && interactive) {
             throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")
         }
         // fail before the image is pulled and analysed, which can take minutes for a large one
         if (interactive) DiveTui.requireStdoutTerminal()
+        val _ = platform.selectedPlatform() // more than one platform fails before any request
 
-        val selectedPlatform = platform.selectedPlatform()
-
-        @Suppress("SwallowedException")
-        val analysis = try {
-            loadAnalysis(selectedPlatform, effectiveQuiet)
-        } catch (e: DiveLimitExceededException) {
-            throw CliExecutionError(e.message ?: "image exceeds kirc dive limits")
-        }
+        // use: a failed pull stops the spinner and shows the cursor before the error is printed
+        val analysis = progressRenderer(effectiveQuiet).use { renderer -> usageErrors { analyzeImage(request, renderer) } }
 
         if (effectiveJson) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))
@@ -103,123 +100,14 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         }
 
         if (ci) {
-            val passed = printCiSummary(analysis)
-            if (!passed) throw ProgramResult(1)
+            ciSummaryLines(analysis).forEach(::println)
+            val failures = diveFailures(analysis, DiveThresholds(lowestEfficiency, highestWastedBytes, highestUserWastedPercent))
+            failures.forEach { System.err.println("FAIL: $it") }
+            if (failures.isNotEmpty()) throw ProgramResult(1)
             return
         }
 
         DiveTui.run(analysis)
-    }
-
-    private val limits: DiveLimits by lazy { DiveLimits(maxEntries, maxPathLength) }
-
-    private suspend fun loadAnalysis(selectedPlatform: Platform?, effectiveQuiet: Boolean): DiveAnalysis =
-        when (val target = parseImageLocation(targetRaw)) {
-            is ImageLocation.RegistryRefLoc -> {
-                withDiveTempDirectory { tempDir ->
-                    // use: a failed pull stops the spinner and shows the cursor before the error is printed
-                    progressRenderer(effectiveQuiet).use { renderer ->
-                        createClient(auth, tls, listOf(target.reference.registry), maxParallel = parallelism).use { client ->
-                            val resolved = if (selectedPlatform != null) {
-                                client.images().resolve(target.reference, selectedPlatform)
-                            } else {
-                                // like the local paths (resolveImage): the host platform, else the first image of the index
-                                try {
-                                    client.images().resolve(target.reference)
-                                } catch (e: PlatformNotFoundException) {
-                                    val first = e.available.firstOrNull() ?: throw e
-                                    client.images().resolve(target.reference, first)
-                                }
-                            }
-                            // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
-                            // the image resolve() chose and no other platform's layers are downloaded
-                            val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
-                            val result = client.images().pull(
-                                digestRef,
-                                tempDir,
-                                platforms = PlatformFilter.all(),
-                                parallelism = parallelism,
-                                progress = renderer::onEvent,
-                            )
-                            renderer.finish("pulled", result)
-                        }
-                    }
-                    // resolve() already matched --platform (against the index entry, or the config of a single manifest);
-                    // checking the config again would reject e.g. an arm/v6 entry whose config has no variant
-                    analyzeOciLayout(targetRaw, tempDir, null, null, parallelism, limits)
-                }
-            }
-
-            is ImageLocation.OciDir -> {
-                analyzeOciLayout(targetRaw, target.path, target.selector, selectedPlatform, parallelism, limits)
-            }
-
-            is ImageLocation.DirLoc -> {
-                analyzeDirLayout(targetRaw, target.path, selectedPlatform, parallelism, limits)
-            }
-
-            is ImageLocation.Archive -> {
-                loadArchiveAnalysis(target.path, target.tag, selectedPlatform)
-            }
-
-            is ImageLocation.DockerDaemonLoc -> {
-                val source = openInterruptibly("kirc-dive-daemon-") {
-                    DockerDaemon.connect().use { daemon -> daemon.source(target.reference) }
-                }
-                analyzeOwnedImageSource(targetRaw, source, target.reference, selectedPlatform, parallelism, limits)
-            }
-        }
-
-    private suspend fun loadArchiveAnalysis(path: Path, tag: String?, selectedPlatform: Platform?): DiveAnalysis {
-        val archive = openInterruptibly("kirc-dive-archive-") {
-            openArchive(path, { ImageArchive.open(it) }, { ImageArchive.open(it) })
-        }
-        return archive.use {
-            val img = if (tag != null) it.image(tag) else it.image()
-            analyzeImageSource(targetRaw, img.source(), img.reference, selectedPlatform, parallelism, limits)
-        }
-    }
-
-    /**
-     * Runs the blocking [open] (spooling a `docker save` stream or a piped archive) on a virtual thread that a cancel
-     * (Ctrl+C, SIGTERM) interrupts, so the spool is deleted before the JVM halts. A result that a cancel discards is
-     * closed.
-     */
-    private suspend fun <T : AutoCloseable> openInterruptibly(threadName: String, open: () -> T): T {
-        val opened = AtomicReference<T>()
-        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(threadName, 0).factory())
-            .asCoroutineDispatcher()
-            .use { virtualDispatcher ->
-                try {
-                    runInterruptibly(virtualDispatcher) { open().also(opened::set) }
-                } catch (e: Throwable) {
-                    opened.get()?.close()
-                    throw e
-                }
-            }
-    }
-
-    private fun printCiSummary(analysis: DiveAnalysis): Boolean {
-        val wastedPct = (100.0 - analysis.efficiencyPercent).coerceAtLeast(0.0)
-        ciSummaryLines(analysis).forEach(::println)
-
-        val failures = ArrayList<String>()
-        val lowestEfficiency = lowestEfficiency
-        val highestWastedBytes = highestWastedBytes
-        val highestUserWastedPercent = highestUserWastedPercent
-        if (lowestEfficiency != null && analysis.efficiencyPercent < lowestEfficiency) {
-            failures += "efficiency ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}% < lowest-efficiency $lowestEfficiency%"
-        }
-        if (highestWastedBytes != null && analysis.wastedBytes > highestWastedBytes) {
-            failures += "wasted bytes ${analysis.wastedBytes} > highest-wasted-bytes $highestWastedBytes"
-        }
-        if (highestUserWastedPercent != null && wastedPct > highestUserWastedPercent) {
-            failures += "wasted percent ${"%.1f".format(Locale.ROOT, wastedPct)}% > highest-user-wasted-percent $highestUserWastedPercent%"
-        }
-        for (f in failures) {
-            System.err.println("FAIL: $f")
-        }
-        return failures.isEmpty()
     }
 }
 

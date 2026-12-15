@@ -2,13 +2,12 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import de.cmdjulian.kirc.model.ImageReference
-import de.cmdjulian.kirc.model.Tag
+import de.cmdjulian.kirc.cli.service.TagRequest
+import de.cmdjulian.kirc.cli.service.tagImage
 
 internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
     private val auth by AuthOptions()
@@ -21,38 +20,12 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
     override fun help(context: Context): String = "Add a tag to an existing remote image without re-uploading blobs."
 
     override suspend fun run() {
-        val src = parseRef(imageRaw.removePrefix("docker://"))
-
-        @Suppress("SwallowedException")
-        val newTag = try {
-            Tag(newTagRaw)
-        } catch (e: IllegalArgumentException) {
-            throw UsageError("invalid tag $newTagRaw: ${e.message}")
-        }
-        // without the source digest: the destination names the new tag, its digest is printed once after the push
-        val dest = ImageReference(src.registry, src.repository, newTag)
         val isJson = json || globalConfig().json
-        if (dryRun) {
-            if (isJson) {
-                println(CliJson.encodeToString(TagOutput.serializer(), TagOutput(src.toString(), dest.toString(), dryRun = true)))
-            } else {
-                println("DRY-RUN: would tag $src as $dest")
-            }
-            return
-        }
-        createClient(auth, tls, listOf(src.registry)).use { client ->
-            val manifest = client.manifest(src)
-            val pushed = client.putManifest(dest, manifest)
-            if (isJson) {
-                println(
-                    CliJson.encodeToString(
-                        TagOutput.serializer(),
-                        TagOutput(src.toString(), dest.toString(), pushed.digest.toString(), dryRun = false),
-                    ),
-                )
-            } else {
-                println("$dest@${pushed.digest}")
-            }
+        val receipt = usageErrors { tagImage(TagRequest(imageRaw, newTagRaw, registryAccess(auth, tls), dryRun)) }
+        when {
+            isJson -> println(CliJson.encodeToString(TagOutput.serializer(), receipt))
+            receipt.dryRun -> println("DRY-RUN: would tag ${receipt.source} as ${receipt.destination}")
+            else -> println("${receipt.destination}@${receipt.digest}")
         }
     }
 }

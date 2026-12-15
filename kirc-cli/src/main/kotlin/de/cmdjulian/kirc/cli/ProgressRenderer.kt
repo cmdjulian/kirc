@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.mordant.terminal.Terminal
+import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
 import java.io.File
@@ -32,7 +33,8 @@ internal class ProgressRenderer(
     private val finalizingLabel: String = "finalizing...",
     private val spinnerIntervalMs: Long = DEFAULT_SPINNER_INTERVAL_MS,
     private val terminalWidth: () -> Int = ::detectTerminalWidth,
-) : AutoCloseable {
+) : OperationProgress,
+    AutoCloseable {
     init {
         require(maxLiveLines >= 1) { "maxLiveLines must be at least 1" }
     }
@@ -57,7 +59,7 @@ internal class ProgressRenderer(
     private var cursorHidden = false
     private var shutdownHook: Thread? = null
 
-    fun onEvent(event: ProgressEvent) {
+    override fun onEvent(event: ProgressEvent) {
         onBlobEvent(event.kind, event.descriptor.digest.hex.take(12), event.bytes, event.total, event.totalBlobs)
     }
 
@@ -125,8 +127,13 @@ internal class ProgressRenderer(
      * slate, so one instance can render several transfers in a row (e.g. one per tag in `sync`): the next transfer
      * neither redraws over this summary nor shows blobs (or their final status) of earlier transfers.
      */
-    fun finish(action: String, result: TransferResult) {
+    override fun finish(action: String, result: TransferResult) {
         finish(formatSummary(result.manifests.size, result.blobs.size, result.transferredBytes, action))
+    }
+
+    /** Prints [text] like a summary line, unless quiet. */
+    override fun message(text: String) {
+        if (!quiet) out.println(text)
     }
 
     /** Like [finish] with a ready [summary] line (separated so tests can drive it). */

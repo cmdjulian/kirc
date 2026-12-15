@@ -4,6 +4,8 @@ import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.cli.service.AppendedLayer
+import de.cmdjulian.kirc.cli.service.prepareAppendedLayer
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor

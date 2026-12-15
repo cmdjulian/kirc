@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.DeniedException
 import de.cmdjulian.kirc.UnauthorizedException
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.cli.service.registryClient
 import de.cmdjulian.kirc.docker.CredentialHelper
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Registry

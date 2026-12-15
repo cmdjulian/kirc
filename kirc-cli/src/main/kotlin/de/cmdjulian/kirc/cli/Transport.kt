@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.cli
 
-import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.InvalidReferenceException
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.OperationFailedException
+import de.cmdjulian.kirc.cli.service.StdioPolicy
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
@@ -52,7 +54,7 @@ internal fun parseImageLocation(raw: String, isDestination: Boolean = false): Im
  */
 private fun rejectDaemonDigest(location: ImageLocation, raw: String) {
     if (location is ImageLocation.DockerDaemonLoc && location.reference.digest != null) {
-        throw UsageError("a docker-daemon: destination must be name[:tag], not a digest: $raw")
+        throw InvalidRequestException("a docker-daemon: destination must be name[:tag], not a digest: $raw")
     }
 }
 
@@ -68,7 +70,7 @@ private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): Im
 
     raw.startsWith("dir:") -> {
         val path = raw.removePrefix("dir:")
-        if (path.isEmpty()) throw UsageError("missing path after dir:")
+        if (path.isEmpty()) throw InvalidRequestException("missing path after dir:")
         ImageLocation.DirLoc(Path.of(path))
     }
 
@@ -118,7 +120,7 @@ private fun rejectUnsupportedCompression(location: ImageLocation) {
         XZ_EXTENSIONS.any { lower.endsWith(it) } -> "xz"
         else -> return
     }
-    throw UsageError("$compression is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
+    throw InvalidRequestException("$compression is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
 }
 
 /** The magic bytes of an xz stream. */
@@ -145,7 +147,7 @@ private fun unsupportedCompression(head: ByteArray): String? = when {
  */
 internal fun rejectUnsupportedArchiveCompression(path: Path, head: ByteArray) {
     val compression = unsupportedCompression(head) ?: return
-    throw CliExecutionError(
+    throw OperationFailedException(
         "cannot read archive $path: $compression compressed archives are not supported, decompress it first " +
             "or recompress it with gzip or zstd",
     )
@@ -201,7 +203,7 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
         val scheme = raw.substring(0, colonIdx)
         val suggestion = TRANSPORT_TYPOS[scheme]
         if (suggestion != null) {
-            throw UsageError("unknown transport '$scheme:' (did you mean '$suggestion:'?)")
+            throw InvalidRequestException("unknown transport '$scheme:' (did you mean '$suggestion:'?)")
         }
     }
 
@@ -215,12 +217,12 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
         return ImageLocation.RegistryRefLoc(parseRef(raw))
     }
 
-    val candidate = parsedPath ?: throw UsageError("invalid local path: $raw")
+    val candidate = parsedPath ?: throw InvalidRequestException("invalid local path: $raw")
 
     if (Files.isRegularFile(candidate)) {
         if (!isDestination) return ImageLocation.Archive(candidate, null)
         if (hasArchiveExt) return ImageLocation.Archive(candidate, null)
-        throw UsageError(
+        throw InvalidRequestException(
             "refusing to overwrite existing file $raw (use archive:$raw to replace it)",
         )
     }
@@ -235,11 +237,11 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
             return ImageLocation.OciDir(candidate, null)
         }
         if (isDestination) {
-            throw UsageError(
+            throw InvalidRequestException(
                 "refusing to write into existing directory $raw without an oci-layout (use oci:$raw or dir:$raw explicitly)",
             )
         }
-        throw UsageError("$raw is neither an OCI layout nor a dir: image (use oci: or dir: explicitly)")
+        throw InvalidRequestException("$raw is neither an OCI layout nor a dir: image (use oci: or dir: explicitly)")
     }
 
     // a pipe or device, e.g. `kirc dive <(docker save alpine)` or `kirc copy img >(gzip > x.tar.gz)`: read or written
@@ -253,7 +255,7 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
             ImageLocation.OciDir(candidate, null)
         }
     }
-    throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
+    throw InvalidRequestException("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
 }
 
 /**
@@ -274,13 +276,13 @@ internal fun parseRepositoryLocation(raw: String): RepositoryLocation = when {
 }
 
 internal fun parseRef(value: String): ImageReference =
-    ImageReference.parseOrNull(value) ?: throw UsageError("invalid image reference: $value")
+    ImageReference.parseOrNull(value) ?: throw InvalidRequestException("invalid image reference: $value")
 
 @Suppress("SwallowedException")
 internal fun parseRepo(value: String): RepositoryRef = try {
     RepositoryRef.parse(value)
 } catch (e: InvalidReferenceException) {
-    throw UsageError("invalid repository reference: $value (${e.message})")
+    throw InvalidRequestException("invalid repository reference: $value (${e.message})")
 }
 
 /**
@@ -296,12 +298,14 @@ private fun parseOciName(path: Path, name: String?): ImageLocation.OciDir {
         e.message
     }
     val reference = ImageReference.parseOrNull(name)?.takeIf { it.tag != null && it.digest == null }
-        ?: throw UsageError("invalid tag $name: $tagError (or name the image by a full reference with a tag, e.g. ghcr.io/org/app:v1)")
+        ?: throw InvalidRequestException(
+            "invalid tag $name: $tagError (or name the image by a full reference with a tag, e.g. ghcr.io/org/app:v1)",
+        )
     return ImageLocation.OciDir(path, reference.tag, reference)
 }
 
 private fun splitPathAndTag(rest: String): Pair<String, String?> {
-    if (rest.isEmpty()) throw UsageError("missing path after transport prefix")
+    if (rest.isEmpty()) throw InvalidRequestException("missing path after transport prefix")
     // the colon of a Windows drive (`C:\out`) belongs to the path, the tag separator comes after it
     val pathStart = if (WINDOWS_DRIVE_PREFIX.containsMatchIn(rest)) 2 else 0
     val colon = rest.indexOf(':', pathStart)
@@ -310,7 +314,7 @@ private fun splitPathAndTag(rest: String): Pair<String, String?> {
     } else {
         val path = rest.substring(0, colon)
         val tag = rest.substring(colon + 1).ifEmpty { null }
-        if (path.isEmpty()) throw UsageError("missing path before ':' in $rest")
+        if (path.isEmpty()) throw InvalidRequestException("missing path before ':' in $rest")
         path to tag
     }
 }
@@ -328,12 +332,17 @@ internal fun isOnePassPath(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
  * left open). Stdin and pipes are read through [readingInterruptibly], so interrupting the thread (a cancelled command)
  * ends even a read that waits for a stalled producer, and the command deletes its spool file at once.
  */
-internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T = when {
-    path == STDIN_STDOUT_PATH -> readingInterruptibly(System.`in`, closeSource = false).use { fromStream(checkedArchiveStream(path, it)) }
+internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T {
+    StdioPolicy.checkReadable(path)
+    return when {
+        path == STDIN_STDOUT_PATH -> readingInterruptibly(System.`in`, closeSource = false).use {
+            fromStream(checkedArchiveStream(path, it))
+        }
 
-    isOnePassPath(path) -> readingInterruptibly(Files.newInputStream(path), closeSource = true).use {
-        fromStream(checkedArchiveStream(path, it))
+        isOnePassPath(path) -> readingInterruptibly(Files.newInputStream(path), closeSource = true).use {
+            fromStream(checkedArchiveStream(path, it))
+        }
+
+        else -> fromFile(checkedArchiveFile(path))
     }
-
-    else -> fromFile(checkedArchiveFile(path))
 }

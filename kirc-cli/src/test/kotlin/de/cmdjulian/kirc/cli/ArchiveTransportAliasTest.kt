@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.UsageError
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -64,9 +65,9 @@ class ArchiveTransportAliasTest {
 
     @Test
     fun `archive aliases reject an empty path and bzip2 destinations`() {
-        shouldThrow<UsageError> { parseImageLocation("docker-archive:") }
-        shouldThrow<UsageError> { parseImageLocation("oci-archive:") }
-        shouldThrow<UsageError> { parseImageLocation("oci-archive:/tmp/app.tar.bz2", isDestination = true) }
+        shouldThrow<InvalidRequestException> { parseImageLocation("docker-archive:") }
+        shouldThrow<InvalidRequestException> { parseImageLocation("oci-archive:") }
+        shouldThrow<InvalidRequestException> { parseImageLocation("oci-archive:/tmp/app.tar.bz2", isDestination = true) }
     }
 
     @Test

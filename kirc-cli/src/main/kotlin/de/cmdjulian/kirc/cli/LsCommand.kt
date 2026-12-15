@@ -9,18 +9,10 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
-import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
-import de.cmdjulian.kirc.model.ImageIndex
-import de.cmdjulian.kirc.model.ImageManifest
-import de.cmdjulian.kirc.model.Registry
-import de.cmdjulian.kirc.model.Repository
-import de.cmdjulian.kirc.model.RepositoryRef
-import de.cmdjulian.kirc.model.Tag
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
+import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
+import de.cmdjulian.kirc.cli.service.LsRequest
+import de.cmdjulian.kirc.cli.service.LsResult
+import de.cmdjulian.kirc.cli.service.listTarget
 
 internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val auth by AuthOptions()
@@ -55,111 +47,27 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     override suspend fun run() {
         val effectiveJson = json || globalConfig().json
         if (effectiveJson && plain) throw UsageError("--json and --plain exclude each other")
-        if (limit < 0) throw UsageError("--limit must not be negative")
-        if (parallelism < 1) throw UsageError("--parallelism must be at least 1")
-        val clean = targetRaw.removePrefix("docker://").trimEnd('/')
-        val target = if ('/' in clean) parseRepo(clean).registry else Registry(clean)
-        createClient(auth, tls, listOf(target)).use { client ->
-            if ('/' !in clean) {
-                val registry = Registry(clean)
-                val repos = client.catalog(registry)
-                when {
-                    effectiveJson -> println(CliJson.encodeToString(CatalogOutput.serializer(), CatalogOutput(registry.value, repos)))
+        val request = LsRequest(
+            target = targetRaw,
+            access = registryAccess(auth, tls),
+            details = !effectiveJson && !plain,
+            wide = wide,
+            limit = limit,
+            all = all,
+            parallelism = parallelism,
+        )
+        when (val result = usageErrors { listTarget(request) }) {
+            is LsResult.Catalog -> when {
+                effectiveJson -> println(CliJson.encodeToString(CatalogOutput.serializer(), result.output))
+                plain -> result.output.repositories.forEach { println(sanitizeForTerminal(it)) }
+                else -> CliTables.renderCatalogTable(result.output.registry, result.rows.orEmpty(), wide, result.output.repositories.size)
+            }
 
-                    plain -> repos.forEach { println(sanitizeForTerminal(it)) }
-
-                    else -> {
-                        val selectedRepos = if (all) repos else repos.take(limit)
-                        val semaphore = Semaphore(parallelism)
-                        val rows = coroutineScope {
-                            selectedRepos.mapIndexed { idx, repoName ->
-                                async {
-                                    semaphore.withPermit {
-                                        val repoRef = RepositoryRef(registry, Repository(repoName))
-                                        val tags = runCatching {
-                                            sortTagsNewestFirst(client.tags(repoRef))
-                                        }.getOrNull()
-                                        val newest = if (wide && !tags.isNullOrEmpty()) {
-                                            fetchTagRow(client, repoRef, tags.first())
-                                        } else {
-                                            null
-                                        }
-                                        CatalogRow(
-                                            index = idx + 1,
-                                            repository = repoName,
-                                            tagCount = tags?.size,
-                                            sampleTags = tags.orEmpty().take(if (wide) 6 else 3),
-                                            latestDigest = newest?.digest.orEmpty(),
-                                            latestPlatforms = newest?.platforms.orEmpty(),
-                                            latestSizeBytes = newest?.sizeBytes,
-                                            latestCreated = newest?.created.orEmpty(),
-                                        )
-                                    }
-                                }
-                            }.awaitAll()
-                        }
-                        CliTables.renderCatalogTable(registry.value, rows, wide, repos.size)
-                    }
-                }
-            } else {
-                val repo = parseRepo(clean)
-                val tags = sortTagsNewestFirst(client.tags(repo))
-                when {
-                    effectiveJson -> println(CliJson.encodeToString(ListTagsOutput.serializer(), ListTagsOutput(repo.toString(), tags)))
-
-                    plain -> tags.forEach { println(sanitizeForTerminal(it)) }
-
-                    else -> {
-                        val selectedTags = if (all) tags else tags.take(limit)
-                        val semaphore = Semaphore(parallelism)
-                        val rows = coroutineScope {
-                            selectedTags.map { tagName ->
-                                async {
-                                    semaphore.withPermit {
-                                        fetchTagRow(client, repo, tagName)
-                                    }
-                                }
-                            }.awaitAll()
-                        }
-                        CliTables.renderTagsTable(repo.toString(), rows, wide, tags.size)
-                    }
-                }
+            is LsResult.Tags -> when {
+                effectiveJson -> println(CliJson.encodeToString(ListTagsOutput.serializer(), result.output))
+                plain -> result.output.tags.forEach { println(sanitizeForTerminal(it)) }
+                else -> CliTables.renderTagsTable(result.output.repository, result.rows.orEmpty(), wide, result.output.tags.size)
             }
         }
-    }
-
-    private suspend fun fetchTagRow(client: SuspendingRegistryClient, repo: RepositoryRef, tagName: String): TagRow = runCatching {
-        val ref = repo.withTag(Tag(tagName))
-        val topLevel = client.manifest(ref)
-        val index = topLevel.parsed as? ImageIndex
-        val resolved = client.images().resolve(ref)
-        val manifest = resolved.manifest.parsed as ImageManifest
-        val config = resolved.config.parsed
-        val configPlatform = platformText(config.os, config.architecture, config.variant)
-        val platforms = if (index != null) {
-            index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
-                .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }
-                .ifEmpty { configPlatform }
-        } else {
-            configPlatform
-        }
-        val sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size }
-        TagRow(
-            tag = tagName,
-            digest = topLevel.digest.toString(),
-            platforms = platforms,
-            sizeBytes = sizeBytes,
-            layerCount = manifest.layers.size,
-            created = config.created.orEmpty(),
-            labels = config.config?.labels.orEmpty(),
-            annotations = (index?.annotations.orEmpty()) + manifest.annotations,
-            env = config.config?.env.orEmpty(),
-        )
-    }.getOrElse {
-        TagRow(tagName, "(error)", "-", null, null, "", emptyMap(), emptyMap(), emptyList())
-    }
-
-    private companion object {
-        const val DEFAULT_LS_LIMIT = 20
     }
 }
