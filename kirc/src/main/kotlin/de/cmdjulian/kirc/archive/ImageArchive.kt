@@ -56,7 +56,8 @@ import java.nio.file.Path
  * @property compression the compression of the archive as a whole
  */
 public class ImageArchive private constructor(private val content: TarContent, private val options: ArchiveSettings) : AutoCloseable {
-    private val file: Path = content.file
+    /** How messages name the archive: its path, or [STREAM_LABEL] for the spool of [open] with an `InputStream`. */
+    private val file: String = content.label
     public val compression: Compression = content.compression
     public val format: ArchiveFormat
     private val images: List<ArchiveImage>
@@ -601,6 +602,9 @@ public class ImageArchive private constructor(private val content: TarContent, p
         private const val OCI_LAYOUT = "oci-layout"
         private const val MAX_DEPTH = 8
 
+        /** How messages name an archive read from an `InputStream`: its spool file is temporary. */
+        private const val STREAM_LABEL = "<stream>"
+
         /**
          * Opens the archive [path] (a tar file, plain, gzip or zstd compressed), reading it once. Without [options]
          * the defaults apply, see [ArchiveOption].
@@ -621,6 +625,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
         /**
          * Reads the archive [input] (plain, gzip or zstd compressed) to its end into one temporary file (decompressed,
          * so its blobs can be read in parallel), which is deleted when the archive is closed. [input] is not closed.
+         * Error messages name the archive `<stream>`, not the temporary file.
          * The JSON a compressed [input] has read into memory is bounded by [ArchiveOption.maxMetadata] as for a
          * compressed file.
          * Without [options] the defaults apply, see [ArchiveOption].
@@ -693,7 +698,7 @@ public class ImageArchive private constructor(private val content: TarContent, p
                 }
                 // the spool of a compressed stream keeps the stream's metadata bound
                 val boundReads = compression != Compression.NONE
-                return create(TarContent.open(spool, Compression.NONE, settings, true, boundReads), settings)
+                return create(TarContent.open(spool, Compression.NONE, settings, true, boundReads, STREAM_LABEL), settings)
             } catch (e: Throwable) {
                 Files.deleteIfExists(spool)
                 throw e

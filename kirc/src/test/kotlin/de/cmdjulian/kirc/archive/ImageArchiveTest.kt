@@ -27,6 +27,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.params.ParameterizedTest
@@ -337,6 +338,20 @@ class ImageArchiveTest {
 
         shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(bytes.copyOf(bytes.size / 2))) }
         withClue("no spool left after a failure") { kircTempFiles() shouldBe before }
+    }
+
+    @Test
+    fun `errors of an input stream name the stream, not its deleted spool file`() {
+        // W28: the messages named the temporary spool file, which is deleted when opening fails
+        val notAnArchive = ArchiveBuilder.tar(mapOf("hello.txt" to "hi".encodeToByteArray()))
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(notAnArchive)) }.message.let {
+            it shouldContain "<stream> is no image archive"
+            it shouldNotContain "kirc-archive-"
+        }
+        shouldThrow<CorruptArchiveException> { ImageArchive.open(ByteArrayInputStream(Random(5).nextBytes(10_000))) }.message.let {
+            it shouldContain "<stream>"
+            it shouldNotContain "kirc-archive-"
+        }
     }
 
     private fun kircTempFiles(): Set<String> =

@@ -61,6 +61,8 @@ internal class TarEntry(
  */
 internal class TarContent private constructor(
     val file: Path,
+    /** How messages name the archive: [file], or e.g. `<stream>` for the spool of a stream. */
+    val label: String,
     val compression: Compression,
     settings: ArchiveSettings,
     private val deleteOnClose: Boolean,
@@ -110,7 +112,7 @@ internal class TarContent private constructor(
             val target = entry.link ?: return entry
             entry = entries[target] ?: return null
         }
-        ArchiveErrors.corrupt("$file: too many links at $name")
+        ArchiveErrors.corrupt("$label: too many links at $name")
     }
 
     /**
@@ -121,11 +123,11 @@ internal class TarContent private constructor(
         if (entry.size >
             limit
         ) {
-            ArchiveErrors.corrupt("$what ${entry.name} in $file is too large: ${entry.size} bytes, at most $limit are allowed")
+            ArchiveErrors.corrupt("$what ${entry.name} in $label is too large: ${entry.size} bytes, at most $limit are allowed")
         }
         if (!randomAccess) {
             return metadata[entry.name]
-                ?: ArchiveErrors.corrupt("$what ${entry.name} in $file is not JSON or exceeds the metadata kept in memory")
+                ?: ArchiveErrors.corrupt("$what ${entry.name} in $label is not JSON or exceeds the metadata kept in memory")
         }
         if (boundReads) countRead(entry)
         return open(entry).use { it.readNBytes(entry.size.toInt()) }
@@ -142,14 +144,14 @@ internal class TarContent private constructor(
     /** Opens the content of [entry] from [offset]; the stream must be closed. */
     fun open(entry: TarEntry, offset: Long = 0): InputStream {
         require(offset in 0..entry.size) { "offset $offset outside of ${entry.name} (${entry.size} bytes)" }
-        if (entry.sparse) ArchiveErrors.corrupt("entry ${entry.name} in $file is a sparse file, which is not supported")
+        if (entry.sparse) ArchiveErrors.corrupt("entry ${entry.name} in $label is a sparse file, which is not supported")
         if (randomAccess) return ChannelStream(FileChannel.open(file, StandardOpenOption.READ), entry.offset + offset, entry.size - offset)
         metadata[entry.name]?.let { bytes ->
-            check(!closed) { "archive $file is closed" }
+            check(!closed) { "archive $label is closed" }
             return ByteArrayInputStream(bytes, offset.toInt(), bytes.size - offset.toInt())
         }
         val previous = lock.withLock {
-            check(!closed) { "archive $file is closed" }
+            check(!closed) { "archive $label is closed" }
             cursor.also { cursor = null }
         }
         val pass = try {
@@ -161,21 +163,21 @@ internal class TarContent private constructor(
                 newPass()
             }
         } catch (e: Throwable) {
-            if (closed) throw IllegalStateException("archive $file is closed", e)
+            if (closed) throw IllegalStateException("archive $label is closed", e)
             throw readError(e)
         }
         try {
             pass.seek(entry, offset)
         } catch (e: Throwable) {
             pass.close()
-            if (closed) throw IllegalStateException("archive $file is closed", e)
+            if (closed) throw IllegalStateException("archive $label is closed", e)
             throw readError(e)
         }
         return PassStream(pass, entry.size - offset)
     }
 
     private fun newPass(): Pass = lock.withLock {
-        check(!closed) { "archive $file is closed" }
+        check(!closed) { "archive $label is closed" }
         Pass().also { passes += it }
     }
 
@@ -201,7 +203,7 @@ internal class TarContent private constructor(
         if (deleteOnClose) Files.deleteIfExists(file)
     }
 
-    override fun toString(): String = "TarContent($file, $compression)"
+    override fun toString(): String = "TarContent($label, $compression)"
 
     // ------------------------------------------------------------------------------------------------------ indexing
 
@@ -250,11 +252,11 @@ internal class TarContent private constructor(
 
             entry.isFile -> {
                 if (dataOffset + entry.size > fileSize) {
-                    ArchiveErrors.corrupt("$file is truncated: entry $name ends after the end of the file")
+                    ArchiveErrors.corrupt("$label is truncated: entry $name ends after the end of the file")
                 }
                 val head = tar.readNBytes(minOf(entry.size, HEAD_SIZE.toLong()).toInt())
                 if (head.size.toLong() != minOf(entry.size, HEAD_SIZE.toLong())) {
-                    ArchiveErrors.corrupt("$file is truncated in entry $name")
+                    ArchiveErrors.corrupt("$label is truncated in entry $name")
                 }
                 entries[name] = TarEntry(name, entry.size, ordinal, dataOffset, null, head)
             }
@@ -290,14 +292,14 @@ internal class TarContent private constructor(
                 if (head.size.toLong() !=
                     minOf(entry.size, HEAD_SIZE.toLong())
                 ) {
-                    ArchiveErrors.corrupt("$file is truncated in entry $name")
+                    ArchiveErrors.corrupt("$label is truncated in entry $name")
                 }
                 entries[name] = TarEntry(name, entry.size, pass.ordinal, -1, null, head)
                 if (entry.size <= ManifestResponse.MAX_SIZE && (name in WELL_KNOWN || looksLikeJson(head))) {
                     val rest = pass.tar.readNBytes((entry.size - head.size).toInt())
-                    if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$file is truncated in entry $name")
+                    if (head.size + rest.size < entry.size) ArchiveErrors.corrupt("$label is truncated in entry $name")
                     kept += entry.size
-                    if (kept > maxMetadata) ArchiveErrors.corrupt("$file has more than ${maxMetadata shr 20} MiB of JSON metadata")
+                    if (kept > maxMetadata) ArchiveErrors.corrupt("$label has more than ${maxMetadata shr 20} MiB of JSON metadata")
                     metadata[name] = head + rest
                 }
             }
@@ -320,7 +322,7 @@ internal class TarContent private constructor(
     private fun exceedsEntryLimit(entry: TarArchiveEntry): Boolean =
         entries.size >= maxEntries && (entry.isFile || entry.isLink || entry.isSymbolicLink)
 
-    private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$file has more than $maxEntries entries")
+    private fun tooManyEntries(): Nothing = ArchiveErrors.corrupt("$label has more than $maxEntries entries")
 
     private fun linkTarget(entry: TarArchiveEntry, name: String): String {
         val target = entry.linkName
@@ -345,7 +347,7 @@ internal class TarContent private constructor(
         is ClosedByInterruptException -> ArchiveErrors.interrupted(e)
 
         is IOException, is IllegalArgumentException, is IllegalStateException, is MalformedInputException -> CorruptArchiveException(
-            "cannot read archive $file: ${e.message}",
+            "cannot read archive $label: ${e.message}",
             e,
         )
 
@@ -387,7 +389,7 @@ internal class TarContent private constructor(
         }
 
         inline fun <T> withOpenTar(block: () -> T): T = passLock.withLock {
-            check(!closed && !passClosed) { "archive $file is closed" }
+            check(!closed && !passClosed) { "archive $label is closed" }
             block()
         }
 
@@ -398,7 +400,7 @@ internal class TarContent private constructor(
 
         /** Moves to byte [offset] of [entry], which must not be behind the current position. */
         fun seek(entry: TarEntry, offset: Long) = withOpenTar {
-            while (ordinal < entry.ordinal) next() ?: ArchiveErrors.corrupt("$file changed: entry ${entry.name} not found again")
+            while (ordinal < entry.ordinal) next() ?: ArchiveErrors.corrupt("$label changed: entry ${entry.name} not found again")
             check(ordinal == entry.ordinal && position <= offset) { "cannot seek back to $offset in ${entry.name}" }
             tar.skipNBytes(offset - position)
             position = offset
@@ -430,7 +432,7 @@ internal class TarContent private constructor(
             val n = guarded { pass.tar.read(b, off, minOf(len.toLong(), remaining).toInt()) }
             if (n < 0) {
                 pass.failed = true
-                ArchiveErrors.corrupt("$file is truncated")
+                ArchiveErrors.corrupt("$label is truncated")
             }
             remaining -= n
             pass.position += n
@@ -443,7 +445,7 @@ internal class TarContent private constructor(
             pass.withOpenTar { block() }
         } catch (e: Throwable) {
             pass.failed = true
-            if (closed) throw IllegalStateException("archive $file is closed", e)
+            if (closed) throw IllegalStateException("archive $label is closed", e)
             throw readError(e)
         }
 
@@ -482,12 +484,12 @@ internal class TarContent private constructor(
             }
             if (size > MAX_METADATA_HEADER) {
                 ArchiveErrors.corrupt(
-                    "$file has a metadata header (type '${type.toInt().toChar()}') of $size bytes, at most $MAX_METADATA_HEADER are allowed",
+                    "$label has a metadata header (type '${type.toInt().toChar()}') of $size bytes, at most $MAX_METADATA_HEADER are allowed",
                 )
             }
             metadataBytes += size
             if (metadataBytes > MAX_METADATA_HEADERS) {
-                ArchiveErrors.corrupt("$file has more than ${MAX_METADATA_HEADERS shr 20} MiB of metadata headers")
+                ArchiveErrors.corrupt("$label has more than ${MAX_METADATA_HEADERS shr 20} MiB of metadata headers")
             }
         }
     }
@@ -625,16 +627,18 @@ internal class TarContent private constructor(
         /**
          * Indexes [file], whose [compression] was sniffed already. With [boundReads] (an uncompressed spool of a
          * compressed stream), the entries [read] returns count against [ArchiveSettings.maxMetadata] like the metadata
-         * a compressed archive keeps.
+         * a compressed archive keeps. Messages name the archive [label].
          */
+        @Suppress("LongParameterList") // the file, how it is read and how messages name it
         fun open(
             file: Path,
             compression: Compression,
             options: ArchiveSettings,
             deleteOnClose: Boolean,
             boundReads: Boolean = false,
+            label: String = file.toString(),
         ): TarContent {
-            val content = TarContent(file, compression, options, deleteOnClose, boundReads)
+            val content = TarContent(file, label, compression, options, deleteOnClose, boundReads)
             try {
                 content.index()
             } catch (e: Throwable) {
