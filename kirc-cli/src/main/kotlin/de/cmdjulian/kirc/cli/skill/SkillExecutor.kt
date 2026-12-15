@@ -11,31 +11,43 @@ import java.util.UUID
  * Executes [plan] step by step. A failing step does not stop the others; its result carries the error. Steps that
  * change nothing ([SkillAction.UNCHANGED], [SkillAction.ABSENT], [SkillAction.SKIP]) are only reported.
  */
-internal fun executePlan(plan: SkillPlan): List<SkillStepResult> = plan.steps.map { step ->
-    try {
-        when (step.action) {
-            SkillAction.CREATE, SkillAction.UPDATE -> when (step.kind) {
-                SkillEntryKind.COPY -> writeCopy(step.path, plan.content)
-                SkillEntryKind.LINK -> writeLink(step.path, checkNotNull(step.linkTarget) { "a link step without target" })
-            }
-
-            SkillAction.REMOVE -> remove(step.path)
-
-            SkillAction.UNCHANGED, SkillAction.ABSENT, SkillAction.SKIP -> Unit
-        }
-        SkillStepResult(step)
-    } catch (e: IOException) {
-        val hint = if (step.kind == SkillEntryKind.LINK &&
-            step.action != SkillAction.REMOVE
-        ) {
-            " (where symlinks are not allowed, use --mode copy)"
+internal fun executePlan(plan: SkillPlan): List<SkillStepResult> {
+    var sharedCopyFailed = false
+    return plan.steps.map { step ->
+        // in symlink mode the shared copy comes first; without it a link would point to nothing
+        if (sharedCopyFailed && step.kind == SkillEntryKind.LINK && step.action != SkillAction.REMOVE) {
+            SkillStepResult(step, "not linked, the shared copy could not be written")
         } else {
-            ""
+            executeStep(plan, step).also { result ->
+                if (plan.mode == SkillMode.SYMLINK && step === plan.steps.first() && result.error != null) sharedCopyFailed = true
+            }
         }
-        SkillStepResult(step, e.toString().removePrefix("java.nio.file.") + hint)
-    } catch (e: UnsupportedOperationException) {
-        SkillStepResult(step, "symlinks are not supported here (${e.message}); use --mode copy")
     }
+}
+
+private fun executeStep(plan: SkillPlan, step: SkillStep): SkillStepResult = try {
+    when (step.action) {
+        SkillAction.CREATE, SkillAction.UPDATE -> when (step.kind) {
+            SkillEntryKind.COPY -> writeCopy(step.path, plan.content)
+            SkillEntryKind.LINK -> writeLink(step.path, checkNotNull(step.linkTarget) { "a link step without target" })
+        }
+
+        SkillAction.REMOVE -> remove(step.path)
+
+        SkillAction.UNCHANGED, SkillAction.ABSENT, SkillAction.SKIP -> Unit
+    }
+    SkillStepResult(step)
+} catch (e: IOException) {
+    val hint = if (step.kind == SkillEntryKind.LINK &&
+        step.action != SkillAction.REMOVE
+    ) {
+        " (where symlinks are not allowed, use --mode copy)"
+    } else {
+        ""
+    }
+    SkillStepResult(step, e.toString().removePrefix("java.nio.file.") + hint)
+} catch (e: UnsupportedOperationException) {
+    SkillStepResult(step, "symlinks are not supported here (${e.message}); use --mode copy")
 }
 
 /** Writes [content] to `entry/SKILL.md`, replacing a symlink at [entry]; the file is replaced atomically. */

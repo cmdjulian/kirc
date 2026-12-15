@@ -12,6 +12,7 @@ import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 
@@ -144,7 +145,7 @@ class SkillPlanTest {
         Files.createDirectories(home.resolve(".claude/skills"))
         Files.createSymbolicLink(home.resolve(".claude/skills/kirc"), other)
         Files.createDirectories(home.resolve(".cursor/skills"))
-        Files.createSymbolicLink(home.resolve(".cursor/skills/kirc"), Path.of("../gone"))
+        Files.createSymbolicLink(home.resolve(".cursor/skills/kirc"), Path.of("../gone/kirc"))
 
         val plan = install(SkillMode.SYMLINK, "claude", "cursor")
         plan.actions().drop(1).map { it.second } shouldContainExactly listOf(SkillAction.UPDATE, SkillAction.UPDATE)
@@ -283,6 +284,82 @@ class SkillPlanTest {
         results[0].error.shouldNotBeNull()
         results[1].failed.shouldBeFalse()
         skillAt(".claude/skills/kirc") shouldBe content
+    }
+
+    @Test
+    fun `a dangling symlink to something not named kirc is another skill's`() {
+        Files.createDirectories(home.resolve(".claude/skills"))
+        Files.createSymbolicLink(home.resolve(".claude/skills/kirc"), Path.of("/mnt/unmounted/my-skill"))
+
+        install(SkillMode.COPY, "claude").steps.single().action shouldBe SkillAction.SKIP
+        planUninstall(env(), agents("claude"), SkillScope.USER, content).steps.single().action shouldBe SkillAction.SKIP
+    }
+
+    @Test
+    fun `an unreadable SKILL md is another skill's`() {
+        val entry = Files.createDirectories(home.resolve(".claude/skills/kirc"))
+        Files.write(entry.resolve("SKILL.md"), byteArrayOf(0xC3.toByte(), 0x28))
+
+        val step = install(SkillMode.COPY, "claude").steps.single()
+
+        step.action shouldBe SkillAction.SKIP
+        step.note.shouldNotBeNull() shouldContain "unreadable"
+    }
+
+    @Test
+    fun `links behind a symlinked agent directory are recognized, also by uninstall`() {
+        // dotfiles: ~/.claude is a symlink into another directory
+        val dotfiles = Files.createDirectories(dir.resolve("dotfiles/claude"))
+        Files.createDirectories(home)
+        Files.createSymbolicLink(home.resolve(".claude"), dotfiles)
+        run(install(SkillMode.SYMLINK, "claude"))
+
+        skillAt(".claude/skills/kirc") shouldBe content
+        install(SkillMode.SYMLINK, "claude").noChanges.shouldBeTrue()
+        // removing only the shared copy keeps it, as Claude Code still links to it
+        val plan = planUninstall(env(), agents("agents"), SkillScope.USER, content)
+        plan.steps.single().action shouldBe SkillAction.SKIP
+        plan.steps.single().note.shouldNotBeNull() shouldContain "claude"
+    }
+
+    @Test
+    fun `no links are created to a shared entry of another skill`() {
+        val foreign = Files.createDirectories(home.resolve(".agents/skills/kirc"))
+        Files.writeString(foreign.resolve("SKILL.md"), "---\nname: mine\n---\n")
+
+        val plan = install(SkillMode.SYMLINK, "claude", "cursor")
+        plan.steps.map { it.action } shouldContainExactly listOf(SkillAction.SKIP, SkillAction.SKIP, SkillAction.SKIP)
+        plan.steps.all { it.failure }.shouldBeTrue()
+        executePlan(plan)
+
+        Files.exists(home.resolve(".claude/skills/kirc"), LinkOption.NOFOLLOW_LINKS).shouldBeFalse()
+    }
+
+    @Test
+    fun `no links are created when the shared copy cannot be written`() {
+        Files.createDirectories(home)
+        Files.writeString(home.resolve(".agents"), "a file where the directory should be")
+
+        val results = executePlan(install(SkillMode.SYMLINK, "claude"))
+
+        results.map { it.failed } shouldContainExactly listOf(true, true)
+        results[1].error.shouldNotBeNull() shouldContain "shared copy"
+        Files.exists(home.resolve(".claude/skills/kirc"), LinkOption.NOFOLLOW_LINKS).shouldBeFalse()
+    }
+
+    @Test
+    fun `a shared entry that is a symlink becomes the copy the links point to`() {
+        val checkout = Files.createDirectories(dir.resolve("checkout/kirc"))
+        Files.writeString(checkout.resolve("SKILL.md"), content)
+        Files.createDirectories(home.resolve(".agents/skills"))
+        Files.createSymbolicLink(home.resolve(".agents/skills/kirc"), checkout)
+
+        run(install(SkillMode.SYMLINK, "claude", skill = newer))
+
+        Files.isSymbolicLink(home.resolve(".agents/skills/kirc")).shouldBeFalse()
+        Files.readSymbolicLink(home.resolve(".claude/skills/kirc")) shouldBe Path.of("../../.agents/skills/kirc")
+        Files.readString(checkout.resolve("SKILL.md")) shouldBe content
+        install(SkillMode.SYMLINK, "claude", skill = newer).noChanges.shouldBeTrue()
     }
 
     @Test

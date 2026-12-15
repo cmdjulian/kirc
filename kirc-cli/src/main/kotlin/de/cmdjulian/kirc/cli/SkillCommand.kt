@@ -74,7 +74,9 @@ internal interface SkillIo {
     }
 }
 
-private val AGENT_IDS: Array<String> = SkillAgents.ALL.map { it.id }.toTypedArray()
+private val AGENT_IDS: List<String> = SkillAgents.ALL.map { it.id }
+
+private val AGENT_CHOICES: Map<String, String> = AGENT_IDS.associateWith { it }
 
 private class SkillShowCommand(private val io: SkillIo, private val version: () -> String) : CoreSuspendingCliktCommand(name = "show") {
     override fun help(context: Context): String = "Print the agent skill (SKILL.md) of this kirc version to stdout."
@@ -86,7 +88,7 @@ private class SkillShowCommand(private val io: SkillIo, private val version: () 
 
 private class SkillInstallCommand(private val env: () -> SkillEnvironment, private val io: SkillIo, private val version: () -> String) :
     CoreSuspendingCliktCommand(name = "install") {
-    private val agentIds: List<String> by option("--agent", help = "Install for this agent (repeatable)").choice(*AGENT_IDS).multiple()
+    private val agentIds: List<String> by option("--agent", help = "Install for this agent (repeatable)").choice(AGENT_CHOICES).multiple()
     private val allDetected: Boolean by option("--all-detected", help = "Install for every agent detected on this machine").flag()
     private val scope: SkillScope? by option(
         "--scope",
@@ -123,12 +125,17 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
 
         if (!isJson && (!effectiveQuiet || dryRun)) io.out(renderPlan(plan, environment, dryRun))
         if (dryRun) {
-            if (isJson) io.out(encode(plan, environment, detected, null, dryRun = true))
+            if (isJson) io.out(encode(plan, detected, null, dryRun = true))
             return
         }
         if (canPrompt && needsConfirmation(plan) && !confirm()) throw CliExecutionError("aborted, nothing was changed")
         val results = executePlan(plan)
-        report(plan, environment, detected, results, isJson, effectiveQuiet)
+        if (isJson) {
+            io.out(encode(plan, detected, results, dryRun = false))
+        } else if (!effectiveQuiet) {
+            io.out(renderSummary(plan, results))
+        }
+        failure(results, environment)?.let { throw it }
     }
 
     private fun selectAgents(
@@ -199,26 +206,10 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
     private fun <T : Any> ask(question: String, parse: (String) -> T?): T {
         repeat(MAX_PROMPTS) {
             val answer = io.prompt(question) ?: throw CliExecutionError("no answer, nothing was changed")
-            parse(answer.trim())?.let { return it }
+            parse(answer.trim())?.let { parsed -> return parsed }
             io.out("Invalid answer: ${answer.trim()}")
         }
         throw CliExecutionError("no valid answer, nothing was changed")
-    }
-
-    private fun report(
-        plan: SkillPlan,
-        env: SkillEnvironment,
-        detected: List<DetectedAgent>,
-        results: List<SkillStepResult>,
-        isJson: Boolean,
-        quiet: Boolean,
-    ) {
-        if (isJson) {
-            io.out(encode(plan, env, detected, results, dryRun = false))
-        } else if (!quiet) {
-            io.out(renderSummary(plan, results))
-        }
-        failure(results, env)?.let { throw it }
     }
 
     private companion object {
@@ -230,7 +221,7 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
 private class SkillUninstallCommand(private val env: () -> SkillEnvironment, private val io: SkillIo, private val version: () -> String) :
     CoreSuspendingCliktCommand(name = "uninstall") {
     private val agentIds: List<String> by option("--agent", help = "Remove only for this agent (repeatable; default: all)")
-        .choice(*AGENT_IDS)
+        .choice(AGENT_CHOICES)
         .multiple()
     private val scope: SkillScope by option("--scope", help = "user (default) or project")
         .choice(SkillScope.entries.associateBy { it.id })
@@ -255,7 +246,7 @@ private class SkillUninstallCommand(private val env: () -> SkillEnvironment, pri
 
         if (!isJson && (!effectiveQuiet || dryRun)) io.out(renderPlan(plan, environment, dryRun))
         if (dryRun) {
-            if (isJson) io.out(encode(plan, environment, emptyList(), null, dryRun = true))
+            if (isJson) io.out(encode(plan, emptyList(), null, dryRun = true))
             return
         }
         if (canPrompt && !yes && !plan.noChanges) {
@@ -264,7 +255,7 @@ private class SkillUninstallCommand(private val env: () -> SkillEnvironment, pri
         }
         val results = executePlan(plan)
         if (isJson) {
-            io.out(encode(plan, environment, emptyList(), results, dryRun = false))
+            io.out(encode(plan, emptyList(), results, dryRun = false))
         } else if (!effectiveQuiet) {
             io.out(renderSummary(plan, results))
         }
@@ -372,13 +363,7 @@ internal data class SkillOutput(
     val steps: List<SkillStepOutput>,
 )
 
-private fun encode(
-    plan: SkillPlan,
-    env: SkillEnvironment,
-    detected: List<DetectedAgent>,
-    results: List<SkillStepResult>?,
-    dryRun: Boolean,
-): String {
+private fun encode(plan: SkillPlan, detected: List<DetectedAgent>, results: List<SkillStepResult>?, dryRun: Boolean): String {
     val errors = results?.associate { it.step to it.error }.orEmpty()
     val output = SkillOutput(
         operation = plan.operation.id,

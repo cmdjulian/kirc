@@ -31,10 +31,17 @@ class EmbeddedSkillTest {
     }
 
     @Test
-    fun `withVersion rejects a skill without front matter or with metadata`() {
+    fun `withVersion rejects a skill without front matter`() {
         shouldThrow<IllegalArgumentException> { withVersion("# no front matter", "1") }
         shouldThrow<IllegalArgumentException> { withVersion("---\nname: x\n", "1") }
-        shouldThrow<IllegalArgumentException> { withVersion("---\nname: x\nmetadata:\n  a: b\n---\n", "1") }
+    }
+
+    @Test
+    fun `withVersion merges into existing metadata and replaces an old version`() {
+        withVersion("---\nname: x\nmetadata:\n  a: b\n  version: \"0\"\nlicense: MIT\n---\n", "1") shouldBe
+            "---\nname: x\nmetadata:\n  version: \"1\"\n  a: b\nlicense: MIT\n---\n"
+        // a stamped skill stamped again only changes the version
+        withVersion(withVersion("---\nname: x\n---\n", "1"), "2") shouldBe withVersion("---\nname: x\n---\n", "2")
     }
 
     @Test

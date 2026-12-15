@@ -24,19 +24,30 @@ internal object EmbeddedSkill {
 }
 
 /**
- * [skill] with `metadata: version: "<version>"` added at the end of its YAML front matter, so an installed copy names
- * the CLI it describes and a new CLI version updates it.
+ * [skill] with `version: "<version>"` in the `metadata` of its YAML front matter (added at its end if there is none, an
+ * existing `version` replaced), so an installed copy names the CLI it describes and a new CLI version updates it.
  *
- * @throws IllegalArgumentException if [skill] has no front matter or already has `metadata`
+ * @throws IllegalArgumentException if [skill] has no front matter
  */
 internal fun withVersion(skill: String, version: String): String {
     val lines = skill.lines()
     require(lines.firstOrNull()?.trimEnd() == "---") { "the skill has no YAML front matter" }
     val end = lines.drop(1).indexOfFirst { it.trimEnd() == "---" } + 1
     require(end > 0) { "the skill's YAML front matter is not closed" }
-    require(lines.subList(1, end).none { it.startsWith("metadata:") }) { "the skill's front matter already has metadata" }
     val quoted = version.replace("\\", "\\\\").replace("\"", "\\\"")
-    return (lines.subList(0, end) + listOf("metadata:", "  version: \"$quoted\"") + lines.subList(end, lines.size)).joinToString("\n")
+    val entry = "  version: \"$quoted\""
+    val front = lines.subList(1, end).toMutableList()
+    val metadata = front.indexOfFirst { it.trimEnd() == "metadata:" }
+    if (metadata < 0) {
+        front += listOf("metadata:", entry)
+    } else {
+        var i = metadata + 1
+        while (i < front.size && front[i].startsWith(" ")) {
+            if (front[i].trimStart().startsWith("version:")) front.removeAt(i) else i++
+        }
+        front.add(metadata + 1, entry)
+    }
+    return (listOf(lines[0]) + front + lines.subList(end, lines.size)).joinToString("\n")
 }
 
 /** The `name` of the YAML front matter of [skill], or `null` if it has none. */

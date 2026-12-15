@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   copy in `.agents/skills/kirc` or copy the skill per agent, then shows the plan and asks for confirmation. Without a
   terminal it takes `--agent <id>` / `--all-detected`, `--scope user|project`, `--mode symlink|copy`, `--yes`,
   `--dry-run` and `--json`. Running it again updates the kirc skill and never touches other skills.
-  `kirc skill uninstall` removes only what it installed, `kirc skill show` prints the skill
+  `kirc skill uninstall` removes the kirc skill entries (never other skills or other files), `kirc skill show`
+  prints the skill
 - `.agents/skills/kirc/SKILL.md` is the one copy of the agent skill; `docs/SKILL.md` is a symlink to it
 
 ### Changed
