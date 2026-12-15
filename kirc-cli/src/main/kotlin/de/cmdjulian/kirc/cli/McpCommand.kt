@@ -2,45 +2,49 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
-import io.modelcontextprotocol.kotlin.sdk.server.Server
-import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
-import io.modelcontextprotocol.kotlin.sdk.server.StdioServerTransport
-import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
-import io.modelcontextprotocol.kotlin.sdk.types.Implementation
-import io.modelcontextprotocol.kotlin.sdk.types.ProgressNotification
-import io.modelcontextprotocol.kotlin.sdk.types.ProgressNotificationParams
-import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
-import io.modelcontextprotocol.kotlin.sdk.types.TextContent
-import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
-import io.modelcontextprotocol.kotlin.sdk.types.ToolSchema
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.io.asSink
-import kotlinx.io.asSource
-import kotlinx.io.buffered
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.cli.mcp.KircTools
+import de.cmdjulian.kirc.cli.mcp.kircMcpServer
+import de.cmdjulian.kirc.cli.mcp.serveMcp
+import de.cmdjulian.kirc.cli.service.StdioPolicy
+import java.io.InputStream
 
-internal class McpCommand : CoreSuspendingCliktCommand(name = "mcp") {
-    override fun help(context: Context): String = "Start an MCP server over stdio."
+/**
+ * `kirc mcp`: serves kirc's operations as MCP tools over stdio. [tools] and [input] are replaced in tests.
+ *
+ * stdout is the protocol channel, so the command takes it over: the transport writes to the stdout it found, and
+ * `System.out` points to stderr while the server runs, so nothing else (a stray `println`, a library, Clikt) can write
+ * a line that is not JSON-RPC. Reading an archive from stdin or writing one to stdout is refused ([StdioPolicy]).
+ */
+internal class McpCommand(private val tools: () -> KircTools = { KircTools() }, private val input: () -> InputStream = { System.`in` }) :
+    CoreSuspendingCliktCommand(name = "mcp") {
+    private val readOnly: Boolean by option(
+        "--read-only",
+        help = "Expose only the tools that never change anything (version, inspect, list, dive)",
+    ).flag()
+
+    override fun help(context: Context): String = "Serve kirc as an MCP server over stdio, for AI agents without a shell."
+
+    override fun helpEpilog(context: Context): String = """
+        |**Setup:**
+        |
+        |- Claude Code: `claude mcp add kirc -- kirc mcp`
+        |- Claude Desktop, Cursor and others: `{ "mcpServers": { "kirc": { "command": "kirc", "args": ["mcp"] } } }`
+        |
+        |Credentials come from the Docker config and credential helpers, as for the other commands. Logs go to stderr.
+    """.trimMargin()
 
     override suspend fun run() {
-        val server = Server(
-            Implementation(name = "kirc", version = CliVersion.VERSION),
-            ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
-        )
-        server.addTool(
-            name = "version",
-            description = "Return the kirc version.",
-            inputSchema = ToolSchema(),
-            toolAnnotations = ToolAnnotations(readOnlyHint = true),
-        ) { request ->
-            request.params.meta?.progressToken?.let { token ->
-                notification(ProgressNotification(ProgressNotificationParams(token, 1.0, 1.0, "done")))
-            }
-            CallToolResult(content = listOf(TextContent(CliVersion.VERSION)))
+        val protocolOut = System.out
+        val server = kircMcpServer(readOnly, tools())
+        StdioPolicy.reservedFor = "MCP"
+        System.setOut(System.err)
+        try {
+            serveMcp(server, input(), protocolOut)
+        } finally {
+            System.setOut(protocolOut)
+            StdioPolicy.reservedFor = null
         }
-        val transport = StdioServerTransport(System.`in`.asSource().buffered(), System.out.asSink().buffered())
-        val done = CompletableDeferred<Unit>()
-        val session = server.createSession(transport)
-        session.onClose { done.complete(Unit) }
-        done.await()
     }
 }

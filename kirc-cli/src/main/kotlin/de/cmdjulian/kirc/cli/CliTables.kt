@@ -18,6 +18,7 @@ import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import java.time.Duration
 import java.time.Instant
@@ -69,6 +70,7 @@ internal data class InspectViewData(
     val isAttestationOnly: Boolean = false,
 )
 
+@Serializable
 internal data class CatalogRow(
     val index: Int,
     val repository: String,
@@ -80,6 +82,7 @@ internal data class CatalogRow(
     val latestCreated: String = "",
 )
 
+@Serializable
 internal data class TagRow(
     val tag: String,
     val digest: String,

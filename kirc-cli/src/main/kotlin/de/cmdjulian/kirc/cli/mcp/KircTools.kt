@@ -1,0 +1,535 @@
+package de.cmdjulian.kirc.cli.mcp
+
+import de.cmdjulian.kirc.cli.CatalogRow
+import de.cmdjulian.kirc.cli.CliJson
+import de.cmdjulian.kirc.cli.CopyOutput
+import de.cmdjulian.kirc.cli.DEFAULT_PARALLELISM
+import de.cmdjulian.kirc.cli.DeleteOutput
+import de.cmdjulian.kirc.cli.DiveJsonOutput
+import de.cmdjulian.kirc.cli.DiveLimits
+import de.cmdjulian.kirc.cli.IndexCreateOutput
+import de.cmdjulian.kirc.cli.InspectOutput
+import de.cmdjulian.kirc.cli.MutateOutput
+import de.cmdjulian.kirc.cli.ReferrersOutput
+import de.cmdjulian.kirc.cli.SyncOutput
+import de.cmdjulian.kirc.cli.TagOutput
+import de.cmdjulian.kirc.cli.TagRow
+import de.cmdjulian.kirc.cli.VersionOutput
+import de.cmdjulian.kirc.cli.service.ArchiveFormatOption
+import de.cmdjulian.kirc.cli.service.AuthSettings
+import de.cmdjulian.kirc.cli.service.CompressionOption
+import de.cmdjulian.kirc.cli.service.CopyOperation
+import de.cmdjulian.kirc.cli.service.CopyRequest
+import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
+import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
+import de.cmdjulian.kirc.cli.service.DeleteRequest
+import de.cmdjulian.kirc.cli.service.DiveRequest
+import de.cmdjulian.kirc.cli.service.DiveThresholds
+import de.cmdjulian.kirc.cli.service.IndexCreateRequest
+import de.cmdjulian.kirc.cli.service.InspectMode
+import de.cmdjulian.kirc.cli.service.InspectRequest
+import de.cmdjulian.kirc.cli.service.InspectResult
+import de.cmdjulian.kirc.cli.service.LsRequest
+import de.cmdjulian.kirc.cli.service.LsResult
+import de.cmdjulian.kirc.cli.service.MutateOperation
+import de.cmdjulian.kirc.cli.service.MutateRequest
+import de.cmdjulian.kirc.cli.service.OperationProgress
+import de.cmdjulian.kirc.cli.service.RegistryAccess
+import de.cmdjulian.kirc.cli.service.SyncRequest
+import de.cmdjulian.kirc.cli.service.SyncTransport
+import de.cmdjulian.kirc.cli.service.TagRequest
+import de.cmdjulian.kirc.cli.service.analyzeImage
+import de.cmdjulian.kirc.cli.service.createIndex
+import de.cmdjulian.kirc.cli.service.deleteImage
+import de.cmdjulian.kirc.cli.service.diveFailures
+import de.cmdjulian.kirc.cli.service.inspectImage
+import de.cmdjulian.kirc.cli.service.listTarget
+import de.cmdjulian.kirc.cli.service.syncRepository
+import de.cmdjulian.kirc.cli.service.tagImage
+import de.cmdjulian.kirc.cli.service.versionInfo
+import de.cmdjulian.kirc.cli.toJsonOutput
+import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
+import io.modelcontextprotocol.kotlin.sdk.types.Tool
+import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.nio.file.Path
+import java.util.Locale
+
+/** What a tool call returns: a one-line [summary] for the model and the [structured] result (a JSON object). */
+internal class ToolOutcome(val summary: String, val structured: JsonObject)
+
+/** A tool of the server: its MCP definition, whether it only reads, and what it runs. */
+internal class KircTool(val tool: Tool, val readOnly: Boolean, val run: suspend (McpArguments, OperationProgress) -> ToolOutcome)
+
+/** The receipt of the `dive` tool: the analysis and, if thresholds were given, whether the image passes them. */
+@Serializable
+internal data class DiveToolOutput(val analysis: DiveJsonOutput, val passed: Boolean, val failures: List<String>)
+
+/** The raw JSON a tool returns as it is (a manifest, a config), parsed when it is valid JSON. */
+@Serializable
+internal data class RawJsonOutput(val digest: String? = null, val json: JsonElement)
+
+/**
+ * The tools of `kirc mcp`, one per operation, as thin adapters over the service layer. [connectDaemon], [copy] and
+ * [mutate] are replaced in tests.
+ */
+internal class KircTools(
+    private val connectDaemon: () -> SuspendingDockerDaemon = { SuspendingDockerDaemon.connect() },
+    private val copy: CopyOperation = CopyOperation(connectDaemon),
+    private val mutate: MutateOperation = MutateOperation(),
+) {
+    /** All tools; with [readOnly] only those that never change a registry, a daemon or a local file. */
+    fun tools(readOnly: Boolean): List<KircTool> = all.filter { !readOnly || it.readOnly }
+
+    private val all: List<KircTool> = listOf(
+        versionTool(),
+        inspectTool(),
+        listTool(),
+        diveTool(),
+        copyTool(),
+        syncTool(),
+        tagTool(),
+        deleteTool(),
+        mutateTool(),
+        indexCreateTool(),
+    )
+
+    private fun versionTool() = KircTool(
+        Tool(
+            name = "version",
+            title = "kirc version",
+            description = "Returns the version of the kirc CLI serving these tools and of the kirc library it is built on.",
+            inputSchema = toolSchema { },
+            annotations = ToolAnnotations(title = "kirc version", readOnlyHint = true, idempotentHint = true, openWorldHint = false),
+        ),
+        readOnly = true,
+    ) { _, _ ->
+        val output = versionInfo()
+        ToolOutcome("kirc ${output.version} (library ${output.kircVersion})", encode(VersionOutput.serializer(), output))
+    }
+
+    private fun inspectTool() = KircTool(
+        Tool(
+            name = "inspect",
+            title = "Inspect an image",
+            description = """
+                Inspects a container image without pulling its layers. The image is a registry reference (alpine:3.21,
+                ghcr.io/org/app:v1, ...@sha256:...) or a local image archive path (.tar, .tar.gz, .tar.zst). Modes:
+                'summary' (default) returns Skopeo-compatible metadata (digest, tags of the repository, architecture,
+                os, labels, env, layers); 'digest' only the manifest digest the reference points to (the index of a
+                multi-platform image); 'raw' the manifest JSON; 'config' the image configuration JSON; 'referrers' the
+                OCI 1.1 referrers (signatures, SBOMs, attestations). Without 'platform' the current platform is
+                selected from a multi-platform image.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", "Registry reference or local archive path of the image", required = true)
+                enum("mode", "What to return", InspectMode.entries.filter { it != InspectMode.VIEW }.map { it.id }, "summary")
+                string("platform", "Platform os/arch[/variant] to select from a multi-platform image, e.g. linux/arm64")
+                boolean("noTags", "Do not list the repository's tags (faster for repositories with many tags)")
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Inspect an image"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val mode = args.choice("mode", InspectMode.entries.filter { it != InspectMode.VIEW }.associateBy { it.id }) ?: InspectMode.SUMMARY
+        val request = InspectRequest(args.requiredString("image"), mode, args.string("platform"), args.boolean("noTags"), args.access())
+        when (val result = inspectImage(request)) {
+            is InspectResult.Summary -> ToolOutcome(
+                "${result.output.name}@${result.output.digest} (${result.output.os}/${result.output.architecture}, " +
+                    "${result.output.layers.size} layers)",
+                encode(InspectOutput.serializer(), result.output),
+            )
+
+            is InspectResult.DigestOnly -> ToolOutcome(result.digest, buildJsonObject { put("digest", result.digest) })
+
+            is InspectResult.RawManifest -> rawOutcome("manifest", result.json)
+
+            is InspectResult.RawConfig -> rawOutcome("config", result.json)
+
+            is InspectResult.Referrers -> ToolOutcome(
+                "${result.output.referrers.size} referrers of ${result.output.subject}",
+                encode(ReferrersOutput.serializer(), result.output),
+            )
+
+            is InspectResult.View -> error("the view mode is not offered")
+        }
+    }
+
+    private fun listTool() = KircTool(
+        Tool(
+            name = "list",
+            title = "List repositories or tags",
+            description = """
+                Lists the tags of a repository (target with a path, e.g. ghcr.io/org/app or library/alpine), newest
+                first, or the repositories of a registry (target without a path, e.g. ghcr.io; needs the registry's
+                catalog API). With 'details' the digest, platforms, size, layer count and creation time of the first
+                'limit' entries are fetched too (one request per entry).
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("target", "Repository (tags) or registry host (repositories)", required = true)
+                boolean("details", "Fetch metadata (digest, platforms, size, created) for the first 'limit' entries")
+                boolean("wide", "With details: also fetch labels, annotations and env vars")
+                integer("limit", "With details: how many entries get metadata", minimum = 0, default = DEFAULT_LS_LIMIT.toLong())
+                integer("parallelism", "With details: concurrent metadata requests", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("List repositories or tags"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = LsRequest(
+            target = args.requiredString("target"),
+            access = args.access(),
+            details = args.boolean("details"),
+            wide = args.boolean("wide"),
+            limit = args.int("limit") ?: DEFAULT_LS_LIMIT,
+            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+        )
+        when (val result = listTarget(request)) {
+            is LsResult.Catalog -> ToolOutcome(
+                "${result.output.repositories.size} repositories in ${result.output.registry}",
+                buildJsonObject {
+                    put("registry", result.output.registry)
+                    put("repositories", CliJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.repositories))
+                    result.rows?.let { put("details", CliJson.encodeToJsonElement(ListSerializer(CatalogRow.serializer()), it)) }
+                },
+            )
+
+            is LsResult.Tags -> ToolOutcome(
+                "${result.output.tags.size} tags in ${result.output.repository}",
+                buildJsonObject {
+                    put("repository", result.output.repository)
+                    put("tags", CliJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.tags))
+                    result.rows?.let { put("details", CliJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
+                },
+            )
+        }
+    }
+
+    private fun diveTool() = KircTool(
+        Tool(
+            name = "dive",
+            title = "Analyze image layers",
+            description = """
+                Analyzes an image's layers like dive: per layer its size, the build command and the files it adds,
+                modifies and removes, plus the image efficiency and the paths that waste space (files overwritten or
+                deleted by later layers). Downloads all layers of one platform to a temp directory (removed afterwards),
+                so it takes a while for large images and reports progress. The image is a registry reference, an OCI
+                layout (oci:path), a dir: layout, an archive path or docker-daemon:name. Give thresholds to get a
+                pass/fail verdict like 'kirc dive --ci'.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", "Image to analyze", required = true)
+                string("platform", "Platform os/arch[/variant] to analyze (default: current, else the first of the index)")
+                number("lowestEfficiency", "Fail if the efficiency (%) is below this")
+                integer("highestWastedBytes", "Fail if more bytes than this are wasted", minimum = 0)
+                number("highestUserWastedPercent", "Fail if the wasted share (%) is above this")
+                integer("parallelism", "Concurrent layer downloads and analyses", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
+                integer(
+                    "maxEntries",
+                    "Abort if the layers hold more entries than this in total",
+                    minimum = 1,
+                    default = DiveLimits.DEFAULT_MAX_ENTRIES,
+                )
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Analyze image layers"),
+        ),
+        readOnly = true,
+    ) { args, progress ->
+        val request = DiveRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+            maxEntries = args.long("maxEntries") ?: DiveLimits.DEFAULT_MAX_ENTRIES,
+            access = args.access(),
+        )
+        val thresholds =
+            DiveThresholds(args.double("lowestEfficiency"), args.long("highestWastedBytes"), args.double("highestUserWastedPercent"))
+        val analysis = analyzeImage(request, progress)
+        val failures = diveFailures(analysis, thresholds)
+        val output = DiveToolOutput(analysis.toJsonOutput(), failures.isEmpty(), failures)
+        val verdict = if (failures.isEmpty()) "" else ", FAIL: ${failures.joinToString("; ")}"
+        ToolOutcome(
+            "${analysis.imageName}: efficiency ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%, " +
+                "${analysis.wastedBytes} bytes wasted$verdict",
+            encode(DiveToolOutput.serializer(), output),
+        )
+    }
+
+    private fun copyTool() = KircTool(
+        Tool(
+            name = "copy",
+            title = "Copy an image",
+            description = """
+                Copies one image (a tag or digest) from source to destination, like skopeo copy, and returns how many
+                manifests and blobs were transferred. Locations: a registry reference (alpine:3.21, ghcr.io/org/app:v1),
+                oci:path[:tag] (OCI layout directory), dir:path, an archive path (.tar, .tar.gz/.tgz, .tar.zst;
+                docker-archive:/oci-archive: fix the format), docker-daemon:name[:tag]. Overwrites the destination tag
+                or file. stdin/stdout ('-') are not available over MCP. Set dryRun to only validate the locations.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("source", "Source image location", required = true)
+                string("destination", "Destination image location", required = true)
+                strings("platforms", "Platforms os/arch[/variant] to copy from a multi-platform image (default: current platform)")
+                boolean("all", "Copy all platforms of a multi-platform image (excludes 'platforms')")
+                boolean("includeReferrers", "Also copy OCI 1.1 referrers (signatures, SBOMs); registry to registry only")
+                enum("format", "Archive destination format", ArchiveFormatOption.entries.map { it.id }, "docker")
+                enum("compression", "Archive destination compression (default: by file name)", CompressionOption.entries.map { it.id })
+                boolean("verifyDiffIds", "Check a source archive's layers against the diff ids of its config before pushing")
+                integer("parallelism", "Parallel blob transfers", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
+                boolean("dryRun", "Only validate the request, copy nothing")
+                transferOptions()
+            },
+            annotations = writeAnnotations("Copy an image", idempotent = true),
+        ),
+        readOnly = false,
+    ) { args, progress ->
+        val request = CopyRequest(
+            source = args.requiredString("source"),
+            destination = args.requiredString("destination"),
+            srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
+            destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
+            authfile = args.path("authfile"),
+            platforms = args.strings("platforms"),
+            all = args.boolean("all"),
+            includeReferrers = args.boolean("includeReferrers"),
+            format = args.choice("format", ArchiveFormatOption.entries.associateBy { it.id }),
+            destCompressFormat = args.choice("compression", CompressionOption.entries.associateBy { it.id }),
+            verifyDiffIds = args.boolean("verifyDiffIds"),
+            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+            dryRun = args.boolean("dryRun"),
+            jsonReceipt = true,
+        )
+        val receipt = copy.copy(request, progress)
+        ToolOutcome(
+            "${receipt.action} ${receipt.source} -> ${receipt.destination}: ${receipt.manifests} manifests, ${receipt.blobs} blobs, " +
+                "${receipt.transferredBytes} bytes",
+            encode(CopyOutput.serializer(), receipt),
+        )
+    }
+
+    private fun syncTool() = KircTool(
+        Tool(
+            name = "sync",
+            title = "Mirror a repository",
+            description = """
+                Mirrors all tags of a source repository (optionally only those matching tagRegex) to a destination
+                repository, or to a local directory with one OCI layout per tag (destination oci:path, or
+                transport 'oci'). Overwrites existing destination tags. Use dryRun to list what would be synced first.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("source", "Source repository without tag, e.g. ghcr.io/org/app", required = true)
+                string("destination", "Destination repository or oci:directory", required = true)
+                enum(
+                    "transport",
+                    "Destination kind (default: oci for an oci: destination, docker otherwise)",
+                    SyncTransport.entries.map { it.id },
+                )
+                string("tagRegex", "Only sync tags matching this regular expression")
+                strings("platforms", "Platforms os/arch[/variant] to copy (default: current platform)")
+                boolean("all", "Copy all platforms (excludes 'platforms')")
+                boolean("includeReferrers", "Also copy OCI 1.1 referrers; docker transport only")
+                integer("parallelism", "Parallel blob transfers", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
+                boolean("dryRun", "Only list the tags and where they would go")
+                transferOptions()
+            },
+            annotations = writeAnnotations("Mirror a repository", idempotent = true),
+        ),
+        readOnly = false,
+    ) { args, progress ->
+        val request = SyncRequest(
+            source = args.requiredString("source"),
+            destination = args.requiredString("destination"),
+            transport = args.choice("transport", SyncTransport.entries.associateBy { it.id }),
+            tagRegex = args.string("tagRegex"),
+            platforms = args.strings("platforms"),
+            all = args.boolean("all"),
+            includeReferrers = args.boolean("includeReferrers"),
+            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+            srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
+            destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
+            authfile = args.path("authfile"),
+            dryRun = args.boolean("dryRun"),
+        )
+        val receipt = syncRepository(request, progress)
+        val verb = if (receipt.dryRun) "would sync" else "synced"
+        ToolOutcome("$verb ${receipt.tags.size} tags ${receipt.source} -> ${receipt.destination}", encode(SyncOutput.serializer(), receipt))
+    }
+
+    private fun tagTool() = KircTool(
+        Tool(
+            name = "tag",
+            title = "Tag an image",
+            description = """
+                Adds a tag to an existing registry image in the same repository without re-uploading blobs (moves the
+                tag if it already exists) and returns the pushed digest.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", "Existing image reference, e.g. ghcr.io/org/app:1.2.3", required = true)
+                string("newTag", "The tag to add, e.g. latest", required = true)
+                boolean("dryRun", "Only validate the request")
+                registryOptions()
+            },
+            annotations = writeAnnotations("Tag an image", idempotent = true),
+        ),
+        readOnly = false,
+    ) { args, _ ->
+        val receipt =
+            tagImage(TagRequest(args.requiredString("image"), args.requiredString("newTag"), args.access(), args.boolean("dryRun")))
+        val summary = if (receipt.dryRun) "would tag ${receipt.source} as ${receipt.destination}" else "${receipt.destination}@${receipt.digest}"
+        ToolOutcome(summary, encode(TagOutput.serializer(), receipt))
+    }
+
+    private fun deleteTool() = KircTool(
+        Tool(
+            name = "delete",
+            title = "Delete an image",
+            description = """
+                Deletes an image: a registry manifest (by tag or digest; deleting by digest removes it for every tag
+                pointing to it, and the registry must allow deletes) or a docker-daemon:name image. Cannot be undone.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("target", "Registry reference or docker-daemon:name[:tag]", required = true)
+                boolean("dryRun", "Only validate the request")
+                registryOptions()
+            },
+            annotations = writeAnnotations("Delete an image", idempotent = true),
+        ),
+        readOnly = false,
+    ) { args, _ ->
+        val receipt = deleteImage(DeleteRequest(args.requiredString("target"), args.access(), args.boolean("dryRun")), connectDaemon)
+        val summary = if (receipt.dryRun) "would delete ${receipt.target}" else "deleted ${receipt.target}"
+        ToolOutcome(summary, encode(DeleteOutput.serializer(), receipt))
+    }
+
+    private fun mutateTool() = KircTool(
+        Tool(
+            name = "mutate",
+            title = "Mutate an image",
+            description = """
+                Changes an image in a registry and pushes the result to 'tag' (default: overwrites the image's own
+                tag): sets labels, env vars (KEY=VALUE each), manifest annotations, entrypoint and cmd, and appends
+                local tar/tar.gz files as layers. For a multi-platform tag only the selected platform is replaced. Or,
+                with 'attach', pushes a local file as an OCI 1.1 artifact referring to the image (no other mutation,
+                no tag). Returns the new digest.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", "Image reference to mutate", required = true)
+                string("tag", "Destination reference (default: the image itself); not with attach")
+                string("platform", "Platform of a multi-platform image to mutate (default: current platform)")
+                strings("labels", "Labels to set, KEY=VALUE each")
+                strings("env", "Environment variables to set, KEY=VALUE each")
+                strings("annotations", "Manifest annotations to set, KEY=VALUE each")
+                strings("entrypoint", "New entrypoint, one array element per argument")
+                strings("cmd", "New cmd, one array element per argument")
+                strings("appendLayers", "Local tar or tar.gz files to append as layers")
+                string("attach", "Local file to attach as an OCI 1.1 referrer artifact")
+                string("artifactType", "Artifact type of the attached file (default: $DEFAULT_ARTIFACT_TYPE)")
+                boolean("dryRun", "Only validate the request")
+                registryOptions()
+            },
+            annotations = writeAnnotations("Mutate an image", idempotent = false),
+        ),
+        readOnly = false,
+    ) { args, _ ->
+        val request = MutateRequest(
+            image = args.requiredString("image"),
+            tag = args.string("tag"),
+            platform = args.string("platform"),
+            labels = args.strings("labels"),
+            env = args.strings("env"),
+            annotations = args.strings("annotations"),
+            entrypoint = args.strings("entrypoint").takeIf { it.isNotEmpty() },
+            cmd = args.strings("cmd").takeIf { it.isNotEmpty() },
+            appendLayers = args.strings("appendLayers").map(Path::of),
+            attachFile = args.path("attach"),
+            artifactType = args.string("artifactType") ?: DEFAULT_ARTIFACT_TYPE,
+            auth = args.auth(),
+            insecure = args.boolean("insecure"),
+            dryRun = args.boolean("dryRun"),
+        )
+        val result = mutate.mutate(request)
+        ToolOutcome(result.summary, encode(MutateOutput.serializer(), result.output))
+    }
+
+    private fun indexCreateTool() = KircTool(
+        Tool(
+            name = "index_create",
+            title = "Create a multi-platform index",
+            description = """
+                Merges the platform manifests of several source images into one OCI image index pushed to the
+                destination reference (overwrites it). Multi-platform sources contribute all their platforms, or only
+                'platforms'; a platform may come from one source only. Manifests of other repositories are copied first.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("destination", "Destination index reference, e.g. ghcr.io/org/app:1.0", required = true)
+                strings("sources", "Source image references (at least one)")
+                strings("platforms", "Platforms os/arch[/variant] to take from multi-platform sources (default: all)")
+                boolean("dryRun", "Only validate the request")
+                registryOptions()
+            },
+            annotations = writeAnnotations("Create a multi-platform index", idempotent = true),
+        ),
+        readOnly = false,
+    ) { args, _ ->
+        val request = IndexCreateRequest(
+            destination = args.requiredString("destination"),
+            sources = args.strings("sources"),
+            platforms = args.strings("platforms"),
+            auth = args.auth(),
+            insecure = args.boolean("insecure"),
+            dryRun = args.boolean("dryRun"),
+        )
+        val receipt = createIndex(request)
+        val summary = if (receipt.dryRun) {
+            "would create index ${receipt.destination} from ${receipt.sources.joinToString()}"
+        } else {
+            "${receipt.destination}@${receipt.digest} (${receipt.manifestsCount} entries)"
+        }
+        ToolOutcome(summary, encode(IndexCreateOutput.serializer(), receipt))
+    }
+}
+
+private val RawJson = Json { isLenient = false }
+
+private fun rawOutcome(what: String, text: String): ToolOutcome {
+    val parsed = runCatching { RawJson.parseToJsonElement(text) }.getOrElse { JsonPrimitive(text) }
+    return ToolOutcome("$what JSON (${text.length} bytes)", encode(RawJsonOutput.serializer(), RawJsonOutput(json = parsed)))
+}
+
+private fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject = CliJson.encodeToJsonElement(serializer, value) as JsonObject
+
+/** The registry options of a tool that talks to one registry: `insecure` and `authfile`. */
+private fun SchemaBuilder.registryOptions() {
+    boolean("insecure", "Allow plain HTTP and skip TLS verification for the registry")
+    string("authfile", "Docker config file with credentials (default: the Docker config and its credential helpers)")
+}
+
+/** The options of a tool that reads from one side and writes to the other. */
+private fun SchemaBuilder.transferOptions() {
+    boolean("srcInsecure", "Allow plain HTTP and skip TLS verification for the source registry")
+    boolean("destInsecure", "Allow plain HTTP and skip TLS verification for the destination registry")
+    string("authfile", "Docker config file with credentials (default: the Docker config and its credential helpers)")
+}
+
+private fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = path("authfile"))
+
+private fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"))
+
+private fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
+
+private fun writeAnnotations(title: String, idempotent: Boolean) =
+    ToolAnnotations(title = title, readOnlyHint = false, destructiveHint = true, idempotentHint = idempotent, openWorldHint = true)
+
+private val InspectMode.id: String get() = name.lowercase()
