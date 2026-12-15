@@ -27,10 +27,13 @@ import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
+/** [layerPreparer] prepares an `--append` layer file, see [prepareAppendedLayer]; tests replace it. */
+internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer = ::prepareAppendedLayer) :
+    CoreSuspendingCliktCommand(name = "mutate") {
     private val auth by AuthOptions()
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
@@ -133,8 +136,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         val layers = manifest.layers.toMutableList()
 
         for (layerPath in appendLayers) {
-            // off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its temp file
-            val prepared = runInterruptibly { prepareAppendedLayer(layerPath) }
+            val prepared = prepareInterruptibly(layerPath)
             try {
                 diffIds += prepared.diffId
                 val pushedBlob = client.pushBlob(dest.repositoryRef, BlobSource.of(prepared.blob))
@@ -152,6 +154,21 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
             annotations = manifest.annotations + parsedAnnotations,
         )
         pushMutatedManifest(client, src, dest, resolved, newManifest, isJson)
+    }
+
+    /**
+     * Prepares [layerPath] off the command's thread, so a cancel (Ctrl+C, SIGTERM) interrupts the gzip and deletes its
+     * temp file. A temp file that a cancel discards after the gzip finished (the result is dropped when the command is
+     * cancelled before it resumes) is deleted too.
+     */
+    private suspend fun prepareInterruptibly(layerPath: Path): AppendedLayer {
+        val prepared = AtomicReference<AppendedLayer>()
+        try {
+            return runInterruptibly { layerPreparer(layerPath).also(prepared::set) }
+        } catch (e: Throwable) {
+            prepared.get()?.takeIf { it.temporary }?.let { Files.deleteIfExists(it.blob) }
+            throw e
+        }
     }
 
     /**

@@ -30,6 +30,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -254,6 +255,46 @@ class MutateCommandTest {
             .context.shouldNotBeNull().command.getFormattedHelp().orEmpty().replace(Regex("\\s+"), " ")
         help shouldNotContain "select multiple"
         help shouldContain "with --attach: the image or index IMAGE points to"
+    }
+
+    @Test
+    fun `a cancel that lands as the appended layer is ready deletes the temp layer`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val image = registry.image(Platform("linux", "amd64"))
+            val (mediaType, bytes) = registry.manifest("app", image.digest.toString()).shouldNotBeNull()
+            registry.putManifest("app", "latest", mediaType, bytes)
+            val layer = Files.createTempFile("mutate-layer-", ".tar")
+            try {
+                Files.writeString(layer, "plain tar layer")
+                val prepared = AtomicReference<AppendedLayer>()
+                val job = AtomicReference<Job>()
+                // the cancel arrives after the gzip is done, before the command takes the result
+                val preparer = { path: Path -> prepareAppendedLayer(path).also { prepared.set(it) }.also { job.get().cancel() } }
+                val failure = AtomicReference<Throwable?>()
+                val scope = CoroutineScope(Job() + Dispatchers.Default)
+                job.set(
+                    scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            MutateCommand(layerPreparer = preparer).parse(
+                                listOf("--append", layer.toString(), "${registry.authority}/app:latest"),
+                            )
+                        } catch (e: Throwable) {
+                            failure.set(e)
+                            throw e
+                        }
+                    },
+                )
+                job.get().start()
+                withTimeout(20.seconds) { job.get().join() }
+                scope.cancel()
+
+                failure.get().shouldBeInstanceOf<CancellationException>()
+                val blob = prepared.get().shouldNotBeNull().blob
+                withClue("temp layer $blob left behind") { Files.exists(blob).shouldBeFalse() }
+            } finally {
+                Files.deleteIfExists(layer)
+            }
+        }
     }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {
