@@ -23,6 +23,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   archive opened from an `InputStream` now reports the stream's compression instead of `NONE`, and
   `ArchiveOption.maxMetadata` limits how much JSON is read from the temporary file
 - Closing an `ImageArchive` aborts running blob reads with `IllegalStateException`, also for plain tar files
+- `JdkHttpTransport` sends streamed request bodies (blob uploads) in 64 KiB chunks instead of the JDK `HttpClient`'s
+  16 KiB `jdk.httpclient.bufsize`, without changing that JVM-wide setting: pushing a 512 MiB layer takes ~20% less
+  time and CPU in applications that keep the JDK default
 - gzip compresses on all cores, like `pigz` (128 KiB blocks, each primed with the 32 KiB before it): exporting a
   `.tar.gz` and pushing an uncompressed layer as gzip are several times faster. The gzip output of layers kirc
   compresses itself changes once; image IDs and pass-through copies are unaffected
