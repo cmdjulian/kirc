@@ -15,6 +15,7 @@ import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
@@ -106,6 +107,43 @@ class DiveRegistryTest {
 
             e.message!! shouldContain "needs a terminal"
             e.statusCode shouldBe 2
+        }
+    }
+
+    @Test
+    fun `without a platform an index lacking the host platform falls back to its first image like the local layouts`(): Unit = runBlocking {
+        val nonHost = listOf(Platform(os = "linux", architecture = "s390x"), Platform(os = "linux", architecture = "ppc64le"))
+        assumeTrue(nonHost.none { it.architecture == Platform.current().architecture })
+        MockRegistry().use { registry ->
+            val entries = nonHost.map { platform ->
+                val layer = tar("arch.txt" to platform.architecture)
+                val layerDigest = registry.putBlob(REPO, layer)
+                val config = """{"architecture":"${platform.architecture}","os":"linux",""" +
+                    """"rootfs":{"type":"layers","diff_ids":["$layerDigest"]}}"""
+                val configBytes = config.encodeToByteArray()
+                val configDigest = registry.putBlob(REPO, configBytes)
+                val manifest = ImageManifest(
+                    schemaVersion = 2,
+                    mediaType = MediaTypes.OCI_MANIFEST,
+                    config = Descriptor(MediaTypes.OCI_CONFIG, configDigest, configBytes.size.toLong()),
+                    layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR, layerDigest, layer.size.toLong())),
+                ).encode()
+                val manifestDigest = registry.putManifest(REPO, MediaTypes.OCI_MANIFEST, manifest)
+                Descriptor(MediaTypes.OCI_MANIFEST, manifestDigest, manifest.size.toLong(), platform = platform)
+            }
+            registry.putManifest(REPO, MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, entries).encode(), tag = "1")
+
+            val out = ByteArrayOutputStream()
+            val stdout = System.out
+            System.setOut(PrintStream(out, true, Charsets.UTF_8))
+            try {
+                val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+                dive.parse(listOf("--ci", "-q", "--insecure", "${registry.authority}/$REPO:1"))
+            } finally {
+                System.setOut(stdout)
+            }
+
+            out.toString(Charsets.UTF_8) shouldContain "(linux/s390x)"
         }
     }
 

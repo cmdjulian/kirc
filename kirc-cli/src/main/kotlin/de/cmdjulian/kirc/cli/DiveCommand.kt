@@ -12,6 +12,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.double
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
+import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.PlatformFilter
@@ -122,7 +123,13 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
                             val resolved = if (selectedPlatform != null) {
                                 client.images().resolve(target.reference, selectedPlatform)
                             } else {
-                                client.images().resolve(target.reference)
+                                // like the local paths (resolveImage): the host platform, else the first image of the index
+                                try {
+                                    client.images().resolve(target.reference)
+                                } catch (e: PlatformNotFoundException) {
+                                    val first = e.available.firstOrNull() ?: throw e
+                                    client.images().resolve(target.reference, first)
+                                }
                             }
                             // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly
                             // the image resolve() chose and no other platform's layers are downloaded
