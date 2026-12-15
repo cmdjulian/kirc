@@ -135,12 +135,13 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         val resolved = client.images().resolve(ref)
         val manifest = resolved.manifest.parsed as ImageManifest
         val config = resolved.config.parsed
+        val configPlatform = platformText(config.os, config.architecture, config.variant)
         val platforms = if (index != null) {
             index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
-                .joinToString(", ") { "${it.os}/${it.architecture}" }
-                .ifEmpty { "${config.os}/${config.architecture}" }
+                .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }
+                .ifEmpty { configPlatform }
         } else {
-            "${config.os}/${config.architecture}"
+            configPlatform
         }
         val sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size }
         TagRow(

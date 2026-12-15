@@ -146,6 +146,7 @@ internal data class DiveAnalysis(
     val digest: String,
     val architecture: String,
     val os: String,
+    val variant: String? = null,
     val totalSizeBytes: Long,
     val totalLayerBytes: Long,
     val wastedBytes: Long,
@@ -558,6 +559,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
             os = config.os,
             layers = layerInputs,
             maxEntries = limits.maxEntries,
+            variant = variantOf(config, manifestDesc),
         )
     }
 }
@@ -678,8 +680,13 @@ private suspend fun analyzeLayersFromFiles(
         os = config.os,
         layers = layerInputs,
         maxEntries = limits.maxEntries,
+        variant = variantOf(config, manifestDesc),
     )
 }
+
+/** The variant of the analysed image: the config's, else that of the index entry [manifestDesc] for the same os/architecture. */
+private fun variantOf(config: ImageConfig, manifestDesc: Descriptor): String? = config.variant?.takeIf { it.isNotEmpty() }
+    ?: manifestDesc.platform?.takeIf { it.os == config.os && it.architecture == config.architecture }?.variant
 
 /** Accumulates wasted-space statistics while layers are applied in order. */
 private class WasteStats {
@@ -946,6 +953,7 @@ internal fun buildDiveAnalysis(
     os: String,
     layers: List<LayerInput>,
     maxEntries: Long = DiveLimits.DEFAULT_MAX_ENTRIES,
+    variant: String? = null,
 ): DiveAnalysis {
     val totalEntries = layers.sumOf { it.entries.size.toLong() }
     if (totalEntries > maxEntries) {
@@ -1004,6 +1012,7 @@ internal fun buildDiveAnalysis(
         digest = digest,
         architecture = architecture,
         os = os,
+        variant = variant,
         totalSizeBytes = totalImageSize,
         totalLayerBytes = totalLayerBytes,
         wastedBytes = wastedBytes,

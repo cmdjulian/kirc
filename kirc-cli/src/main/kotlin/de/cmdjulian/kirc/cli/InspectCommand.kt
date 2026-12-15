@@ -134,6 +134,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 platforms = platformRows,
                 annotations = annotations,
                 attestations = attestations,
+                platform = resolved.platform,
             )
             if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
         }
@@ -362,6 +363,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                         repoTags = meta.repoTags,
                         platforms = index?.manifests.orEmpty().map(::archivePlatformRow),
                         annotations = index?.annotations.orEmpty() + manifest.annotations,
+                        platform = meta.platform,
                     )
                     if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
                 }
@@ -385,6 +387,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         annotations: Map<String, String>,
         attestations: List<AttestationBlob> = emptyList(),
         isAttestationOnly: Boolean = false,
+        platform: Platform? = null,
     ): InspectViewData {
         val layers = manifest.layers.mapIndexed { idx, layer ->
             LayerRow(idx + 1, layer.digest.toString(), layer.mediaType, layer.size)
@@ -405,6 +408,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             configSizeBytes = manifest.config.size,
             architecture = config.architecture,
             os = config.os,
+            // a config without a variant (classic builders) takes the index entry's
+            variant = config.variant ?: platform?.takeIf { it.os == config.os && it.architecture == config.architecture }?.variant,
             platformSelection = platformSelection,
             created = config.created.orEmpty(),
             totalSizeBytes = totalSize,

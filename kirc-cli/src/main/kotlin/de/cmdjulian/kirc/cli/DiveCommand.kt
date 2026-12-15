@@ -266,7 +266,7 @@ internal suspend fun <T> withDiveTempDirectory(
 
 /** Human-readable `--ci` summary lines for [analysis]; untrusted image strings are passed through [sanitizeForTerminal]. */
 internal fun ciSummaryLines(analysis: DiveAnalysis): List<String> = buildList {
-    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${analysis.os}/${analysis.architecture})")}")
+    add("Image: ${sanitizeForTerminal("${analysis.imageName} (${platformText(analysis.os, analysis.architecture, analysis.variant)})")}")
     add("Digest: ${analysis.digest}")
     add("Total Image Size: ${ProgressRenderer.formatBytes(analysis.totalSizeBytes)} (${analysis.totalSizeBytes} bytes)")
     add("Potential Wasted Space: ${ProgressRenderer.formatBytes(analysis.wastedBytes)} (${analysis.wastedBytes} bytes)")

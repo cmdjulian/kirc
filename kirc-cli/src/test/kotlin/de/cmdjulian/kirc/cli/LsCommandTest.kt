@@ -27,6 +27,20 @@ class LsCommandTest {
         }
     }
 
+    @Test
+    fun `ls names the platforms of an index with their variants`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            // the current platform resolves the size and layers of the tag
+            val platforms = listOf(Platform.current(), Platform("linux", "arm", "v6"), Platform("linux", "arm", "v7"))
+            registry.seedIndex("app", "v1", platforms.distinct())
+
+            val out = captureStdout { LsCommand().parse(listOf("--insecure", "${registry.authority}/app")) }
+
+            out shouldContain "linux/arm/v6,"
+            out shouldContain "linux/arm/v7"
+        }
+    }
+
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
         val prev = System.out

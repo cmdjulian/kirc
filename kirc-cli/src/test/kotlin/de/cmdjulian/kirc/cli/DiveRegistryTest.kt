@@ -78,6 +78,25 @@ class DiveRegistryTest {
         }
     }
 
+    @Test
+    fun `dive --ci names the platform with its variant`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedIndex(REPO, "1", listOf(Platform("linux", "arm", "v6"), Platform("linux", "arm", "v7")))
+
+            val out = ByteArrayOutputStream()
+            val prev = System.out
+            try {
+                System.setOut(PrintStream(out, true, Charsets.UTF_8))
+                DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+                    .parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v7", "${registry.authority}/$REPO:1"))
+            } finally {
+                System.setOut(prev)
+            }
+
+            out.toString(Charsets.UTF_8) shouldContain "(linux/arm/v7)"
+        }
+    }
+
     private fun tar(vararg files: Pair<String, String>): ByteArray = ByteArrayOutputStream().also { out ->
         TarArchiveOutputStream(out).use { tar ->
             for ((name, content) in files) {

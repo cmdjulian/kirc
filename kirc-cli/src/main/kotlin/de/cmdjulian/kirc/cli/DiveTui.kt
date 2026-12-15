@@ -1566,7 +1566,8 @@ private fun style(textStyle: TextStyle, text: String, terminal: Terminal): Strin
 
 private fun commandText(layer: AnalyzedLayer): String = sanitizeForTerminal(layer.command, whitespaceAsSpace = true)
 
-private fun platformText(analysis: DiveAnalysis): String = sanitizeForTerminal("${analysis.os}/${analysis.architecture}")
+private fun platformText(analysis: DiveAnalysis): String =
+    sanitizeForTerminal(platformText(analysis.os, analysis.architecture, analysis.variant))
 
 private fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
 

@@ -4,7 +4,6 @@ import com.github.ajalt.clikt.command.parse
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
-import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ManifestResponse
@@ -20,7 +19,6 @@ import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Path
-import java.util.zip.GZIPOutputStream
 
 class InspectCommandTest {
     @Test
@@ -59,7 +57,7 @@ class InspectCommandTest {
     fun `inspect --raw of a multi-platform tag prints the index that --digest names, and the platform manifest with --platform`(): Unit =
         runBlocking {
             MockRegistry().use { registry ->
-                val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+                val (index, manifests) = registry.seedIndex("app", "v1", listOf(AMD64, ARM64))
                 val image = "${registry.authority}/app:v1"
 
                 val digest = captureStdout { InspectCommand().parse(listOf("--digest", "--insecure", image)) }
@@ -75,7 +73,7 @@ class InspectCommandTest {
     @Test
     fun `inspect --referrers --platform lists the referrers of that platform's manifest`(): Unit = runBlocking {
         MockRegistry().use { registry ->
-            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val (index, manifests) = registry.seedIndex("app", "v1", listOf(AMD64, ARM64))
             val arm = manifests.getValue(ARM64)
             val sbom =
                 Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry)), 1, artifactType = "application/spdx+json")
@@ -95,7 +93,7 @@ class InspectCommandTest {
     @Test
     fun `inspect shows the SBOMs attached to an image as OCI referrers`(): Unit = runBlocking {
         MockRegistry().use { registry ->
-            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val (index, manifests) = registry.seedIndex("app", "v1", listOf(AMD64, ARM64))
             val onIndex =
                 Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry)), 1, artifactType = "application/spdx+json")
             referrersTag(registry, index, onIndex)
@@ -120,7 +118,7 @@ class InspectCommandTest {
     @Test
     fun `inspect of a multi-platform archive reports the index like inspect of the registry image`(@TempDir dir: Path): Unit = runBlocking {
         MockRegistry().use { registry ->
-            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val (index, manifests) = registry.seedIndex("app", "v1", listOf(AMD64, ARM64))
             val archive = dir.resolve("multi.tar").toString()
             captureStdout { CopyCommand().parse(listOf("-q", "--all", "--src-insecure", "${registry.authority}/app:v1", archive)) }
 
@@ -138,6 +136,19 @@ class InspectCommandTest {
             val rich = captureStdout { InspectCommand().parse(listOf("--platform", "linux/arm64", archive)) }
             rich shouldContain manifests.getValue(AMD64).toString()
             rich shouldContain manifests.getValue(ARM64).toString()
+        }
+    }
+
+    @Test
+    fun `inspect names the platform with its variant`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedIndex("app", "v1", listOf(Platform("linux", "arm", "v6"), Platform("linux", "arm", "v7")))
+            val image = "${registry.authority}/app:v1"
+
+            val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm/v7", image)) }
+            plain shouldContain "Platform: linux/arm/v7 (selected via --platform)"
+            val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "--platform", "linux/arm/v7", image)) }
+            rich shouldContain "linux/arm/v7 (selected via --platform)"
         }
     }
 
@@ -162,37 +173,6 @@ class InspectCommandTest {
             layers = listOf(Descriptor("application/spdx+json", registry.putBlob("app", sbom), sbom.size.toLong())),
         ).encode()
         return registry.putManifest("app", MediaTypes.OCI_MANIFEST, manifest)
-    }
-
-    /**
-     * Pushes one single-layer image per platform of [platforms] and an index of them as [repo]:[tag]; returns the index
-     * digest and the manifest digest of each platform.
-     */
-    private fun seedIndex(
-        registry: MockRegistry,
-        repo: String,
-        tag: String,
-        platforms: List<Platform>,
-    ): Pair<Digest, Map<Platform, Digest>> {
-        val descriptors = platforms.associateWith { platform ->
-            val layer = ByteArrayOutputStream().also { raw ->
-                GZIPOutputStream(raw).use { it.write("layer-$platform".encodeToByteArray()) }
-            }.toByteArray()
-            val config = ImageConfig(architecture = platform.architecture, os = platform.os, variant = platform.variant).encode()
-            val manifest = ImageManifest(
-                mediaType = MediaTypes.OCI_MANIFEST,
-                config = Descriptor(MediaTypes.OCI_CONFIG, registry.putBlob(repo, config), config.size.toLong()),
-                layers = listOf(Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, registry.putBlob(repo, layer), layer.size.toLong())),
-            ).encode()
-            Descriptor(
-                MediaTypes.OCI_MANIFEST,
-                registry.putManifest(repo, MediaTypes.OCI_MANIFEST, manifest),
-                manifest.size.toLong(),
-                platform = platform,
-            )
-        }
-        val index = ImageIndex(MediaTypes.OCI_INDEX, descriptors.values.toList()).encode()
-        return registry.putManifest(repo, MediaTypes.OCI_INDEX, index, tag) to descriptors.mapValues { it.value.digest }
     }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {

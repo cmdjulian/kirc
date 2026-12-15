@@ -48,6 +48,7 @@ internal data class InspectViewData(
     val configSizeBytes: Long,
     val architecture: String,
     val os: String,
+    val variant: String? = null,
     val platformSelection: String,
     val created: String,
     val totalSizeBytes: Long,
@@ -145,7 +146,7 @@ internal object CliTables {
                 row(gray("Kind"), yellow(kindText))
                 row(gray("Digest"), data.digest)
                 row(gray("Media Type"), data.mediaType)
-                row(gray("Platform"), "${data.os}/${data.architecture} ${gray("(${data.platformSelection})")}")
+                row(gray("Platform"), "${platformText(data.os, data.architecture, data.variant)} ${gray("(${data.platformSelection})")}")
                 val baseName = data.ociMeta("org.opencontainers.image.base.name")
                 val baseDigest = data.ociMeta("org.opencontainers.image.base.digest")
                 if (baseName != null || baseDigest != null) {
@@ -234,7 +235,7 @@ internal object CliTables {
         emit("Reference: ${data.reference}")
         emit("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
         emit("Digest: ${data.digest}")
-        emit("Platform: ${data.os}/${data.architecture} (${data.platformSelection})")
+        emit("Platform: ${platformText(data.os, data.architecture, data.variant)} (${data.platformSelection})")
         data.ociMeta("org.opencontainers.image.title")?.let { emit("Title: $it") }
         data.ociMeta("org.opencontainers.image.description")?.let { emit("Description: $it") }
         data.ociMeta("org.opencontainers.image.version")?.let { emit("Version: $it") }
@@ -692,6 +693,10 @@ internal object CliTables {
     }
 }
 
+/** A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ. */
+internal fun platformText(os: String, architecture: String, variant: String?): String =
+    "$os/$architecture" + variant?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+
 /** The width the `COLUMNS` environment variable of [env] sets, `null` if it is unset or not a positive number. */
 internal fun columnsWidth(env: (String) -> String?): Int? = env("COLUMNS")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
@@ -752,6 +757,7 @@ private fun InspectViewData.sanitizedForTerminal(): InspectViewData = copy(
     configDigest = clean(configDigest),
     architecture = clean(architecture),
     os = clean(os),
+    variant = variant?.let(::clean),
     platformSelection = clean(platformSelection),
     created = clean(created),
     layers = layers.map { it.copy(digest = clean(it.digest), mediaType = clean(it.mediaType)) },

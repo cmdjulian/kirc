@@ -56,6 +56,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The `kirc ls` tables fit the width: short columns (digest, size, layers, counts) keep their full text and long ones
   (tags, repositories, platforms) wrap, so a narrow terminal or a pipe no longer drops the Size and Layers columns or
   cuts names until they are ambiguous; output that is no terminal follows `COLUMNS`
+- `kirc ls`, `inspect` and `dive` name platforms with their variant (`linux/arm/v6`, `linux/arm/v7`), like `--platform`
+  takes them; both used to print as `linux/arm`
 
 ## [2.0.0-RC7]
 
