@@ -25,6 +25,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CancellationException
@@ -41,6 +42,8 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -224,6 +227,23 @@ class MutateCommandTest {
     }
 
     @Test
+    fun `attach prints the subject as a reference`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val image = registry.image(Platform("linux", "amd64"))
+            val (mediaType, bytes) = registry.manifest("app", image.digest.toString()).shouldNotBeNull()
+            registry.putManifest("app", "latest", mediaType, bytes)
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            val output = captureStdout {
+                MutateCommand().parse(listOf("--attach", sbom.toString(), "${registry.authority}/app:latest"))
+            }
+
+            output shouldEndWith " -> ${registry.authority}/app@${image.digest}"
+            output shouldNotContain "Descriptor("
+        }
+    }
+
+    @Test
     fun `a second --platform is rejected naming mutate, whose help offers one platform`(): Unit = runBlocking {
         val error = shouldThrow<UsageError> {
             MutateCommand().parse(listOf("--platform", "linux/amd64", "--platform", "linux/arm64", "-l", "a=b", "localhost:5000/app:1"))
@@ -234,6 +254,18 @@ class MutateCommandTest {
             .context.shouldNotBeNull().command.getFormattedHelp().orEmpty().replace(Regex("\\s+"), " ")
         help shouldNotContain "select multiple"
         help shouldContain "with --attach: the image or index IMAGE points to"
+    }
+
+    private suspend fun captureStdout(block: suspend () -> Unit): String {
+        val buf = ByteArrayOutputStream()
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(buf, true, StandardCharsets.UTF_8))
+            block()
+        } finally {
+            System.setOut(prev)
+        }
+        return buf.toString(StandardCharsets.UTF_8).trim()
     }
 
     /** The subject of the single artifact in the referrers fallback tag of [subject]. */

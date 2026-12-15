@@ -254,7 +254,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
                 ),
             )
         } else {
-            println("attached ${pushed.digest} -> $subject")
+            println("attached ${pushed.digest} -> ${dest.repositoryRef.withDigest(subject.digest)}")
         }
     }
 
