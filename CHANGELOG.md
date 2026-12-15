@@ -53,6 +53,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc inspect` of a multi-platform archive reports the index like for the registry image: `--digest`, `--json`
   `Digest` and the view's digest are the index digest, `--raw` prints the index, and the view shows `Kind:
   Multi-platform Index` with its entries. It used to report the selected platform manifest as a single image
+- The `kirc ls` tables fit the width: short columns (digest, size, layers, counts) keep their full text and long ones
+  (tags, repositories, platforms) wrap, so a narrow terminal or a pipe no longer drops the Size and Layers columns or
+  cuts names until they are ambiguous; output that is no terminal follows `COLUMNS`
 
 ## [2.0.0-RC7]
 
