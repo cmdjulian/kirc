@@ -386,7 +386,8 @@ internal class KircTools(
     ) { args, _ ->
         val receipt =
             tagImage(TagRequest(args.requiredString("image"), args.requiredString("newTag"), args.access(), args.boolean("dryRun")))
-        val summary = if (receipt.dryRun) "would tag ${receipt.source} as ${receipt.destination}" else "${receipt.destination}@${receipt.digest}"
+        val summary =
+            if (receipt.dryRun) "would tag ${receipt.source} as ${receipt.destination}" else "${receipt.destination}@${receipt.digest}"
         ToolOutcome(summary, encode(TagOutput.serializer(), receipt))
     }
 

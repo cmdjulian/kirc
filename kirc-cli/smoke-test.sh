@@ -304,5 +304,49 @@ expect '"action": "remove"' "$work/skill-uninstall.json"
 [ -e "$skill_home/.claude/skills/kirc" ] && fail "skill uninstall left ~/.claude/skills/kirc"
 [ -e "$skill_home/.agents/skills/kirc" ] && fail "skill uninstall left ~/.agents/skills/kirc"
 
+step "mcp (stdio JSON-RPC round trip, --read-only)"
+expect "mcp" "$work/help.txt"
+# waits until the server answered request $2 in $1, so stdin stays open until then: EOF ends the session
+mcp_wait() {
+  local _
+  for _ in $(seq 1 600); do grep -q "\"id\":$2[,}]" "$1" 2> /dev/null && return 0; sleep 0.1; done
+  cat "$1" "$1.err" >&2
+  fail "no MCP response to request $2 in $1"
+}
+# mcp_session <out> <tools/call params or ""> <kirc mcp options...>: initialize, initialized, tools/list and one call
+mcp_session() {
+  local out=$1 call=$2 last=2; shift 2
+  [ -n "$call" ] && last=3
+  : > "$out"
+  {
+    echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+    mcp_wait "$out" 1
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    [ -n "$call" ] && echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":'"$call"'}'
+    mcp_wait "$out" "$last"
+  } | "$kirc" mcp "$@" > "$out" 2> "$out.err"
+  # stdout is the protocol channel: every line is a JSON-RPC message, nothing else
+  if grep -qvE '^\{.*"jsonrpc":"2\.0".*\}$' "$out"; then
+    grep -vE '^\{.*"jsonrpc":"2\.0".*\}$' "$out" >&2
+    fail "kirc mcp wrote a line to stdout that is not JSON-RPC"
+  fi
+  no_jdk_warnings "kirc mcp" "$out.err"
+}
+mcp_session "$work/mcp.jsonl" '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"},"_meta":{"progressToken":"smoke"}}'
+expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
+expect '"name":"copy"' "$work/mcp.jsonl"
+expect '"name":"delete"' "$work/mcp.jsonl"
+expect '"readOnlyHint":true' "$work/mcp.jsonl"
+expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
+grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
+grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
+mcp_session "$work/mcp-ro.jsonl" "" --read-only
+expect '"name":"inspect"' "$work/mcp-ro.jsonl"
+expect '"name":"dive"' "$work/mcp-ro.jsonl"
+for destructive in copy sync tag delete mutate index_create; do
+  grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
+done
+
 echo
 echo "smoke test passed: $kirc"

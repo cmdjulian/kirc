@@ -1,0 +1,120 @@
+package de.cmdjulian.kirc.cli.service
+
+import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.model.Registry
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import io.kotest.matchers.types.shouldBeInstanceOf
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.IOException
+import java.nio.file.AccessDeniedException
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
+import java.nio.file.Path
+
+class ServiceHelpersTest {
+    @Test
+    fun `platforms are split on commas and parsed`() {
+        splitPlatforms(listOf("linux/amd64, linux/arm64", " ", "linux/arm/v7")) shouldBe
+            listOf("linux/amd64", "linux/arm64", "linux/arm/v7")
+        parsePlatform("linux/arm64").architecture shouldBe "arm64"
+        shouldThrow<InvalidRequestException> { parsePlatform("nope") }.message shouldBe "invalid platform: nope"
+    }
+
+    @Test
+    fun `the platform filter takes all, none, one or several platforms`() {
+        val _ = platformFilter(emptyList(), all = true)
+        shouldThrow<InvalidRequestException> { platformFilter(listOf("linux/amd64"), all = true) }
+            .message shouldContain "exclude each other"
+        val _ = platformFilter(emptyList())
+        val _ = platformFilter(listOf("linux/amd64"))
+        val _ = platformFilter(listOf("linux/amd64", "linux/arm64"))
+        shouldThrow<InvalidRequestException> { platformFilter(listOf("bad")) }
+    }
+
+    @Test
+    fun `a single platform is optional and never more than one`() {
+        singlePlatform(emptyList(), "mutate").shouldBeNull()
+        singlePlatform(listOf("linux/amd64"), "mutate")?.os shouldBe "linux"
+        shouldThrow<InvalidRequestException> { singlePlatform(listOf("linux/amd64", "linux/arm64"), "mutate") }
+            .message shouldBe "mutate accepts at most one --platform"
+        shouldThrow<InvalidRequestException> { singlePlatform(listOf("linux/amd64", "linux/arm64"), null) }
+            .message shouldBe "this command accepts at most one --platform"
+    }
+
+    @Test
+    fun `failures are described as the structured errors of --json`() {
+        describeFailure(NoSuchFileException("/x"))?.error shouldBe "file_not_found"
+        describeFailure(AccessDeniedException("/x"))?.message shouldBe "permission denied: /x"
+        describeFailure(IOException("broken"))?.message shouldBe "I/O error: broken"
+        describeFailure(InvalidRequestException("bad"))?.let {
+            it.error shouldBe "usage_error"
+            it.exitCode shouldBe 2
+        }
+        describeFailure(OperationFailedException("too big\nhint: use a filter", exitCode = 3)) shouldBe
+            OperationFailure("execution_error", "too big", "use a filter", 3)
+        describeFailure(InterruptedException())?.exitCode shouldBe INTERRUPTED_STATUS
+        describeFailure(IllegalStateException("bug")).shouldBeNull()
+    }
+
+    @Test
+    fun `a message without a hint keeps all of it`() {
+        splitMessageAndHint("just a message") shouldBe ("just a message" to null)
+        splitMessageAndHint("a\nhint: b") shouldBe ("a" to "b")
+    }
+
+    @Test
+    fun `auth settings never print a password`() {
+        val settings = AuthSettings(creds = "user:secret", username = "user", password = "secret")
+        settings.toString() shouldNotContain "secret"
+        settings.toString() shouldContain "username=user"
+        settings.isExplicit shouldBe true
+        AuthSettings().isExplicit shouldBe false
+        AuthSettings(noCreds = true).isExplicit shouldBe true
+    }
+
+    @Test
+    fun `explicit credentials apply to their registry only`(@TempDir dir: Path) {
+        val authfile = dir.resolve("config.json").also { Files.writeString(it, "{}") }
+        val registry = Registry("registry.example.com")
+        val provider = AuthSettings(creds = "user:secret").resolveProvider(authfile, registry)
+        val own = provider.credentials(registry).shouldBeInstanceOf<Credentials.Basic>()
+        own.username shouldBe "user"
+        own.password shouldBe "secret"
+        provider.credentials(Registry("other.example.com")) shouldBe Credentials.Anonymous
+
+        val everywhere = AuthSettings(username = "u").resolveProvider(authfile).credentials(Registry("any.example.com"))
+        everywhere.shouldBeInstanceOf<Credentials.Basic>().password shouldBe ""
+        AuthSettings(creds = "token").resolveProvider(authfile).credentials(registry)
+            .shouldBeInstanceOf<Credentials.Basic>().username shouldBe "token"
+        AuthSettings(noCreds = true, creds = "user:secret").resolveProvider(authfile).credentials(registry) shouldBe
+            Credentials.Anonymous
+    }
+
+    @Test
+    fun `stdio stays usable until a protocol reserves it`(@TempDir dir: Path) {
+        val file = dir.resolve("image.tar")
+        StdioPolicy.checkReadable(Path.of("-"))
+        StdioPolicy.checkWritable(Path.of("-"))
+        StdioPolicy.reservedFor = "TEST"
+        try {
+            shouldThrow<InvalidRequestException> { StdioPolicy.checkReadable(Path.of("-")) }
+                .message shouldContain "stdin carries the TEST protocol"
+            shouldThrow<InvalidRequestException> { StdioPolicy.checkWritable(Path.of("-")) }
+                .message shouldContain "stdout carries the TEST protocol"
+            StdioPolicy.checkReadable(file)
+            StdioPolicy.checkWritable(file)
+        } finally {
+            StdioPolicy.reservedFor = null
+        }
+    }
+
+    @Test
+    fun `the silent progress ignores everything`() {
+        OperationProgress.None.message("nothing")
+    }
+}

@@ -155,6 +155,12 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
                     putManifest(repository, reference, exchange.requestHeaders.getFirst("Content-Type"), bytes)
                     return exchange.send(201, headers = mapOf("Docker-Content-Digest" to Digest.of(bytes).toString()))
                 }
+                if (method == "DELETE") {
+                    val (_, bytes) = manifest(repository, reference) ?: return exchange.send(404)
+                    val digest = Digest.of(bytes)
+                    manifests.entries.removeIf { (key, value) -> key.startsWith("$repository/") && Digest.of(value.second) == digest }
+                    return exchange.send(202)
+                }
                 val (mediaType, bytes) = manifest(repository, reference) ?: return exchange.send(404)
                 val headers = mapOf("Content-Type" to mediaType, "Docker-Content-Digest" to Digest.of(bytes).toString())
                 exchange.send(200, bytes.takeIf { method != "HEAD" }, headers, bytes.size)

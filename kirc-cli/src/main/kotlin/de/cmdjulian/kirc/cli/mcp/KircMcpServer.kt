@@ -74,7 +74,7 @@ internal suspend fun callTool(tool: KircTool, request: CallToolRequest, connecti
     } catch (e: Exception) {
         val failure = describeFailure(e) ?: run {
             // a bug: keep the stack trace on stderr for the user, give the model the message
-            e.printStackTrace(log)
+            log.println(e.stackTraceToString())
             OperationFailure("internal_error", e.message ?: e.toString(), null, 1)
         }
         errorResult(failure)

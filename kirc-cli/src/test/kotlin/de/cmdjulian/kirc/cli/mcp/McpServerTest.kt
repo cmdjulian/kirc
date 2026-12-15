@@ -181,6 +181,63 @@ class McpServerTest {
     }
 
     @Test
+    fun `sync, mutate, index_create and delete change the registry`() {
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "1", Platform("linux", "amd64"))
+            registry.tagImage("app", "arm", Platform("linux", "arm64"))
+            val app = "${registry.authority}/app"
+            client().use { client ->
+                val synced = client.callTool(
+                    "sync",
+                    args {
+                        put("source", app)
+                        put("destination", "${registry.authority}/mirror")
+                        put("all", true)
+                    },
+                    progressToken = "sync",
+                )
+                withClue(synced.text) { synced.isError.shouldBeFalse() }
+                synced.structured.getValue("tags").jsonArray.size shouldBe 2
+                synced.text shouldContain "synced 2 tags"
+                registry.manifest("mirror", "1").shouldNotBeNull()
+                registry.manifest("mirror", "arm").shouldNotBeNull()
+
+                val mutated = client.callTool(
+                    "mutate",
+                    args {
+                        put("image", "$app:1")
+                        put("tag", "$app:labelled")
+                        putJsonArray("labels") { add(JsonPrimitive("org.example=yes")) }
+                    },
+                )
+                withClue(mutated.text) { mutated.isError.shouldBeFalse() }
+                mutated.structured.str("digest") shouldStartWith "sha256:"
+                registry.manifest("app", "labelled").shouldNotBeNull()
+
+                val index = client.callTool(
+                    "index_create",
+                    args {
+                        put("destination", "$app:multi")
+                        putJsonArray("sources") {
+                            add(JsonPrimitive("$app:1"))
+                            add(JsonPrimitive("$app:arm"))
+                        }
+                    },
+                )
+                withClue(index.text) { index.isError.shouldBeFalse() }
+                index.structured.str("manifestsCount") shouldBe "2"
+                registry.manifest("app", "multi").shouldNotBeNull()
+
+                val deleted = client.callTool("delete", args { put("target", "${registry.authority}/mirror:arm") })
+                withClue(deleted.text) { deleted.isError.shouldBeFalse() }
+                deleted.structured.str("deleted") shouldBe "true"
+                registry.manifest("mirror", "arm").shouldBeNull()
+                registry.manifest("mirror", "1").shouldNotBeNull()
+            }
+        }
+    }
+
+    @Test
     fun `dry runs of the write tools validate without changing anything`(@TempDir dir: Path) {
         client().use { client ->
             val copy =
@@ -390,7 +447,8 @@ class McpServerTest {
             val configDigest = blob(config)
             val manifest = (
                 """{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",""" +
-                    """"config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"$configDigest","size":${config.size}},""" +
+                    """"config":{"mediaType":"application/vnd.oci.image.config.v1+json",""" +
+                    """"digest":"$configDigest","size":${config.size}},""" +
                     """"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"$layerDigest","size":${layer.size}}]}"""
                 ).encodeToByteArray()
             val manifestDigest = blob(manifest)

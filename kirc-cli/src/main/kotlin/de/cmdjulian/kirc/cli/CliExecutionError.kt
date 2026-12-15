@@ -13,6 +13,7 @@ internal class CliExecutionError(message: String, statusCode: Int = 1) :
  * an [InvalidRequestException] as a [UsageError] (usage help, exit code 2), an [OperationFailedException] as a
  * [CliExecutionError].
  */
+@Suppress("SwallowedException") // the Clikt errors carry no cause; the message is all the service failure says
 internal inline fun <T> usageErrors(block: () -> T): T = try {
     block()
 } catch (e: InvalidRequestException) {
