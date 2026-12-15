@@ -24,19 +24,23 @@ import kotlin.concurrent.withLock
  * must never change, or the digests of every layer kirc compresses change with it. An input of one block is
  * compressed on the calling thread and is byte for byte what `GZIPOutputStream` writes at level 6.
  *
- * At most [window] blocks are in flight, so memory stays bounded (about 2 x 128 KiB per block). [write] waits for the
- * oldest block only when the window is full; an interrupt while waiting aborts the stream and throws
+ * At most [window] blocks are in flight, so memory stays bounded (about 2 x 128 KiB per block): two per core, at most
+ * [MAX_WINDOW], and at most one per [HEAP_PER_BLOCK] of the maximum heap, so a small heap (e.g. 48 MiB) is not filled
+ * with blocks that outlive young collections. [write] waits for the oldest block only when the window is full; an interrupt while waiting aborts the stream and throws
  * `InterruptedException`. [abort] (also called on any failure) stops the blocks in flight without waiting for them
  * and frees every `Deflater`. Not thread-safe, like any `OutputStream`.
  */
-internal class ParallelGzipOutputStream(private val output: OutputStream, parallelism: Int = Runtime.getRuntime().availableProcessors()) :
-    OutputStream() {
+internal class ParallelGzipOutputStream(
+    private val output: OutputStream,
+    parallelism: Int = Runtime.getRuntime().availableProcessors(),
+    maxHeap: Long = Runtime.getRuntime().maxMemory(),
+) : OutputStream() {
     init {
         require(parallelism > 0) { "parallelism must be positive" }
     }
 
     /** The most blocks compressed or waiting to be written at once. */
-    private val window = (2 * parallelism).coerceAtMost(MAX_WINDOW)
+    internal val window: Int = minOf(2L * parallelism, MAX_WINDOW.toLong(), maxHeap / HEAP_PER_BLOCK).toInt().coerceAtLeast(MIN_WINDOW)
 
     /** Blocks submitted and not yet written to [output], oldest first. */
     private val pending = ArrayDeque<Pending>()
@@ -238,7 +242,11 @@ internal class ParallelGzipOutputStream(private val output: OutputStream, parall
         const val BLOCK_SIZE = 128 * 1024
         const val DICTIONARY_SIZE = 32 * 1024
         const val LEVEL = 6
-        const val MAX_WINDOW = 64
+        const val MAX_WINDOW = 32
+        const val MIN_WINDOW = 2
+
+        /** The maximum heap per block in flight. */
+        const val HEAP_PER_BLOCK: Long = 8L shl 20
         private const val TRAILER_SIZE = 8
 
         /** The gzip header `GZIPOutputStream` writes: deflate, no flags, modification time 0, no extra flags, OS 255. */

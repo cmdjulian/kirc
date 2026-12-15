@@ -167,6 +167,18 @@ class ParallelGzipOutputStreamTest {
     }
 
     @Test
+    fun `the window is two blocks per core, bounded by the heap`() {
+        fun window(parallelism: Int, heap: Long) = ParallelGzipOutputStream(ByteArrayOutputStream(), parallelism, heap).window
+        val big = 4L shl 30
+        window(4, big) shouldBe 8
+        window(16, big) shouldBe 32
+        window(64, big) shouldBe ParallelGzipOutputStream.MAX_WINDOW
+        window(16, 48L shl 20) shouldBe 6
+        window(16, 4L shl 20) shouldBe ParallelGzipOutputStream.MIN_WINDOW
+        window(1, big) shouldBe 2
+    }
+
+    @Test
     fun `an invalid parallelism is rejected`() {
         shouldThrow<IllegalArgumentException> { ParallelGzipOutputStream(ByteArrayOutputStream(), parallelism = 0) }
     }
