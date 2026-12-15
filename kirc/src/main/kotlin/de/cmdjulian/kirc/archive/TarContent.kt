@@ -11,11 +11,9 @@ import org.apache.commons.compress.archivers.tar.TarUtils
 import java.io.BufferedInputStream
 import java.io.ByteArrayInputStream
 import java.io.Closeable
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
-import java.nio.channels.Channels
 import java.nio.channels.ClosedByInterruptException
 import java.nio.channels.FileChannel
 import java.nio.file.Files
@@ -92,6 +90,11 @@ internal class TarContent private constructor(
     /** The number of passes started over a compressed archive, the first one (indexing) included; for tests. */
     @Volatile
     var passCount: Int = 0
+        private set
+
+    /** The bytes read from the file to index an uncompressed tar; for tests. */
+    @Volatile
+    var indexedBytes: Long = 0
         private set
 
     /** Whether entries are read at their offset (an uncompressed tar), so in any order and in parallel. */
@@ -213,16 +216,19 @@ internal class TarContent private constructor(
     private fun indexRandomAccess() {
         val fileSize = Files.size(file)
         FileChannel.open(file, StandardOpenOption.READ).use { channel ->
-            // the file position is counted below the tar stream: its own bytesRead counts the expanded size of sparse
+            // the file position is kept below the tar stream: its own bytesRead counts the expanded size of sparse
             // entries, not the bytes they take in the file
-            val raw = CountingStream(BufferedInputStream(Channels.newInputStream(channel), Compression.BUFFER_SIZE))
-            BoundedTarInputStream(raw).use { tar ->
+            val raw = SeekingStream(channel, fileSize)
+            BoundedTarInputStream(raw, raw).use { tar ->
                 var ordinal = 0
                 while (true) {
                     val entry = tar.nextEntry ?: break
-                    indexRandomAccessEntry(tar, entry, raw.count, fileSize, ordinal)
+                    indexRandomAccessEntry(tar, entry, raw.position, fileSize, ordinal)
+                    // the rest of the entry's data and its padding are skipped by moving the position, not read
+                    raw.discard = true
                     ordinal++
                 }
+                indexedBytes = raw.bytesRead
             }
         }
     }
@@ -455,10 +461,15 @@ internal class TarContent private constructor(
      * at most [MAX_METADATA_HEADERS] bytes, as the names are kept for every entry and global PAX headers for the rest of
      * the stream.
      */
-    private inner class BoundedTarInputStream(input: InputStream) : TarArchiveInputStream(input) {
+    private inner class BoundedTarInputStream(input: InputStream, private val seeking: SeekingStream? = null) :
+        TarArchiveInputStream(input) {
         private var metadataBytes = 0L
 
-        override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
+        override fun readRecord(): ByteArray? {
+            // a header is read for real: what is skipped before it (entry data, padding) is not
+            seeking?.discard = false
+            return super.readRecord()?.also(::checkMetadataHeader)
+        }
 
         private fun checkMetadataHeader(record: ByteArray) {
             val type = record[TYPE_OFFSET]
@@ -481,16 +492,68 @@ internal class TarContent private constructor(
         }
     }
 
-    /** Counts the bytes read or skipped from [input]. */
-    private class CountingStream(input: InputStream) : FilterInputStream(input) {
-        var count = 0L
+    /**
+     * [channel] (of [size] bytes) read through a buffer from the start, at its [position]. While [discard] is set,
+     * reads move the position without reading the file: commons-compress skips the rest of an entry and its padding
+     * by reading (into a scratch buffer it never looks at), which would otherwise read every byte of the archive. The
+     * end of the file ends a discarding read just like a real one, so a cut archive is still noticed.
+     */
+    private class SeekingStream(private val channel: FileChannel, private val size: Long) : InputStream() {
+        private val buffer = ByteArray(Compression.BUFFER_SIZE)
+
+        /** The file position of `buffer[0]`. */
+        private var bufferStart = 0L
+        private var bufferEnd = 0
+        private var bufferPosition = 0
+
+        /** Whether reads skip instead of reading. */
+        var discard = false
+
+        /** The bytes read from [channel]. */
+        var bytesRead = 0L
             private set
 
-        override fun read(): Int = super.read().also { if (it >= 0) count++ }
+        /** The file position of the next byte. */
+        val position: Long get() = bufferStart + bufferPosition
 
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
+        override fun read(): Int {
+            val one = ByteArray(1)
+            return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xff
+        }
 
-        override fun skip(n: Long): Long = super.skip(n).also { count += it }
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (discard) return skipBy(len)
+            if (bufferPosition == bufferEnd && !fill()) return -1
+            val n = minOf(len, bufferEnd - bufferPosition)
+            System.arraycopy(buffer, bufferPosition, b, off, n)
+            bufferPosition += n
+            return n
+        }
+
+        private fun skipBy(len: Int): Int {
+            val n = minOf(len.toLong(), size - position).toInt()
+            if (n <= 0) return -1
+            if (n <= bufferEnd - bufferPosition) {
+                bufferPosition += n
+            } else {
+                bufferStart = position + n
+                bufferEnd = 0
+                bufferPosition = 0
+            }
+            return n
+        }
+
+        private fun fill(): Boolean {
+            bufferStart = position
+            bufferEnd = 0
+            bufferPosition = 0
+            val n = channel.read(ByteBuffer.wrap(buffer), bufferStart)
+            if (n <= 0) return false
+            bytesRead += n
+            bufferEnd = n
+            return true
+        }
 
         override fun markSupported(): Boolean = false
     }
