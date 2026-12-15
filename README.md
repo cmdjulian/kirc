@@ -21,7 +21,7 @@ kirc dive postgres:17
 
 - **One binary instead of four:** `kirc` replaces `skopeo`, `crane`, `dive`, and most of `oras` — inspect, copy, sync, tag, mutate, and explore images in a ~48 MB native executable (no JVM, no daemon).
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
-- **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and a [`SKILL.md`](docs/SKILL.md) for LLMs and CI pipelines.
+- **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and an agent skill (`kirc skill install`) for LLMs and CI pipelines.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
 - **GraalVM native-image ready:** zero reflection or reachability metadata needed.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
@@ -36,7 +36,7 @@ kirc dive postgres:17
 | **Transports** | Registries (`docker://`), OCI layouts (`oci:`), directories (`dir:`), archives (`docker-archive:`, `oci-archive:` in `.tar`, `.tar.gz`, `.tar.zst`), Docker daemon (`docker-daemon:`), pipes (`-`) |
 | **Auth & Network** | `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, `docker-credential-*` helpers, Anonymous / Basic / Bearer / OAuth `IdentityToken`, mTLS, custom CA, proxies, insecure/HTTP registries |
 | **JVM / Kotlin APIs** | Blocking Kotlin & Java 25+ (`kirc`), Kotlin DSL (`kirc-kotlin`), Kotlin Coroutines (`kirc-coroutines`), Project Reactor (`kirc-reactor`), Testcontainers (`kirc-testing`) |
-| **CLI & Agents** | Interactive `dive` TUI & CI gates (`--ci`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `update`; `--json`, `--dry-run`, `--no-input`, [`docs/SKILL.md`](docs/SKILL.md) |
+| **CLI & Agents** | Interactive `dive` TUI & CI gates (`--ci`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `update`; `--json`, `--dry-run`, `--no-input`, `skill install` |
 
 ---
 
@@ -94,7 +94,7 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 - **`--json`** (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on `stdout` and structured error objects (`error`, `message`, `hint`, `exitCode`) on `stderr`.
 - **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
 - **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` on `SIGINT`, `143` on `SIGTERM`).
-- **Agent skill**: drop [`docs/SKILL.md`](docs/SKILL.md) (or `.agents/skills/kirc/SKILL.md`) into your coding agent setup.
+- **Agent skill**: `kirc skill install` detects your coding agents (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, `.agents/skills`) and installs the [kirc skill](.agents/skills/kirc/SKILL.md) of this kirc version for them, for your user or one project, as one shared copy with symlinks or as copies. Non-interactive: `kirc skill install --all-detected --yes` (or `--agent claude --scope project --mode copy`); `kirc skill uninstall` removes it again.
 
 ### Install
 

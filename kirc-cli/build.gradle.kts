@@ -107,6 +107,16 @@ graalvmNative {
     }
 }
 
+// The agent skill of the CLI. Its one real copy is .agents/skills/kirc/SKILL.md at the repository root, where coding
+// agents working in this repository find it; docs/SKILL.md is a relative git symlink to it. The build copies that real
+// file (never a symlink, so Windows checkouts without core.symlinks build the same) into the resources, where
+// `kirc skill` reads it in the JVM and in the native image (resources.autodetect() includes it).
+// SkillFilesTest fails when the symlink or the embedded copy drifts from it.
+val skillFile = rootProject.layout.projectDirectory.file(".agents/skills/kirc/SKILL.md")
+tasks.named<ProcessResources>("processResources") {
+    from(skillFile) { into("de/cmdjulian/kirc/cli/skill") }
+}
+
 val gitDescribe = providers.exec {
     commandLine("git", "describe", "--tags", "--always")
     isIgnoreExitValue = true
@@ -224,4 +234,9 @@ tasks.test {
     val readme = rootProject.layout.projectDirectory.file("README.md")
     inputs.file(readme).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("readme")
     systemProperty("kirc.readme", readme.asFile.relativeTo(projectDir).path)
+    // SkillFilesTest: the canonical skill and its symlink (a symlink is an input by its target's content, so the link
+    // itself is passed as a path only)
+    inputs.file(skillFile).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("skillFile")
+    systemProperty("kirc.skillFile", skillFile.asFile.relativeTo(projectDir).path)
+    systemProperty("kirc.skillLink", rootProject.file("docs/SKILL.md").relativeTo(projectDir).path)
 }

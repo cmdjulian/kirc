@@ -14,7 +14,7 @@ Always prefer non-interactive, machine-readable flags:
 - `--json` (global `kirc --json <cmd>` or per-subcommand `kirc <cmd> --json`): emits structured JSON on `stdout` and structured JSON error objects on `stderr`. Suppresses progress output.
 - `-q` / `--quiet` (global `kirc -q <cmd>` or per-subcommand): suppresses progress bars and informational output.
 - `--no-input` (global `kirc --no-input <cmd>`): fails fast instead of blocking on interactive prompts (e.g. `login` password/username, `dive` TUI).
-- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
+- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `skill install`, `skill uninstall`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
 
 ## Exit Codes
 
@@ -57,6 +57,8 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc logout <registry\|--all> --json` | Remove stored credentials | `registry`, `all`, `loggedOut` |
 | `kirc update [--check] --json` | Check or install CLI updates | `currentVersion`, `latestVersion`, `updateAvailable`, `updated` |
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
+| `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
+| `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
 
 ## Common Agent Recipes
 
@@ -80,4 +82,7 @@ kirc mutate --json --attach sbom.json --artifact-type application/spdx+json ghcr
 
 # Check image efficiency in CI/automation
 kirc dive --json alpine:3.21
+
+# Install or update this skill for every detected coding agent (one shared copy, symlinked)
+kirc skill install --all-detected --yes
 ```

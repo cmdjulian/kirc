@@ -279,5 +279,30 @@ step "completion"
 step "update help"
 "$kirc" update --help | grep -q -- '--check' || fail "update --help missing --check"
 
+step "skill"
+expect "skill" "$work/help.txt"
+"$kirc" skill show > "$work/skill.md"
+expect '^name: kirc$' "$work/skill.md"
+expect '^  version: "' "$work/skill.md"
+skill_home=$work/skill-home
+mkdir -p "$skill_home/.claude" "$skill_home/.cursor"
+# a fake HOME with Claude Code and Cursor, without the variables that move an agent's directory out of it
+skill() { env -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u COPILOT_HOME -u GEMINI_CLI_HOME -u XDG_CONFIG_HOME HOME="$skill_home" "$kirc" "$@"; }
+expect_code 2 skill --no-input skill install
+skill --no-input skill install --all-detected --scope user --mode symlink --json > "$work/skill-install.json"
+expect '"ok": true' "$work/skill-install.json"
+[ -L "$skill_home/.claude/skills/kirc" ] || fail "skill install did not link ~/.claude/skills/kirc"
+[ -L "$skill_home/.cursor/skills/kirc" ] || fail "skill install did not link ~/.cursor/skills/kirc"
+cmp -s "$skill_home/.claude/skills/kirc/SKILL.md" "$work/skill.md" || fail "installed skill differs from 'kirc skill show'"
+skill --no-input skill install --all-detected --json > "$work/skill-again.json"
+grep -q '"action": "create"' "$work/skill-again.json" && fail "second skill install was not idempotent"
+skill --no-input skill install --agent copilot --mode copy --dry-run > "$work/skill-dry.txt"
+expect "Dry run" "$work/skill-dry.txt"
+[ -e "$skill_home/.copilot/skills/kirc" ] && fail "skill install --dry-run wrote files"
+skill --no-input skill uninstall --json > "$work/skill-uninstall.json"
+expect '"action": "remove"' "$work/skill-uninstall.json"
+[ -e "$skill_home/.claude/skills/kirc" ] && fail "skill uninstall left ~/.claude/skills/kirc"
+[ -e "$skill_home/.agents/skills/kirc" ] && fail "skill uninstall left ~/.agents/skills/kirc"
+
 echo
 echo "smoke test passed: $kirc"

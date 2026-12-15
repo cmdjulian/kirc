@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+
+- `kirc skill install` installs the kirc agent skill (`SKILL.md`, built into the binary and stamped with its version)
+  for the coding agents it detects: Claude Code, OpenAI Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and the
+  shared `.agents/skills`. It asks which agents, user or project scope, and whether to symlink each agent to one shared
+  copy in `.agents/skills/kirc` or copy the skill per agent, then shows the plan and asks for confirmation. Without a
+  terminal it takes `--agent <id>` / `--all-detected`, `--scope user|project`, `--mode symlink|copy`, `--yes`,
+  `--dry-run` and `--json`. Running it again updates the kirc skill and never touches other skills.
+  `kirc skill uninstall` removes only what it installed, `kirc skill show` prints the skill
+- `.agents/skills/kirc/SKILL.md` is the one copy of the agent skill; `docs/SKILL.md` is a symlink to it
+
 ### Changed
 
 - **Breaking:** Pushing an image archive no longer checks each compressed layer against the diff ID in its config
