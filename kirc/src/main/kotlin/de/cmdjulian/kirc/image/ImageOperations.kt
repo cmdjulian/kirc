@@ -543,6 +543,8 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             listener: ProgressListener,
             fetchBlob: (Descriptor, (InputStream) -> Unit) -> Unit,
         ): TransferResult {
+            // a name the layout cannot store fails before the first blob is written, not after the whole transfer
+            (sink as? OciLayoutSink)?.requireStorable(reference)
             val transferred = AtomicLong()
             graph.blobs.forEach { BlobProgress(listener, it, graph.blobs.size).queued() }
             Transfers.run(

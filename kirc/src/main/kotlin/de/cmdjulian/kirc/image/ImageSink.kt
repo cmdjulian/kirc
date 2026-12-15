@@ -44,7 +44,9 @@ public interface ImageSink {
          * [finish] adds the image to `index.json` with the annotations `io.containerd.image.name` (the full
          * reference) and `org.opencontainers.image.ref.name` (the tag), replacing an entry of the same full name. Images
          * of several repositories with the same tag are all kept; their tag alone is then ambiguous, so they are read
-         * back by full name (see [ImageSource.ociLayout]). Pulls
+         * back by full name (see [ImageSource.ociLayout]). A reference whose full name reads back as another image
+         * (a single-label registry such as `registry/team/app:1`, see [ImageReference]) is refused with an
+         * [IllegalArgumentException] before a pull or copy writes anything. Pulls
          * into the same directory may run concurrently within one JVM; other processes must not write it meanwhile.
          */
         @JvmStatic

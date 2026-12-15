@@ -81,6 +81,26 @@ class UnparseableNameTest {
     }
 
     @Test
+    fun `a copy into an OCI layout refuses such a name before it writes anything`(@TempDir dir: Path) {
+        // W65: the name was checked only in finish, after every blob had been written into the layout
+        val layout = dir.resolve("layout")
+
+        shouldThrow<IllegalArgumentException> { ImageOperations.copy(image.source(), layout, inCluster) }
+
+        layout.shouldNotExist()
+    }
+
+    @Test
+    fun `an OCI layout keeps a Docker Hub name whose repository starts like a registry`(@TempDir dir: Path) {
+        // W65: the layout stores only the full name, which reads back, but its short form was required to read back too
+        val hub = ImageReference.parse("docker.io/localhost/app:1")
+
+        ImageOperations.copy(image.source(), dir, hub)
+
+        ImageSource.ociLayout(dir, hub.toString()).root().digest shouldBe image.digest
+    }
+
+    @Test
     fun `the refusal of a Docker Hub repository that starts like a registry names its cause`() {
         // W67: the message read "localhost/app:1 reads back as localhost/app:1" and told to name the registry
         val hub = ImageReference.parse("docker.io/localhost/app:1")

@@ -193,8 +193,14 @@ internal class OciLayoutSink(private val directory: Path) : ImageSink {
         OciLayout.writeAtomically(path) { it.write(bytes) }
     }
 
+    /**
+     * Throws [IllegalArgumentException] unless [reference] can be stored by name; checked before a pull or copy
+     * writes anything, and again by [finish].
+     */
+    fun requireStorable(reference: ImageReference) = reference.requireSavableFullName()
+
     override fun finish(reference: ImageReference, root: Descriptor) {
-        reference.requireSavableName()
+        requireStorable(reference)
         createLayout()
         withDirectoryLock(directory) {
             val indexFile = directory.resolve(OciLayout.INDEX_FILE)
