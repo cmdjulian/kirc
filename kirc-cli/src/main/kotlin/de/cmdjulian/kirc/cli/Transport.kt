@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.image.ArchiveFormat
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
+import java.io.BufferedInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -92,20 +93,73 @@ private val TRANSPORT_TYPOS: Map<String, String> = mapOf(
 
 /** The names of image archives; [CopyCommand] picks the compression of a destination by the same suffixes. */
 private val ARCHIVE_EXTENSIONS =
-    listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.zstd", ".tzst", ".tar.bz2", ".tbz2", ".tbz")
+    listOf(".tar", ".tar.gz", ".tgz", ".tar.zst", ".tar.zstd", ".tzst", ".tar.bz2", ".tbz2", ".tbz", ".tar.xz", ".txz")
 
 private val BZIP2_EXTENSIONS = listOf(".bz2", ".tbz2", ".tbz")
 
+private val XZ_EXTENSIONS = listOf(".xz", ".txz")
+
 /**
- * kirc can only write uncompressed, gzip or zstd archives. A destination named like a bzip2 archive would otherwise be
- * written as a plain tar under a misleading name, so it is rejected up front.
+ * kirc can only write uncompressed, gzip or zstd archives. A destination named like a bzip2 or xz archive would
+ * otherwise be written as a plain tar under a misleading name, so it is rejected up front.
  */
 private fun rejectUnsupportedCompression(location: ImageLocation) {
     val path = (location as? ImageLocation.Archive)?.path ?: return
     val lower = path.toString().lowercase()
-    if (BZIP2_EXTENSIONS.any { lower.endsWith(it) }) {
-        throw UsageError("bzip2 is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
+    val compression = when {
+        BZIP2_EXTENSIONS.any { lower.endsWith(it) } -> "bzip2"
+        XZ_EXTENSIONS.any { lower.endsWith(it) } -> "xz"
+        else -> return
     }
+    throw UsageError("$compression is not supported for archive destination $path, use .tar, .tar.gz or .tar.zst")
+}
+
+/** The magic bytes of an xz stream. */
+private val XZ_MAGIC = byteArrayOf(0xfd.toByte(), '7'.code.toByte(), 'z'.code.toByte(), 'X'.code.toByte(), 'Z'.code.toByte(), 0)
+
+/** `BZh`, the block size `1`-`9`, and the magic of the first block (the BCD digits of pi). */
+private val BZIP2_BLOCK_MAGIC = byteArrayOf(0x31, 0x41, 0x59, 0x26, 0x53, 0x59)
+
+private const val ARCHIVE_MAGIC_SIZE = 10
+
+private fun unsupportedCompression(head: ByteArray): String? = when {
+    head.size >= XZ_MAGIC.size && head.copyOf(XZ_MAGIC.size).contentEquals(XZ_MAGIC) -> "xz"
+
+    head.size >= ARCHIVE_MAGIC_SIZE && head[0] == 'B'.code.toByte() && head[1] == 'Z'.code.toByte() &&
+        head[2] == 'h'.code.toByte() && head[3] in '1'.code.toByte()..'9'.code.toByte() &&
+        head.copyOfRange(4, ARCHIVE_MAGIC_SIZE).contentEquals(BZIP2_BLOCK_MAGIC) -> "bzip2"
+
+    else -> null
+}
+
+/**
+ * Throws when [head], the first bytes of the archive [path], is the start of an xz or bzip2 stream: kirc reads only
+ * uncompressed, gzip and zstd archives, and would otherwise report such an archive as a corrupt tar.
+ */
+internal fun rejectUnsupportedArchiveCompression(path: Path, head: ByteArray) {
+    val compression = unsupportedCompression(head) ?: return
+    throw CliExecutionError(
+        "cannot read archive $path: $compression compressed archives are not supported, decompress it first " +
+            "or recompress it with gzip or zstd",
+    )
+}
+
+/** [path] after [rejectUnsupportedArchiveCompression] checked its first bytes. */
+internal fun checkedArchiveFile(path: Path): Path {
+    if (Files.isRegularFile(path)) {
+        rejectUnsupportedArchiveCompression(path, Files.newInputStream(path).use { it.readNBytes(ARCHIVE_MAGIC_SIZE) })
+    }
+    return path
+}
+
+/** [input], the archive [path] read once, after [rejectUnsupportedArchiveCompression] checked its first bytes. */
+internal fun checkedArchiveStream(path: Path, input: InputStream): InputStream {
+    val buffered = BufferedInputStream(input)
+    buffered.mark(ARCHIVE_MAGIC_SIZE)
+    val head = buffered.readNBytes(ARCHIVE_MAGIC_SIZE)
+    buffered.reset()
+    rejectUnsupportedArchiveCompression(path, head)
+    return buffered
 }
 
 /** Windows drive prefix such as `C:\` or `D:/`; never valid in an image reference because of the separator after the colon. */
@@ -258,7 +312,11 @@ internal fun isOnePassPath(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
  * ends even a read that waits for a stalled producer, and the command deletes its spool file at once.
  */
 internal inline fun <T> openArchive(path: Path, fromStream: (InputStream) -> T, fromFile: (Path) -> T): T = when {
-    path == STDIN_STDOUT_PATH -> readingInterruptibly(System.`in`, closeSource = false).use(fromStream)
-    isOnePassPath(path) -> readingInterruptibly(Files.newInputStream(path), closeSource = true).use(fromStream)
-    else -> fromFile(path)
+    path == STDIN_STDOUT_PATH -> readingInterruptibly(System.`in`, closeSource = false).use { fromStream(checkedArchiveStream(path, it)) }
+
+    isOnePassPath(path) -> readingInterruptibly(Files.newInputStream(path), closeSource = true).use {
+        fromStream(checkedArchiveStream(path, it))
+    }
+
+    else -> fromFile(checkedArchiveFile(path))
 }

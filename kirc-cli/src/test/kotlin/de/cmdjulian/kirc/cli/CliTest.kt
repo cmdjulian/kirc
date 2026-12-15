@@ -155,6 +155,30 @@ class CliTest {
     }
 
     @Test
+    fun `xz archive names are archives, rejected as destinations instead of read as Docker Hub references`(@TempDir dir: Path) {
+        for (name in listOf("out.tar.xz", "out.txz", "backup/OUT.TAR.XZ", "archive:out.tar.xz")) {
+            shouldThrow<UsageError> { parseImageLocation(name, isDestination = true) }.message shouldContain "xz is not supported"
+        }
+        shouldThrow<UsageError> { parseImageLocation("missing.tar.xz") }.message shouldContain "local archive or path not found"
+        val existing = Files.write(dir.resolve("image.txz"), XZ_MAGIC)
+        parseImageLocation(existing.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe existing
+    }
+
+    @Test
+    fun `an xz or bzip2 compressed source archive is reported as not supported, not as a corrupt tar`(@TempDir dir: Path) {
+        val xz = Files.write(dir.resolve("image.tar.xz"), XZ_MAGIC + ByteArray(64))
+        val bzip2 = Files.write(dir.resolve("image.tar"), "BZh91AY&SY".toByteArray() + ByteArray(64))
+        for ((archive, compression) in listOf(xz to "xz", bzip2 to "bzip2")) {
+            shouldThrow<CliExecutionError> {
+                openArchive(archive, { "streamed" }, { "by path" })
+            }.message shouldContain "$compression compressed archives are not supported"
+        }
+
+        val plain = Files.write(dir.resolve("plain.tar"), ByteArray(64))
+        openArchive(plain, { "streamed" }, { "by path" }) shouldBe "by path"
+    }
+
+    @Test
     fun `parseImageLocation suggests fixes for transport typos and missing local tar paths`() {
         shouldThrow<UsageError> {
             parseImageLocation("archieve:backend.tar")
@@ -526,5 +550,9 @@ class CliTest {
 
         val single = Cmd().apply { parse(listOf("--platform", "linux/arm64,")) }
         single.platform.selectedPlatform() shouldBe Platform.parse("linux/arm64")
+    }
+
+    private companion object {
+        val XZ_MAGIC = byteArrayOf(0xfd.toByte(), '7'.code.toByte(), 'z'.code.toByte(), 'X'.code.toByte(), 'Z'.code.toByte(), 0)
     }
 }
