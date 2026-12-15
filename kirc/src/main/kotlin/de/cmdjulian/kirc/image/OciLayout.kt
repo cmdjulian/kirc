@@ -71,13 +71,14 @@ internal object OciLayout {
      * instead: it exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such as
      * `/dev/null`), or one of its links points into `/proc` (`/dev/stdout` → `/proc/self/fd/1`, an open file
      * descriptor). A temporary file would land in `/dev` or `/proc` then and replace the link, pipe or device node.
+     * Link targets are not normalized: a `..` after a linked directory is the OS's to resolve, not to drop lexically.
      */
     fun atomicTarget(target: Path): Path? {
         if (Files.exists(target) && !Files.isRegularFile(target) && !Files.isDirectory(target)) return null
         var file = target
         repeat(MAX_SYMLINK_HOPS) {
             if (!Files.isSymbolicLink(file)) return file
-            file = file.resolveSibling(Files.readSymbolicLink(file)).toAbsolutePath().normalize()
+            file = file.resolveSibling(Files.readSymbolicLink(file)).toAbsolutePath()
             if (file.startsWith(PROC)) return null
         }
         throw FileSystemException(target.toString(), null, "too many levels of symbolic links")
