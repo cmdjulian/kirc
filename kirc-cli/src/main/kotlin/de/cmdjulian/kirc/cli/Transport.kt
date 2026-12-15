@@ -181,8 +181,9 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
         throw UsageError("$raw is neither an OCI layout nor a dir: image (use oci: or dir: explicitly)")
     }
 
-    // a pipe or device, e.g. `kirc dive <(docker save alpine)`: read once, like `-`
-    if (!isDestination && isOnePassPath(candidate)) return ImageLocation.Archive(candidate, null)
+    // a pipe or device, e.g. `kirc dive <(docker save alpine)` or `kirc copy img >(gzip > x.tar.gz)`: read or written
+    // once, like `-`
+    if (isOnePassPath(candidate)) return ImageLocation.Archive(candidate, null)
 
     if (isDestination) {
         return if (hasArchiveExt) {
@@ -193,6 +194,15 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
     }
     throw UsageError("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
 }
+
+/**
+ * Whether writing to [path] writes to this process's stdout: `-`, or a path such as `/dev/stdout` or `/dev/fd/1` that is
+ * the same file as stdout.
+ */
+internal fun writesToStdout(path: Path): Boolean = path == STDIN_STDOUT_PATH ||
+    runCatching { Files.exists(path) && Files.isSameFile(path, DEV_STDOUT) }.getOrDefault(false)
+
+private val DEV_STDOUT: Path = Path.of("/dev/stdout")
 
 private fun isEmptyDirectory(dir: Path): Boolean = Files.list(dir).use { !it.findAny().isPresent }
 

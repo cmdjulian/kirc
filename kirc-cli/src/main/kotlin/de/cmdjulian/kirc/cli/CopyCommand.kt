@@ -98,8 +98,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         val filter = platform.toFilter(all)
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
-        if (isJson && dest is ImageLocation.Archive && dest.path == STDIN_STDOUT_PATH) {
-            throw UsageError("--json cannot be used when writing an archive to stdout ('-')")
+        if (isJson && dest is ImageLocation.Archive && writesToStdout(dest.path)) {
+            throw UsageError("--json cannot be used when writing an archive to stdout ('${dest.path}')")
         }
         val compression = resolveCompression()
         val archiveFormat = resolveArchiveFormat(dest)

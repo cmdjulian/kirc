@@ -1,7 +1,12 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.DisabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -25,6 +30,23 @@ class OnePassArchivePathTest {
         isOnePassPath(STDIN_STDOUT_PATH) shouldBe true
         parseImageLocation(fifo.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe fifo
         parseImageLocation("/dev/null").shouldBeInstanceOf<ImageLocation.Archive>()
+    }
+
+    @Test
+    fun `a pipe or device destination is an archive written directly, not an OCI layout`() {
+        val fifo = mkfifo()
+
+        parseImageLocation(fifo.toString(), isDestination = true).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe fifo
+        parseImageLocation("/dev/null", isDestination = true).shouldBeInstanceOf<ImageLocation.Archive>()
+    }
+
+    @Test
+    fun `copy --json rejects an archive destination that is stdout`() {
+        for (destination in listOf("archive:/dev/stdout", "/dev/stdout")) {
+            shouldThrow<UsageError> {
+                runBlocking { CopyCommand().parse(listOf("--json", "--dry-run", "registry.example/app:1", destination)) }
+            }.message shouldContain "stdout"
+        }
     }
 
     @Test
