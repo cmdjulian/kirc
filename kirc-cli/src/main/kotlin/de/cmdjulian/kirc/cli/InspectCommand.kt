@@ -118,6 +118,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             val platformRows = index?.manifests.orEmpty().map { desc -> buildPlatformRow(client, target.reference, desc) }
             val annotations = (index?.annotations.orEmpty()) + manifest.annotations
             val platformSelection = if (selected != null) "selected via --platform" else "auto-selected"
+            val subjects = listOf(topLevel?.digest ?: resolved.digest, resolved.manifestDigest).distinct()
+            val attestations = fetchReferrerAttestations(client, target.reference.repositoryRef, subjects)
             val viewData = buildViewData(
                 repository = target.reference.repositoryRef.toString(),
                 reference = target.reference.familiarString,
@@ -131,8 +133,31 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                 repoTags = tags,
                 platforms = platformRows,
                 annotations = annotations,
+                attestations = attestations,
             )
             if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
+        }
+    }
+
+    /**
+     * Best effort: the attestations and SBOMs attached as OCI 1.1 referrers to the manifests [subjects] (the index and
+     * the selected platform manifest), at most [MAX_REFERRERS_SHOWN] referrers. A registry that cannot list referrers,
+     * or a referrer that cannot be read, shows nothing instead of failing the inspect.
+     */
+    private suspend fun fetchReferrerAttestations(
+        client: SuspendingRegistryClient,
+        repository: RepositoryRef,
+        subjects: List<Digest>,
+    ): List<AttestationBlob> {
+        val referrers = subjects
+            .flatMap { subject -> runCatchingUnlessCancelled { client.referrers(repository, subject) }.getOrDefault(emptyList()) }
+            .distinctBy { it.digest }
+            .take(MAX_REFERRERS_SHOWN)
+        return referrers.flatMap { referrer ->
+            runCatchingUnlessCancelled {
+                val manifest = client.manifest(repository.withDigest(referrer.digest)).parsed as? ImageManifest
+                manifest?.let { fetchManifestAttestationBlobs(client, repository, it) }.orEmpty()
+            }.getOrDefault(emptyList())
         }
     }
 
@@ -445,5 +470,6 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
     private companion object {
         private const val MAX_ATTESTATION_BYTES = 512L * 1024L
+        private const val MAX_REFERRERS_SHOWN = 16
     }
 }

@@ -47,6 +47,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   current platform
 - `kirc inspect --referrers --platform <p>` lists the referrers of that platform's manifest; it used to ignore
   `--platform` and always list those of the index
+- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc mutate
+  --attach`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
+  attestations
 
 ## [2.0.0-RC7]
 

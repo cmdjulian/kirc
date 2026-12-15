@@ -90,6 +90,31 @@ class InspectCommandTest {
         }
     }
 
+    @Test
+    fun `inspect shows the SBOMs attached to an image as OCI referrers`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val onIndex =
+                Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry)), 1, artifactType = "application/spdx+json")
+            referrersTag(registry, index, onIndex)
+            val image = "${registry.authority}/app:v1"
+
+            val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
+            plain shouldContain "Attestation[sbom]: ${Digest.of(SBOM)}"
+            plain shouldContain "SPDX-2.3"
+
+            val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "--platform", "linux/arm64", image)) }
+            rich shouldContain "Attestations & SBOM (1)"
+
+            // a referrer of the selected platform manifest shows up as well
+            val onArm = Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry), "ARM-ONLY"), 1)
+            referrersTag(registry, manifests.getValue(ARM64), onArm)
+            val both = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
+            both shouldContain "SPDX-2.3"
+            both shouldContain "ARM-ONLY"
+        }
+    }
+
     /** Stores [referrers] in the referrers tag of [subject], which kirc reads when the registry has no referrers API. */
     private fun referrersTag(registry: MockRegistry, subject: Digest, vararg referrers: Descriptor) {
         val index = ImageIndex(MediaTypes.OCI_INDEX, referrers.toList()).encode()
@@ -102,8 +127,8 @@ class InspectCommandTest {
     }
 
     /** Pushes an SBOM artifact manifest with [config] to `app` and returns its digest. */
-    private fun artifact(registry: MockRegistry, config: Descriptor): Digest {
-        val sbom = """{"spdxVersion":"SPDX-2.3"}""".encodeToByteArray()
+    private fun artifact(registry: MockRegistry, config: Descriptor, name: String = "SPDX-2.3"): Digest {
+        val sbom = """{"spdxVersion":"$name"}""".encodeToByteArray()
         val manifest = ImageManifest(
             mediaType = MediaTypes.OCI_MANIFEST,
             artifactType = "application/spdx+json",
@@ -160,5 +185,6 @@ class InspectCommandTest {
         const val MAX_SIZE = ManifestResponse.MAX_SIZE
         val AMD64 = Platform("linux", "amd64")
         val ARM64 = Platform("linux", "arm64")
+        val SBOM = """{"spdxVersion":"SPDX-2.3"}""".encodeToByteArray()
     }
 }
