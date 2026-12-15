@@ -68,7 +68,7 @@ class McpStdoutTest {
                 System.setErr(PrintStream(stderr, true, StandardCharsets.UTF_8))
                 try {
                     // the command as `kirc mcp` runs it, reading the client's pipe instead of System.in
-                    val job = scope.launch { McpCommand(input = { client.serverInput }).parse(listOf()) }
+                    val job = scope.launch { McpCommand(input = { client.serverInput }).parse(emptyList()) }
                     client.initialize()
                     // anything printing to System.out while the server runs lands on stderr
                     println("stray line from somewhere in the process")

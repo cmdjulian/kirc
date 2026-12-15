@@ -10,7 +10,6 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
-import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -272,7 +271,7 @@ class McpServerTest {
     }
 
     @Test
-    fun `dry runs of the write tools validate without changing anything`(@TempDir dir: Path) {
+    fun `dry runs of the write tools validate without changing anything`() {
         client().use { client ->
             val copy =
                 client.callTool(
