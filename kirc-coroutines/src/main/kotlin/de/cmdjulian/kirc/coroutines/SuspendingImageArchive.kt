@@ -140,14 +140,15 @@ public class SuspendingImageArchive private constructor(
 
         private suspend fun openWith(open: () -> ImageArchive): SuspendingImageArchive {
             val threads = VirtualThreads("kirc-archive")
-            // a cancellation can discard the result after the archive was opened; it is closed then
+            // a cancellation can discard the result after the archive was opened; it is closed then, like close() does
+            // on a virtual thread, so the cleanup neither blocks the caller's thread nor replaces the exception
             val opened = AtomicReference<ImageArchive>()
             try {
                 threads.onVirtualThread { open().also(opened::set) }
                 return SuspendingImageArchive(opened.get(), threads)
             } catch (e: Throwable) {
-                opened.get()?.close()
                 threads.close()
+                opened.get()?.let { archive -> Thread.ofVirtual().name("kirc-coroutines-archive-close").start(archive::close) }
                 throw e
             }
         }
