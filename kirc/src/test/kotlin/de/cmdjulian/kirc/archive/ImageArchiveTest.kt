@@ -290,6 +290,21 @@ class ImageArchiveTest {
         }
     }
 
+    @Test
+    fun `an OCI ref name shared by several images is ambiguous`(@TempDir dir: Path) {
+        // W04: the first image named latest was taken silently, while an OCI layout directory refuses the name
+        val one = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("one")))
+        val two = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("two")))
+        archive(dir, ArchiveBuilder.oci(Saved(one, "one:latest"), Saved(two, "two:latest"))).use { archive ->
+            val error = shouldThrow<ArchiveException> { archive.image("latest") }
+            error.message shouldContain "latest names 2 images"
+            error.message shouldContain "one:latest"
+            error.message shouldContain "two:latest"
+            archive.image("one:latest").root.digest shouldBe one.digest
+            archive.image("docker.io/library/two:latest").root.digest shouldBe two.digest
+        }
+    }
+
     // ------------------------------------------------------------------------------------------------- input stream
 
     @ParameterizedTest(name = "{0}")

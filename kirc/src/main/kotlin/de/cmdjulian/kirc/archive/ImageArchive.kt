@@ -109,17 +109,27 @@ public class ImageArchive private constructor(private val content: TarContent, p
      * `docker.io/library/busybox:1.37.0` matches too) or the `org.opencontainers.image.ref.name` of an OCI layout
      * (e.g. `latest`).
      *
-     * @throws ArchiveException if there is no such image
+     * A repository tag of a single image wins; otherwise a name that matches several images (e.g. the ref name
+     * `latest` of images of several repositories) is ambiguous.
+     *
+     * @throws ArchiveException if there is no such image, or several
      */
     public fun image(name: String): ArchiveImage {
         val normalized = ImageReference.parseOrNull(name)
-        return images.firstOrNull { image ->
-            image.refName == name ||
-                image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
-        } ?: throw ArchiveException("no image named $name in $file, available: ${names()}")
+        val tagged = images.filter { image ->
+            image.repoTags.any { it == name || (normalized != null && ImageReference.parseOrNull(it) == normalized) }
+        }
+        tagged.singleOrNull()?.let { return it }
+        val matches = images.filter { it in tagged || it.refName == name }
+        return when (matches.size) {
+            0 -> throw ArchiveException("no image named $name in $file, available: ${names()}")
+            1 -> matches.single()
+            else -> throw ArchiveException("$name names ${matches.size} images in $file, name the one to use: ${names(matches)}")
+        }
     }
 
-    private fun names(): String = images.joinToString { it.repoTags.firstOrNull() ?: it.refName ?: it.root.digest.toString() }
+    private fun names(of: List<ArchiveImage> = images): String =
+        of.joinToString { it.repoTags.firstOrNull() ?: it.refName ?: it.root.digest.toString() }
 
     /** The metadata of the only image for this machine, see [ArchiveImage.metadata]. */
     @Throws(IOException::class)
