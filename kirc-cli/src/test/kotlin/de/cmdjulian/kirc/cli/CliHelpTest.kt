@@ -25,6 +25,14 @@ class CliHelpTest {
         help("ls") shouldNotContain "|---"
     }
 
+    @Test
+    fun `inspect --referrers help promises only the OCI referrers it lists`(): Unit = runBlocking {
+        // BuildKit attestations are entries of the image index, not referrers: --referrers never lists them
+        val referrers = help("inspect").substringAfter("--referrers").substringBefore("\n  -")
+        referrers shouldContain "referrers"
+        referrers shouldNotContain "BuildKit"
+    }
+
     private suspend fun help(command: String): String {
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()

@@ -40,7 +40,10 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         "--digest",
         help = "Print only the digest of the manifest the image points to (the index of a multi-platform image)",
     ).flag()
-    private val referrersOnly: Boolean by option("--referrers", help = "List OCI 1.1 referrers and BuildKit attestations").flag()
+    private val referrersOnly: Boolean by option(
+        "--referrers",
+        help = "List the OCI 1.1 referrers (signatures, SBOMs, attached artifacts) of the manifest as JSON",
+    ).flag()
     private val noTags: Boolean by option("-n", "--no-tags", help = "Do not list repository tags").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
