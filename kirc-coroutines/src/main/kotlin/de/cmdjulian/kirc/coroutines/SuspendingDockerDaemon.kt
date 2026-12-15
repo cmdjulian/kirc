@@ -32,7 +32,9 @@ public class SuspendingDockerDaemon private constructor(
         try {
             return threads.onVirtualThread { blocking.source(image).also(produced::set) }
         } catch (e: Throwable) {
-            produced.get()?.let { runCatching { it.close() } }
+            // a cancellation discarded the produced source: it is closed (its spool file deleted) on a virtual thread,
+            // like the facades' close(), so the cleanup never blocks the caller's dispatcher thread
+            produced.get()?.let { source -> Thread.ofVirtual().name("kirc-daemon-source-close").start { runCatching(source::close) } }
             throw e
         }
     }
