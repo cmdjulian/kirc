@@ -27,7 +27,7 @@ import java.io.IOException
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("inspect")
     private val jsonOutput: Boolean by option("--json", help = "Output Skopeo-compatible JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain key-value lines").flag()
     private val raw: Boolean by option(

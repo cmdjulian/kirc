@@ -35,7 +35,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("mutate", default = "current platform; with --attach: the image or index IMAGE points to")
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
     private val envs: List<String> by option("-e", "--env", help = "Set env VAR=VALUE (repeatable)").multiple()
     private val annotations: List<String> by option("--annotation", help = "Set manifest annotation KEY=VALUE (repeatable)").multiple()

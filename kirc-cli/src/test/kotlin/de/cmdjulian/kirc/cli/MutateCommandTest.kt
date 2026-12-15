@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.PrintHelpMessage
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Annotations
@@ -12,6 +14,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -21,6 +24,8 @@ import io.kotest.matchers.maps.shouldContain
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -199,6 +204,19 @@ class MutateCommandTest {
             subject.size shouldBe arm64.size
             registry.manifest("app", "sha256-${Digest.of(index).hex}") shouldBe null
         }
+    }
+
+    @Test
+    fun `a second --platform is rejected naming mutate, whose help offers one platform`(): Unit = runBlocking {
+        val error = shouldThrow<UsageError> {
+            MutateCommand().parse(listOf("--platform", "linux/amd64", "--platform", "linux/arm64", "-l", "a=b", "localhost:5000/app:1"))
+        }
+
+        error.message.shouldNotBeNull() shouldContain "mutate accepts at most one --platform"
+        val help = shouldThrow<PrintHelpMessage> { MutateCommand().parse(listOf("--help")) }
+            .context.shouldNotBeNull().command.getFormattedHelp().orEmpty().replace(Regex("\\s+"), " ")
+        help shouldNotContain "select multiple"
+        help shouldContain "with --attach: the image or index IMAGE points to"
     }
 
     /** The subject of the single artifact in the referrers fallback tag of [subject]. */

@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Platform
@@ -65,6 +67,14 @@ class DivePlatformSelectionTest {
         val fromSource = runBlocking { analyzeImageSource("oci:$dir", ImageSource.ociLayout(dir), null, armV6, 1) }
         fromSource.architecture shouldBe "arm"
         fromSource.layers.single().addedCount shouldBe 1
+    }
+
+    @Test
+    fun `a second --platform is rejected naming dive`(): Unit = runBlocking {
+        val e = shouldThrow<UsageError> {
+            DiveCommand().parse(listOf("--json", "--platform", "linux/amd64,linux/arm64", "oci:$dir"))
+        }
+        e.message!! shouldContain "dive accepts at most one --platform"
     }
 
     /** Writes an OCI layout with one linux/amd64 image, its root either an index or the image manifest itself. */

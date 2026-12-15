@@ -29,7 +29,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
-    private val platform by PlatformOptions()
+    private val platform by PlatformOptions("dive")
     private val ci: Boolean by option("--ci", help = "Run in non-interactive CI mode and print efficiency summary").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output layer and efficiency analysis as JSON").flag()
     private val lowestEfficiency: Double? by option(
