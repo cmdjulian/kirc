@@ -90,7 +90,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             } else {
                 client.images().resolve(target.reference)
             }
-            if (printRegistrySpecialOutput(client, target.reference, resolved)) return
+            if (printRegistrySpecialOutput(client, target.reference, resolved, selected)) return
 
             val tags = if (noTags) {
                 emptyList()
@@ -198,12 +198,22 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         client: SuspendingRegistryClient,
         reference: ImageReference,
         resolved: ResolvedImage,
+        selected: Platform?,
     ): Boolean {
         when {
             digestOnly -> println(resolved.digest)
-            referrersOnly -> printReferrers(client, reference.repositoryRef, resolved.digest)
+
+            // --platform asks about that platform's manifest, which per-platform signatures and SBOMs refer to
+            referrersOnly -> printReferrers(
+                client,
+                reference.repositoryRef,
+                if (selected != null) resolved.manifestDigest else resolved.digest,
+            )
+
             raw -> println(resolved.manifest.text())
+
             configOnly -> println(resolved.config.text())
+
             else -> return false
         }
         return true

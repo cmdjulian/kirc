@@ -70,6 +70,37 @@ class InspectCommandTest {
             }
         }
 
+    @Test
+    fun `inspect --referrers --platform lists the referrers of that platform's manifest`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val arm = manifests.getValue(ARM64)
+            val sbom =
+                Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry)), 1, artifactType = "application/spdx+json")
+            referrersTag(registry, arm, sbom)
+            val image = "${registry.authority}/app:v1"
+
+            val json = captureStdout { InspectCommand().parse(listOf("--referrers", "--insecure", "--platform", "linux/arm64", image)) }
+            val output = CliJson.decodeFromString(ReferrersOutput.serializer(), json)
+            output.subject shouldBe arm.toString()
+            output.referrers.map { it.digest } shouldBe listOf(sbom.digest.toString())
+
+            val all = captureStdout { InspectCommand().parse(listOf("--referrers", "--insecure", image)) }
+            CliJson.decodeFromString(ReferrersOutput.serializer(), all).subject shouldBe index.toString()
+        }
+    }
+
+    /** Stores [referrers] in the referrers tag of [subject], which kirc reads when the registry has no referrers API. */
+    private fun referrersTag(registry: MockRegistry, subject: Digest, vararg referrers: Descriptor) {
+        val index = ImageIndex(MediaTypes.OCI_INDEX, referrers.toList()).encode()
+        registry.putManifest("app", MediaTypes.OCI_INDEX, index, "sha256-${subject.hex}")
+    }
+
+    private fun emptyConfig(registry: MockRegistry): Descriptor {
+        val empty = "{}".encodeToByteArray()
+        return Descriptor(MediaTypes.OCI_EMPTY, registry.putBlob("app", empty), empty.size.toLong())
+    }
+
     /** Pushes an SBOM artifact manifest with [config] to `app` and returns its digest. */
     private fun artifact(registry: MockRegistry, config: Descriptor): Digest {
         val sbom = """{"spdxVersion":"SPDX-2.3"}""".encodeToByteArray()

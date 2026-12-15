@@ -45,6 +45,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc inspect --raw` of a multi-platform image prints the index, whose digest `--digest` prints, like
   `skopeo inspect --raw`; with `--platform` it prints that platform's manifest. It used to print the manifest of the
   current platform
+- `kirc inspect --referrers --platform <p>` lists the referrers of that platform's manifest; it used to ignore
+  `--platform` and always list those of the index
 
 ## [2.0.0-RC7]
 
