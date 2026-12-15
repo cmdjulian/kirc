@@ -33,7 +33,7 @@ import javax.net.ssl.SSLSocket
  * Pure JDK 21 NIO, native-image safe.
  */
 internal class DockerEngineClient private constructor(
-    private val address: SocketAddress,
+    internal val address: SocketAddress,
     private val display: String,
     private val sslContext: SSLContext? = null,
     private val tlsVerify: Boolean = true,
@@ -215,6 +215,10 @@ internal class DockerEngineClient private constructor(
         }
 
         private const val BUFFER_SIZE = 64 * 1024
+        private const val MAX_PORT = 65535
+
+        /** A host name with Docker's characters (including `_`) and an optional port, or nothing before the port. */
+        private val AUTHORITY = Regex("[A-Za-z0-9._-]*(:[0-9]*)?")
         private const val ERROR_BODY_LIMIT = 16 * 1024
 
         fun parse(host: String, env: Map<String, String> = System.getenv()): DockerEngineClient {
@@ -224,10 +228,7 @@ internal class DockerEngineClient private constructor(
             val address: SocketAddress = when (scheme) {
                 "unix" -> UnixDomainSocketAddress.of(Path.of(uri.path))
 
-                "tcp", "http", "https" -> {
-                    require(!uri.host.isNullOrBlank() && uri.port > 0) { "docker host must include host and port: $host" }
-                    InetSocketAddress.createUnresolved(uri.host, uri.port)
-                }
+                "tcp", "http", "https" -> tcpAddress(uri, host)
 
                 else -> throw IllegalArgumentException(
                     "unsupported docker host scheme (expected unix://, tcp://, http://, or https://): $host",
@@ -248,6 +249,24 @@ internal class DockerEngineClient private constructor(
                 ?: Path.of(System.getProperty("user.home"), ".docker").takeIf { Files.isDirectory(it) }
             val sslContext = buildDockerSslContext(certDir, verify)
             return DockerEngineClient(address, trimmed, sslContext, verify)
+        }
+
+        /**
+         * The host and port of [uri]. java.net.URI follows RFC 2396 and has no host for a name with `_` (a compose or CI
+         * service like `my_docker`), which Docker accepts; such an authority is split at its last `:` instead.
+         */
+        private fun tcpAddress(uri: URI, host: String): InetSocketAddress {
+            val (name, port) = if (uri.host != null) {
+                uri.host to uri.port
+            } else {
+                val authority = uri.rawAuthority.orEmpty()
+                require(AUTHORITY.matches(authority)) { "docker host must be host:port: $host" }
+                val colon = authority.lastIndexOf(':')
+                if (colon < 0) authority to -1 else authority.substring(0, colon) to (authority.substring(colon + 1).toIntOrNull() ?: -1)
+            }
+            require(name.isNotBlank()) { "docker host must include a host name: $host" }
+            require(port in 1..MAX_PORT) { "docker host must include a port: $host" }
+            return InetSocketAddress.createUnresolved(name, port)
         }
 
         private fun buildDockerSslContext(certDir: Path?, verify: Boolean): SSLContext {
