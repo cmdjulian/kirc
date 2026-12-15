@@ -53,7 +53,7 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         "--artifact-type",
         help = "Artifact media type for --attach",
     ).default("application/vnd.oci.artifact.v1")
-    private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE)")
+    private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE; not with --attach)")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
@@ -156,7 +156,8 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
 
     /**
      * `--attach` pushes an artifact that refers to the image and leaves the image itself alone, so a config or layer
-     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact.
+     * mutation given with it would be dropped silently. `--annotation` stays allowed: it annotates the artifact. The
+     * artifact goes next to the image by digest, so a `--tag` would neither be created nor hold the image.
      */
     private fun rejectAttachWithMutations() {
         if (attachFile == null) return
@@ -169,6 +170,9 @@ internal class MutateCommand : CoreSuspendingCliktCommand(name = "mutate") {
         }
         if (mutations.isNotEmpty()) {
             throw UsageError("--attach cannot be combined with ${mutations.joinToString()}; run them as separate mutate commands")
+        }
+        if (tag != null) {
+            throw UsageError("--attach pushes the artifact into the repository of IMAGE and creates no tag, so it takes no --tag")
         }
     }
 

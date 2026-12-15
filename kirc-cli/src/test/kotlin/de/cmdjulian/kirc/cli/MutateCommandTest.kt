@@ -207,6 +207,23 @@ class MutateCommandTest {
     }
 
     @Test
+    fun `attach rejects a -t destination, whose tag it would never create`(@TempDir dir: Path): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "latest", Platform("linux", "amd64"))
+            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
+
+            val error = shouldThrow<UsageError> {
+                MutateCommand().parse(
+                    listOf("--attach", sbom.toString(), "${registry.authority}/app:latest", "-t", "${registry.authority}/other:x"),
+                )
+            }
+
+            error.message.shouldNotBeNull() shouldContain "--tag"
+            registry.manifest("other", "x") shouldBe null
+        }
+    }
+
+    @Test
     fun `a second --platform is rejected naming mutate, whose help offers one platform`(): Unit = runBlocking {
         val error = shouldThrow<UsageError> {
             MutateCommand().parse(listOf("--platform", "linux/amd64", "--platform", "linux/arm64", "-l", "a=b", "localhost:5000/app:1"))
