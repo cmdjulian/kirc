@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.cli.CliJson
 import de.cmdjulian.kirc.cli.CliVersion
 import de.cmdjulian.kirc.cli.service.OperationFailure
 import de.cmdjulian.kirc.cli.service.OperationProgress
+import de.cmdjulian.kirc.cli.service.StdioPolicy
 import de.cmdjulian.kirc.cli.service.describeFailure
 import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
 import io.modelcontextprotocol.kotlin.sdk.server.Server
@@ -97,11 +98,13 @@ internal fun errorResult(failure: OperationFailure): CallToolResult {
 
 /**
  * Serves [server] over JSON-RPC lines read from [input] and written to [output] until [input] ends (the client closed
- * it) or the caller is cancelled.
+ * it) or the caller is cancelled. Meanwhile no tool may read an archive from stdin or write one to stdout
+ * ([StdioPolicy]): they carry the protocol.
  */
 internal suspend fun serveMcp(server: Server, input: InputStream, output: OutputStream) {
     val transport = StdioServerTransport(input.asSource().buffered(), output.asSink().buffered())
     val closed = CompletableDeferred<Unit>()
+    StdioPolicy.reservedFor = "MCP"
     try {
         val session = server.createSession(transport)
         session.onClose { closed.complete(Unit) }
@@ -109,6 +112,7 @@ internal suspend fun serveMcp(server: Server, input: InputStream, output: Output
         if (session.transport == null) closed.complete(Unit)
         closed.await()
     } finally {
+        StdioPolicy.reservedFor = null
         withContext(NonCancellable) { server.close() }
     }
 }

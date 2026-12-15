@@ -130,6 +130,23 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
         val query = exchange.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
             .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
         when {
+            path == "/v2/_catalog" -> {
+                val repositories = manifests.keys.map { it.substringBeforeLast('/') }.distinct().sorted()
+                val body = repositories.joinToString(",", """{"repositories":[""", "]}") { "\"$it\"" }
+                exchange.send(200, body.encodeToByteArray(), mapOf("Content-Type" to "application/json"))
+            }
+
+            path.endsWith("/tags/list") -> {
+                val repository = path.substring(4, path.length - "/tags/list".length)
+                val tags = manifests.keys.filter { it.substringBeforeLast('/') == repository }
+                    .map { it.substringAfterLast('/') }
+                    .filterNot { it.startsWith("sha256:") }
+                    .sorted()
+                if (tags.isEmpty()) return exchange.send(404)
+                val body = tags.joinToString(",", """{"name":"$repository","tags":[""", "]}") { "\"$it\"" }
+                exchange.send(200, body.encodeToByteArray(), mapOf("Content-Type" to "application/json"))
+            }
+
             "/manifests/" in path -> {
                 val repository = path.substring(4, path.indexOf("/manifests/"))
                 val reference = path.substringAfter("/manifests/")

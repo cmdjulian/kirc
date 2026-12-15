@@ -309,7 +309,6 @@ internal class KircTools(
             verifyDiffIds = args.boolean("verifyDiffIds"),
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
             dryRun = args.boolean("dryRun"),
-            jsonReceipt = true,
         )
         val receipt = copy.copy(request, progress)
         ToolOutcome(
