@@ -7,7 +7,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.runInterruptible
 import java.io.FilterInputStream
+import java.io.IOException
 import java.io.InputStream
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.CoroutineContext
@@ -104,5 +106,125 @@ internal fun InputStream.checkingInterrupts(): InputStream = object : FilterInpu
 
     private fun checkInterrupted() {
         if (Thread.interrupted()) throw InterruptedException("interrupted while reading")
+    }
+}
+
+/**
+ * [source] as a stream whose reads end with [InterruptedException] once the reading thread is interrupted, even a read
+ * that waits for a stalled producer. A read blocked in `System.in` or on a pipe ignores interrupts (and a file channel's
+ * interrupt-close cannot reach a virtual thread blocked in it), so a daemon thread reads [source] ahead in chunks and
+ * the reader takes them from a queue, which an interrupt ends. After an interrupt the daemon thread may stay blocked
+ * until the producer writes again or ends, but it never keeps the JVM alive. Closing the result closes [source] when
+ * [closeSource] is set, once the daemon thread is done with it.
+ */
+internal fun readingInterruptibly(source: InputStream, closeSource: Boolean): InputStream = ReadAheadInputStream(source, closeSource)
+
+private class ReadAheadInputStream(private val source: InputStream, private val closeSource: Boolean) : InputStream() {
+    private sealed interface Chunk
+
+    private class Data(val bytes: ByteArray, val length: Int) : Chunk
+
+    private object End : Chunk
+
+    private class Failure(val error: IOException) : Chunk
+
+    private val queue = ArrayBlockingQueue<Chunk>(READ_AHEAD_CHUNKS)
+
+    @Volatile
+    private var closed = false
+    private var current: Data? = null
+    private var position = 0
+    private var ended = false
+
+    private val pump: Thread = Thread.ofPlatform().daemon().name("kirc-read-ahead").start(::pumpSource)
+
+    private fun pumpSource() {
+        try {
+            while (!closed) {
+                val buffer = ByteArray(READ_AHEAD_CHUNK_SIZE)
+                val n = source.read(buffer)
+                if (n < 0) {
+                    queue.put(End)
+                    return
+                }
+                queue.put(Data(buffer, n))
+            }
+        } catch (e: IOException) {
+            putUnlessClosed(Failure(e))
+        } catch (e: RuntimeException) {
+            putUnlessClosed(Failure(IOException(e)))
+        } catch (_: InterruptedException) {
+            // closed while the queue was full
+        } finally {
+            if (closeSource) closeQuietly()
+        }
+    }
+
+    private fun putUnlessClosed(chunk: Chunk) {
+        try {
+            queue.put(chunk)
+        } catch (_: InterruptedException) {
+            // closed while the queue was full
+        }
+    }
+
+    private fun closeQuietly() {
+        try {
+            source.close()
+        } catch (_: IOException) {
+            // the reader is done with the source
+        }
+    }
+
+    override fun read(): Int {
+        val single = ByteArray(1)
+        return if (read(single, 0, 1) < 0) -1 else single[0].toInt() and BYTE_MASK
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (Thread.interrupted()) throw InterruptedException("interrupted while reading")
+        if (closed) throw IOException("stream closed")
+        if (len == 0) return 0
+        val data = nextData() ?: return -1
+        val n = minOf(len, data.length - position)
+        System.arraycopy(data.bytes, position, b, off, n)
+        position += n
+        return n
+    }
+
+    private fun nextData(): Data? {
+        current?.let { if (position < it.length) return it }
+        if (ended) return null
+        val chunk: Chunk = queue.take()
+        return when (chunk) {
+            is Data -> chunk.also {
+                current = it
+                position = 0
+            }
+
+            End -> {
+                ended = true
+                current = null
+                null
+            }
+
+            is Failure -> {
+                ended = true
+                throw chunk.error
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        queue.clear()
+        pump.interrupt() // ends a put on a full queue; a blocked read ends with the producer
+    }
+
+    private companion object {
+        const val READ_AHEAD_CHUNK_SIZE = 64 * 1024
+        const val READ_AHEAD_CHUNKS = 4
+        const val BYTE_MASK = 0xff
     }
 }

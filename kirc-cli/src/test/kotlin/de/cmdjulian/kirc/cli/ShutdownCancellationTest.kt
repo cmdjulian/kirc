@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -11,10 +12,15 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -77,5 +83,56 @@ class ShutdownCancellationTest {
         val job = launch { }
         job.join()
         cancelAndAwait(job, 1.seconds).shouldBeTrue()
+    }
+
+    @Test
+    @Timeout(value = 30, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `readingInterruptibly passes the bytes through and ends a read on a stalled source when interrupted`() {
+        val release = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        // like System.in on a stalled pipe: the read ignores interrupts until the producer goes on
+        val source = object : InputStream() {
+            private var sent = false
+
+            override fun read(): Int = error("unused")
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (!sent) {
+                    sent = true
+                    b.fill(7, off, off + 3)
+                    return 3
+                }
+                while (true) {
+                    try {
+                        release.await()
+                        return -1
+                    } catch (_: InterruptedException) {
+                        // ignored, like a blocked FileInputStream read
+                    }
+                }
+            }
+
+            override fun close() = closed.countDown()
+        }
+        val stream = readingInterruptibly(source, closeSource = true)
+        val result = AtomicReference<Any>()
+        val reader = Thread.ofVirtual().start {
+            result.set(runCatching { stream.readNBytes(3).toList() to stream.read() }.fold({ it }, { it }))
+        }
+        try {
+            Thread.sleep(200)
+            reader.interrupt()
+            reader.join(Duration.ofSeconds(5)) shouldBe true
+            result.get().shouldBeInstanceOf<InterruptedException>()
+            stream.close()
+        } finally {
+            release.countDown()
+            reader.join()
+        }
+        closed.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        val passed = readingInterruptibly("archive bytes".byteInputStream(), closeSource = false)
+        String(passed.readAllBytes()) shouldBe "archive bytes"
+        passed.read() shouldBe -1
     }
 }
