@@ -415,6 +415,7 @@ internal suspend fun analyzeOciLayout(
     }
     val (_, manifestDesc) = resolveImage(layoutSource, selectedPlatform)
     val manifest = ImageManifest.parse(layoutSource.manifest(manifestDesc))
+    requireContainerImage(imageName, manifest)
     val configBytes = readVerifiedBlob(blobPath(manifest.config), manifest.config)
     val config = ImageConfig.parse(configBytes)
     return analyzeLayersFromFiles(
@@ -439,6 +440,7 @@ internal suspend fun analyzeDirLayout(
     val dirSource = DirImageSource(directory)
     val (_, manifestDesc) = resolveImage(dirSource, selectedPlatform)
     val manifest = ImageManifest.parse(verifyBytes(dirSource.manifest(manifestDesc), manifestDesc))
+    requireContainerImage(imageName, manifest)
     val configBytes = readVerifiedBlob(directory.resolve(manifest.config.digest.hex), manifest.config)
     val config = ImageConfig.parse(configBytes)
     return analyzeLayersFromFiles(
@@ -452,6 +454,29 @@ internal suspend fun analyzeDirLayout(
         openVerifiedBlob(directory.resolve(layerDesc.digest.hex), layerDesc)
     }
 }
+
+/**
+ * Throws a [CliExecutionError] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
+ * zstd, also foreign ones). An artifact such as a signature or an attestation (an empty or custom config, JSON layers)
+ * would otherwise be analysed as an empty image with 100% efficiency, which passes a `--ci` gate.
+ */
+internal fun requireContainerImage(imageName: String, manifest: ImageManifest) {
+    val configType = manifest.config.mediaType
+    val nonTarLayer = manifest.layers.firstOrNull { !isTarLayer(it.mediaType) }
+    if (configType != MediaTypes.OCI_CONFIG && configType != MediaTypes.DOCKER_CONFIG) {
+        val type = manifest.artifactType ?: configType
+        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+    }
+    if (nonTarLayer != null) {
+        val type = manifest.artifactType ?: nonTarLayer.mediaType
+        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+    }
+}
+
+/** Whether [mediaType] is a tar layer (`...tar`, `...tar+gzip`, `...tar.gzip`, `...tar+zstd`, ...) of OCI or Docker. */
+private fun isTarLayer(mediaType: String): Boolean = TAR_LAYER.matches(mediaType)
+
+private val TAR_LAYER = Regex("""application/vnd\.(oci\.image\.layer|docker\.image\.rootfs)\.[a-z0-9.]*tar([+.][a-z0-9]+)?""")
 
 /**
  * Opens a local layout blob so that it is checked against [descriptor]: a truncated, oversized or tampered file
@@ -493,6 +518,7 @@ internal suspend fun analyzeImageSource(
 ): DiveAnalysis {
     val (filter, manifestDesc) = resolveImage(source, selectedPlatform)
     val manifest = ImageManifest.parse(source.manifest(manifestDesc))
+    requireContainerImage(imageName, manifest)
     val layerDigests = manifest.layers.map { it.digest }.toSet()
     val sink = DiveImageSink(manifest.config.digest, layerDigests, limits)
     // the filter resolveImage() used picks the same image again, so the sink gets exactly its config and layers
