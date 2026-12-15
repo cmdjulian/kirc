@@ -407,7 +407,8 @@ internal class HttpExecutor(private val transport: HttpTransport, val settings: 
         if (response.status !in REDIRECT_STATUS) return null
         val location = response.headers["Location"] ?: return null
         val target = try {
-            request.uri.resolve(URI(location))
+            // RFC 3986, like Link and Location headers: a query-only location keeps the whole path
+            request.uri.resolveReference(location)
         } catch (e: URISyntaxException) {
             throw NetworkException("$request: invalid redirect location", e)
         } catch (e: IllegalArgumentException) {

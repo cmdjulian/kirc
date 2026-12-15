@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.NetworkException
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.HttpResponse
+import de.cmdjulian.kirc.transport.resolveReference
 import java.net.URI
 import java.net.URISyntaxException
 import java.net.URLDecoder
@@ -57,13 +58,7 @@ internal object Protocol {
      */
     fun resolve(base: URI, value: String): URI {
         val resolved = try {
-            val reference = URI(value.trim())
-            if (isQueryOnly(reference)) {
-                val fragment = reference.rawFragment?.let { "#$it" }.orEmpty()
-                URI("${base.scheme}://${base.rawAuthority}${base.rawPath.orEmpty()}?${reference.rawQuery}$fragment")
-            } else {
-                base.resolve(reference)
-            }
+            base.resolveReference(value)
         } catch (e: URISyntaxException) {
             throw NetworkException("invalid location from ${base.host}: ${e.message}", e)
         } catch (e: IllegalArgumentException) {
@@ -74,10 +69,6 @@ internal object Protocol {
         }
         return resolved
     }
-
-    /** Whether [reference] is only a query (and maybe a fragment): no scheme, no authority, an empty path. */
-    private fun isQueryOnly(reference: URI): Boolean =
-        reference.scheme == null && reference.rawAuthority == null && reference.rawPath.isNullOrEmpty() && reference.rawQuery != null
 
     /** [uri] with `name=value` appended to its query, keeping all existing parameters. */
     fun withQueryParameter(uri: URI, name: String, value: String): URI {
