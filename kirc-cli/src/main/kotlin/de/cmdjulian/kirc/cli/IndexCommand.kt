@@ -124,9 +124,11 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     ) {
         val descriptors = ArrayList<Descriptor>()
         val origins = HashMap<Platform, Pair<ImageReference, Digest>>()
+        // an entry two sources share (an attestation of two tags of one image) is added once
+        val added = HashSet<Digest>()
         for (src in sources) {
             for (entry in sourceEntries(srcClient, src, wanted)) {
-                if (!claimPlatform(origins, entry, src)) continue
+                if (!claimPlatform(origins, entry, src) || !added.add(entry.digest)) continue
                 if (src.repositoryRef != dest.repositoryRef) {
                     srcClient.images().copy(
                         src.withDigest(entry.digest),
