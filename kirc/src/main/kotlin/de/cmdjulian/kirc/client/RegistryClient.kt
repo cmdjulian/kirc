@@ -38,8 +38,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URI
-import java.nio.channels.ClosedByInterruptException
-import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
 import java.util.concurrent.atomic.AtomicBoolean
@@ -373,7 +371,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
 
     /**
      * Downloads blob [digest] of [repository] to [target], verifying it. The blob is written to a temporary file next
-     * to [target] that replaces [target] once the blob is verified, so [target] is left untouched on failure.
+     * to [target] that replaces [target] once the blob is verified, so [target] is left untouched on failure. A
+     * [target] that exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such
+     * as `/dev/null`) is written directly, as it streams in.
      *
      * @return the size of the blob
      * @throws NotFoundException if the blob does not exist
@@ -382,25 +382,15 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     @Throws(IOException::class, InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest, target: Path): Long {
         val input = verifyingBlob(repository, digest)
-        val absolute = target.toAbsolutePath()
-        val existingPerms = OciLayout.existingPosixPermissions(absolute)
-        val temp = try {
-            Files.createDirectories(absolute.parent)
-            OciLayout.createTempFileFor(absolute)
+        var size = 0L
+        try {
+            // verified inside the write, so a mismatch deletes the temporary file and leaves target untouched
+            OciLayout.writeAtomically(target) { output -> size = read(input) { verified -> copy(verified, output) } }
         } catch (e: Throwable) {
             input.abort()
             throw e
         }
-        try {
-            val size = read(input) { verified -> Files.newOutputStream(temp).use { copy(verified, it) } }
-            if (existingPerms != null) Files.setPosixFilePermissions(temp, existingPerms)
-            OciLayout.moveReplacing(temp, absolute)
-            return size
-        } catch (e: ClosedByInterruptException) {
-            throw InterruptedException(e.message).apply { initCause(e) }
-        } finally {
-            Files.deleteIfExists(temp)
-        }
+        return size
     }
 
     /**
