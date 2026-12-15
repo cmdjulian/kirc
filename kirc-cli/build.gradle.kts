@@ -168,11 +168,16 @@ tasks.register("executableJar") {
     }
 }
 
-// MonthlyReleaseWorkflowTest runs the tag selection of this workflow, so a change to it must rerun the tests
+// MonthlyReleaseWorkflowTest runs the tag selection of this workflow and ReleaseWorkflowTest checks the step order of
+// the release workflow, so a change to either must rerun the tests
 tasks.named<Test>("test") {
     inputs
         .file(rootProject.layout.projectDirectory.file(".github/workflows/monthly-release.yml"))
         .withPropertyName("monthlyReleaseWorkflow")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs
+        .file(rootProject.layout.projectDirectory.file(".github/workflows/release.yml"))
+        .withPropertyName("releaseWorkflow")
         .withPathSensitivity(PathSensitivity.RELATIVE)
 }
 
