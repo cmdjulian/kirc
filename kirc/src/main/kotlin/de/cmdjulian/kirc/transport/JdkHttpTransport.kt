@@ -4,6 +4,7 @@ import nl.altindag.ssl.SSLFactory
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.ProxySelector
 import java.net.Socket
@@ -70,10 +71,17 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
         val exchangeEnded = AtomicBoolean()
         val received = AtomicReference<BodySubscriber<InputStream>>()
         try {
+            // built before sending: an invalid request is the caller's IllegalArgumentException, not a response error
+            val jdkRequest = toJdk(request, caller, bodies, bodyFailure, exchangeEnded)
             val response = try {
-                slot.client.send(toJdk(request, caller, bodies, bodyFailure, exchangeEnded)) {
+                slot.client.send(jdkRequest) {
                     BodySubscribers.ofInputStream().also(received::set)
                 }
+            } catch (e: IllegalArgumentException) {
+                // The JDK rethrows a failure of the exchange with the original as cause, e.g. the NumberFormatException
+                // of a malformed Content-Length: a protocol error of the server, retried and reported as network error.
+                if (e.cause !is IllegalArgumentException) throw e
+                throw ProtocolException("invalid response from ${request.uri.redacted()}: ${e.message}").apply { initCause(e) }
             } catch (e: InterruptedException) {
                 // send() cancels the exchange, which does nothing if its response arrived just before the interrupt:
                 // close that response's body, or its connection stays open and the server keeps sending
