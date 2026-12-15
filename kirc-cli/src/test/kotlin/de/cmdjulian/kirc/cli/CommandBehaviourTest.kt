@@ -183,6 +183,35 @@ class CommandBehaviourTest {
     }
 
     @Test
+    fun `sync to an oci-prefixed destination writes into that directory, with or without --dest oci`(@TempDir dir: Path): Unit =
+        runBlocking {
+            MockRegistry().use { registry ->
+                registry.seedImage("app", "v1", Platform("linux", "amd64"))
+                val source = "${registry.authority}/app"
+
+                fun sync(vararg args: String): SyncOutput = runBlocking {
+                    CliJson.decodeFromString(
+                        SyncOutput.serializer(),
+                        captureStdout { SyncCommand().parse(listOf("--json", "--src-insecure", *args)) },
+                    )
+                }
+
+                val explicit = dir.resolve("explicit")
+                sync("--dest", "oci", source, "oci:$explicit").tags.single().destination shouldBe explicit.resolve("v1").toString()
+                Files.isRegularFile(explicit.resolve("v1").resolve("oci-layout")).shouldBeTrue()
+
+                val implied = dir.resolve("implied")
+                sync("--dry-run", source, "oci:$implied").tags.single().destination shouldBe implied.resolve("v1").toString()
+                sync(source, "oci:$implied").tags.single().destination shouldBe implied.resolve("v1").toString()
+                Files.isRegularFile(implied.resolve("v1").resolve("oci-layout")).shouldBeTrue()
+
+                shouldThrow<UsageError> {
+                    SyncCommand().parse(listOf("--src-insecure", "--dest", "docker", source, "oci:$implied"))
+                }.message shouldContain "oci:"
+            }
+        }
+
+    @Test
     fun `mutate --attach combined with an image mutation is a usage error`(@TempDir dir: Path): Unit = runBlocking {
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
         val layer = dir.resolve("layer.tar").also { Files.writeString(it, "") }
