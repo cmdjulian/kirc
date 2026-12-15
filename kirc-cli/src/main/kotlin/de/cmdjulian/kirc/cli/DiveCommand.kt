@@ -81,8 +81,10 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
             maxPathLength = maxPathLength,
             access = registryAccess(auth, tls),
         )
-        usageErrors { request.validate() }
+        // the order of the checks before the service layer: parallelism, --ci with --json, then the limits
+        usageErrors { request.validateParallelism() }
         if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
+        usageErrors { request.validate() }
         val interactive = !ci && !effectiveJson
         if (global.noInput && interactive) {
             throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")

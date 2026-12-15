@@ -32,17 +32,18 @@ internal class McpProgress(private val token: ProgressToken) : OperationProgress
             ProgressEvent.Kind.MOUNTED -> "mounted"
             else -> return
         }
-        val params = synchronized(lock) {
+        // enqueued under the lock: transfer threads report at once, and progress must reach the client in order
+        synchronized(lock) {
             if (transfers == 0 && event.totalBlobs != null) totalBlobs = event.totalBlobs
             finished++
-            ProgressNotificationParams(
+            val params = ProgressNotificationParams(
                 token,
                 finished.toDouble(),
                 totalBlobs?.toDouble()?.takeIf { it >= finished },
                 "${event.descriptor.digest.hex.take(12)}: $status",
             )
+            queue.trySend(params)
         }
-        queue.trySend(params)
     }
 
     override fun finish(action: String, result: TransferResult) {
@@ -50,13 +51,12 @@ internal class McpProgress(private val token: ProgressToken) : OperationProgress
     }
 
     override fun message(text: String) {
-        val params = synchronized(lock) {
+        synchronized(lock) {
             transfers++
             // a second transfer (sync) has its own blob count, so no total is reported after the first one
             totalBlobs = null
-            ProgressNotificationParams(token, (++finished).toDouble(), null, text)
+            queue.trySend(ProgressNotificationParams(token, (++finished).toDouble(), null, text))
         }
-        queue.trySend(params)
     }
 
     /**

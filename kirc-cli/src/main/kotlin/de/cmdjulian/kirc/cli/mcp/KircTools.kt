@@ -300,7 +300,7 @@ internal class KircTools(
             destination = args.requiredString("destination"),
             srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
             destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
-            authfile = args.path("authfile"),
+            authfile = args.readablePath("authfile"),
             platforms = args.strings("platforms"),
             all = args.boolean("all"),
             includeReferrers = args.boolean("includeReferrers"),
@@ -358,7 +358,7 @@ internal class KircTools(
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
             srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
             destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
-            authfile = args.path("authfile"),
+            authfile = args.readablePath("authfile"),
             dryRun = args.boolean("dryRun"),
         )
         val receipt = syncRepository(request, progress)
@@ -523,7 +523,7 @@ private fun SchemaBuilder.transferOptions() {
     string("authfile", "Docker config file with credentials (default: the Docker config and its credential helpers)")
 }
 
-private fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = path("authfile"))
+private fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = readablePath("authfile"))
 
 private fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"))
 

@@ -115,6 +115,18 @@ class McpHelpersTest {
     }
 
     @Test
+    fun `progress from many threads at once reaches the client in order`(): Unit = runBlocking {
+        val sent = mutableListOf<Double>()
+        val progress = McpProgress(RequestId("token"))
+        progress.sending({ sent += it.params.progress }) {
+            val threads = List(8) { n -> Thread.ofPlatform().start { repeat(200) { progress.message("t$n-$it") } } }
+            threads.forEach(Thread::join)
+        }
+        sent.size shouldBe 1600
+        sent.zipWithNext().all { (a, b) -> b > a }.shouldBeTrue()
+    }
+
+    @Test
     fun `the schema lists the properties, their types and what is required`() {
         val schema = toolSchema {
             string("image", "The image", required = true)

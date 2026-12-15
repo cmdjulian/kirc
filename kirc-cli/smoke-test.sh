@@ -313,18 +313,25 @@ mcp_wait() {
   cat "$1" "$1.err" >&2
   fail "no MCP response to request $2 in $1"
 }
-# mcp_session <out> <tools/call params or ""> <kirc mcp options...>: initialize, initialized, tools/list and one call
+# mcp_session <out> <tools/call params, one per line, ids 3, 4, ...> <kirc mcp options...>:
+# initialize, initialized, tools/list and the calls
 mcp_session() {
-  local out=$1 call=$2 last=2; shift 2
-  [ -n "$call" ] && last=3
+  local out=$1 calls=$2; shift 2
   : > "$out"
   {
     echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
     mcp_wait "$out" 1
     echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-    [ -n "$call" ] && echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":'"$call"'}'
-    mcp_wait "$out" "$last"
+    local id=2 call
+    while IFS= read -r call; do
+      [ -n "$call" ] || continue
+      id=$((id + 1))
+      echo '{"jsonrpc":"2.0","id":'"$id"',"method":"tools/call","params":'"$call"'}'
+    done <<< "$calls"
+    # calls may run concurrently: wait for every answer, closing stdin earlier would cancel the rest
+    local each
+    for each in $(seq 2 "$id"); do mcp_wait "$out" "$each"; done
   } | "$kirc" mcp "$@" > "$out" 2> "$out.err"
   # stdout is the protocol channel: every line is a JSON-RPC message, nothing else
   if grep -qvE '^\{.*"jsonrpc":"2\.0".*\}$' "$out"; then
@@ -333,13 +340,22 @@ mcp_session() {
   fi
   no_jdk_warnings "kirc mcp" "$out.err"
 }
-mcp_session "$work/mcp.jsonl" '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"},"_meta":{"progressToken":"smoke"}}'
+# a read-only call, a transfer with progress notifications, and a failing call (error result)
+mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
+  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
+  '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
+  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
 expect '"readOnlyHint":true' "$work/mcp.jsonl"
 expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
 grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
+grep '"notifications/progress"' "$work/mcp.jsonl" | grep -q '"progressToken":"smoke"' || fail "kirc mcp sent no progress notifications"
+grep '"id":4[,}]' "$work/mcp.jsonl" | grep -q '"action":"pulled"' || fail "kirc mcp copy did not pull the image"
+[ -f "$work/mcp-layout/index.json" ] || fail "kirc mcp copy wrote no OCI layout"
+grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp inspect of a missing tag did not fail"
+grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
 grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"

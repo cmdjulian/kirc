@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.StdioPolicy
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -81,6 +82,9 @@ internal class McpArguments(private val json: JsonObject) {
 
     /** The path [name], `null` if absent. */
     fun path(name: String): Path? = string(name)?.let(Path::of)
+
+    /** The path [name] of a file the server reads, `null` if absent; never stdin, which carries the protocol. */
+    fun readablePath(name: String): Path? = path(name)?.also(StdioPolicy::checkReadable)
 
     /** The value of [name] that must be one of [allowed] (by id), `null` if absent. */
     fun <T> choice(name: String, allowed: Map<String, T>): T? {

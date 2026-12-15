@@ -238,6 +238,40 @@ class McpServerTest {
     }
 
     @Test
+    fun `no path argument reads stdin, which carries the protocol`() {
+        client().use { client ->
+            val calls = listOf(
+                "inspect" to args {
+                    put("image", "localhost:1/a:1")
+                    put("authfile", "-")
+                },
+                "inspect" to args { put("image", "docker-archive:-") },
+                "mutate" to args {
+                    put("image", "localhost:1/a:1")
+                    putJsonArray("appendLayers") { add(JsonPrimitive("-")) }
+                },
+                "mutate" to args {
+                    put("image", "localhost:1/a:1")
+                    put("attach", "-")
+                },
+                "copy" to args {
+                    put("source", "localhost:1/a:1")
+                    put("destination", "oci:/tmp/x")
+                    put("authfile", "-")
+                },
+            )
+            calls.forEach { (tool, arguments) ->
+                val result = client.callTool(tool, arguments)
+                withClue("$tool $arguments: ${result.text}") {
+                    result.isError.shouldBeTrue()
+                    result.structured.str("error") shouldBe "usage_error"
+                    result.structured.str("message") shouldContain "stdin carries the MCP protocol"
+                }
+            }
+        }
+    }
+
+    @Test
     fun `dry runs of the write tools validate without changing anything`(@TempDir dir: Path) {
         client().use { client ->
             val copy =

@@ -37,9 +37,14 @@ internal data class DiveRequest(
     val maxPathLength: Int = DiveLimits.DEFAULT_MAX_PATH_LENGTH,
     val access: RegistryAccess = RegistryAccess(),
 ) {
+    /** Checks [parallelism]; [validate] checks it too. */
+    fun validateParallelism() {
+        if (parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
+    }
+
     /** Checks the numbers of this request. */
     fun validate() {
-        if (parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
+        validateParallelism()
         if (maxEntries < 1) throw InvalidRequestException("--max-entries must be at least 1")
         if (maxPathLength < 1) throw InvalidRequestException("--max-path-length must be at least 1")
     }

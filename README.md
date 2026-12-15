@@ -23,7 +23,7 @@ kirc dive postgres:17
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
 - **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and an agent skill (`kirc skill install`) for LLMs and CI pipelines.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
-- **GraalVM native-image ready:** zero reflection or reachability metadata needed.
+- **GraalVM native-image ready:** the library modules need zero reflection or reachability metadata.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
 
 > Coming from kirc 1.x? See the [migration guide](docs/migration-v1-to-v2.md). For architecture details, see [docs/v2-plan.md](docs/v2-plan.md).
@@ -437,7 +437,7 @@ client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compress
 ## GraalVM, Resource Usage & Error Handling
 
 ### GraalVM Native Image
-kirc requires **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`.
+The kirc library modules require **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`. Only the CLI ships metadata, for the `Companion` serializer lookups of the MCP Kotlin SDK behind `kirc mcp`.
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.

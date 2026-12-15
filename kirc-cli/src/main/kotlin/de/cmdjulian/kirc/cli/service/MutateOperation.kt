@@ -69,6 +69,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         rejectAttachWithMutations(request)
         (request.appendLayers + listOfNotNull(request.attachFile)).forEach { file ->
             // like the CLI's path checks: a pipe (`<(...)`) is fine, a directory is not
+            StdioPolicy.checkReadable(file)
             if (!Files.exists(file) || Files.isDirectory(file)) throw InvalidRequestException("file not found or a directory: $file")
         }
 
