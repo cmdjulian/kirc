@@ -17,7 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A compressed archive (`.tar.gz`, `.tar.zst`) is decompressed once into a temporary tar file in `java.io.tmpdir`, as
   skopeo does, and read from there. It used to be decompressed again for every read: once to index, once to verify,
   once to push, with one blob uploaded at a time. Now its blobs are pushed, copied and exported in parallel, like
-  those of a plain tar. The temporary file is deleted when the archive is closed. `ImageArchive.compression` of an
+  those of a plain tar. The temporary file is deleted when the archive is closed. Layers that a push compresses
+  itself go one at a time with gzip (each already uses every core), and two at a time with zstd (one when the archive
+  itself was zstd-compressed), so the heap stays as small as before. `ImageArchive.compression` of an
   archive opened from an `InputStream` now reports the stream's compression instead of `NONE`, and
   `ArchiveOption.maxMetadata` limits how much JSON is read from the temporary file
 - Closing an `ImageArchive` aborts running blob reads with `IllegalStateException`, also for plain tar files

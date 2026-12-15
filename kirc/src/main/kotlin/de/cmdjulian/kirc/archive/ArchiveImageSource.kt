@@ -60,7 +60,17 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
                 }
             }
         }
-        val maxParallel = if (compression == Compression.ZSTD && graph.blobs.any(::converts)) MAX_ZSTD_ENCODERS else Int.MAX_VALUE
+        val maxParallel = when {
+            !graph.blobs.any(::converts) -> Int.MAX_VALUE
+
+            // the zstd decoder that decompressed a .tar.zst into its spool leaves its window buffers in the old generation
+            // until a collection: one encoder more would not fit a small heap
+            compression == Compression.ZSTD && archive.compression == Compression.ZSTD -> 1
+
+            compression == Compression.ZSTD -> MAX_ZSTD_ENCODERS
+
+            else -> MAX_GZIP_ENCODERS
+        }
         return PushPlan(graph, blobs, maxParallel)
     }
 
@@ -68,7 +78,7 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
 
     /**
      * How to push an archive's image: the graph, the blobs and how many of them may be pushed at once at most:
-     * [MAX_ZSTD_ENCODERS] if layers are compressed with zstd on the fly.
+     * [MAX_ZSTD_ENCODERS] or [MAX_GZIP_ENCODERS] if layers are compressed on the fly.
      */
     class PushPlan(val graph: ImageGraph, val blobs: BlobProvider, val maxParallel: Int)
 }
@@ -78,7 +88,13 @@ internal class ArchiveImageSource(internal val archive: ImageArchive, private va
  * many). aircompressor's encoder buffers four windows of input (8 MiB at level 3), grown in doubling steps that are
  * humongous (old generation) arrays in G1, so each running encoder costs about 15 MiB of old generation until a
  * collection; more than two at once in one push would not fit a small heap (`resourceTest` runs one push at a time
- * with 48 MiB). Concurrent zstd pushes need that much heap each. gzip needs no limit: it holds a bounded window of
- * 128 KiB blocks (about 256 KiB each, two per core, see [ParallelGzipOutputStream]) in small arrays.
+ * with 48 MiB). Concurrent zstd pushes need that much heap each.
  */
 internal const val MAX_ZSTD_ENCODERS: Int = 2
+
+/**
+ * The most layers compressed with gzip at once by one push. Each [ParallelGzipOutputStream] already compresses on
+ * every core, so a second one adds no throughput, only another window of blocks: several at once outgrow a small heap
+ * (`resourceTest` pushes with 48 MiB).
+ */
+internal const val MAX_GZIP_ENCODERS: Int = 1

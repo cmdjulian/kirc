@@ -71,6 +71,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -181,7 +182,10 @@ class ArchiveTransferTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Compression::class)
-    fun `at most two layers are compressed with zstd at once, others use the parallelism`(compression: Compression, @TempDir dir: Path) {
+    fun `on-the-fly compression pushes two zstd or one gzip layer at once, else the parallelism`(
+        compression: Compression,
+        @TempDir dir: Path,
+    ) {
         val layers = (1..6).map { ImageBuilder.layer("layer-$it", Compression.NONE) }
         val archive = file(dir, ArchiveBuilder.docker25(Saved(ImageBuilder.image(amd64, layers = layers), "app:v1")))
         // slow uploads, so the transfers overlap
@@ -189,22 +193,45 @@ class ArchiveTransferTest {
             Thread.sleep(100)
             false
         }
-        val running = AtomicInteger()
+        // blobs between STARTED and their end; EXISTED and MOUNTED also come without a STARTED
+        val running = ConcurrentHashMap.newKeySet<Digest>()
         val maxRunning = AtomicInteger()
         val listener = ProgressListener { event ->
+            val digest = event.descriptor.digest
             when (event.kind) {
-                ProgressEvent.Kind.STARTED -> maxRunning.accumulateAndGet(running.incrementAndGet(), ::maxOf)
-                ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED -> running.decrementAndGet()
+                ProgressEvent.Kind.STARTED -> synchronized(running) {
+                    running.add(digest)
+                    maxRunning.accumulateAndGet(running.size, ::maxOf)
+                }
+
+                ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED -> synchronized(running) {
+                    running.remove(digest)
+                }
+
                 else -> Unit
             }
         }
 
         images.push(registry.reference("app:v1"), archive, TransferOption.parallelism(6), compression, TransferOption.progress(listener))
 
+        when (compression) {
+            Compression.ZSTD -> maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
+            Compression.GZIP -> maxRunning.get() shouldBe MAX_GZIP_ENCODERS
+            Compression.NONE -> maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
+        }
+
+        // a .tar.zst leaves its decoder's buffers behind: its layers are compressed with zstd one at a time
         if (compression == Compression.ZSTD) {
-            maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
-        } else {
-            maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
+            val zstdArchive = file(dir, ArchiveBuilder.docker25(Saved(ImageBuilder.image(amd64, layers = layers), "app:v1")), compression)
+            maxRunning.set(0)
+            images.push(
+                registry.reference("app:v2"),
+                zstdArchive,
+                TransferOption.parallelism(6),
+                compression,
+                TransferOption.progress(listener),
+            )
+            maxRunning.get() shouldBe 1
         }
     }
 
