@@ -114,6 +114,7 @@ kirc delete registry.example.com/team/app:old
 kirc login registry.example.com          # reuses stored credentials, prompts if needed
 echo "$TOKEN" | kirc login -u ci registry.example.com
 kirc update --check
+kirc skill install                       # agent skill for Claude Code, Codex, Cursor, ...
 kirc completion zsh
 ```
 
@@ -162,6 +163,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`) |
 | `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |
 | `update` | Self-update from GitHub Releases (`--check`, `--json`) |
+| `skill` | `install` the built-in agent skill for the detected coding agents (asks which, user or project scope, symlink or copy; `--agent`, `--all-detected`, `--scope`, `--mode`, `--yes`, `--dry-run`, `--json`), `uninstall` it, or `show` it |
 | `version`, `completion` | Version info (`--json`) and shell completion (bash, zsh, fish) |
 
 ## Transports
@@ -211,7 +213,7 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
   by `SIGINT`, `143` stopped by `SIGTERM` (with `--json` both write an `interrupted` error).
   - `--json` (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on stdout and structured JSON error objects (`error`, `message`, `hint`, `exitCode`) on stderr.
   - `-q` / `--quiet` (global or per-command) suppresses progress output; `--no-input` (global) fails fast instead of blocking on interactive prompts; `--dry-run` previews mutating/destructive operations.
-  - See [`docs/SKILL.md`](../docs/SKILL.md) for the agent skill reference.
+  - `kirc skill install` installs the [agent skill](../.agents/skills/kirc/SKILL.md) for your coding agents.
   `JAVA_OPTS=-Dorg.slf4j.simpleLogger.defaultLogLevel=debug` shows every HTTP exchange of the JVM build.
 
 ## Build from source
