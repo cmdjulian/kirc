@@ -60,6 +60,11 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         "--dest-compress-format",
         help = "Compression format for destination archive (gzip, zstd); default: by file name, see below",
     ).choice("gzip", "zstd")
+    private val verifyDiffIds: Boolean by option(
+        "--verify-diff-ids",
+        help = "Before pushing a source archive, check every compressed layer against the diff id in its config " +
+            "(decompresses each layer once more; off by default, like skopeo)",
+    ).flag()
     private val parallelism: Int by option(
         "-j",
         "--parallelism",
@@ -486,7 +491,11 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         src.selector?.let { ImageSource.ociLayout(src.path, it) } ?: ImageSource.ociLayout(src.path)
 
     private suspend fun <T> withArchive(path: Path, block: suspend (SuspendingImageArchive) -> T): T {
-        val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
+        val archive = openArchive(
+            path,
+            { SuspendingImageArchive.open(it, verifyDiffIds = verifyDiffIds) },
+            { SuspendingImageArchive.open(it, verifyDiffIds = verifyDiffIds) },
+        )
         return archive.use { block(it) }
     }
 

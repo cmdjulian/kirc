@@ -511,7 +511,7 @@ class SuspendingRegistryClientTest {
             ops.export(listOf(reference), dir.resolve("a.tar.zst"), compression = Compression.ZSTD) shouldHaveSize 1
             ops.export(reference, dir.resolve("b.tar"), format = ArchiveFormat.OCI, platforms = PlatformFilter.all())
             ops.export(listOf(reference), ByteArrayOutputStream()) { events += it } shouldHaveSize 1
-            SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = false).use {
+            SuspendingImageArchive.open(dir.resolve("a.tar.zst"), maxEntries = 1_000, verifyDiffIds = true).use {
                 it.compression shouldBe Compression.ZSTD
             }
             SuspendingImageArchive.open(dir.resolve("b.tar")).use { it.format shouldBe ArchiveFormat.OCI }

@@ -42,23 +42,24 @@ import java.nio.file.Path
  * [ArchiveFormat]) or a plain OCI image layout tar, uncompressed or compressed as a whole with gzip or zstd (detected
  * by magic bytes). Entries may come in any order.
  *
- * Nothing is extracted: opening reads the archive once, keeping only its small JSON entries (index, manifests,
- * configs, `manifest.json`) in memory, and blobs are streamed from the file when they are read or pushed. An
- * uncompressed archive is read at the offsets of its entries, by several threads at once; a compressed one is read
- * from its start again for each blob (or continues where the previous blob ended), so a compressed archive is pushed
- * one blob after the other, in archive order, decompressing it once more.
+ * Nothing is extracted: an uncompressed archive is indexed once (headers only) and its blobs are streamed from the
+ * file at their offsets, by several threads at once. A compressed archive is decompressed once into a temporary tar
+ * file (like `skopeo` does), which is then read the same way and deleted when the archive is closed.
  *
  * Push an image of it with [de.cmdjulian.kirc.image.ImageOperations.push] and [ArchiveImage.source]; read its
- * manifest and config offline with [metadata]. Close it when done; the temporary file of [open] with an
- * `InputStream` is deleted then. Thread-safe.
+ * manifest and config offline with [metadata]. Close it when done; the temporary file of a compressed archive or of
+ * [open] with an `InputStream` is deleted then. Thread-safe.
  *
  * @property format the layout of the archive
  * @property compression the compression of the archive as a whole
  */
-public class ImageArchive private constructor(private val content: TarContent, private val options: ArchiveSettings) : AutoCloseable {
+public class ImageArchive private constructor(
+    private val content: TarContent,
+    private val options: ArchiveSettings,
+    public val compression: Compression,
+) : AutoCloseable {
     /** How messages name the archive: its path, or [STREAM_LABEL] for the spool of [open] with an `InputStream`. */
     private val file: String = content.label
-    public val compression: Compression = content.compression
     public val format: ArchiveFormat
     private val images: List<ArchiveImage>
 
@@ -193,12 +194,13 @@ public class ImageArchive private constructor(private val content: TarContent, p
 
     // ---------------------------------------------------------------------------------------------- internal access
 
-    internal val randomAccess: Boolean get() = content.randomAccess
-
-    /** The number of decompressing passes over a compressed archive so far, for tests. */
-    internal val passCount: Int get() = content.passCount
-
     internal val verifyDiffIds: Boolean get() = options.verifyDiffIds
+
+    /** The decompressed temporary copy of a compressed archive (or of a stream) that is read, `null` for a plain file. */
+    internal val spoolFile: Path? get() = content.file.takeIf { content.deleteOnClose }
+
+    /** The bytes of all entry streams opened so far; for tests. */
+    internal val openedBytes: Long get() = content.openedBytes.get()
 
     /** The entry holding blob [digest]. */
     internal fun blobEntry(digest: Digest): TarEntry = content.entry(paths[digest] ?: "blobs/${digest.algorithm.value}/${digest.hex}")
@@ -606,8 +608,10 @@ public class ImageArchive private constructor(private val content: TarContent, p
         private const val STREAM_LABEL = "<stream>"
 
         /**
-         * Opens the archive [path] (a tar file, plain, gzip or zstd compressed), reading it once. Without [options]
-         * the defaults apply, see [ArchiveOption].
+         * Opens the archive [path] (a tar file, plain, gzip or zstd compressed). A plain tar is indexed in place; a
+         * compressed one is decompressed once into a temporary file (in `java.io.tmpdir`), so its blobs can be read in
+         * parallel, which is deleted when the archive is closed. Without [options] the defaults apply, see
+         * [ArchiveOption].
          *
          * @throws CorruptArchiveException if it is no image archive or malformed
          * @throws java.nio.file.NoSuchFileException if it does not exist
@@ -619,7 +623,8 @@ public class ImageArchive private constructor(private val content: TarContent, p
             val settings = ArchiveSettings.of(options)
             require(!Files.isDirectory(path)) { "$path is a directory; for an OCI layout directory use ImageSource.ociLayout" }
             val compression = Files.newInputStream(path).use { Compression.sniff(it.readNBytes(Compression.MAGIC_SIZE)) }
-            return create(TarContent.open(path, compression, settings, false), settings)
+            if (compression == Compression.NONE) return create(TarContent.open(path, settings, false), settings, compression)
+            return Files.newInputStream(path).use { spool(it, settings, path.toString()) }
         }
 
         /**
@@ -635,8 +640,15 @@ public class ImageArchive private constructor(private val content: TarContent, p
          */
         @JvmStatic
         @Throws(IOException::class)
-        public fun open(input: InputStream, vararg options: ArchiveOption): ImageArchive {
-            val settings = ArchiveSettings.of(options)
+        public fun open(input: InputStream, vararg options: ArchiveOption): ImageArchive =
+            spool(input, ArchiveSettings.of(options), STREAM_LABEL)
+
+        /**
+         * Decompresses [input] to its end into a temporary tar file, indexed and deleted on close; messages name the
+         * archive [label].
+         */
+        private fun spool(input: InputStream, settings: ArchiveSettings, label: String): ImageArchive {
+            val what = if (label == STREAM_LABEL) "the archive" else "archive $label"
             val spool = Files.createTempFile("kirc-archive-", ".tar")
             try {
                 val buffered = BufferedInputStream(input, Compression.BUFFER_SIZE)
@@ -688,25 +700,25 @@ public class ImageArchive private constructor(private val content: TarContent, p
                     if (Thread.interrupted() || interruptedIo) throw ArchiveErrors.interrupted(e)
                     inputFailure?.let { throw it }
                     spoolFailure?.let { throw it }
-                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                    ArchiveErrors.corrupt("cannot decompress $what ($compression): ${e.message}", e)
                 } catch (e: MalformedInputException) {
-                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                    ArchiveErrors.corrupt("cannot decompress $what ($compression): ${e.message}", e)
                 } catch (e: IllegalArgumentException) {
-                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                    ArchiveErrors.corrupt("cannot decompress $what ($compression): ${e.message}", e)
                 } catch (e: IllegalStateException) {
-                    ArchiveErrors.corrupt("cannot decompress the archive ($compression): ${e.message}", e)
+                    ArchiveErrors.corrupt("cannot decompress $what ($compression): ${e.message}", e)
                 }
                 // the spool of a compressed stream keeps the stream's metadata bound
                 val boundReads = compression != Compression.NONE
-                return create(TarContent.open(spool, Compression.NONE, settings, true, boundReads, STREAM_LABEL), settings)
+                return create(TarContent.open(spool, settings, true, boundReads, label), settings, compression)
             } catch (e: Throwable) {
                 Files.deleteIfExists(spool)
                 throw e
             }
         }
 
-        private fun create(content: TarContent, settings: ArchiveSettings): ImageArchive = try {
-            ImageArchive(content, settings)
+        private fun create(content: TarContent, settings: ArchiveSettings, compression: Compression): ImageArchive = try {
+            ImageArchive(content, settings, compression)
         } catch (e: Throwable) {
             content.close()
             throw e

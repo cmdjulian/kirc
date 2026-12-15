@@ -208,6 +208,7 @@ for archive in image.tar image.tar.gz image.tar.zst; do
   "$kirc" copy "$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
   expect "1 manifests, 2 blobs" "$work/import.txt"
   no_jdk_warnings "copy $archive import" "$work/import.txt"
+  "$kirc" copy -q --verify-diff-ids "$work/$archive" "$R2/smoke/verified:$name"
 done
 case "$(head -c 4 "$work/image.tar.zst" | od -An -tx1 | tr -d ' ')" in 28b52ffd) ;; *) fail "image.tar.zst is not zstd" ;; esac
 

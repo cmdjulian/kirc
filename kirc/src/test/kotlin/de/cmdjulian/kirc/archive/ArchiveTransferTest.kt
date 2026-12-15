@@ -71,6 +71,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Duration
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -181,7 +182,10 @@ class ArchiveTransferTest {
 
     @ParameterizedTest(name = "{0}")
     @EnumSource(Compression::class)
-    fun `at most two layers are compressed with zstd at once, others use the parallelism`(compression: Compression, @TempDir dir: Path) {
+    fun `on-the-fly compression pushes two zstd or one gzip layer at once, else the parallelism`(
+        compression: Compression,
+        @TempDir dir: Path,
+    ) {
         val layers = (1..6).map { ImageBuilder.layer("layer-$it", Compression.NONE) }
         val archive = file(dir, ArchiveBuilder.docker25(Saved(ImageBuilder.image(amd64, layers = layers), "app:v1")))
         // slow uploads, so the transfers overlap
@@ -189,22 +193,45 @@ class ArchiveTransferTest {
             Thread.sleep(100)
             false
         }
-        val running = AtomicInteger()
+        // blobs between STARTED and their end; EXISTED and MOUNTED also come without a STARTED
+        val running = ConcurrentHashMap.newKeySet<Digest>()
         val maxRunning = AtomicInteger()
         val listener = ProgressListener { event ->
+            val digest = event.descriptor.digest
             when (event.kind) {
-                ProgressEvent.Kind.STARTED -> maxRunning.accumulateAndGet(running.incrementAndGet(), ::maxOf)
-                ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED -> running.decrementAndGet()
+                ProgressEvent.Kind.STARTED -> synchronized(running) {
+                    running.add(digest)
+                    maxRunning.accumulateAndGet(running.size, ::maxOf)
+                }
+
+                ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.EXISTED, ProgressEvent.Kind.MOUNTED -> synchronized(running) {
+                    running.remove(digest)
+                }
+
                 else -> Unit
             }
         }
 
         images.push(registry.reference("app:v1"), archive, TransferOption.parallelism(6), compression, TransferOption.progress(listener))
 
+        when (compression) {
+            Compression.ZSTD -> maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
+            Compression.GZIP -> maxRunning.get() shouldBe MAX_GZIP_ENCODERS
+            Compression.NONE -> maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
+        }
+
+        // a .tar.zst leaves its decoder's buffers behind: its layers are compressed with zstd one at a time
         if (compression == Compression.ZSTD) {
-            maxRunning.get() shouldBe MAX_ZSTD_ENCODERS
-        } else {
-            maxRunning.get() shouldBeGreaterThan MAX_ZSTD_ENCODERS
+            val zstdArchive = file(dir, ArchiveBuilder.docker25(Saved(ImageBuilder.image(amd64, layers = layers), "app:v1")), compression)
+            maxRunning.set(0)
+            images.push(
+                registry.reference("app:v2"),
+                zstdArchive,
+                TransferOption.parallelism(6),
+                compression,
+                TransferOption.progress(listener),
+            )
+            maxRunning.get() shouldBe 1
         }
     }
 
@@ -222,14 +249,10 @@ class ArchiveTransferTest {
             pushed.digest shouldBe image.digest
             registry.manifest(name, "v1")!!.bytes shouldBe image.manifestBytes()
             image.blobs.forEach { [digest, bytes] -> registry.blob(name, digest) shouldBe bytes }
-            if (compression != Compression.NONE) {
-                // a compressed archive is read once more, one blob after the other
-                val kinds = events.filter { it.kind == ProgressEvent.Kind.STARTED || it.kind == ProgressEvent.Kind.COMPLETED }
-                kinds.chunked(2).forEach { pair ->
-                    pair.map { it.kind }.shouldContainExactly(ProgressEvent.Kind.STARTED, ProgressEvent.Kind.COMPLETED)
-                    pair[0].descriptor.digest shouldBe pair[1].descriptor.digest
-                }
-            }
+            // every blob is started and completed once, also from a compressed archive (read from its spool in parallel)
+            val started = events.filter { it.kind == ProgressEvent.Kind.STARTED }.map { it.descriptor.digest }
+            val completed = events.filter { it.kind == ProgressEvent.Kind.COMPLETED }.map { it.descriptor.digest }
+            started.shouldContainExactlyInAnyOrder(completed)
         }
     }
 
@@ -274,15 +297,21 @@ class ArchiveTransferTest {
             val image = ImageBuilder.image(amd64, layers = listOf(lying))
             val archive = file(dir, ArchiveBuilder.oci(Saved(image, "app:v1")))
             val repository = "lying-${compression.name.lowercase()}"
-            shouldThrow<DigestMismatchException> { images.push(registry.reference("$repository:v1"), archive) }
+            // an uncompressed layer is its diff id, so it is always checked; a compressed one only when asked to
+            shouldThrow<DigestMismatchException> {
+                ImageArchive.open(archive, ArchiveOption.VERIFY_DIFF_IDS).use {
+                    images.push(registry.reference("$repository:v1"), it.source())
+                }
+            }
             registry.manifest(repository, "v1").shouldBeNull()
             registry.blobs(repository).shouldBeEmpty()
 
-            // without verification a compressed layer is pushed (its digest is right, only the diff id is wrong)
-            if (compression != Compression.NONE) {
-                ImageArchive.open(archive, ArchiveOption.NO_DIFF_ID_VERIFICATION).use {
-                    images.push(registry.reference("$repository:v2"), it.source())
-                }
+            if (compression == Compression.NONE) {
+                shouldThrow<DigestMismatchException> { images.push(registry.reference("$repository:v2"), archive) }
+                registry.manifest(repository, "v2").shouldBeNull()
+            } else {
+                // by default, like skopeo, a compressed layer is pushed: its digest is right, only the diff id is wrong
+                images.push(registry.reference("$repository:v2"), archive)
                 registry.manifest(repository, "v2").shouldNotBeNull()
             }
         }
@@ -356,7 +385,7 @@ class ArchiveTransferTest {
     }
 
     @Test
-    fun `a chunked push of a compressed archive reads it once more, not once per chunk`(@TempDir dir: Path) {
+    fun `a chunked push of a compressed archive uploads every layer in chunks`(@TempDir dir: Path) {
         val layers = (1..2).map { i ->
             val tar = Random(i).nextBytes(2 shl 20)
             TestLayer(ArchiveBuilder.compress(tar, Compression.GZIP), Digest.of(tar), MediaTypes.OCI_LAYER_TAR_GZIP)
@@ -371,17 +400,14 @@ class ArchiveTransferTest {
         registry.client { chunkSize(256L * 1024) }.use { chunked ->
             ImageArchive.open(archive).use { opened ->
                 chunked.images().push(registry.reference("app:v1"), opened.source()).digest shouldBe image.digest
-                // opening, checking the diff ids, pushing: one pass each
-                opened.passCount shouldBe 3
             }
         }
         patches.get() shouldBeGreaterThanOrEqualTo 16
         image.blobs.forEach { [digest, bytes] -> registry.blob("app", digest) shouldBe bytes }
 
-        // streamed uploads continue the pass too
+        // and streamed uploads
         ImageArchive.open(archive).use { opened ->
             images.push(registry.reference("streamed:v1"), opened.source()).digest shouldBe image.digest
-            opened.passCount shouldBe 3
         }
     }
 
@@ -394,6 +420,10 @@ class ArchiveTransferTest {
         val limited = ArchiveOption.maxZstdWindow(1L shl 20)
         ImageArchive.open(archive, limited).use { opened ->
             shouldThrow<CorruptArchiveException> { opened.verify() }.message shouldContain "window"
+            // the push decompresses the layer only to check its diff id, which it does when asked to
+            images.push(registry.reference("unchecked:v1"), opened.source())
+        }
+        ImageArchive.open(archive, limited, ArchiveOption.VERIFY_DIFF_IDS).use { opened ->
             val pushed =
                 shouldThrow<CorruptArchiveException> { images.push(registry.reference("app:v1"), opened.source()) }
             pushed.message shouldContain "window"

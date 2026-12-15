@@ -41,7 +41,7 @@ class OptionsTest {
         export.platforms.mode shouldBe PlatformFilter.Mode.SINGLE
 
         val archive = ArchiveSettings.of(emptyArray())
-        archive.verifyDiffIds.shouldBeTrue()
+        archive.verifyDiffIds.shouldBeFalse()
         archive.maxEntries shouldBe 100_000
         archive.maxMetadata shouldBe (64L shl 20)
         archive.maxZstdWindow shouldBe (128L shl 20)
@@ -89,13 +89,13 @@ class OptionsTest {
 
         val archive = ArchiveSettings.of(
             arrayOf(
-                ArchiveOption.NO_DIFF_ID_VERIFICATION,
+                ArchiveOption.VERIFY_DIFF_IDS,
                 ArchiveOption.maxEntries(10),
                 ArchiveOption.maxMetadata(2048),
                 ArchiveOption.maxZstdWindow(4096),
             ),
         )
-        archive.verifyDiffIds.shouldBeFalse()
+        archive.verifyDiffIds.shouldBeTrue()
         archive.maxEntries shouldBe 10
         archive.maxMetadata shouldBe 2048
         archive.maxZstdWindow shouldBe 4096

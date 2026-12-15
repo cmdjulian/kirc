@@ -185,8 +185,8 @@ class KircJavaApiTest {
         PushOption mount = PushOption.mountFrom(RepositoryRef.parse("registry.example/team/base"));
         CopyOption referrers = CopyOption.INCLUDE_REFERRERS;
         CopyOption noMount = CopyOption.NO_MOUNT;
-        ArchiveOption noDiffIds = ArchiveOption.NO_DIFF_ID_VERIFICATION;
-        assertThat(List.of(platforms, layerCompression, archiveCompression, format, parallelism, exportProgress, mount, referrers, noMount, noDiffIds))
+        ArchiveOption verifyDiffIds = ArchiveOption.VERIFY_DIFF_IDS;
+        assertThat(List.of(platforms, layerCompression, archiveCompression, format, parallelism, exportProgress, mount, referrers, noMount, verifyDiffIds))
                 .doesNotContainNull();
         assertThat(ProgressEvent.PROGRESS_STEP).isEqualTo(512L * 1024);
 
@@ -242,7 +242,7 @@ class KircJavaApiTest {
             images.export(reference, legacy, ArchiveFormat.LEGACY);
 
             try (ImageArchive archive = ImageArchive.open(file, ArchiveOption.maxZstdWindow(64L << 20), ArchiveOption.maxEntries(1000),
-                    ArchiveOption.maxMetadata(1L << 20), ArchiveOption.NO_DIFF_ID_VERIFICATION)) {
+                    ArchiveOption.maxMetadata(1L << 20), ArchiveOption.VERIFY_DIFF_IDS)) {
                 assertThat(archive.getFormat()).isEqualTo(ArchiveFormat.DOCKER_25);
                 assertThat(archive.getCompression()).isEqualTo(Compression.ZSTD);
                 ArchiveMetadata metadata = archive.image().metadata(ARM64);
