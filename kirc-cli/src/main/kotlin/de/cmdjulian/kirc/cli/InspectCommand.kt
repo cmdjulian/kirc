@@ -273,14 +273,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     }
 
     private suspend fun buildPlatformRow(client: SuspendingRegistryClient, reference: ImageReference, desc: Descriptor): PlatformRow {
-        val isAttestation = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
-            (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
-        val plat = if (isAttestation) {
-            val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
-            if (refDigest != null) "attestation ($refDigest)" else "attestation"
-        } else {
-            desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
-        }
+        val isAttestation = isAttestationEntry(desc)
+        val plat = platformLabel(desc)
         val media = if (isAttestation) {
             val attManifest = runCatchingUnlessCancelled {
                 client.manifest(reference.repositoryRef.withDigest(desc.digest)).parsed as? ImageManifest
@@ -303,6 +297,24 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         return PlatformRow(plat, desc.digest.toString(), desc.size, media)
     }
 
+    /** A row of the manifest tree for index entry [desc] of an archive, which has no attestation kinds to look up. */
+    private fun archivePlatformRow(desc: Descriptor): PlatformRow = PlatformRow(
+        platformLabel(desc),
+        desc.digest.toString(),
+        desc.size,
+        if (isAttestationEntry(desc)) "BuildKit attestation" else desc.mediaType,
+    )
+
+    private fun isAttestationEntry(desc: Descriptor): Boolean = desc.annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+        (desc.platform?.os == "unknown" && desc.platform?.architecture == "unknown")
+
+    private fun platformLabel(desc: Descriptor): String = if (isAttestationEntry(desc)) {
+        val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
+        if (refDigest != null) "attestation ($refDigest)" else "attestation"
+    } else {
+        desc.platform?.let { "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" } ?: "unknown"
+    }
+
     private suspend fun inspectArchive(target: ImageLocation.Archive, selected: Platform?, effectiveJson: Boolean) {
         // an archive has no registry to ask for referrers
         if (referrersOnly) throw UsageError("--referrers needs a registry image, not an archive")
@@ -312,10 +324,13 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         archive.use { opened ->
             val image = if (tag != null) opened.image(tag) else opened.image()
             val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
+            // like the registry view: the digest is the index's, the manifest tree lists its entries
+            val topLevel = meta.index ?: meta.manifest
+            val index = meta.index?.parsed as? ImageIndex
             when {
-                digestOnly -> println(meta.manifest.digest)
+                digestOnly -> println(topLevel.digest)
 
-                raw -> println(meta.manifest.text())
+                raw -> println(if (selected != null) meta.manifest.text() else topLevel.text())
 
                 configOnly -> println(meta.config.text())
 
@@ -323,7 +338,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     val manifest = meta.imageManifest
                     val output = buildInspectOutput(
                         name = image.reference?.repositoryRef?.toString() ?: path.toString(),
-                        digest = meta.manifest.digest,
+                        digest = topLevel.digest,
                         manifest = manifest,
                         config = meta.config.parsed,
                         repoTags = meta.repoTags,
@@ -337,16 +352,16 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
                     val viewData = buildViewData(
                         repository = image.reference?.repositoryRef?.toString() ?: path.toString(),
                         reference = image.reference?.familiarString ?: path.toString(),
-                        digest = meta.manifest.digest.toString(),
+                        digest = topLevel.digest.toString(),
                         selectedManifestDigest = meta.manifest.digest.toString(),
-                        isIndex = false,
-                        mediaType = manifest.mediaType.orEmpty(),
+                        isIndex = index != null,
+                        mediaType = topLevel.mediaType,
                         platformSelection = platformSelection,
                         manifest = manifest,
                         config = meta.config.parsed,
                         repoTags = meta.repoTags,
-                        platforms = emptyList(),
-                        annotations = manifest.annotations,
+                        platforms = index?.manifests.orEmpty().map(::archivePlatformRow),
+                        annotations = index?.annotations.orEmpty() + manifest.annotations,
                     )
                     if (plain) CliTables.renderInspectPlain(viewData) else CliTables.renderInspect(viewData)
                 }

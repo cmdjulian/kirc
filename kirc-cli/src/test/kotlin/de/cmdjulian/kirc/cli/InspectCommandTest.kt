@@ -15,9 +15,11 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.Path
 import java.util.zip.GZIPOutputStream
 
 class InspectCommandTest {
@@ -112,6 +114,30 @@ class InspectCommandTest {
             val both = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
             both shouldContain "SPDX-2.3"
             both shouldContain "ARM-ONLY"
+        }
+    }
+
+    @Test
+    fun `inspect of a multi-platform archive reports the index like inspect of the registry image`(@TempDir dir: Path): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val (index, manifests) = seedIndex(registry, "app", "v1", listOf(AMD64, ARM64))
+            val archive = dir.resolve("multi.tar").toString()
+            captureStdout { CopyCommand().parse(listOf("-q", "--all", "--src-insecure", "${registry.authority}/app:v1", archive)) }
+
+            captureStdout { InspectCommand().parse(listOf("--digest", archive)) } shouldBe index.toString()
+            Digest.of(captureStdout { InspectCommand().parse(listOf("--raw", archive)) }.encodeToByteArray()) shouldBe index
+            val arm = captureStdout { InspectCommand().parse(listOf("--raw", "--platform", "linux/arm64", archive)) }
+            Digest.of(arm.encodeToByteArray()) shouldBe manifests.getValue(ARM64)
+
+            val json = captureStdout { InspectCommand().parse(listOf("--json", "--platform", "linux/arm64", archive)) }
+            CliJson.decodeFromString(InspectOutput.serializer(), json).digest shouldBe index.toString()
+
+            val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--platform", "linux/arm64", archive)) }
+            plain shouldContain "Kind: Multi-platform Index (2 entries)"
+            plain shouldContain "Digest: $index"
+            val rich = captureStdout { InspectCommand().parse(listOf("--platform", "linux/arm64", archive)) }
+            rich shouldContain manifests.getValue(AMD64).toString()
+            rich shouldContain manifests.getValue(ARM64).toString()
         }
     }
 

@@ -50,6 +50,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc mutate
   --attach`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
   attestations
+- `kirc inspect` of a multi-platform archive reports the index like for the registry image: `--digest`, `--json`
+  `Digest` and the view's digest are the index digest, `--raw` prints the index, and the view shows `Kind:
+  Multi-platform Index` with its entries. It used to report the selected platform manifest as a single image
 
 ## [2.0.0-RC7]
 
