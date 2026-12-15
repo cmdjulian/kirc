@@ -68,6 +68,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   silently got no attestations, SBOMs or signatures
 - `kirc copy --json` of an archive into the daemon under its own name reports the image's manifest and blob counts
   and the archive size, not zeros
+- `kirc mutate` and `kirc index create` use `--dest-authfile` for the destination even with `--authfile`, and
+  `--src-authfile` for a source on the destination registry
 
 ## [2.0.0-RC7]
 
