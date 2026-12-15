@@ -846,7 +846,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
          */
         public fun maxAttempts(attempts: Int): Builder = apply { settings = settings.copy(maxAttempts = attempts) }
 
-        /** The connect timeout of the default transport (default 30 s); `null` waits forever. */
+        /** The connect timeout of the default transport (default 30 s); `null` or `ChronoUnit.FOREVER` waits forever. */
         public fun connectTimeout(timeout: Duration?): Builder = apply { connectTimeout = timeout }
 
         /**

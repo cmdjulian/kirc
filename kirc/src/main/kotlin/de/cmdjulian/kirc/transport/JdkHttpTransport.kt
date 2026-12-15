@@ -138,7 +138,9 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             .followRedirects(HttpClient.Redirect.NEVER)
             .executor(executor)
             .sslContext(sslContext)
-        connectTimeout?.let(builder::connectTimeout)
+        // a timeout too large for nanoseconds (ChronoUnit.FOREVER) means none, like the idle and response timeouts: the
+        // JDK would fail every connect that does not finish at once with "long overflow"
+        connectTimeout?.takeIf { it.saturatedNanos() < Long.MAX_VALUE }?.let(builder::connectTimeout)
         proxy?.let(builder::proxy)
         return builder.build()
     }
@@ -339,7 +341,10 @@ public class JdkHttpTransport private constructor(builder: Builder) : HttpTransp
             clients = count
         }
 
-        /** The TCP connect timeout, default 30 s; `null` waits as long as the operating system does. */
+        /**
+         * The TCP connect timeout, default 30 s; `null`, or a timeout too large for nanoseconds (beyond about 292 years,
+         * e.g. `ChronoUnit.FOREVER`), waits as long as the operating system does.
+         */
         public fun connectTimeout(timeout: Duration?): Builder = apply {
             require(timeout == null || (!timeout.isNegative && !timeout.isZero)) { "invalid connect timeout: $timeout" }
             connectTimeout = timeout
