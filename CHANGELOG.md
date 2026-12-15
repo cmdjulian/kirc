@@ -58,6 +58,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   cuts names until they are ambiguous; output that is no terminal follows `COLUMNS`
 - `kirc ls`, `inspect` and `dive` name platforms with their variant (`linux/arm/v6`, `linux/arm/v7`), like `--platform`
   takes them; both used to print as `linux/arm`
+- `kirc copy` and `dive` accept a full image name after `oci:path:` (`oci:./layout:ghcr.io/org/app:v1`),
+  so an image can be picked from a layout that holds the same tag for several repositories; a tag alone is ambiguous
+  there
 
 ## [2.0.0-RC7]
 

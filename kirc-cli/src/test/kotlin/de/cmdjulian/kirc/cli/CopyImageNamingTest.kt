@@ -1,0 +1,70 @@
+package de.cmdjulian.kirc.cli
+
+import com.github.ajalt.clikt.command.parse
+import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
+import de.cmdjulian.kirc.image.PlatformFilter
+import de.cmdjulian.kirc.model.Annotations
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.ImageIndex
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.Platform
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayOutputStream
+import java.io.PrintStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+
+/** The name a `kirc copy` out of an OCI layout or archive gives the image at its destination (W03, W22, W64). */
+class CopyImageNamingTest {
+    @TempDir
+    lateinit var dir: Path
+
+    @Test
+    fun `an oci source selects one of several images with the same tag by its full name`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val app = registry.seedImage("app", "latest", Platform("linux", "amd64"))
+            registry.seedImage("other", "latest", Platform("linux", "amd64"))
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", "${registry.authority}/app:latest", "oci:$layout")
+            copy("--src-insecure", "${registry.authority}/other:latest", "oci:$layout")
+
+            val target = dir.resolve("target")
+            copy("oci:$layout:${registry.authority}/app:latest", "oci:$target")
+
+            entries(target).map { it.digest } shouldContainExactly listOf(app)
+        }
+    }
+
+    @Test
+    fun `an oci destination named by a full reference records that name`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val layout = dir.resolve("layout")
+
+            copy("--src-insecure", "${registry.authority}/app:v1", "oci:$layout:example.com/team/app:2")
+
+            names(layout) shouldContainExactly listOf("example.com/team/app:2" to "2")
+        }
+    }
+
+    private fun entries(layout: Path): List<Descriptor> = ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json"))).manifests
+
+    private fun names(layout: Path): List<Pair<String?, String?>> =
+        entries(layout).map { it.annotations[Annotations.CONTAINERD_IMAGE_NAME] to it.annotations[Annotations.REF_NAME] }
+
+    private suspend fun copy(vararg args: String) {
+        val prev = System.out
+        try {
+            System.setOut(PrintStream(ByteArrayOutputStream(), true, StandardCharsets.UTF_8))
+            CopyCommand().parse(listOf("-q", *args))
+        } finally {
+            System.setOut(prev)
+        }
+    }
+}

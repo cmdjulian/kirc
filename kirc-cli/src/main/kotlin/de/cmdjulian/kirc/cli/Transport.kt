@@ -15,7 +15,14 @@ import java.nio.file.Path
 internal sealed interface ImageLocation {
     data class RegistryRefLoc(val reference: ImageReference) : ImageLocation
 
-    data class OciDir(val path: Path, val tag: Tag?) : ImageLocation
+    /**
+     * An OCI layout directory, `oci:path[:name]`. The name is a [tag] (`v1`) or a full [reference]
+     * (`ghcr.io/org/app:v1`, [tag] is then its tag); a full name picks one of several images that share a tag.
+     */
+    data class OciDir(val path: Path, val tag: Tag?, val reference: ImageReference? = null) : ImageLocation {
+        /** The name that selects the image of a source layout: the full [reference] if given, else the [tag]. */
+        val selector: String? get() = reference?.toString() ?: tag?.value
+    }
 
     data class DirLoc(val path: Path) : ImageLocation
 
@@ -55,8 +62,8 @@ private fun parseImageLocationUnchecked(raw: String, isDestination: Boolean): Im
     raw.startsWith("docker-daemon:") -> ImageLocation.DockerDaemonLoc(parseRef(raw.removePrefix("docker-daemon:")))
 
     raw.startsWith("oci:") -> {
-        val (path, tag) = splitPathAndTag(raw.removePrefix("oci:"))
-        ImageLocation.OciDir(Path.of(path), tag?.let { parseTag(it) })
+        val (path, name) = splitPathAndTag(raw.removePrefix("oci:"))
+        parseOciName(Path.of(path), name)
     }
 
     raw.startsWith("dir:") -> {
@@ -276,11 +283,21 @@ internal fun parseRepo(value: String): RepositoryRef = try {
     throw UsageError("invalid repository reference: $value (${e.message})")
 }
 
+/**
+ * The `oci:` location [path] named [name]: a tag (`v1`), or else a full reference with a tag (`ghcr.io/org/app:v1`),
+ * the name kirc records in `io.containerd.image.name`.
+ */
 @Suppress("SwallowedException")
-private fun parseTag(value: String): Tag = try {
-    Tag(value)
-} catch (e: IllegalArgumentException) {
-    throw UsageError("invalid tag $value: ${e.message}")
+private fun parseOciName(path: Path, name: String?): ImageLocation.OciDir {
+    if (name == null) return ImageLocation.OciDir(path, null)
+    val tagError = try {
+        return ImageLocation.OciDir(path, Tag(name))
+    } catch (e: IllegalArgumentException) {
+        e.message
+    }
+    val reference = ImageReference.parseOrNull(name)?.takeIf { it.tag != null && it.digest == null }
+        ?: throw UsageError("invalid tag $name: $tagError (or name the image by a full reference with a tag, e.g. ghcr.io/org/app:v1)")
+    return ImageLocation.OciDir(path, reference.tag, reference)
 }
 
 private fun splitPathAndTag(rest: String): Pair<String, String?> {

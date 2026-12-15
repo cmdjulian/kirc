@@ -169,7 +169,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | Transport | Example |
 |---|---|
 | Registry | `alpine:3.21`, `docker://ghcr.io/org/app:1.0` |
-| OCI layout | `oci:./layout`, `oci:./layout:app` |
+| OCI layout | `oci:./layout`, `oci:./layout:v1`, `oci:./layout:ghcr.io/org/app:v1` (full name: picks one of several images sharing a tag) |
 | Directory | `dir:./image` |
 | Archive (`docker save` / `docker load` / OCI archive) | `docker-archive:app.tar`, `oci-archive:app.tar`, or just `./app.tar`, `app.tar.gz` / `app.tgz`, `app.tar.zst` / `app.tar.zstd` / `app.tzst` |
 | Docker daemon | `docker-daemon:myapp:dev` (`unix://`, `tcp://`, `http://`, `https://` via `DOCKER_HOST`) |

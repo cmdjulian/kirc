@@ -151,7 +151,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
             }
 
             is ImageLocation.OciDir -> {
-                analyzeOciLayout(targetRaw, target.path, target.tag?.value, selectedPlatform, parallelism, limits)
+                analyzeOciLayout(targetRaw, target.path, target.selector, selectedPlatform, parallelism, limits)
             }
 
             is ImageLocation.DirLoc -> {

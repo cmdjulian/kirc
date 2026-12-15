@@ -76,7 +76,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         || Prefix / Syntax | Target | Example |
         ||---|---|---|
         || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
+        || ./dir / oci: | Local OCI image layout directory (oci:path:tag or oci:path:full/name:tag) | ./alpine-layout |
         || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
         || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdio) | alpine.tar.gz |
         || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
@@ -174,7 +174,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
                 createClient(srcAuth, srcTls, listOf(src.reference.registry), authfile, maxParallel = parallelism).use { client ->
                     val result = client.images().pull(
                         src.reference,
-                        NamedSink(ImageSink.ociLayout(dest.path), dest.tag),
+                        NamedSink(ImageSink.ociLayout(dest.path), dest.tag, dest.reference),
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -227,7 +227,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             val result = when (src) {
                 is ImageLocation.OciDir -> client.images().push(
                     dest.reference,
-                    if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path),
+                    ociLayoutSource(src),
                     platforms = settings.filter,
                     layerCompression = layerCompression,
                     parallelism = parallelism,
@@ -321,7 +321,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
                     val result = SuspendingImageOperations.copy(
                         source,
                         dest.path,
-                        dest.tag?.let { ImageReference(ref.registry, ref.repository, it) } ?: ref,
+                        dest.reference ?: dest.tag?.let { ImageReference(ref.registry, ref.repository, it) } ?: ref,
                         platforms = settings.filter,
                         parallelism = parallelism,
                         progress = settings.renderer::onEvent,
@@ -401,8 +401,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         val fallbackRef = ImageReference.parse("localhost/local:latest")
         when (src) {
             is ImageLocation.OciDir -> {
-                val source = if (src.tag != null) ImageSource.ociLayout(src.path, src.tag.value) else ImageSource.ociLayout(src.path)
-                val ref = src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
+                val source = ociLayoutSource(src)
+                val ref = src.reference ?: src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
                 block(source, ref)
             }
 
@@ -426,6 +426,9 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             is ImageLocation.RegistryRefLoc -> error("unreachable")
         }
     }
+
+    private fun ociLayoutSource(src: ImageLocation.OciDir): ImageSource =
+        src.selector?.let { ImageSource.ociLayout(src.path, it) } ?: ImageSource.ociLayout(src.path)
 
     private suspend fun <T> withArchive(path: Path, block: suspend (SuspendingImageArchive) -> T): T {
         val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
@@ -540,10 +543,13 @@ private class CopySettings(
 )
 
 /**
- * [delegate] that records the image as [tag] (the tag of an `oci:path:tag` destination) instead of the tag of the
- * pulled reference; without a tag, it records the pulled reference unchanged.
+ * [delegate] that records the image as [name] (the full name of an `oci:path:name` destination) or as [tag] (the tag of
+ * an `oci:path:tag` destination) instead of the pulled reference; without either, it records the pulled reference.
  */
-private class NamedSink(private val delegate: ImageSink, private val tag: Tag?) : ImageSink by delegate {
-    override fun finish(reference: ImageReference, root: Descriptor) =
-        delegate.finish(if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference, root)
+private class NamedSink(private val delegate: ImageSink, private val tag: Tag?, private val name: ImageReference?) :
+    ImageSink by delegate {
+    override fun finish(reference: ImageReference, root: Descriptor) = delegate.finish(
+        name ?: if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference,
+        root,
+    )
 }
