@@ -53,6 +53,42 @@ class CopyImageNamingTest {
         }
     }
 
+    @Test
+    fun `copying out of an oci layout keeps the name the layout records`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", "${registry.authority}/app:v1", "oci:$layout")
+
+            val copied = dir.resolve("copied")
+            copy("oci:$layout", "oci:$copied")
+            names(copied) shouldContainExactly listOf("${registry.authority}/app:v1" to "v1")
+
+            val archive = dir.resolve("app.tar")
+            copy("oci:$layout:v1", archive.toString())
+            SuspendingImageArchive.open(archive).use { it.repoTags() shouldContainExactly listOf("${registry.authority}/app:v1") }
+        }
+    }
+
+    @Test
+    fun `copying out of an oci layout without names keeps its ref name as the tag`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", "${registry.authority}/app:v1", "oci:$layout")
+            // a layout written by skopeo or buildx: org.opencontainers.image.ref.name only
+            val index = ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json")))
+            val stripped =
+                index.copy(manifests = index.manifests.map { it.copy(annotations = it.annotations - Annotations.CONTAINERD_IMAGE_NAME) })
+            Files.write(layout.resolve("index.json"), stripped.encode())
+
+            val copied = dir.resolve("copied")
+            copy("oci:$layout", "oci:$copied")
+
+            names(copied) shouldContainExactly listOf("localhost/local:v1" to "v1")
+        }
+    }
+
     private fun entries(layout: Path): List<Descriptor> = ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json"))).manifests
 
     private fun names(layout: Path): List<Pair<String?, String?>> =

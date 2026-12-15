@@ -20,6 +20,7 @@ import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.TransferResult
+import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Tag
@@ -402,8 +403,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         when (src) {
             is ImageLocation.OciDir -> {
                 val source = ociLayoutSource(src)
-                val ref = src.reference ?: src.tag?.let { ImageReference.parse("localhost/local:${it.value}") } ?: fallbackRef
-                block(source, ref)
+                block(source, src.reference ?: layoutName(source.root()) ?: fallbackRef)
             }
 
             is ImageLocation.DirLoc -> block(DirImageSource(src.path), fallbackRef)
@@ -425,6 +425,19 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
 
             is ImageLocation.RegistryRefLoc -> error("unreachable")
         }
+    }
+
+    /**
+     * The name an OCI layout records for its image [root]: its `io.containerd.image.name`, else its
+     * `org.opencontainers.image.ref.name` as the tag of `localhost/local`; `null` if it records neither.
+     */
+    private fun layoutName(root: Descriptor): ImageReference? {
+        root.annotations[Annotations.CONTAINERD_IMAGE_NAME]
+            ?.let(ImageReference::parseOrNull)
+            ?.takeIf { it.tag != null && it.digest == null }
+            ?.let { return it }
+        val refName = root.annotations[Annotations.REF_NAME] ?: return null
+        return ImageReference.parseOrNull("localhost/local:$refName")?.takeIf { it.tag?.value == refName }
     }
 
     private fun ociLayoutSource(src: ImageLocation.OciDir): ImageSource =

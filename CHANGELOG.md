@@ -61,6 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc copy` and `dive` accept a full image name after `oci:path:` (`oci:./layout:ghcr.io/org/app:v1`),
   so an image can be picked from a layout that holds the same tag for several repositories; a tag alone is ambiguous
   there
+- `kirc copy` out of an OCI layout keeps the name the layout records (`io.containerd.image.name`, else its
+  `org.opencontainers.image.ref.name` as tag) for an archive or layout destination, instead of `localhost/local:latest`
 
 ## [2.0.0-RC7]
 
