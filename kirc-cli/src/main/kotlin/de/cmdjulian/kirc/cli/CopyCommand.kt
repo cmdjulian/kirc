@@ -11,6 +11,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.archive.ImageArchive.ArchiveImage
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
@@ -411,7 +412,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             is ImageLocation.Archive -> {
                 withArchive(src.path) { archive ->
                     val image = if (src.tag != null) archive.image(src.tag) else archive.image()
-                    block(image.source(), image.reference ?: fallbackRef)
+                    block(image.source(), src.tag?.let { selectedName(image, it) } ?: image.reference ?: fallbackRef)
                 }
             }
 
@@ -438,6 +439,19 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             ?.let { return it }
         val refName = root.annotations[Annotations.REF_NAME] ?: return null
         return ImageReference.parseOrNull("localhost/local:$refName")?.takeIf { it.tag?.value == refName }
+    }
+
+    /**
+     * The name [selector] (of `archive:path:selector`) gives [image]: the repository tag it names, normalized, or for
+     * an OCI ref name (`v1`) the image's repository with that tag; `null` if it names the image otherwise.
+     */
+    private fun selectedName(image: ArchiveImage, selector: String): ImageReference? {
+        if (image.refName == selector) {
+            val repository = image.reference?.let { "${it.registry}/${it.repository}" } ?: "localhost/local"
+            return ImageReference.parseOrNull("$repository:$selector")?.takeIf { it.tag?.value == selector }
+        }
+        val named = ImageReference.parseOrNull(selector) ?: return null
+        return named.takeIf { image.repoTags.any { tag -> ImageReference.parseOrNull(tag) == named } }
     }
 
     private fun ociLayoutSource(src: ImageLocation.OciDir): ImageSource =

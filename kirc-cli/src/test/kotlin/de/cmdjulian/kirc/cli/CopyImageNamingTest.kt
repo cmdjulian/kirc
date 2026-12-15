@@ -89,6 +89,44 @@ class CopyImageNamingTest {
         }
     }
 
+    @Test
+    fun `copying an archive image selected by one of its names keeps that name`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val (mediaType, bytes) = registry.manifest("app", "v1")!!
+            registry.putManifest("app", mediaType, bytes, tag = "t2")
+            val archive = dir.resolve("two-tags.tar")
+            RegistryClient.create().use { client ->
+                val references = listOf("v1", "t2").map { ImageReference.parse("${registry.authority}/app:$it") }
+                client.images().export(references, archive, PlatformFilter.all())
+            }
+
+            val layout = dir.resolve("layout")
+            copy("archive:$archive:${registry.authority}/app:t2", "oci:$layout")
+            names(layout) shouldContainExactly listOf("${registry.authority}/app:t2" to "t2")
+
+            val selected = dir.resolve("selected.tar")
+            copy("archive:$archive:${registry.authority}/app:t2", selected.toString())
+            SuspendingImageArchive.open(selected).use { it.repoTags() shouldContainExactly listOf("${registry.authority}/app:t2") }
+        }
+    }
+
+    @Test
+    fun `copying an archive image selected by its ref name keeps the image's repository with that tag`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            registry.seedImage("app", "v1", Platform("linux", "amd64"))
+            val layout = dir.resolve("layout")
+            copy("--src-insecure", "${registry.authority}/app:v1", "oci:$layout")
+            val archive = dir.resolve("layout.tar")
+            copy("oci:$layout", "oci-archive:$archive")
+
+            val copied = dir.resolve("copied")
+            copy("archive:$archive:v1", "oci:$copied")
+
+            names(copied).single().second shouldBe "v1"
+        }
+    }
+
     private fun entries(layout: Path): List<Descriptor> = ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json"))).manifests
 
     private fun names(layout: Path): List<Pair<String?, String?>> =

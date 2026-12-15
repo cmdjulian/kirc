@@ -63,6 +63,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   there
 - `kirc copy` out of an OCI layout keeps the name the layout records (`io.containerd.image.name`, else its
   `org.opencontainers.image.ref.name` as tag) for an archive or layout destination, instead of `localhost/local:latest`
+- `kirc copy archive:x.tar:NAME` to a layout or archive names the copy NAME, not the selected image's first tag
 
 ## [2.0.0-RC7]
 
