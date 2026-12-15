@@ -40,7 +40,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures of a multi-platform index").flag()
     private val includeReferrers: Boolean by option(
         "--include-referrers",
-        help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures)",
+        help = "Copy OCI 1.1 referrers (attestations, SBOMs, signatures); registry to registry only",
     ).flag()
     private val format: String? by option(
         "-f",
@@ -105,6 +105,9 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
         if (isJson && dest is ImageLocation.Archive && writesToStdout(dest.path)) {
             throw UsageError("--json cannot be used when writing an archive to stdout ('${dest.path}')")
+        }
+        if (includeReferrers && (src !is ImageLocation.RegistryRefLoc || dest !is ImageLocation.RegistryRefLoc)) {
+            throw UsageError("--include-referrers needs a registry source and destination, layouts and archives hold no referrers")
         }
         val compression = resolveCompression()
         val archiveFormat = resolveArchiveFormat(dest)

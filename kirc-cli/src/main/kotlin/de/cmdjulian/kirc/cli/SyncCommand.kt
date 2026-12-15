@@ -33,7 +33,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures").flag()
     private val includeReferrers: Boolean by option(
         "--include-referrers",
-        help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures)",
+        help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures); --dest docker only",
     ).flag()
     private val tagRegexRaw: String? by option("--tag-regex", help = "Only sync tags matching this regular expression")
     private val parallelism: Int by option(
@@ -75,6 +75,9 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
 
     override suspend fun run() {
         val _ = destTransport // a --dest that contradicts the destination fails before any request
+        if (includeReferrers && destTransport != "docker") {
+            throw UsageError("--include-referrers needs --dest docker, OCI layouts hold no referrers")
+        }
         val filter = platform.toFilter(all)
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
