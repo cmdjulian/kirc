@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.PrintHelpMessage
 import com.github.ajalt.clikt.core.UsageError
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
@@ -18,6 +20,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -212,6 +215,16 @@ class CommandBehaviourTest {
         }
 
     @Test
+    fun `sync help offers only the source it supports, a repository on a registry`(): Unit = runBlocking {
+        val help = helpOf(SyncCommand())
+
+        help shouldContain "Source repository"
+        help shouldNotContain "repository or reference"
+        help shouldNotContain "Source transport (docker, oci)"
+        shouldThrow<UsageError> { SyncCommand().parse(listOf("--src", "oci", "reg.example/app", "oci:/tmp/mirror")) }
+    }
+
+    @Test
     fun `mutate --attach combined with an image mutation is a usage error`(@TempDir dir: Path): Unit = runBlocking {
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
         val layer = dir.resolve("layer.tar").also { Files.writeString(it, "") }
@@ -316,6 +329,12 @@ class CommandBehaviourTest {
 
     private fun refNames(layout: Path): List<String?> =
         ImageIndex.parse(Files.readAllBytes(layout.resolve("index.json"))).manifests.map { it.annotations[Annotations.REF_NAME] }
+
+    /** The help text of [command] with its line wrapping undone. */
+    private suspend fun helpOf(command: CoreSuspendingCliktCommand): String {
+        val help = shouldThrow<PrintHelpMessage> { command.parse(listOf("--help")) }
+        return command.getFormattedHelp(help).orEmpty().replace(Regex("\\s+"), " ")
+    }
 
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()

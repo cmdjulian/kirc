@@ -23,7 +23,9 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val destTls by TlsOptions("dest-")
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
-    private val srcTransport: String by option("--src", help = "Source transport (docker, oci)").choice("docker", "oci").default("docker")
+
+    @Suppress("unused") // only docker is supported; the option stays for skopeo's `--src docker`
+    private val srcTransport: String by option("--src", help = "Source transport (docker)").choice("docker").default("docker")
     private val destTransportOption: String? by option(
         "--dest",
         help = "Destination transport (docker, oci); default: oci for an oci: destination, docker otherwise",
@@ -42,7 +44,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
-    private val sourceRaw: String by argument("SOURCE", help = "Source repository or reference")
+    private val sourceRaw: String by argument("SOURCE", help = "Source repository, without a tag or digest (all its tags are synced)")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
     override fun help(context: Context): String =
@@ -72,7 +74,6 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     }
 
     override suspend fun run() {
-        if (srcTransport != "docker") throw UsageError("sync currently supports --src docker")
         val _ = destTransport // a --dest that contradicts the destination fails before any request
         val filter = platform.toFilter(all)
         val isJson = json || globalConfig().json
