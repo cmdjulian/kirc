@@ -372,8 +372,8 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     /**
      * Downloads blob [digest] of [repository] to [target], verifying it. The blob is written to a temporary file next
      * to [target] that replaces [target] once the blob is verified, so [target] is left untouched on failure. A
-     * [target] that exists and is neither a regular file nor a directory (a pipe such as `/dev/fd/63` or a device such
-     * as `/dev/null`) is written directly, as it streams in.
+     * symbolic link [target] is kept: the file it points to is replaced. A pipe or device (`/dev/stdout`, `/dev/fd/63`,
+     * `/dev/null`) is written directly, as it streams in.
      *
      * @return the size of the blob
      * @throws NotFoundException if the blob does not exist

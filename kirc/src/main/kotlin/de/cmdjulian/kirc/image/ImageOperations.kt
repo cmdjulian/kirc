@@ -333,8 +333,9 @@ public class ImageOperations internal constructor(private val client: RegistryCl
     /**
      * Exports [references] into the archive file [target], see the overload with an `OutputStream`. The archive is
      * written next to [target] and moved into place when it is complete, so a failed export leaves no file behind. A
-     * [target] that exists and is no regular file (a pipe such as `/dev/fd/63`, `/dev/stdout` or `/dev/null`) is
-     * written directly.
+     * [target] that exists and is no regular file (a pipe such as `/dev/fd/63` or `/dev/null`) or is a link to an open
+     * file descriptor (`/dev/stdout`) is written directly; a symbolic link to a file is kept and the file it points to
+     * replaced.
      */
     @Throws(IOException::class, InterruptedException::class)
     public fun export(references: List<ImageReference>, target: Path, vararg options: ExportOption): List<TransferResult> {
