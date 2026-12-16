@@ -13,10 +13,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
-import java.nio.file.Files
-import java.nio.file.Path
-import kotlin.io.path.name
-import kotlin.io.path.readBytes
 
 /**
  * Real signatures and attestations, byte-exact as the registries serve them (`src/test/resources/sigstore/<name>`):
@@ -34,20 +30,24 @@ import kotlin.io.path.readBytes
  *   (`slsaprovenance1`) by cosign v2.4.1 with a generated ECDSA P-256 key (`cosign.pub`) and `--tlog-upload=false`.
  */
 internal class SigstoreFixture(val name: String, val repository: String, val digest: Digest) {
-    private val dir: Path = Path.of(SigstoreFixture::class.java.getResource("/sigstore/$name")!!.toURI())
+    // a native image has no resource directories, so the files are named in index.txt and read one by one
+    private val files: List<String> = text("index.txt").lines().filter { it.isNotBlank() }
 
     /** Manifests by tag or hex digest. */
-    val manifests: MutableMap<String, ByteArray> = Files.list(dir.resolve("manifests")).use { files ->
-        files.toList().associate { it.name.removeSuffix(".json") to it.readBytes() }.toMutableMap()
-    }
+    val manifests: MutableMap<String, ByteArray> = read("manifests/") { it.removeSuffix(".json") }
 
     /** Blobs by hex digest. */
-    val blobs: MutableMap<String, ByteArray> = Files.list(dir.resolve("blobs")).use { files ->
-        files.toList().associate { it.name to it.readBytes() }.toMutableMap()
-    }
+    val blobs: MutableMap<String, ByteArray> = read("blobs/") { it }
+
+    private fun read(prefix: String, key: (String) -> String): MutableMap<String, ByteArray> =
+        files.filter { it.startsWith(prefix) }.associate { key(it.removePrefix(prefix)) to bytes(it) }.toMutableMap()
+
+    private fun bytes(file: String): ByteArray =
+        checkNotNull(SigstoreFixture::class.java.getResourceAsStream("/sigstore/$name/$file")) { "missing fixture $name/$file" }
+            .use { it.readAllBytes() }
 
     /** The file [file] of the fixture directory as text. */
-    fun text(file: String): String = dir.resolve(file).readBytes().decodeToString()
+    fun text(file: String): String = bytes(file).decodeToString()
 
     /** The tag of cosign's signatures (`.sig`) or attestations (`.att`). */
     fun cosignTag(suffix: String): String = "sha256-${digest.hex}$suffix"

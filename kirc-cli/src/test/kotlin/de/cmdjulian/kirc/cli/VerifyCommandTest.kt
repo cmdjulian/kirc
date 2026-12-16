@@ -91,8 +91,8 @@ class VerifyCommandTest {
     }
 
     @Test
-    fun `a key verifies a key-based signature without a transparency log entry`() {
-        val key = Path.of(checkNotNull(VerifyCommandTest::class.java.getResource("/sigstore/cosign-key/cosign.pub")).toURI())
+    fun `a key verifies a key-based signature without a transparency log entry`(@TempDir dir: Path) {
+        val key = cosignPublicKey(dir)
         served(SigstoreFixture.COSIGN_KEY) { image ->
             val run = runKirc("verify", "--insecure", "--key", key.toString(), "--insecure-ignore-tlog", "--json", image)
 
@@ -151,8 +151,8 @@ class VerifyCommandTest {
     }
 
     @Test
-    fun `the policy follows the options`() {
-        val key = Path.of(checkNotNull(VerifyCommandTest::class.java.getResource("/sigstore/cosign-key/cosign.pub")).toURI())
+    fun `the policy follows the options`(@TempDir dir: Path) {
+        val key = cosignPublicKey(dir)
 
         verificationPolicy(VerifyRequest("x")).isPinned.shouldBeFalse()
         verificationPolicy(VerifyRequest("x", keyFile = key)).isPinned.shouldBeTrue()
@@ -162,4 +162,8 @@ class VerifyCommandTest {
         }.message shouldContain "cannot be combined"
         trustedRoot(null) shouldBe trustedRoot(null)
     }
+
+    /** The fixture's cosign public key as a file (a native image has resources, but no resource files). */
+    private fun cosignPublicKey(dir: Path): Path =
+        Files.write(dir.resolve("cosign.pub"), SigstoreFixture.COSIGN_KEY.text("cosign.pub").encodeToByteArray())
 }
