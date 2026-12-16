@@ -250,9 +250,9 @@ class McpServerTest {
                     put("image", "localhost:1/a:1")
                     putJsonArray("appendLayers") { add(JsonPrimitive("-")) }
                 },
-                "mutate" to args {
-                    put("image", "localhost:1/a:1")
-                    put("attach", "-")
+                "artifact_push" to args {
+                    put("reference", "localhost:1/a:1")
+                    putJsonArray("files") { add(JsonPrimitive("-")) }
                 },
                 "copy" to args {
                     put("source", "localhost:1/a:1")
@@ -666,6 +666,6 @@ class McpServerTest {
             "version", "inspect", "list", "dive", "diff", "analyze_packages", "analyze_files", "analyze_file", "artifact_sbom",
             "scan", "artifact_provenance", "verify", "artifact_list", "artifact_show", "artifact_cat",
         )
-        val WRITE_TOOLS = listOf("copy", "sync", "tag", "delete", "mutate", "index_create")
+        val WRITE_TOOLS = listOf("copy", "sync", "tag", "delete", "mutate", "index_create", "artifact_push", "artifact_rm")
     }
 }

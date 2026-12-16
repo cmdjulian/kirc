@@ -113,7 +113,7 @@ expect "^v2$" "$work/ls-tags2.txt"
 expect "linux/amd64" "$work/ls-table.txt"
 "$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
 
-step "mutate (label, env, and attach referrer on registry:3) and index create"
+step "mutate (label, env), artifact push --subject (referrers on registry:3) and index create"
 "$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" --json > "$work/mutate.json"
 expect '"digest": "sha256:' "$work/mutate.json"
 "$kirc" mutate --dry-run --json --label a=b "$R2/smoke/app:1" > "$work/mutate-dry.json"
@@ -122,7 +122,7 @@ expect '"dryRun": true' "$work/mutate-dry.json"
 expect '"org.example":"yes"' "$work/mutated-cfg.json"
 expect '"FOO=bar"' "$work/mutated-cfg.json"
 echo "sbom-data" > "$work/sbom.json"
-"$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/sbom.json" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
 expect "application/spdx+json" "$work/referrers.json"
 # inspect shows images only: an attached SBOM or signature is rejected with a pointer to its command
@@ -135,7 +135,7 @@ expect "hint: kirc artifact sbom $R3/smoke/app@sha256:" "$work/inspect-sbom.err"
 "$kirc" inspect --json "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom-json.err" > /dev/null || true
 expect '"hint": "kirc artifact sbom ' "$work/inspect-sbom-json.err"
 echo '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' > "$work/bundle.json"
-"$kirc" mutate --attach "$work/bundle.json" --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" artifact push --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/bundle.json" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers-bundle.json"
 bundle_referrer=$(grep -B 3 -A 3 'sigstore.bundle' "$work/referrers-bundle.json" | grep -o '"digest": *"sha256:[0-9a-f]*"' | head -n 1 | grep -o 'sha256:[0-9a-f]*')
 [ -n "$bundle_referrer" ] || fail "no Sigstore bundle referrer in inspect --referrers"
@@ -368,7 +368,7 @@ expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
 expect "hint: kirc analyze packages oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
 expect_code 2 "$kirc" artifact sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
-"$kirc" mutate --attach "$work/sc-spdx.json" --artifact-type application/spdx+json "$R3/smoke/sc:1" > /dev/null
+"$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-spdx.json:application/spdx+json" > /dev/null
 "$kirc" artifact sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
 expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
 expect '"source": "referrer sha256:' "$work/sbom-ref.json"
@@ -439,7 +439,7 @@ expect "SMOKE-2024-0001: affected: libssl3 3.3.1-r0" "$work/scan-cve-plain.txt"
 step "artifact provenance (SLSA v0.2 referrer, base image check)"
 printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[],"predicate":{"builder":{"id":"https://example.com/smoke-builder"},"buildType":"https://mobyproject.org/buildkit@v1","invocation":{"configSource":{"uri":"https://github.com/example/smoke.git#refs/heads/main","digest":{"sha1":"0123456789abcdef0123456789abcdef01234567"},"entryPoint":"Dockerfile"},"parameters":{"frontend":"dockerfile.v0","args":{"build-arg:SMOKE":"1"}}},"materials":[{"uri":"pkg:docker/%s/smoke/app@1?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' \
   "$R2" "$manifest" > "$work/sc-provenance.json"
-"$kirc" mutate --attach "$work/sc-provenance.json" --artifact-type application/vnd.in-toto.provenance+json "$R3/smoke/sc:1" > /dev/null
+"$kirc" artifact push --artifact-type application/vnd.in-toto.provenance+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-provenance.json" > /dev/null
 "$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
 expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
 expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
@@ -449,7 +449,7 @@ expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
 expect '"origin": "referrer"' "$work/provenance.json"
 expect_code 1 "$kirc" artifact provenance "oci:$sc"
 
-step "artifact list|show|cat (referrers of a registry image, images refused)"
+step "artifact list|show|cat|pull|push|rm (referrers of a registry image, images refused)"
 "$kirc" artifact list "$R3/smoke/sc:1" > "$work/artifacts.txt"
 expect "Attached (2)" "$work/artifacts.txt"
 expect "referrer" "$work/artifacts.txt"
@@ -468,6 +468,33 @@ cmp -s "$work/sc-spdx.json" "$work/artifact-cat.json" || fail "kirc artifact cat
 expect_code 1 "$kirc" artifact show "$R3/smoke/sc:1"
 "$kirc" artifact show "$R3/smoke/sc:1" 2> "$work/artifact-image.err" > /dev/null || true
 expect "hint: kirc inspect" "$work/artifact-image.err"
+mkdir -p "$work/bundle-in"
+echo "replicas: 2" > "$work/bundle-in/values.yaml"
+echo "# demo" > "$work/bundle-in/README.md"
+"$kirc" artifact push --dry-run "$R3/smoke/bundle:1" "$work/bundle-in/values.yaml" > "$work/push-dry.txt"
+expect "DRY-RUN: would push values.yaml" "$work/push-dry.txt"
+"$kirc" artifact push --json --artifact-type application/vnd.example.bundle --annotation org.example=smoke \
+  "$R3/smoke/bundle:1" "$work/bundle-in/values.yaml:application/yaml" "$work/bundle-in/README.md" > "$work/push.json"
+expect '"digest": "sha256:' "$work/push.json"
+"$kirc" artifact show "$R3/smoke/bundle:1" > "$work/bundle-show.txt"
+expect "values.yaml" "$work/bundle-show.txt"
+expect "org.example" "$work/bundle-show.txt"
+"$kirc" artifact pull "$R3/smoke/bundle:1" "$work/bundle-out" > /dev/null
+cmp -s "$work/bundle-in/values.yaml" "$work/bundle-out/values.yaml" || fail "kirc artifact pull wrote another values.yaml"
+cmp -s "$work/bundle-in/README.md" "$work/bundle-out/README.md" || fail "kirc artifact pull wrote another README.md"
+expect_code 2 "$kirc" artifact pull "$R3/smoke/bundle:1" "$work/bundle-out"
+"$kirc" artifact pull --overwrite --json "$R3/smoke/bundle:1" "$work/bundle-out" > "$work/pull.json"
+expect '"name": "README.md"' "$work/pull.json"
+"$kirc" artifact pull "$R3/smoke/bundle:1" - > "$work/bundle.tar"
+tar -tf "$work/bundle.tar" > "$work/bundle-tar.txt"
+expect "^values.yaml$" "$work/bundle-tar.txt"
+expect "^README.md$" "$work/bundle-tar.txt"
+"$kirc" artifact rm --dry-run "$R3/smoke/bundle:1" > "$work/rm-dry.txt"
+expect "DRY-RUN: would delete artifact" "$work/rm-dry.txt"
+"$kirc" artifact rm --json "$R3/smoke/bundle:1" > "$work/rm.json"
+expect '"deleted": true' "$work/rm.json"
+expect_code 1 "$kirc" artifact show "$R3/smoke/bundle:1"
+expect_code 1 "$kirc" artifact rm "$R3/smoke/sc:1"
 
 step "verify (unsigned registry image, local images refused)"
 expect_code 1 "$kirc" verify "$R3/smoke/sc:1"
@@ -591,6 +618,8 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
+expect '"name":"artifact_push"' "$work/mcp.jsonl"
+expect '"name":"artifact_rm"' "$work/mcp.jsonl"
 expect '"readOnlyHint":true' "$work/mcp.jsonl"
 expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
 grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
@@ -622,7 +651,7 @@ for tool in analyze_packages analyze_files analyze_file artifact_list artifact_s
   expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
 done
 grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"
-for destructive in copy sync tag delete mutate index_create; do
+for destructive in copy sync tag delete mutate index_create artifact_push artifact_rm; do
   grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
 done
 

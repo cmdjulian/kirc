@@ -14,7 +14,7 @@ Always prefer non-interactive, machine-readable flags:
 - `--json` (global `kirc --json <cmd>` or per-subcommand `kirc <cmd> --json`): emits structured JSON on `stdout` and structured JSON error objects on `stderr`. Suppresses progress output.
 - `-q` / `--quiet` (global `kirc -q <cmd>` or per-subcommand): suppresses progress bars and informational output.
 - `--no-input` (global `kirc --no-input <cmd>`): fails fast instead of blocking on interactive prompts (e.g. `login` password/username, `dive` TUI).
-- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `skill install`, `skill uninstall`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
+- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `artifact push`, `artifact rm`, `skill install`, `skill uninstall`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
 
 ## Exit Codes
 
@@ -50,7 +50,8 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc copy <src> <dest> --json` | Copy between any two transports | `source`, `destination`, `action`, `manifests`, `blobs`, `transferredBytes`, `dryRun` |
 | `kirc sync <src> <dest> --json` | Mirror repository tags (`--tag-regex`) | `source`, `destination`, `dryRun`, `tags[]` |
 | `kirc tag <image> <new-tag> --json` | Add tag without re-uploading blobs | `source`, `destination`, `digest`, `dryRun` |
-| `kirc mutate <image> ... --json` | Mutate labels/env/layers or `--attach` | `source`, `destination`, `digest`, `platform`, `attachedDigest`, `dryRun` |
+| `kirc mutate <image> ... --json` | Mutate labels/env/annotations/entrypoint/cmd/layers (new image digest) | `source`, `destination`, `digest`, `platform`, `dryRun` |
+| `kirc artifact push <repo[:tag]> <file[:type]>... --json` / `kirc artifact pull <ref> [dir\|-]` / `kirc artifact rm <ref>` | Push files as an artifact (`--subject <image>` attaches it, `--artifact-type`, `--annotation`) / download its files / delete one | `digest`, `subject`, `files[]`, `referrersTag` |
 | `kirc index create <dest> <src...> --json` | Build multi-platform OCI index | `destination`, `sources[]`, `digest`, `manifestsCount`, `dryRun` |
 | `kirc delete <image> --json` | Delete from registry or `docker-daemon:` | `target`, `transport`, `deleted`, `dryRun` |
 | `kirc login <registry> --json` | Authenticate (`--username`, `--password-stdin`) | `registry`, `username`, `authenticated`, `method` |
@@ -72,7 +73,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 ## MCP Server
 
-If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`, `artifact_push`, `artifact_rm` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
 
@@ -94,7 +95,7 @@ kirc sync --dry-run --json --tag-regex '^v2\.' ghcr.io/org/app mirror.example.co
 kirc --no-input copy --json alpine:3.21 oci:./alpine-layout
 
 # Attach SBOM as OCI 1.1 referrer
-kirc mutate --json --attach sbom.json --artifact-type application/spdx+json ghcr.io/org/app:1.0
+kirc artifact push --json --subject ghcr.io/org/app:1.0 ghcr.io/org/app sbom.json:application/spdx+json
 
 # Check image efficiency in CI/automation
 kirc dive --json alpine:3.21

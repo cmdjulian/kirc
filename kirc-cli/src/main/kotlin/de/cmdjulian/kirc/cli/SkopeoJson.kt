@@ -101,8 +101,6 @@ internal data class MutateOutput(
     val digest: String? = null,
     val platform: String? = null,
     val platformDigest: String? = null,
-    val attachedDigest: String? = null,
-    val subjectDigest: String? = null,
     val dryRun: Boolean = false,
 )
 

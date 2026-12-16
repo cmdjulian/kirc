@@ -3,10 +3,17 @@ package de.cmdjulian.kirc.cli.mcp
 import de.cmdjulian.kirc.cli.service.ArtifactCatRequest
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListRequest
+import de.cmdjulian.kirc.cli.service.ArtifactPushOutput
+import de.cmdjulian.kirc.cli.service.ArtifactPushRequest
+import de.cmdjulian.kirc.cli.service.ArtifactRmOutput
+import de.cmdjulian.kirc.cli.service.ArtifactRmRequest
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowRequest
+import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
 import de.cmdjulian.kirc.cli.service.listArtifacts
+import de.cmdjulian.kirc.cli.service.pushArtifact
 import de.cmdjulian.kirc.cli.service.readArtifactFile
+import de.cmdjulian.kirc.cli.service.removeArtifact
 import de.cmdjulian.kirc.cli.service.showArtifact
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.serialization.json.buildJsonObject
@@ -18,8 +25,12 @@ private const val DEFAULT_ARTIFACT_CAT_BYTES = 64 * 1024
 
 private const val REFERENCE_DESCRIPTION = "The artifact: a tag or repo@digest, e.g. a reference from artifact_list"
 
-/** The read-only tools of the `artifact` group that read any artifact: list what is attached, show one, read a file. */
-internal fun artifactTools(): List<KircTool> = listOf(artifactListTool(), artifactShowTool(), artifactCatTool())
+/**
+ * The tools of the `artifact` group that work on any artifact: list what is attached, show one, read a file
+ * (read-only), push one and remove one.
+ */
+internal fun artifactTools(): List<KircTool> =
+    listOf(artifactListTool(), artifactShowTool(), artifactCatTool(), artifactPushTool(), artifactRmTool())
 
 private fun artifactListTool() = KircTool(
     Tool(
@@ -107,4 +118,73 @@ private fun artifactCatTool() = KircTool(
     }
     val truncated = if (content.truncated) ", truncated to ${content.bytes.size}" else ""
     ToolOutcome("${content.file.name}: ${content.file.size} bytes ($encoding$truncated)", structured)
+}
+
+private fun artifactPushTool() = KircTool(
+    Tool(
+        name = "artifact_push",
+        title = "Push an artifact",
+        description = """
+            Pushes local files as one OCI artifact (each file a layer titled with its name; 'PATH:MEDIA_TYPE' sets its
+            media type, default application/octet-stream) to 'reference' (repository:tag). With 'subject' (an image in
+            the same repository) the artifact refers to that image and shows up in artifact_list; then 'reference' may
+            be the bare repository (pushed by digest). Registries without the referrers API get the sha256-<digest>
+            tag updated. Returns the artifact digest.
+        """.trimIndent().replace('\n', ' '),
+        inputSchema = toolSchema {
+            string("reference", "Destination: repository:tag, or the bare repository with subject", required = true)
+            strings("files", "Local files, PATH or PATH:MEDIA_TYPE each (at least one)")
+            string("artifactType", "Artifact type (default with an empty config: $DEFAULT_ARTIFACT_TYPE)")
+            string("config", "Local JSON config file, PATH or PATH:MEDIA_TYPE (default: the empty config)")
+            string("subject", "Image the artifact refers to (tag or digest, same repository)")
+            string("platform", "Platform manifest of a multi-platform subject to refer to (default: the subject as is)")
+            strings("annotations", "Manifest annotations, KEY=VALUE each")
+            boolean("dryRun", "Only validate the request")
+            registryOptions()
+        },
+        annotations = writeAnnotations("Push an artifact", idempotent = true),
+    ),
+    readOnly = false,
+) { args, _ ->
+    val request = ArtifactPushRequest(
+        reference = args.requiredString("reference"),
+        files = args.strings("files"),
+        artifactType = args.string("artifactType"),
+        config = args.string("config"),
+        subject = args.string("subject"),
+        platform = args.string("platform"),
+        annotations = args.strings("annotations"),
+        access = args.access(),
+        dryRun = args.boolean("dryRun"),
+    )
+    val output = pushArtifact(request)
+    val summary = if (output.dryRun) {
+        "would push ${output.files.size} files to ${output.reference}"
+    } else {
+        "pushed ${output.reference}@${output.digest}" + output.subject?.let { " -> $it" }.orEmpty()
+    }
+    ToolOutcome(summary, encode(ArtifactPushOutput.serializer(), output))
+}
+
+private fun artifactRmTool() = KircTool(
+    Tool(
+        name = "artifact_rm",
+        title = "Remove an artifact",
+        description = """
+            Deletes an artifact manifest (an SBOM, signature, chart, ...; a reference from artifact_list) and removes it
+            from its subject's sha256-<digest> referrers tag. Images are refused (use delete), and BuildKit attestations
+            too: they are part of the image index, removing one changes the image digest. Cannot be undone.
+        """.trimIndent().replace('\n', ' '),
+        inputSchema = toolSchema {
+            string("reference", REFERENCE_DESCRIPTION, required = true)
+            boolean("dryRun", "Only validate the request")
+            registryOptions()
+        },
+        annotations = writeAnnotations("Remove an artifact", idempotent = true),
+    ),
+    readOnly = false,
+) { args, _ ->
+    val output = removeArtifact(ArtifactRmRequest(args.requiredString("reference"), args.access(), args.boolean("dryRun")))
+    val summary = if (output.dryRun) "would delete ${output.kind} ${output.digest}" else "deleted ${output.kind} ${output.digest}"
+    ToolOutcome(summary, encode(ArtifactRmOutput.serializer(), output))
 }

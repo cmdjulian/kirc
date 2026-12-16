@@ -17,7 +17,6 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RootFs
-import de.cmdjulian.kirc.model.Tag
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
@@ -25,13 +24,9 @@ import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/** The default artifact type of an attached file. */
-internal const val DEFAULT_ARTIFACT_TYPE = "application/vnd.oci.artifact.v1"
-
 /**
  * Mutates [image] and pushes the result to [tag] (default: [image] itself): sets [labels], [env] (`KEY=VALUE` each),
- * manifest [annotations], [entrypoint] and [cmd], and appends the tar or tar.gz [appendLayers]. Or, with [attachFile],
- * pushes that file as an OCI 1.1 artifact of [artifactType] referring to the image, leaving the image alone.
+ * manifest [annotations], [entrypoint] and [cmd], and appends the tar or tar.gz [appendLayers].
  * [platform] selects the platform image of a multi-platform tag. Credentials as for [IndexCreateRequest].
  */
 internal data class MutateRequest(
@@ -44,8 +39,6 @@ internal data class MutateRequest(
     val entrypoint: List<String>? = null,
     val cmd: List<String>? = null,
     val appendLayers: List<Path> = emptyList(),
-    val attachFile: Path? = null,
-    val artifactType: String = DEFAULT_ARTIFACT_TYPE,
     val auth: AuthSettings = AuthSettings(),
     val srcAuth: AuthSettings = AuthSettings(),
     val destAuth: AuthSettings = AuthSettings(),
@@ -58,7 +51,7 @@ internal data class MutateResult(val output: MutateOutput, val summary: String)
 
 /** Mutates images; [layerPreparer] prepares an appended layer file, see [prepareAppendedLayer]; tests replace it. */
 internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLayer = ::prepareAppendedLayer) {
-    /** Mutates the image of [request] or attaches its file. */
+    /** Mutates the image of [request]. */
     suspend fun mutate(request: MutateRequest): MutateResult {
         val src = parseRef(request.image.removePrefix("docker://"))
         val dest = request.tag?.let { parseRef(it.removePrefix("docker://")) } ?: src
@@ -66,14 +59,13 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         val parsedLabels = parseKeyValues(request.labels)
         val parsedAnnotations = parseKeyValues(request.annotations)
         mergeEnv(emptyList(), request.env)
-        rejectAttachWithMutations(request)
-        (request.appendLayers + listOfNotNull(request.attachFile)).forEach { file ->
+        request.appendLayers.forEach { file ->
             // like the CLI's path checks: a pipe (`<(...)`) is fine, a directory is not
             StdioPolicy.checkReadable(file)
             if (!Files.exists(file) || Files.isDirectory(file)) throw InvalidRequestException("file not found or a directory: $file")
         }
 
-        if (request.dryRun) return dryRun(request, src, dest, selected)
+        if (request.dryRun) return dryRun(src, dest, selected)
 
         val registries = setOf(src.registry, dest.registry)
         val credentials = SourceDestinationAuth(request.auth, request.srcAuth, request.destAuth)
@@ -84,40 +76,9 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         }
     }
 
-    private fun dryRun(request: MutateRequest, src: ImageReference, dest: ImageReference, selected: Platform?): MutateResult {
+    private fun dryRun(src: ImageReference, dest: ImageReference, selected: Platform?): MutateResult {
         val output = MutateOutput(source = src.toString(), destination = dest.toString(), platform = selected?.toString(), dryRun = true)
-        val summary = if (request.attachFile != null) {
-            "DRY-RUN: would attach ${request.attachFile} to $src"
-        } else {
-            "DRY-RUN: would mutate $src -> $dest"
-        }
-        return MutateResult(output, summary)
-    }
-
-    /**
-     * An attach pushes an artifact that refers to the image and leaves the image itself alone, so a config or layer
-     * mutation given with it would be dropped silently. Annotations stay allowed: they annotate the artifact. The
-     * artifact goes next to the image by digest, so a tag would neither be created nor hold the image.
-     */
-    private fun rejectAttachWithMutations(request: MutateRequest) {
-        if (request.attachFile == null) return
-        val mutations = buildList {
-            if (request.labels.isNotEmpty()) add("--label")
-            if (request.env.isNotEmpty()) add("--env")
-            if (request.entrypoint != null) add("--entrypoint")
-            if (request.cmd != null) add("--cmd")
-            if (request.appendLayers.isNotEmpty()) add("--append")
-        }
-        if (mutations.isNotEmpty()) {
-            throw InvalidRequestException(
-                "--attach cannot be combined with ${mutations.joinToString()}; run them as separate mutate commands",
-            )
-        }
-        if (request.tag != null) {
-            throw InvalidRequestException(
-                "--attach pushes the artifact into the repository of IMAGE and creates no tag, so it takes no --tag",
-            )
-        }
+        return MutateResult(output, "DRY-RUN: would mutate $src -> $dest")
     }
 
     private inner class Mutation(
@@ -128,17 +89,6 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         private val dest: ImageReference,
     ) {
         suspend fun run(selected: Platform?, parsedLabels: Map<String, String>, parsedAnnotations: Map<String, String>): MutateResult {
-            request.attachFile?.let { file ->
-                // without a platform the artifact refers to what the tag points to (an index as a whole), with a
-                // platform to that platform's image manifest
-                val subject = if (selected != null) {
-                    srcClient.images().resolve(src, selected).descriptor.copy(platform = null)
-                } else {
-                    srcClient.manifest(src).let { Descriptor(it.mediaType, it.digest, it.size.toLong()) }
-                }
-                return attachArtifact(subject, file, parsedAnnotations)
-            }
-
             val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
             if (src.repositoryRef != dest.repositoryRef) {
                 srcClient.images().copy(
@@ -181,42 +131,6 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 annotations = manifest.annotations + parsedAnnotations,
             )
             return pushMutatedManifest(resolved, newManifest)
-        }
-
-        private suspend fun attachArtifact(subject: Descriptor, file: Path, parsedAnnotations: Map<String, String>): MutateResult {
-            val blob = client.pushBlob(dest.repositoryRef, BlobSource.of(file))
-            val cfgBlob = client.pushBlob(dest.repositoryRef, BlobSource.of("{}".encodeToByteArray()))
-            val artifactManifest = ImageManifest(
-                schemaVersion = 2,
-                mediaType = MediaTypes.OCI_MANIFEST,
-                artifactType = request.artifactType,
-                config = Descriptor(MediaTypes.OCI_EMPTY, cfgBlob.digest, cfgBlob.size),
-                layers = listOf(Descriptor("application/octet-stream", blob.digest, blob.size)),
-                subject = subject,
-                annotations = parsedAnnotations,
-            )
-            val manifestBytes = artifactManifest.encode()
-            val pushed = client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, MediaTypes.OCI_MANIFEST)
-            if (pushed.subject == null) {
-                val existing = client.referrers(dest.repositoryRef, subject.digest)
-                val entry = Descriptor(
-                    mediaType = MediaTypes.OCI_MANIFEST,
-                    digest = pushed.digest,
-                    size = pushed.size,
-                    artifactType = request.artifactType,
-                    annotations = parsedAnnotations,
-                )
-                val updated = existing.filterNot { it.digest == pushed.digest } + entry
-                val fallbackIndex = ImageIndex(MediaTypes.OCI_INDEX, updated).encode()
-                client.putManifest(dest.repositoryRef.withTag(Tag("sha256-${subject.digest.hex}")), fallbackIndex, MediaTypes.OCI_INDEX)
-            }
-            val output = MutateOutput(
-                source = src.toString(),
-                destination = dest.toString(),
-                attachedDigest = pushed.digest.toString(),
-                subjectDigest = subject.digest.toString(),
-            )
-            return MutateResult(output, "attached ${pushed.digest} -> ${dest.repositoryRef.withDigest(subject.digest)}")
         }
 
         private suspend fun pushMutatedManifest(resolved: ResolvedImage, newManifest: ImageManifest): MutateResult {

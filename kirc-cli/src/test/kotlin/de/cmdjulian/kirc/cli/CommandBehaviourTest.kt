@@ -233,29 +233,6 @@ class CommandBehaviourTest {
     }
 
     @Test
-    fun `mutate --attach combined with an image mutation is a usage error`(@TempDir dir: Path): Unit = runBlocking {
-        val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
-        val layer = dir.resolve("layer.tar").also { Files.writeString(it, "") }
-        MockRegistry().use { registry ->
-            registry.seedImage("app", "v1", Platform("linux", "amd64"))
-            val image = "${registry.authority}/app:v1"
-            for (mutation in listOf(
-                listOf("--label", "team=core"),
-                listOf("-e", "A=1"),
-                listOf("--cmd", "sh"),
-                listOf("--append", "$layer"),
-            )) {
-                shouldThrow<UsageError> {
-                    MutateCommand().parse(mutation + listOf("--insecure", "--attach", "$sbom", image))
-                }.message shouldContain "--attach"
-                shouldThrow<UsageError> {
-                    MutateCommand().parse(mutation + listOf("--dry-run", "--attach", "$sbom", image))
-                }.message shouldContain "--attach"
-            }
-        }
-    }
-
-    @Test
     fun `inspect --json, --config and --referrers reject an artifact manifest digest and print nothing`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             val subject = registry.seedImage("app", "v1", Platform("linux", "amd64"))

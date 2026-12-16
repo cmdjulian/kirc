@@ -5,18 +5,25 @@ import de.cmdjulian.kirc.cli.artifactRegistry
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.Base64
 
 @Timeout(120)
@@ -26,8 +33,8 @@ class ArtifactToolsTest {
         block()
     }
 
-    private fun <T> client(block: (McpTestClient) -> T): T = McpTestClient().use { client ->
-        client.start(kircMcpServer(readOnly = true))
+    private fun <T> client(readOnly: Boolean = true, block: (McpTestClient) -> T): T = McpTestClient().use { client ->
+        client.start(kircMcpServer(readOnly))
         client.initialize()
         block(client)
     }
@@ -110,6 +117,44 @@ class ArtifactToolsTest {
                 val ambiguous = client.callTool("artifact_cat", args { put("reference", files) })
                 ambiguous.isError.shouldBeTrue()
                 ambiguous.text shouldContain "has 2 files"
+            }
+        }
+    }
+
+    @Test
+    fun `artifact_push attaches a file to an image and artifact_rm removes it`(@TempDir dir: Path) {
+        artifactRegistry { registry, image ->
+            val file = Files.writeString(dir.resolve("notes.txt"), "hello")
+            client(readOnly = false) { client ->
+                val app = "${registry.authority}/app"
+                val pushed = client.ok(
+                    "artifact_push",
+                    args {
+                        put("reference", app)
+                        put("subject", "$app:1")
+                        put("artifactType", "application/vnd.example.notes")
+                        putJsonArray("files") { add(JsonPrimitive("$file:text/plain")) }
+                    },
+                )
+                pushed.text shouldContain "-> ${image.digest}"
+                val digest = pushed.structured.str("digest")
+                pushed.structured.str("referrersTag") shouldBe "$app:sha256-${image.digest.hex}"
+
+                val entries = client.ok("artifact_list", args { put("image", "$app:1") }).structured.getValue("entries").jsonArray
+                entries.map { it.jsonObject.str("type") } shouldContain "application/vnd.example.notes"
+
+                val dry = client.ok(
+                    "artifact_rm",
+                    args {
+                        put("reference", "$app@$digest")
+                        put("dryRun", true)
+                    },
+                )
+                dry.text shouldContain "would delete"
+                val removed = client.ok("artifact_rm", args { put("reference", "$app@$digest") })
+                removed.structured.str("deleted") shouldBe "true"
+                client.ok("artifact_list", args { put("image", "$app:1") }).structured.getValue("entries").jsonArray
+                    .map { it.jsonObject.str("type") } shouldNotContain "application/vnd.example.notes"
             }
         }
     }

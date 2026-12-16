@@ -27,7 +27,6 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
-import io.kotest.matchers.string.shouldEndWith
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.coroutines.CancellationException
@@ -45,8 +44,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayOutputStream
-import java.io.PrintStream
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -176,77 +173,6 @@ class MutateCommandTest {
     }
 
     @Test
-    fun `attach to a multi-platform tag without --platform uses the index as subject`(@TempDir dir: Path): Unit = runBlocking {
-        MiniRegistry().use { registry ->
-            val current = registry.image(Platform.current())
-            val other = registry.image(Platform("linux", "s390x"))
-            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(current, other)).encode()
-            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
-            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
-
-            MutateCommand().parse(listOf("--attach", sbom.toString(), "${registry.authority}/app:latest"))
-
-            val subject = attachedSubject(registry, Digest.of(index))
-            subject.mediaType shouldBe MediaTypes.OCI_INDEX
-            subject.digest shouldBe Digest.of(index)
-            subject.size shouldBe index.size.toLong()
-        }
-    }
-
-    @Test
-    fun `attach with --platform uses the platform manifest as subject`(@TempDir dir: Path): Unit = runBlocking {
-        MiniRegistry().use { registry ->
-            val amd64 = registry.image(Platform("linux", "amd64"))
-            val arm64 = registry.image(Platform("linux", "arm64"))
-            val index = ImageIndex(MediaTypes.OCI_INDEX, listOf(amd64, arm64)).encode()
-            registry.putManifest("app", "latest", MediaTypes.OCI_INDEX, index)
-            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
-
-            MutateCommand().parse(listOf("--platform", "linux/arm64", "--attach", sbom.toString(), "${registry.authority}/app:latest"))
-
-            val subject = attachedSubject(registry, arm64.digest)
-            subject.mediaType shouldBe arm64.mediaType
-            subject.digest shouldBe arm64.digest
-            subject.size shouldBe arm64.size
-            registry.manifest("app", "sha256-${Digest.of(index).hex}") shouldBe null
-        }
-    }
-
-    @Test
-    fun `attach rejects a -t destination, whose tag it would never create`(@TempDir dir: Path): Unit = runBlocking {
-        MiniRegistry().use { registry ->
-            registry.tagImage("app", "latest", Platform("linux", "amd64"))
-            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
-
-            val error = shouldThrow<UsageError> {
-                MutateCommand().parse(
-                    listOf("--attach", sbom.toString(), "${registry.authority}/app:latest", "-t", "${registry.authority}/other:x"),
-                )
-            }
-
-            error.message.shouldNotBeNull() shouldContain "--tag"
-            registry.manifest("other", "x") shouldBe null
-        }
-    }
-
-    @Test
-    fun `attach prints the subject as a reference`(@TempDir dir: Path): Unit = runBlocking {
-        MiniRegistry().use { registry ->
-            val image = registry.image(Platform("linux", "amd64"))
-            val (mediaType, bytes) = registry.manifest("app", image.digest.toString()).shouldNotBeNull()
-            registry.putManifest("app", "latest", mediaType, bytes)
-            val sbom = Files.writeString(dir.resolve("sbom.json"), "{}")
-
-            val output = captureStdout {
-                MutateCommand().parse(listOf("--attach", sbom.toString(), "${registry.authority}/app:latest"))
-            }
-
-            output shouldEndWith " -> ${registry.authority}/app@${image.digest}"
-            output shouldNotContain "Descriptor("
-        }
-    }
-
-    @Test
     fun `a second --platform is rejected naming mutate, whose help offers one platform`(): Unit = runBlocking {
         val error = shouldThrow<UsageError> {
             MutateCommand().parse(listOf("--platform", "linux/amd64", "--platform", "linux/arm64", "-l", "a=b", "localhost:5000/app:1"))
@@ -256,7 +182,6 @@ class MutateCommandTest {
         val help = shouldThrow<PrintHelpMessage> { MutateCommand().parse(listOf("--help")) }
             .context.shouldNotBeNull().command.getFormattedHelp().orEmpty().replace(Regex("\\s+"), " ")
         help shouldNotContain "select multiple"
-        help shouldContain "with --attach: the image or index IMAGE points to"
     }
 
     @Test
@@ -297,27 +222,6 @@ class MutateCommandTest {
                 Files.deleteIfExists(layer)
             }
         }
-    }
-
-    private suspend fun captureStdout(block: suspend () -> Unit): String {
-        val buf = ByteArrayOutputStream()
-        val prev = System.out
-        try {
-            System.setOut(PrintStream(buf, true, StandardCharsets.UTF_8))
-            block()
-        } finally {
-            System.setOut(prev)
-        }
-        return buf.toString(StandardCharsets.UTF_8).trim()
-    }
-
-    /** The subject of the single artifact in the referrers fallback tag of [subject]. */
-    private fun attachedSubject(registry: MiniRegistry, subject: Digest): Descriptor {
-        val (fallbackType, fallbackBytes) = registry.manifest("app", "sha256-${subject.hex}").shouldNotBeNull()
-        val referrers = Manifest.parse(fallbackBytes, fallbackType).shouldBeInstanceOf<ImageIndex>().manifests
-        referrers shouldHaveSize 1
-        val (type, bytes) = registry.manifest("app", referrers.single().digest.toString()).shouldNotBeNull()
-        return Manifest.parse(bytes, type).shouldBeInstanceOf<ImageManifest>().subject.shouldNotBeNull()
     }
 
     @Test

@@ -18,7 +18,6 @@ import de.cmdjulian.kirc.cli.service.AuthSettings
 import de.cmdjulian.kirc.cli.service.CompressionOption
 import de.cmdjulian.kirc.cli.service.CopyOperation
 import de.cmdjulian.kirc.cli.service.CopyRequest
-import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
 import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
 import de.cmdjulian.kirc.cli.service.DeleteRequest
 import de.cmdjulian.kirc.cli.service.DiveRequest
@@ -462,13 +461,12 @@ internal class KircTools(
             description = """
                 Changes an image in a registry and pushes the result to 'tag' (default: overwrites the image's own
                 tag): sets labels, env vars (KEY=VALUE each), manifest annotations, entrypoint and cmd, and appends
-                local tar/tar.gz files as layers. For a multi-platform tag only the selected platform is replaced. Or,
-                with 'attach', pushes a local file as an OCI 1.1 artifact referring to the image (no other mutation,
-                no tag). Returns the new digest.
+                local tar/tar.gz files as layers. For a multi-platform tag only the selected platform is replaced.
+                Returns the new digest. To attach a file to an image use artifact_push with 'subject'.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", "Image reference to mutate", required = true)
-                string("tag", "Destination reference (default: the image itself); not with attach")
+                string("tag", "Destination reference (default: the image itself)")
                 string("platform", "Platform of a multi-platform image to mutate (default: current platform)")
                 strings("labels", "Labels to set, KEY=VALUE each")
                 strings("env", "Environment variables to set, KEY=VALUE each")
@@ -476,8 +474,6 @@ internal class KircTools(
                 strings("entrypoint", "New entrypoint, one array element per argument")
                 strings("cmd", "New cmd, one array element per argument")
                 strings("appendLayers", "Local tar or tar.gz files to append as layers")
-                string("attach", "Local file to attach as an OCI 1.1 referrer artifact")
-                string("artifactType", "Artifact type of the attached file (default: $DEFAULT_ARTIFACT_TYPE)")
                 boolean("dryRun", "Only validate the request")
                 registryOptions()
             },
@@ -495,8 +491,6 @@ internal class KircTools(
             entrypoint = args.strings("entrypoint").takeIf { it.isNotEmpty() },
             cmd = args.strings("cmd").takeIf { it.isNotEmpty() },
             appendLayers = args.strings("appendLayers").map(Path::of),
-            attachFile = args.path("attach"),
-            artifactType = args.string("artifactType") ?: DEFAULT_ARTIFACT_TYPE,
             auth = args.auth(),
             insecure = args.boolean("insecure"),
             dryRun = args.boolean("dryRun"),
@@ -591,5 +585,5 @@ internal fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), bool
 
 internal fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
 
-private fun writeAnnotations(title: String, idempotent: Boolean) =
+internal fun writeAnnotations(title: String, idempotent: Boolean) =
     ToolAnnotations(title = title, readOnlyHint = false, destructiveHint = true, idempotentHint = idempotent, openWorldHint = true)

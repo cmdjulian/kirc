@@ -4,29 +4,52 @@ import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.multiple
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import de.cmdjulian.kirc.cli.service.ArtifactCatRequest
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListRequest
+import de.cmdjulian.kirc.cli.service.ArtifactPullOutput
+import de.cmdjulian.kirc.cli.service.ArtifactPullRequest
+import de.cmdjulian.kirc.cli.service.ArtifactPushOutput
+import de.cmdjulian.kirc.cli.service.ArtifactPushRequest
+import de.cmdjulian.kirc.cli.service.ArtifactRmOutput
+import de.cmdjulian.kirc.cli.service.ArtifactRmRequest
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowRequest
+import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
 import de.cmdjulian.kirc.cli.service.catArtifact
 import de.cmdjulian.kirc.cli.service.listArtifacts
+import de.cmdjulian.kirc.cli.service.pullArtifact
+import de.cmdjulian.kirc.cli.service.pushArtifact
+import de.cmdjulian.kirc.cli.service.removeArtifact
 import de.cmdjulian.kirc.cli.service.showArtifact
 
 /**
  * `kirc artifact`: everything that is not an image. Generic commands work on any artifact (`list` what is attached to
- * an image, `show` one, `cat` a file of it); `sbom` and `provenance` interpret attestations.
+ * an image, `show` one, `cat` a file of it, `pull`, `push` and `rm` one); `sbom` and `provenance` interpret
+ * attestations.
  */
 internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
     init {
-        subcommands(ArtifactListCommand(), ArtifactShowCommand(), ArtifactCatCommand(), SbomCommand(), ProvenanceCommand())
+        subcommands(
+            ArtifactListCommand(),
+            ArtifactShowCommand(),
+            ArtifactCatCommand(),
+            ArtifactPullCommand(),
+            ArtifactPushCommand(),
+            ArtifactRmCommand(),
+            SbomCommand(),
+            ProvenanceCommand(),
+        )
     }
 
-    override fun help(context: Context): String = "Discover and read OCI artifacts: attestations, signatures, caches and files."
+    override fun help(context: Context): String =
+        "Discover, read, push and remove OCI artifacts: attestations, signatures, caches and files."
 
     override fun helpEpilog(context: Context): String = """
         ```
@@ -34,6 +57,10 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
           kirc artifact list nginx:1.27                       What is attached to an image
           kirc artifact show ghcr.io/org/chart:1.0            An artifact's kind, files and config
           kirc artifact cat ghcr.io/org/app@sha256:… FILE     One file of it to stdout
+          kirc artifact pull ghcr.io/org/chart:1.0 out/       Its files into a directory (- = tar)
+          kirc artifact push --subject ghcr.io/org/app:1.0 \
+            ghcr.io/org/app sbom.json:application/spdx+json   Attach a file to an image
+          kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
           kirc artifact sbom nginx:1.27                       The attached SBOM
           kirc artifact provenance nginx:1.27                 How the image was built
         ```
@@ -100,5 +127,89 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
 
     override suspend fun run() {
         val _ = usageErrors { catArtifact(ArtifactCatRequest(reference, file, registryAccess(auth, tls)), System.out) }
+    }
+}
+
+/** `kirc artifact pull REFERENCE [DEST]`: the files of an artifact into a directory, or a tar to stdout. */
+private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val overwrite: Boolean by option("--overwrite", help = "Replace files that exist").flag()
+    private val jsonOutput: Boolean by option("--json", help = "Output the pulled files as JSON").flag()
+    private val reference: String by argument("REFERENCE", help = "The artifact: a tag or repo@digest (see artifact list)")
+    private val destination: String? by argument("DEST", help = "Directory to write the files to (default: .); - writes a tar to stdout")
+        .optional()
+
+    override fun help(context: Context): String = "Download the files of an artifact."
+
+    override suspend fun run() {
+        val request = ArtifactPullRequest(reference, destination, overwrite, registryAccess(auth, tls))
+        val output = usageErrors { pullArtifact(request, System.out) }
+        when {
+            output.destination == "-" -> Unit
+            jsonOutput || globalConfig().json -> println(CliJson.encodeToString(ArtifactPullOutput.serializer(), output))
+            else -> output.files.forEach { println("${it.path}  ${ProgressRenderer.formatBytes(it.size)}") }
+        }
+    }
+}
+
+/** `kirc artifact push REFERENCE FILE...`: local files as one OCI artifact, optionally attached to an image. */
+private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("artifact push", default = "the subject as it is (an index as a whole)")
+    private val subject: String? by option("--subject", help = "Attach to this image (tag or digest in the same repository)")
+    private val artifactType: String? by option(
+        "--artifact-type",
+        help = "Artifact type (default with an empty config: $DEFAULT_ARTIFACT_TYPE)",
+    )
+    private val config: String? by option("--config", help = "JSON config file, PATH[:MEDIA_TYPE] (default: the empty config)")
+    private val annotations: List<String> by option("--annotation", help = "Manifest annotation KEY=VALUE (repeatable)").multiple()
+    private val jsonOutput: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val dryRun: Boolean by option("--dry-run", help = "Print what would be pushed without pushing").flag()
+    private val reference: String by argument("REFERENCE", help = "Destination repo:tag; with --subject the bare repo pushes by digest")
+    private val files: List<String> by argument("FILE", help = "Files to push, PATH[:MEDIA_TYPE] each (default application/octet-stream)")
+        .multiple(required = true)
+
+    override fun help(context: Context): String = "Push files as an OCI artifact, or attach them to an image."
+
+    override suspend fun run() {
+        val request = ArtifactPushRequest(
+            reference = reference,
+            files = files,
+            artifactType = artifactType,
+            config = config,
+            subject = subject,
+            platform = platform.selectedPlatform()?.let { platform.platforms.single() },
+            annotations = annotations,
+            access = registryAccess(auth, tls),
+            dryRun = dryRun,
+        )
+        val output = usageErrors { pushArtifact(request) }
+        when {
+            jsonOutput || globalConfig().json -> println(CliJson.encodeToString(ArtifactPushOutput.serializer(), output))
+            output.dryRun -> println("DRY-RUN: would push ${output.files.joinToString { it.title.orEmpty() }} to ${output.reference}")
+            else -> println("${output.reference}@${output.digest}" + output.subject?.let { " -> $it" }.orEmpty())
+        }
+    }
+}
+
+/** `kirc artifact rm REFERENCE`: deletes an artifact and removes it from its subject's referrers tag. */
+private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val jsonOutput: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val dryRun: Boolean by option("--dry-run", help = "Print what would be deleted without deleting").flag()
+    private val reference: String by argument("REFERENCE", help = "The artifact: a tag or repo@digest (see artifact list)")
+
+    override fun help(context: Context): String = "Delete an artifact, e.g. an attached SBOM or signature."
+
+    override suspend fun run() {
+        val output = usageErrors { removeArtifact(ArtifactRmRequest(reference, registryAccess(auth, tls), dryRun)) }
+        when {
+            jsonOutput || globalConfig().json -> println(CliJson.encodeToString(ArtifactRmOutput.serializer(), output))
+            output.dryRun -> println("DRY-RUN: would delete ${output.kind} ${output.digest}")
+            else -> println("deleted ${output.kind} ${output.digest}")
+        }
     }
 }

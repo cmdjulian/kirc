@@ -60,12 +60,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   type, place, size and reference; `artifact show REFERENCE` names an artifact's kind (SBOM, provenance, signature,
   BuildKit cache, Helm chart, Docker Compose project, Docker model, WebAssembly module or generic), its files, config
   fields, annotations and subject; `artifact cat REFERENCE [FILE]` prints one file (by title, position or digest
-  prefix). `artifact sbom IMAGE [NAME]` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit
+  prefix), `artifact pull REFERENCE [DEST]` writes its files into a directory (`-`: a tar on stdout; digests verified,
+  titles that leave the directory refused, `--overwrite`), `artifact push REFERENCE FILE[:TYPE]...` pushes files as one
+  artifact (`--artifact-type`, `--config`, `--annotation`; `--subject IMAGE [--platform]` attaches it as an OCI 1.1
+  referrer and keeps the `sha256-<digest>` tag of registries without the referrers API up to date) and
+  `artifact rm REFERENCE` deletes one and its referrers tag entry (images and BuildKit attestations are refused).
+  `artifact sbom IMAGE [NAME]` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit
   attestation, an OCI referrer or a verified cosign attestation; `--format table|plain|cyclonedx`) and fails with a
   pointer to `kirc analyze packages` without one; `artifact provenance IMAGE` shows the SLSA provenance (v0.2 and v1):
   builder, source repository and commit, build args, base images and whether their tags still point to the same
-  digest. MCP `artifact_list`, `artifact_show`, `artifact_cat` (text or base64, capped by `maxBytes`), `artifact_sbom`
-  and `artifact_provenance`
+  digest. MCP `artifact_list`, `artifact_show`, `artifact_cat` (text or base64, capped by `maxBytes`), `artifact_sbom`,
+  `artifact_provenance`, and the write tools `artifact_push` and `artifact_rm`
 - `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
   against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
   and shows who signed (the tag and digest verified, verdict, signer, issuer, repository, commit and run of a GitHub workflow, and the exact flags
@@ -82,6 +87,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Breaking:** `kirc sbom` and `kirc provenance` moved to `kirc artifact sbom` and `kirc artifact provenance`;
+  `artifact sbom` takes the package filter as an argument (`kirc artifact sbom IMAGE openssl`) instead of `--package`.
+  The MCP tools are now `artifact_sbom` (filter `name`) and `artifact_provenance`
+- **Breaking:** `kirc mutate --attach` and `--artifact-type` (and the MCP `mutate` tool's `attach`) are removed:
+  `mutate` only changes the image. Attach a file with `kirc artifact push --subject IMAGE REPOSITORY FILE[:TYPE]`
+  (MCP `artifact_push`); the receipt fields `attachedDigest` and `subjectDigest` are gone from `mutate --json`
 - **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
   `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
   or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
@@ -155,8 +166,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   current platform
 - `kirc inspect --referrers --platform <p>` lists the referrers of that platform's manifest; it used to ignore
   `--platform` and always list those of the index
-- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc mutate
-  --attach`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
+- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc artifact
+  push --subject`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
   attestations
 - `kirc inspect` of a multi-platform archive reports the index like for the registry image: `--digest`, `--json`
   `Digest` and the view's digest are the index digest, `--raw` prints the index, and the view shows `Kind:
