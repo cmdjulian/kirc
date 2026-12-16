@@ -71,7 +71,16 @@ internal class KircTool(val tool: Tool, val readOnly: Boolean, val run: suspend 
 
 /** The receipt of the `dive` tool: the analysis and, if thresholds were given, whether the image passes them. */
 @Serializable
-internal data class DiveToolOutput(val analysis: DiveJsonOutput, val passed: Boolean, val failures: List<String>)
+internal data class DiveToolOutput(
+    val analysis: DiveJsonOutput,
+    val passed: Boolean,
+    val failures: List<String>,
+    /** How many paths waste space; `analysis.wastedPaths` holds only the largest [MAX_MCP_WASTED_PATHS]. */
+    val wastedPathCount: Int = 0,
+)
+
+/** How many wasted paths the dive tool returns. */
+internal const val MAX_MCP_WASTED_PATHS = 20
 
 /** The raw JSON a tool returns as it is (a manifest, a config), parsed when it is valid JSON. */
 @Serializable
@@ -284,7 +293,13 @@ internal class KircTools(
             DiveThresholds(args.double("lowestEfficiency"), args.long("highestWastedBytes"), args.double("highestUserWastedPercent"))
         val analysis = analyzeImage(request, progress)
         val failures = diveFailures(analysis, thresholds)
-        val output = DiveToolOutput(analysis.toJsonOutput(), failures.isEmpty(), failures)
+        val full = analysis.toJsonOutput()
+        // compact for the model: shortened build commands and digests, only the paths that waste the most space
+        val compact = full.copy(
+            layers = full.layers.map { it.copy(digest = it.digest.take(SHORT_DIGEST_LENGTH), command = shortenCommand(it.command)) },
+            wastedPaths = full.wastedPaths.sortedByDescending { it.wastedBytes }.take(MAX_MCP_WASTED_PATHS),
+        )
+        val output = DiveToolOutput(compact, failures.isEmpty(), failures, full.wastedPaths.size)
         val verdict = if (failures.isEmpty()) "" else ", FAIL: ${failures.joinToString("; ")}"
         ToolOutcome(
             "${analysis.imageName}: efficiency ${"%.1f".format(Locale.ROOT, analysis.efficiencyPercent)}%, " +

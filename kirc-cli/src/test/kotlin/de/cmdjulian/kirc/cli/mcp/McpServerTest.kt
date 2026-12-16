@@ -513,6 +513,25 @@ class McpServerTest {
     }
 
     @Test
+    fun `dive answers compactly with shortened commands and the largest wasted paths`(@TempDir dir: Path) {
+        val layout = writeTestLayout(dir.resolve("waste")) {
+            history = listOf("/bin/sh -c #(nop)   COPY   big.bin /", "/bin/sh -c echo  replaced")
+            layer { file("big.bin", "x".repeat(5_000)) }
+            layer { file("big.bin", "y".repeat(10)) }
+        }
+        client().use { client ->
+            val result = client.callTool("dive", args { put("image", "oci:$layout") })
+            withClue(result.text) { result.isError.shouldBeFalse() }
+            val analysis = obj(result.structured["analysis"])
+            val layers = analysis.getValue("layers").jsonArray.map { it.jsonObject }
+            layers.map { it.str("command") } shouldContainExactly listOf("COPY big.bin /", "echo replaced")
+            layers.forEach { it.str("digest").length shouldBe SHORT_DIGEST_LENGTH }
+            analysis.getValue("wastedPaths").jsonArray.size shouldBe 1
+            result.structured.str("wastedPathCount") shouldBe "1"
+        }
+    }
+
+    @Test
     fun `failures become error results with the structured error of --json`(@TempDir dir: Path) {
         MiniRegistry().use { registry ->
             client().use { client ->
