@@ -6,6 +6,7 @@ import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
+import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.rendering.Widget
@@ -69,6 +70,7 @@ internal fun renderCve(result: ScanResult.Cve, view: ReportView = ReportView()):
             "SBOM" to sourceText(result.source),
             "Summary" to report.summary?.let(::clean).orEmpty(),
             "Aliases" to report.aliases.joinToString(", ") { clean(it) },
+            "Advisory" to advisoryUrls(report.id, report.aliases).joinToString("\n") { link(it, it) },
             "Details" to clean(report.message.removePrefix("${report.id}: ")),
         ),
     )
@@ -142,7 +144,7 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
                 for (cells in packageRows) {
                     row {
                         cell(style(cells[0]))
-                        cell(bold(cells[1]))
+                        cell(if (cells[1].isEmpty()) "" else link(bold(cells[1]), osvUrl(finding.id)))
                         cell(cells[2])
                         cell(cells[3])
                         cell(cells[4])
@@ -165,6 +167,27 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
 
 /** The left and right padding of a table cell. */
 private const val TABLE_CELL_PADDING = 2
+
+/** The OSV page of a vulnerability id; OSV knows CVE, GHSA and the distribution and ecosystem ids. */
+internal fun osvUrl(id: String): String = "https://osv.dev/vulnerability/${encodeId(id)}"
+
+/**
+ * The advisories of [id] and its [aliases]: OSV's page, then GitHub's for a GHSA id and NVD's for a CVE id, each once.
+ */
+internal fun advisoryUrls(id: String, aliases: List<String>): List<String> {
+    val ids = listOf(id) + aliases
+    return buildList {
+        add(osvUrl(id))
+        ids.firstOrNull { it.startsWith("GHSA-") }?.let { add("https://github.com/advisories/${encodeId(it)}") }
+        ids.firstOrNull { it.startsWith("CVE-") }?.let { add("https://nvd.nist.gov/vuln/detail/${encodeId(it)}") }
+    }.distinct()
+}
+
+/** [id] for a URL path: OSV ids are letters, digits, `-`, `.`, `_` and `:`; anything else is dropped. */
+private fun encodeId(id: String): String = id.filter { it.isLetterOrDigit() || it in "-._:" }
+
+/** [text] as a link to [url] in terminals that support OSC 8 hyperlinks, plain text in the others. */
+private fun link(text: String, url: String): String = TextStyles.hyperlink(url)(text)
 
 private fun scannedText(report: ScanReport): String {
     val unscanned = if (report.unscannedPackages > 0) " ${gray("·")} ${yellow("${report.unscannedPackages} not scannable")}" else ""

@@ -421,9 +421,12 @@ internal object CliTables {
                 val isSelected = idx == selectedIdx
                 val marker = if (isSelected) green("▸ ") else "  "
                 val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
-                val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
+                val attestation = attestationLabel(p, data.platforms)
+                // an attestation's kinds are shown as tags in front, not again in the media type
+                val mediaType = if (attestation != null) "BuildKit attestation" else p.mediaType
+                val media = if (mediaType.isNotEmpty()) " · $mediaType" else ""
                 terminal.println(
-                    "  ${gray(branch)} $marker${bold(p.platform)} " +
+                    "  ${gray(branch)} $marker${attestation ?: bold(p.platform)} " +
                         "${gray("(manifest ${p.digest} · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
@@ -440,6 +443,26 @@ internal object CliTables {
             terminal.println("  ${gray("├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
             terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
+    }
+
+    /**
+     * The tree label of a BuildKit attestation entry: the platform image it belongs to and its kinds as colored tags
+     * (`attestation → linux/amd64  [sbom] [provenance]`); null for an image entry.
+     */
+    private fun attestationLabel(row: PlatformRow, all: List<PlatformRow>): String? {
+        if (!row.platform.startsWith("attestation")) return null
+        val subject = row.platform.substringAfter("(", "").substringBefore(")")
+        val target = all.firstOrNull { subject.isNotEmpty() && it.digest.removePrefix("sha256:").startsWith(subject) }?.platform
+        val tags = row.attestationKinds.ifEmpty { listOf("attestation") }.joinToString(" ") { kind ->
+            val style = when (kind) {
+                "sbom" -> magenta
+                "provenance" -> blue
+                "cache" -> yellow
+                else -> gray
+            }
+            style("[$kind]")
+        }
+        return "${bold("attestation")}${target?.let { " → $it" } ?: subject.takeIf { it.isNotEmpty() }?.let { " → $it" }.orEmpty()}  $tags"
     }
 
     private fun renderLayersAndHistory(data: InspectViewData) {

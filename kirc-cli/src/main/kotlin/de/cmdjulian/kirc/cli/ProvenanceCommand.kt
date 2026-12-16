@@ -25,10 +25,7 @@ internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance
     private val jsonOutput: Boolean by option("--json", help = "Output the provenance summary as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to show the provenance of")
 
-    override fun help(context: Context): String =
-        "Show how an image was built from its SLSA provenance (BuildKit attestation, OCI referrer or verified cosign " +
-            "attestation): builder, source repository and commit, Dockerfile, build args, base images and build times. " +
-            "Base images are checked for newer digests behind their tags."
+    override fun help(context: Context): String = "Show how an image was built (SLSA provenance)."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 

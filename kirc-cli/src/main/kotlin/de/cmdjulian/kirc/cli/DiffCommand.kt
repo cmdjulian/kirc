@@ -55,8 +55,7 @@ internal class DiffCommand(
     private val imageA: String by argument("IMAGE_A", help = "The image to compare from")
     private val imageB: String by argument("IMAGE_B", help = "The image to compare to")
 
-    override fun help(context: Context): String =
-        "Compare two images: config, layers, build history and files (like container-diff), explored interactively like dive."
+    override fun help(context: Context): String = "Compare two images: config, layers, build history and files."
 
     override fun helpEpilog(context: Context): String = """
         |**Types:** metadata, layers and history read only the manifests and configs; files downloads the layers of both

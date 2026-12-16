@@ -42,9 +42,7 @@ internal class FsCommand : CoreSuspendingCliktCommand(name = "fs") {
         subcommands(FsLsCommand(), FsCatCommand())
     }
 
-    override fun help(context: Context): String =
-        "Read an image's filesystem without pulling or running it: list paths (ls) and print files (cat). Layers are " +
-            "read top-down and only as far as needed."
+    override fun help(context: Context): String = "Read an image's files without pulling or running it."
 
     override suspend fun run() = Unit
 }

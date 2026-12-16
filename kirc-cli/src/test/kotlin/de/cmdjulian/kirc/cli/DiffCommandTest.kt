@@ -171,7 +171,6 @@ class DiffCommandTest {
     fun `kirc diff --help names the types and the locations`(): Unit = runBlocking {
         val (code, out) = kirc("diff", "--help")
         code shouldBe 0
-        out shouldContain "container-diff"
         out shouldContain "docker-daemon:"
         out shouldContain "--type"
     }

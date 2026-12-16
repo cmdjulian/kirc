@@ -111,8 +111,21 @@ class ScanCommandTest {
             rich shouldContain "2 packages affected"
             rich shouldContain "Packages checked (2)"
             rich shouldContain "libcrypto3"
+            rich shouldContain "https://osv.dev/vulnerability/CVE-2024-6119"
+            rich shouldContain "https://nvd.nist.gov/vuln/detail/CVE-2024-6119"
             scan(osv, "--cve", "CVE-2024-6119", "--package", "zlib", image).out shouldContain "✔ Not affected"
         }
+    }
+
+    @Test
+    fun `advisories link OSV, then GitHub for a GHSA id and NVD for a CVE id`() {
+        advisoryUrls("GHSA-x527-x647-q7gg", listOf("CVE-2026-46595", "GO-2026-5023")) shouldContainExactly listOf(
+            "https://osv.dev/vulnerability/GHSA-x527-x647-q7gg",
+            "https://github.com/advisories/GHSA-x527-x647-q7gg",
+            "https://nvd.nist.gov/vuln/detail/CVE-2026-46595",
+        )
+        advisoryUrls("ALPINE-CVE-2024-6119", emptyList()) shouldContainExactly listOf("https://osv.dev/vulnerability/ALPINE-CVE-2024-6119")
+        osvUrl("GO-2024-1\u001b]8;;x") shouldBe "https://osv.dev/vulnerability/GO-2024-18x"
     }
 
     @Test

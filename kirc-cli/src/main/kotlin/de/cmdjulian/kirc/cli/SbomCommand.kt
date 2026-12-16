@@ -5,6 +5,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
@@ -34,30 +35,31 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
     )
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as compact JSON").flag()
-    private val plain: Boolean by option("--plain", help = "Output one line per package (type, name, version, location)").flag()
-    private val format: String? by option("--format", help = "Output a full SBOM document instead of the package list").choice("cyclonedx")
+    private val format: String by option(
+        "--format",
+        help = "table: source, counts and a package table; plain: one line per package (type, name, version, location); " +
+            "cyclonedx: a full CycloneDX SBOM document",
+    ).choice("table", "plain", "cyclonedx").default("table")
     private val image: String by argument("IMAGE", help = "Image to list the packages of")
 
-    override fun help(context: Context): String =
-        "List the packages of an image (OS packages, Java, npm, Python, Go). Uses the SBOM attached to the image (a BuildKit " +
-            "attestation, an OCI referrer or a verified cosign attestation) or generates one from the layers."
+    override fun help(context: Context): String = "List the packages of an image."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        if (listOf(json, plain, format != null).count { it } > 1) throw UsageError("--json, --plain and --format exclude each other")
+        if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), generate, packageName)
-        val spinner = StepSpinner(enabled = !json && format == null && !globalConfig().quiet && isStderrTerminal())
+        val spinner = StepSpinner(enabled = !json && format != "cyclonedx" && !globalConfig().quiet && isStderrTerminal())
         val result = spinner.track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {
-            format != null -> println(CliJson.encodeToString(JsonObject.serializer(), toCycloneDx(document, CliVersion.VERSION)))
+            format == "cyclonedx" -> println(CliJson.encodeToString(JsonObject.serializer(), toCycloneDx(document, CliVersion.VERSION)))
 
             json -> println(CliJson.encodeToString(JsonObject.serializer(), sbomJson(result)))
 
-            !plain -> print(renderSbom(result, document))
+            format == "table" -> print(renderSbom(result, document))
 
             else -> {
                 println("source: ${sanitizeForTerminal(describe(result.source))}")

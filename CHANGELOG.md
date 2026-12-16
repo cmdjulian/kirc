@@ -41,12 +41,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   whiteouts respected, and `--layer N|digest` reads one layer
 - `kirc sbom` lists an image's packages: an attached SBOM (SPDX or CycloneDX, from a BuildKit attestation, an OCI
   referrer or a verified cosign attestation), else one generated from the layers (apk, dpkg, rpm sqlite, Java archives,
-  npm, Python, Go build info); `--package`, `--format cyclonedx`. Shows the source and counts per ecosystem and a
-  package table; `--plain` prints one line per package. MCP `sbom`
+  npm, Python, Go build info); `--package`. `--format table` (default) shows the source, counts per ecosystem and a
+  package table, `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. MCP `sbom`
 - `kirc scan` reports the known vulnerabilities of those packages from OSV (severity counts, findings with fixed
   versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). On a terminal it shows its steps
   live (resolving, finding or generating the SBOM, querying OSV, fetching details), then a table colored by severity
-  with each finding's summary under it; `--plain` prints plain lines. MCP `scan`
+  with each finding's summary under it and the ids linked to OSV; `--cve` links the advisories (OSV, GitHub, NVD);
+  `--plain` prints plain lines. MCP `scan`
 - `kirc provenance` shows an image's SLSA provenance (v0.2 and v1): builder, source repository and commit, build args,
   base images and whether their tags still point to the same digest. MCP `provenance`
 - `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless

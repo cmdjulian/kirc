@@ -57,9 +57,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     )
     private val image: String by argument("IMAGE", help = "Image to scan")
 
-    override fun help(context: Context): String =
-        "Scan an image for known vulnerabilities with OSV (osv.dev), using its SBOM (see 'kirc sbom'). Exits 0 whatever " +
-            "is found, unless --fail-on is given."
+    override fun help(context: Context): String = "Scan an image for known vulnerabilities (OSV)."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 

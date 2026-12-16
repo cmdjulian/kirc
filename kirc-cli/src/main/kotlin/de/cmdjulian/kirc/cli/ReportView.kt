@@ -137,7 +137,12 @@ internal class ReportView(private val terminal: Terminal = stdoutTerminal) {
 
     /** [widget] rendered at the section width, indented by two spaces. */
     fun widget(widget: Widget) {
-        val scoped = Terminal(ansiLevel = terminal.terminalInfo.ansiLevel, width = width, interactive = false)
+        val scoped = Terminal(
+            ansiLevel = terminal.terminalInfo.ansiLevel,
+            width = width,
+            interactive = false,
+            hyperlinks = terminal.terminalInfo.ansiHyperLinks,
+        )
         for (part in scoped.render(widget).lines()) {
             val trimmed = part.trimEnd()
             out.append(if (trimmed.isEmpty()) "" else "  $trimmed").append('\n')
