@@ -50,6 +50,15 @@ jobs:
       # Only main writes the cache (the setup-gradle default); pull requests and tags restore main's entries read-only.
       # A PR-scoped entry could only ever be restored by the same PR, yet counted against the repository's 10 GB cache
       # quota and pushed main's entries out (LRU eviction).
+      # mirror.gcr.io, Google's pull-through cache of Docker Hub, as the runner's registry mirror: Docker pulls Docker
+      # Hub images from it first and falls back to Docker Hub (logged in, below) for images it does not hold.
+      - name: Docker Hub mirror
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          sudo mv "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
       # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secrets
       # (forks, Dependabot), which then pull anonymously.
@@ -177,6 +186,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
           native-image-musl: true
+      # mirror.gcr.io, Google's pull-through cache of Docker Hub, as the runner's registry mirror: Docker pulls Docker
+      # Hub images from it first and falls back to Docker Hub (logged in, below) for images it does not hold.
+      - name: Docker Hub mirror
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          sudo mv "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
       # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secrets
       # (forks, Dependabot), which then pull anonymously.
@@ -248,6 +266,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
           native-image-musl: true
+      # mirror.gcr.io, Google's pull-through cache of Docker Hub, as the runner's registry mirror: Docker pulls Docker
+      # Hub images from it first and falls back to Docker Hub (logged in, below) for images it does not hold.
+      - name: Docker Hub mirror
+        run: |
+          [ -f /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' /etc/docker/daemon.json > "$RUNNER_TEMP/daemon.json"
+          sudo mv "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format 'registry mirrors: {{.RegistryConfig.Mirrors}}'
       # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
       # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secrets
       # (forks, Dependabot), which then pull anonymously.
