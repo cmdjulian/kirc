@@ -13,7 +13,7 @@ import de.cmdjulian.kirc.cli.service.imageProvenance
 import de.cmdjulian.kirc.cli.supplychain.osv.CompactJson
 import kotlinx.serialization.json.JsonElement
 
-/** `kirc provenance`: how an image was built, from its SLSA provenance. */
+/** `kirc artifact provenance`: how an image was built, from its SLSA provenance. */
 internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()

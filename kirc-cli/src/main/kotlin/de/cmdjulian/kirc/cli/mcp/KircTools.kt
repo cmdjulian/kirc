@@ -111,7 +111,7 @@ internal class KircTools(
         deleteTool(),
         mutateTool(),
         indexCreateTool(),
-    ) + supplyChain.tools()
+    ) + supplyChain.tools() + artifactTools()
 
     private fun versionTool() = KircTool(
         Tool(
@@ -139,7 +139,7 @@ internal class KircTools(
                 base image, attestation kinds; history=true adds the build steps, tags=true the newest tags,
                 uncompressedSize=true the estimated unpacked sizes (exact sizes need dive, which downloads everything). 'digest':
                 the digest only. 'raw': manifest JSON. 'config': config JSON. 'referrers': OCI 1.1 referrers. Images
-                only: the digest of an attestation, signature or other artifact fails with a hint to sbom, provenance
+                only: the digest of an attestation, signature or other artifact fails with a hint to the artifact_* tools
                 or verify.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {

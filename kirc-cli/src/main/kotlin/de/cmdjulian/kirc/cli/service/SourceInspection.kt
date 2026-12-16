@@ -60,7 +60,7 @@ private suspend fun inspectSource(
     val (filter, manifestDescriptor) = resolveImage(source, selected)
     val manifestBytes = runInterruptibly { source.manifest(manifestDescriptor) }
     val manifest = ImageManifest.parse(manifestBytes)
-    nonImageError(manifest, reference?.repositoryRef?.toString() ?: name)?.let { throw OperationFailedException(it) }
+    nonImageError(manifest, reference?.repositoryRef?.toString() ?: name, name)?.let { throw OperationFailedException(it) }
     if (request.mode == InspectMode.DIGEST) return InspectResult.DigestOnly(root.digest.toString())
     if (request.mode == InspectMode.RAW) {
         val bytes = if (selected != null ||

@@ -59,8 +59,8 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
     "top (-1 is the top layer), or a layer digest prefix. Default: the final filesystem"
 
 /**
- * The tools that interpret an image's content: its layers (`analyze_packages`, `analyze_files`, `analyze_file`), attached SBOM (`sbom`), known
- * vulnerabilities (`scan`), build provenance (`provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
+ * The tools that interpret an image's content: its layers (`analyze_packages`, `analyze_files`, `analyze_file`), attached SBOM (`artifact_sbom`), known
+ * vulnerabilities (`scan`), build provenance (`artifact_provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
  * OSV API to scan with (`KIRC_OSV_URL`, default the public API); tests replace it.
  */
 internal class SupplyChainTools(private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) }) {
@@ -199,18 +199,18 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
 
     private fun sbomTool() = KircTool(
         Tool(
-            name = "sbom",
+            name = "artifact_sbom",
             title = "Show the SBOM attached to an image",
             description = """
                 The SBOM the image declares: attached as a BuildKit attestation, an OCI referrer or a verified cosign
                 attestation; the result names which. Fails with a hint when none is attached: the packages actually in
                 the layers are analyze_packages'. Returns the counts per package type and the packages as 'type name
-                version' lines, capped by limit; 'package' returns only the packages named like it (exact matches
+                version' lines, capped by limit; 'name' returns only the packages named like it (exact matches
                 first). For known vulnerabilities use scan.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
-                string("package", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
+                string("name", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
                 integer("limit", "Return at most this many packages", minimum = 0, default = DEFAULT_SBOM_PACKAGES.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
@@ -223,7 +223,7 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             image = args.requiredString("image"),
             platform = args.string("platform"),
             access = args.access(),
-            packageName = args.string("package"),
+            packageName = args.string("name"),
         )
         val limit = args.int("limit") ?: DEFAULT_SBOM_PACKAGES
         val result = imageSbom(request)
@@ -277,7 +277,7 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
 
     private fun provenanceTool() = KircTool(
         Tool(
-            name = "provenance",
+            name = "artifact_provenance",
             title = "Show how an image was built",
             description = """
                 How an image was built, from its SLSA provenance (BuildKit attestation, OCI referrer or verified cosign

@@ -135,7 +135,7 @@ class ProvenanceCommandTest {
             attachBuildKitAttestations(layout, listOf("https://slsa.dev/provenance/v0.2" to statement.encodeToByteArray()))
             val reference = pushLayout(registry, layout, "app", "1.0")
 
-            val run = runKirc("provenance", "--insecure", reference)
+            val run = runKirc("artifact", "provenance", "--insecure", reference)
 
             run.status shouldBe 0
             val out = run.out
@@ -150,7 +150,9 @@ class ProvenanceCommandTest {
             out shouldContain "[missing: the tag no longer exists]"
 
             val unchecked =
-                Json.parseToJsonElement(runKirc("provenance", "--json", "--insecure", "--no-check-base", reference).out).jsonObject
+                Json.parseToJsonElement(
+                    runKirc("artifact", "provenance", "--json", "--insecure", "--no-check-base", reference).out,
+                ).jsonObject
             unchecked.getValue("origin").jsonPrimitive.content shouldBe "buildkit-attestation"
             unchecked.getValue("materials").jsonArray.none { "baseImage" in it.jsonObject } shouldBe true
         }
@@ -194,7 +196,7 @@ class ProvenanceCommandTest {
 
     @Test
     fun `an image without provenance fails with a hint`() {
-        val run = runKirc("provenance", "oci:${writeAlpineLayout(dir.resolve("none"))}")
+        val run = runKirc("artifact", "provenance", "oci:${writeAlpineLayout(dir.resolve("none"))}")
 
         run.status shouldBe 1
         run.stderr shouldContain "has no SLSA provenance"

@@ -78,7 +78,8 @@ class SupplyChainToolsTest {
     fun `the supply-chain tools are read-only and listed in read-only mode`() {
         client { client ->
             val tools = client.request("tools/list").getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
-            val names = listOf("analyze_packages", "analyze_files", "analyze_file", "sbom", "scan", "provenance", "verify")
+            val names =
+                listOf("analyze_packages", "analyze_files", "analyze_file", "artifact_sbom", "scan", "artifact_provenance", "verify")
             tools.map { it.str("name") }.filter { it in names } shouldContainExactlyInAnyOrder names
             for (tool in tools.filter { it.str("name") in names }) {
                 withClue(tool.str("name")) {
@@ -367,7 +368,7 @@ class SupplyChainToolsTest {
     @Test
     fun `sbom shows the attached SBOM only and fails with a hint without one`() {
         client { client ->
-            val none = client.callTool("sbom", args { put("image", image) })
+            val none = client.callTool("artifact_sbom", args { put("image", image) })
             none.isError.shouldBeTrue()
             none.text shouldContain "no SBOM is attached to $image"
             none.text shouldContain "kirc analyze"
@@ -375,7 +376,7 @@ class SupplyChainToolsTest {
             val layout = writeAlpineLayout(dir.resolve("attested"))
             val spdx = checkNotNull(SupplyChainToolsTest::class.java.getResourceAsStream(SPDX_RESOURCE)).use { it.readAllBytes() }
             attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to spdx))
-            val attached = client.ok("sbom", args { put("image", "oci:$layout") })
+            val attached = client.ok("artifact_sbom", args { put("image", "oci:$layout") })
             obj(attached.structured["source"]).str("kind") shouldBe "attached-sbom"
             attached.structured.int("packageCount") shouldBe 7
             attached.text shouldContain "from attached-sbom"
@@ -458,7 +459,7 @@ class SupplyChainToolsTest {
 
             client { client ->
                 val checked = client.ok(
-                    "provenance",
+                    "artifact_provenance",
                     args {
                         put("image", reference)
                         put("insecure", true)
@@ -470,7 +471,7 @@ class SupplyChainToolsTest {
                 checked.text shouldContain "${registry.authority}/base:3.20 current"
 
                 val unchecked = client.ok(
-                    "provenance",
+                    "artifact_provenance",
                     args {
                         put("image", reference)
                         put("insecure", true)
@@ -479,7 +480,7 @@ class SupplyChainToolsTest {
                 )
                 unchecked.structured.getValue("materials").jsonArray.none { "baseImage" in it.jsonObject }.shouldBeTrue()
 
-                val none = client.callTool("provenance", args { put("image", image) })
+                val none = client.callTool("artifact_provenance", args { put("image", image) })
                 none.isError.shouldBeTrue()
                 none.text shouldContain "has no SLSA provenance"
             }

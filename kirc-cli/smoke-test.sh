@@ -58,7 +58,7 @@ expect "login" "$work/help.txt"
 expect "logout" "$work/help.txt"
 expect "sync" "$work/help.txt"
 expect "completion" "$work/help.txt"
-for command in analyze sbom scan provenance verify; do expect "^  $command " "$work/help.txt"; done
+for command in analyze artifact scan verify; do expect "^  $command " "$work/help.txt"; done
 grep -q "^  fs " "$work/help.txt" && fail "kirc --help still lists fs"
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
@@ -131,9 +131,9 @@ sbom_referrer=$(grep -o '"digest": *"sha256:[0-9a-f]*"' "$work/referrers.json" |
 expect_code 1 "$kirc" inspect "$R3/smoke/app@$sbom_referrer"
 "$kirc" inspect "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom.err" > /dev/null || true
 expect "not an image: this is an attestation (sbom)" "$work/inspect-sbom.err"
-expect "hint: kirc sbom $R3/smoke/app@sha256:" "$work/inspect-sbom.err"
+expect "hint: kirc artifact sbom $R3/smoke/app@sha256:" "$work/inspect-sbom.err"
 "$kirc" inspect --json "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom-json.err" > /dev/null || true
-expect '"hint": "kirc sbom ' "$work/inspect-sbom-json.err"
+expect '"hint": "kirc artifact sbom ' "$work/inspect-sbom-json.err"
 echo '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' > "$work/bundle.json"
 "$kirc" mutate --attach "$work/bundle.json" --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json "$R3/smoke/app:mutated" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers-bundle.json"
@@ -353,7 +353,7 @@ expect_code 2 "$kirc" analyze file --depth 1 "oci:$sc" /etc/passwd
 expect_code 2 "$kirc" analyze files --format cyclonedx "oci:$sc"
 expect_code 2 "$kirc" fs ls "oci:$sc"
 
-step "analyze packages (from the layers) and sbom (attached only: OCI referrer)"
+step "analyze packages (from the layers) and artifact sbom (attached only: OCI referrer)"
 "$kirc" analyze packages "oci:$sc" > "$work/pkgs.txt"
 expect "detected from 2 layers" "$work/pkgs.txt"
 expect "libssl3" "$work/pkgs.txt"
@@ -362,20 +362,20 @@ expect "^apk libssl3" "$work/pkgs-plain.txt"
 "$kirc" analyze packages --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
 expect '"bomFormat"' "$work/pkgs-cdx.json"
 expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
-expect_code 1 "$kirc" sbom "oci:$sc"
-"$kirc" sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
+expect_code 1 "$kirc" artifact sbom "oci:$sc"
+"$kirc" artifact sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
 expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
 expect "hint: kirc analyze packages oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
-expect_code 2 "$kirc" sbom --generate "oci:$sc"
+expect_code 2 "$kirc" artifact sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
 "$kirc" mutate --attach "$work/sc-spdx.json" --artifact-type application/spdx+json "$R3/smoke/sc:1" > /dev/null
-"$kirc" sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
+"$kirc" artifact sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
 expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
 expect '"source": "referrer sha256:' "$work/sbom-ref.json"
 expect 'smoke-lib' "$work/sbom-ref.json"
-"$kirc" sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
+"$kirc" artifact sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
 expect "attached" "$work/sbom-ref.txt"
-"$kirc" sbom --format plain --package smoke "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
+"$kirc" artifact sbom --format plain "$R3/smoke/sc:1" smoke > "$work/sbom-pkg.txt"
 expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
 "$kirc" analyze packages --format plain "$R3/smoke/sc:1" zlib > "$work/pkgs-zlib.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
@@ -436,18 +436,38 @@ expect "Affected" "$work/scan-cve.txt"
 "$kirc" scan --plain --cve SMOKE-2024-0001 "$work/sc.tar" > "$work/scan-cve-plain.txt"
 expect "SMOKE-2024-0001: affected: libssl3 3.3.1-r0" "$work/scan-cve-plain.txt"
 
-step "provenance (SLSA v0.2 referrer, base image check)"
+step "artifact provenance (SLSA v0.2 referrer, base image check)"
 printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[],"predicate":{"builder":{"id":"https://example.com/smoke-builder"},"buildType":"https://mobyproject.org/buildkit@v1","invocation":{"configSource":{"uri":"https://github.com/example/smoke.git#refs/heads/main","digest":{"sha1":"0123456789abcdef0123456789abcdef01234567"},"entryPoint":"Dockerfile"},"parameters":{"frontend":"dockerfile.v0","args":{"build-arg:SMOKE":"1"}}},"materials":[{"uri":"pkg:docker/%s/smoke/app@1?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' \
   "$R2" "$manifest" > "$work/sc-provenance.json"
 "$kirc" mutate --attach "$work/sc-provenance.json" --artifact-type application/vnd.in-toto.provenance+json "$R3/smoke/sc:1" > /dev/null
-"$kirc" provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
+"$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
 expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
 expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
 expect "SMOKE=1" "$work/provenance.txt"
 expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
-"$kirc" provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
+"$kirc" artifact provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
 expect '"origin": "referrer"' "$work/provenance.json"
-expect_code 1 "$kirc" provenance "oci:$sc"
+expect_code 1 "$kirc" artifact provenance "oci:$sc"
+
+step "artifact list|show|cat (referrers of a registry image, images refused)"
+"$kirc" artifact list "$R3/smoke/sc:1" > "$work/artifacts.txt"
+expect "Attached (2)" "$work/artifacts.txt"
+expect "referrer" "$work/artifacts.txt"
+"$kirc" artifact list --json "$R3/smoke/sc:1" > "$work/artifacts.json"
+expect '"kind": "sbom"' "$work/artifacts.json"
+expect '"kind": "provenance"' "$work/artifacts.json"
+sc_sbom=$(tr -d '\n ' < "$work/artifacts.json" | grep -o '"kind":"sbom"[^}]*"reference":"[^"]*"' | grep -o '"reference":"[^"]*"' | cut -d'"' -f4)
+[ -n "$sc_sbom" ] || fail "no sbom reference in artifact list --json"
+"$kirc" artifact show "$sc_sbom" > "$work/artifact-show.txt"
+expect "SBOM" "$work/artifact-show.txt"
+expect "application/spdx+json" "$work/artifact-show.txt"
+"$kirc" artifact show --json "$sc_sbom" > "$work/artifact-show.json"
+expect '"artifactType": "application/spdx+json"' "$work/artifact-show.json"
+"$kirc" artifact cat "$sc_sbom" > "$work/artifact-cat.json"
+cmp -s "$work/sc-spdx.json" "$work/artifact-cat.json" || fail "kirc artifact cat did not print the attached SBOM"
+expect_code 1 "$kirc" artifact show "$R3/smoke/sc:1"
+"$kirc" artifact show "$R3/smoke/sc:1" 2> "$work/artifact-image.err" > /dev/null || true
+expect "hint: kirc inspect" "$work/artifact-image.err"
 
 step "verify (unsigned registry image, local images refused)"
 expect_code 1 "$kirc" verify "$R3/smoke/sc:1"
@@ -563,10 +583,11 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
   '{"name":"analyze_packages","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
-  '{"name":"provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
-  '{"name":"sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
-  '{"name":"sbom","arguments":{"image":"oci:'"$sc"'"}}')"
+  '{"name":"artifact_sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_sbom","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -592,11 +613,12 @@ grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "ki
 grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
 grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
 grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
+grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
 expect '"name":"diff"' "$work/mcp-ro.jsonl"
-for tool in analyze_packages analyze_files analyze_file sbom scan provenance verify; do
+for tool in analyze_packages analyze_files analyze_file artifact_list artifact_show artifact_cat artifact_sbom scan artifact_provenance verify; do
   expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
 done
 grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"

@@ -43,7 +43,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 | Command | Purpose | Key `--json` Fields |
 |---|---|---|
-| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible); images only, an attestation or signature digest exits 1 with a hint to `sbom`, `provenance` or `verify` | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
+| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible); images only, an attestation or signature digest exits 1 with a hint to `artifact sbom`, `artifact provenance`, `artifact show` or `verify` | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
 | `kirc inspect <image> --referrers` | OCI 1.1 referrers (signatures, SBOMs, attached artifacts) | `subject`, `referrers[]` |
 | `kirc ls <registry\|repo> --json` | Catalog repositories or list tags | `Registry`/`Repositories[]` or `Repository`/`Tags[]` |
 | `kirc dive <image> --json` | Layer tree & efficiency analysis | `efficiencyPercent`, `wastedBytes`, `layers[]` |
@@ -62,19 +62,21 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc diff <a> <b> --json` | Compare two images (`-t size|metadata|history|layers|packages|files|all`, repeatable, default size, metadata, packages; `-t file=<path>` adds a unified diff of one file; `--sort name\|size`, `--limit N`, 0 = all) | one field per type: `size`, `metadata[]`, `history`, `layers`, `packages`, `files` |
 | `kirc analyze packages <image> [name] --json` | Packages detected from the layers, never an attached SBOM (`--layer N`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
 | `kirc analyze files <image> [dir or glob] --json` / `kirc analyze file <image> <path>` | List files, a directory as a tree (`--depth N`, `--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed, `--json` for mode, size, layer); reads layers top-down and stops early | entries with `path`, `mode`, `uid`, `gid`, `size`, `linkTarget`, `layer` |
-| `kirc sbom <image> --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--package`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc artifact list <image> --json` | What is attached: BuildKit attestations, referrers, cosign tags, inline cache (manifests only) | `entries[]` with `kind`, `type`, `origin`, `reference`, `digest`, `size` |
+| `kirc artifact show <ref> --json` / `kirc artifact cat <ref> [file]` | One artifact: kind, files, config, annotations, subject / print one file (title, position or digest prefix) | `kind`, `artifactType`, `files[]`, `config`, `annotations` |
+| `kirc artifact sbom <image> [name] --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
 | `kirc scan <image> --json` | Known vulnerabilities via OSV (`--cve`, `--severity`, `--fixable`, `--fail-on`) | `counts`, `findings[]`, `scannedPackages`, `unscannedPackages` |
-| `kirc provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
+| `kirc artifact provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
 | `kirc verify <image> --json` | cosign signatures: keyless or `--key`, pin with `--certificate-identity` + `--certificate-oidc-issuer`; exit 1 if not verified | `status`, `verified`, `identityPinned`, `summary`, `signatures[]` |
 | `kirc mcp [--read-only]` | Serve these operations as MCP tools over stdio (see below) | JSON-RPC on stdout, logs on stderr |
 
 ## MCP Server
 
-If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `sbom`, `scan`, `provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
 
-Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze packages <image> <name>`, files `analyze files <image> <dir>`, one file `analyze file <image> <path>`; users: `inspect` user + `analyze file <image> /etc/passwd`), the declared SBOM `sbom`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze packages <image> <name>`, files `analyze files <image> <dir>`, one file `analyze file <image> <path>`; users: `inspect` user + `analyze file <image> /etc/passwd`), what is attached `artifact list` (then `artifact show`/`cat`), the declared SBOM `artifact sbom`, vulnerabilities `scan` (`--cve`), build origin `artifact provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
 
 ```shell
 # Non-interactive login from env/stdin

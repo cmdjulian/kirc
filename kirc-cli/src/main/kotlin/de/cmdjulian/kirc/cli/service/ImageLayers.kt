@@ -58,6 +58,8 @@ internal class OpenedImage(
     val config: ImageConfig,
     val registry: RegistryImage?,
     private val content: ImageContent,
+    /** The config as stored, for fields [config] does not model (e.g. BuildKit's inline cache). */
+    val configBytes: ByteArray = ByteArray(0),
 ) : AutoCloseable {
     /** The layers, base first; each [LayerSource.open] starts a new decompressed read of the blob. */
     val layers: List<LayerSource> = manifest.layers.map { layer ->
@@ -104,8 +106,22 @@ internal interface ImageContent : AutoCloseable {
  */
 internal suspend fun openImage(image: String, platform: String?, access: RegistryAccess): OpenedImage {
     val selected = platform?.let(::parsePlatform)
+    val content = openContent(image, access)
+    try {
+        return open(image, content, selected)
+    } catch (e: Throwable) {
+        content.close()
+        throw e
+    }
+}
+
+/**
+ * The manifests and blobs of [image] (a registry reference, `oci:` layout, archive or `docker-daemon:` image); the
+ * caller closes it. Registry content is read with [access].
+ */
+internal suspend fun openContent(image: String, access: RegistryAccess): ImageContent {
     val location = parseImageLocation(image)
-    val content: ImageContent = when (location) {
+    return when (location) {
         is ImageLocation.RegistryRefLoc -> RegistryContent(createClient(access, listOf(location.reference.registry)), location.reference)
 
         is ImageLocation.OciDir -> OciLayoutContent(location)
@@ -118,13 +134,11 @@ internal suspend fun openImage(image: String, platform: String?, access: Registr
             "dir: layouts are not supported here; use a registry reference, oci:<dir>, an archive or docker-daemon:<name>",
         )
     }
-    try {
-        return open(image, content, selected)
-    } catch (e: Throwable) {
-        content.close()
-        throw e
-    }
 }
+
+/** The registry image of [content], null for a layout, archive or daemon image. */
+internal fun registryImageOf(content: ImageContent): RegistryImage? =
+    (content as? RegistryContent)?.let { RegistryImage(it.client.blocking, it.reference) }
 
 private suspend fun open(name: String, content: ImageContent, selected: Platform?): OpenedImage {
     val root = runInterruptibly { content.source.root() }
@@ -134,8 +148,7 @@ private suspend fun open(name: String, content: ImageContent, selected: Platform
         requireContainerImage(name, manifest)
         val configBytes = content.openBlob(manifest.config).use { it.readNBytes(MAX_METADATA_BLOB_BYTES) }
         val config = ImageConfig.parse(configBytes)
-        val registry = (content as? RegistryContent)?.let { RegistryImage(it.client.blocking, it.reference) }
-        OpenedImage(name, root, manifestDescriptor, manifest, config, registry, content)
+        OpenedImage(name, root, manifestDescriptor, manifest, config, registryImageOf(content), content, configBytes)
     }
 }
 

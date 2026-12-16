@@ -4,6 +4,7 @@ import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
@@ -22,17 +23,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /**
- * `kirc sbom`: the SBOM attached to an image (BuildKit attestation, OCI referrer, verified cosign attestation). Without
- * one it fails and points to `kirc analyze`, which detects the packages from the layers.
+ * `kirc artifact sbom`: the SBOM attached to an image (BuildKit attestation, OCI referrer, verified cosign attestation).
+ * Without one it fails and points to `kirc analyze packages`, which detects the packages from the layers.
  */
 internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions("sbom")
-    private val packageName: String? by option(
-        "--package",
-        help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
-    )
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as compact JSON").flag()
     private val format: String by option(
         "--format",
@@ -40,6 +37,10 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
             "cyclonedx: a full CycloneDX SBOM document",
     ).choice("table", "plain", "cyclonedx").default("table")
     private val image: String by argument("IMAGE", help = "Image whose attached SBOM to show")
+    private val packageName: String? by argument(
+        "NAME",
+        help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
+    ).optional()
 
     override fun help(context: Context): String = "Show the SBOM attached to an image."
 
@@ -69,7 +70,7 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     }
 }
 
-/** The `--json` output of `kirc sbom`: the compact package JSON with the SBOM's source. */
+/** The `--json` output of `kirc artifact sbom`: the compact package JSON with the SBOM's source. */
 internal fun sbomJson(result: SbomResult): JsonObject {
     val compact = compactPackageJson(filteredDocument(result.document, result.search))
     return buildJsonObject {

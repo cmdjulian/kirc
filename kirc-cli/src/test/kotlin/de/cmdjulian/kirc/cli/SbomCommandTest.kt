@@ -39,19 +39,19 @@ class SbomCommandTest {
     @Test
     fun `without an attached SBOM it fails and points to analyze`() {
         val image = "oci:${writeAlpineLayout(dir.resolve("plain"))}"
-        val run = runKirc("sbom", "--format", "plain", image)
+        val run = runKirc("artifact", "sbom", "--format", "plain", image)
 
         run.status shouldBe 1
         run.out shouldBe ""
         run.stderr shouldContain "no SBOM is attached to $image"
         run.stderr shouldContain "hint: kirc analyze packages $image lists the packages detected from its layers"
-        runKirc("sbom", "--generate", image).status shouldBe 2
+        runKirc("artifact", "sbom", "--generate", image).status shouldBe 2
     }
 
     @Test
     fun `the rich view shows the attached source, the counts per ecosystem and a package table`() {
         val image = "oci:${attested()}"
-        val run = runKirc("sbom", image)
+        val run = runKirc("artifact", "sbom", image)
 
         run.status shouldBe 0
         run.out shouldContain "SBOM"
@@ -60,13 +60,13 @@ class SbomCommandTest {
         run.out shouldContain "Packages (7)"
         run.out shouldContain "libssl3"
         run.out shouldNotContain "zlib"
-        runKirc("sbom", "--package", "nothing-like-it", image).out shouldContain "no package named like 'nothing-like-it'"
-        runKirc("sbom", "--format", "plain", "--json", image).status shouldBe 2
+        runKirc("artifact", "sbom", image, "nothing-like-it").out shouldContain "no package named like 'nothing-like-it'"
+        runKirc("artifact", "sbom", "--format", "plain", "--json", image).status shouldBe 2
     }
 
     @Test
     fun `plain lists the packages of the attached BuildKit SBOM, never the layers`() {
-        val attached = runKirc("sbom", "--format", "plain", "oci:${attested()}").out
+        val attached = runKirc("artifact", "sbom", "--format", "plain", "oci:${attested()}").out
         attached shouldStartWith "source: attached-sbom (BuildKit attestation sha256:"
         attached shouldContain "(https://spdx.dev/Document), spdx-2.3)"
         attached shouldNotContain "libssl3 3.3.1-r0"
@@ -77,7 +77,7 @@ class SbomCommandTest {
         MiniRegistry().use { registry ->
             val reference = pushLayout(registry, attested(), "sbom/app", "1")
 
-            val json = Json.parseToJsonElement(runKirc("sbom", "--json", "--insecure", reference).out).jsonObject
+            val json = Json.parseToJsonElement(runKirc("artifact", "sbom", "--json", "--insecure", reference).out).jsonObject
 
             json.getValue("sbomSource").jsonPrimitive.content shouldBe "attached-sbom"
             json.getValue("format").jsonPrimitive.content shouldBe "spdx-2.3"
@@ -91,23 +91,23 @@ class SbomCommandTest {
     fun `--package filters exact matches first and --json is compact`() {
         val image = "oci:${attested()}"
 
-        val table = runKirc("sbom", "--format", "plain", "--package", "ssl", image).out
+        val table = runKirc("artifact", "sbom", "--format", "plain", image, "ssl").out
         table shouldContain "openssl"
         table shouldContain "libssl3"
         table shouldNotContain "busybox"
 
-        val json = Json.parseToJsonElement(runKirc("sbom", "--json", "--package", "libssl3", image).out).jsonObject
+        val json = Json.parseToJsonElement(runKirc("artifact", "sbom", "--json", image, "libssl3").out).jsonObject
         json.getValue("packages").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly
             listOf("libssl3")
         json.getValue("sbomSource").jsonPrimitive.content shouldBe "attached-sbom"
 
-        runKirc("sbom", "--format", "plain", "--package", "nothing-like-it", image).stderr shouldContain
+        runKirc("artifact", "sbom", "--format", "plain", image, "nothing-like-it").stderr shouldContain
             "no package named like 'nothing-like-it'"
     }
 
     @Test
     fun `--format cyclonedx prints the attached SBOM as a CycloneDX 1_6 document`() {
-        val json = Json.parseToJsonElement(runKirc("sbom", "--format", "cyclonedx", "oci:${attested()}").out).jsonObject
+        val json = Json.parseToJsonElement(runKirc("artifact", "sbom", "--format", "cyclonedx", "oci:${attested()}").out).jsonObject
 
         json.getValue("bomFormat").jsonPrimitive.content shouldBe "CycloneDX"
         json.getValue("specVersion").jsonPrimitive.content shouldBe "1.6"
@@ -117,10 +117,10 @@ class SbomCommandTest {
     @Test
     fun `--json and --format exclude each other and an empty package is refused`(): Unit = runBlocking {
         val image = "oci:${attested()}"
-        runKirc("sbom", "--json", "--format", "cyclonedx", image).status shouldBe 2
-        runKirc("sbom", "--format", "spdx", image).status shouldBe 2
+        runKirc("artifact", "sbom", "--json", "--format", "cyclonedx", image).status shouldBe 2
+        runKirc("artifact", "sbom", "--format", "spdx", image).status shouldBe 2
         shouldThrow<InvalidRequestException> { imageSbom(SbomRequest(image, packageName = " ")) }
-        runKirc("sbom", "dir:/tmp/x").stderr shouldContain "dir: layouts are not supported"
+        runKirc("artifact", "sbom", "dir:/tmp/x").stderr shouldContain "dir: layouts are not supported"
     }
 
     @Test
@@ -128,7 +128,7 @@ class SbomCommandTest {
         val layout = writeAlpineLayout(dir.resolve("broken"))
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to """{"not":"an sbom"}""".encodeToByteArray()))
 
-        val run = runKirc("sbom", "--format", "plain", "oci:$layout")
+        val run = runKirc("artifact", "sbom", "--format", "plain", "oci:$layout")
 
         run.status shouldBe 1
         run.stderr shouldContain "no SBOM is attached to oci:$layout"
@@ -143,7 +143,7 @@ class SbomCommandTest {
             """[{"SPDXID":"SPDXRef-x","name":"sha256:1","primaryPackagePurpose":"CONTAINER"}]}"""
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to empty.encodeToByteArray()))
 
-        val run = runKirc("sbom", "--format", "plain", "oci:$layout")
+        val run = runKirc("artifact", "sbom", "--format", "plain", "oci:$layout")
 
         run.status shouldBe 1
         run.stderr shouldContain "lists no packages, skipped"

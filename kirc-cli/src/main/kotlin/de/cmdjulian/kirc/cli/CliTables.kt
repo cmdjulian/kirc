@@ -654,7 +654,7 @@ internal object CliTables {
         )
     }
 
-    /** The referrers of the image, one line each tagged with its kind; `kirc sbom`, `provenance` and `verify` read them. */
+    /** The referrers of the image, one line each tagged with its kind; `kirc artifact` and `kirc verify` read them. */
     private fun renderAttestations(attestations: List<AttestationBlob>) {
         if (attestations.isEmpty()) return
         printSectionTitle("Attestations (${attestations.size})")

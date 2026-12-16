@@ -57,9 +57,10 @@ kirc diff app:1.0 app:1.1                                # what changed: size, m
 kirc analyze packages alpine:3.21 openssl               # packages detected from the layers
 kirc analyze files alpine:3.21 /etc                     # files in the layers as a tree (--depth N, --sort size, --layer N)
 kirc analyze file alpine:3.21 /etc/os-release           # one file, read top-down; stops downloading once found
-kirc sbom alpine:3.21                                    # the SBOM attached to the image (BuildKit, referrers, cosign)
+kirc artifact list ghcr.io/org/app:1.0                   # what is attached: attestations, referrers, signatures, cache
+kirc artifact sbom alpine:3.21                           # the SBOM attached to the image (BuildKit, referrers, cosign)
 kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV; --cve CVE-2024-... for one
-kirc provenance ghcr.io/org/app:1.0                      # SLSA provenance: builder, source, base images and if current
+kirc artifact provenance ghcr.io/org/app:1.0             # SLSA provenance: builder, source, base images and if current
 kirc verify ghcr.io/org/app:1.0                          # cosign signatures, keyless (Fulcio/Rekor) or --key
 ```
 
@@ -93,7 +94,7 @@ kirc verify ghcr.io/org/app:1.0                          # cosign signatures, ke
 | **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
 | **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
 | **`container-diff`** | `kirc diff` (size, metadata, history, layers, packages and file changes of two images, or the unified diff of one file; a report or `--json`) and `kirc analyze` (the packages and files of one image) |
-| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV) and `kirc provenance` (SLSA) |
+| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
 Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
@@ -109,7 +110,7 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 
 ### Use with AI Agents (MCP)
 
-`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `sbom`, `scan`, `provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `analyze` with a `file` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
+`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `analyze` with a `file` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
 
 - **`--read-only`** exposes only the tools that never change anything.
 - **Credentials** come from the Docker config and credential helpers, as for every other command (`kirc login` first). There are no login tools, and tools never take passwords.

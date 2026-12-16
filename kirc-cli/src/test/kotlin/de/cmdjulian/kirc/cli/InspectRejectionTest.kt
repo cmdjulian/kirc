@@ -39,7 +39,7 @@ class InspectRejectionTest {
                     error.statusCode shouldBe 1
                     error.message shouldContain "not an image: this is an attestation (sbom, provenance)"
                     error.message shouldContain
-                        "hint: kirc sbom ${registry.authority}/$REPO:TAG / kirc provenance ${registry.authority}/$REPO:TAG"
+                        "hint: kirc artifact sbom ${registry.authority}/$REPO:TAG / kirc artifact provenance ${registry.authority}/$REPO:TAG"
                 }
             }
         }
@@ -92,7 +92,7 @@ class InspectRejectionTest {
                 InspectCommand().parse(listOf("--insecure", "${registry.authority}/$REPO@$digest"))
             }
             error.message shouldContain "not an image: this is an attestation (sbom)"
-            error.message shouldContain "hint: kirc sbom ${registry.authority}/$REPO@$subject"
+            error.message shouldContain "hint: kirc artifact sbom ${registry.authority}/$REPO@$subject"
             error.message shouldNotContain "provenance"
         }
     }
@@ -139,7 +139,8 @@ class InspectRejectionTest {
             val error = shouldThrow<CliExecutionError> {
                 InspectCommand().parse(listOf("--json", "--insecure", "${registry.authority}/$REPO:chart"))
             }
-            error.message shouldBe "kirc: not an image (artifact type $HELM_CONFIG)"
+            error.message shouldBe "kirc: not an image: this is an artifact (Helm chart, $HELM_CONFIG)\n" +
+                "hint: kirc artifact show ${registry.authority}/$REPO:chart"
         }
     }
 
@@ -159,7 +160,7 @@ class InspectRejectionTest {
                 )
                 result.isError.shouldBeTrue()
                 result.text shouldContain "not an image: this is an attestation (sbom, provenance)"
-                result.text shouldContain "kirc sbom"
+                result.text shouldContain "kirc artifact sbom"
             }
         }
     }
@@ -185,12 +186,13 @@ class InspectRejectionTest {
         )
         nonImageError(bundle, "r") shouldContain "hint: kirc verify r:TAG"
         val cache = manifest("application/vnd.buildkit.cacheconfig.v0", Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, digest, 1))
-        nonImageError(cache, "r") shouldBe "not an image (artifact type application/vnd.buildkit.cacheconfig.v0)"
+        nonImageError(cache, "r") shouldBe
+            "not an image: this is an artifact (BuildKit cache, application/vnd.buildkit.cacheconfig.v0)\nhint: kirc artifact show r"
         val provenance = manifest(
             MediaTypes.OCI_CONFIG,
             Descriptor(MediaTypes.IN_TOTO, digest, 1, annotations = mapOf(PREDICATE to "https://slsa.dev/provenance/v1")),
         )
-        nonImageError(provenance, "r") shouldBe "not an image: this is an attestation (provenance)\nhint: kirc provenance r:TAG"
+        nonImageError(provenance, "r") shouldBe "not an image: this is an attestation (provenance)\nhint: kirc artifact provenance r:TAG"
     }
 
     /** Pushes a BuildKit attestation manifest (an SPDX SBOM and SLSA provenance) to [REPO] and returns its digest. */

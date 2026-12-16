@@ -110,7 +110,7 @@ private class RegistryInspection(
         // the manifest the reference points to: an index, an image manifest, or an artifact that is no image
         val directManifest = runCatchingUnlessCancelled { client.manifest(reference) }.getOrNull()
         (directManifest?.parsed as? ImageManifest)?.let { manifest ->
-            nonImageError(manifest, reference.repositoryRef.toString())?.let { throw OperationFailedException(it) }
+            nonImageError(manifest, reference.repositoryRef.toString(), reference.toString())?.let { throw OperationFailedException(it) }
         }
         if (mode == InspectMode.RAW && selected == null) {
             // the manifest the reference points to, like skopeo: the index of a multi-platform image
@@ -370,12 +370,12 @@ private fun isFilesystemLayer(mediaType: String): Boolean = "image.layer" in med
 
 /**
  * Why [manifest] is no image that `inspect` shows, `null` for an image. An image has an image config and only
- * filesystem layers; anything else is an artifact: a BuildKit or in-toto attestation (pointing to `kirc sbom` or
- * `kirc provenance` by its kinds), a cosign signature or Sigstore bundle (pointing to `kirc verify`), or any other OCI
- * artifact such as a Helm chart. [repository] names the image in the hints; an artifact with a `subject` names that
- * digest.
+ * filesystem layers; anything else is an artifact: a BuildKit or in-toto attestation (pointing to `kirc artifact sbom`
+ * or `kirc artifact provenance` by its kinds), a cosign signature or Sigstore bundle (pointing to `kirc verify`), or any
+ * other OCI artifact such as a Helm chart (pointing to `kirc artifact show`). [repository] names the image in the
+ * hints; an artifact with a `subject` names that digest. [reference] is the artifact as the user named it.
  */
-internal fun nonImageError(manifest: ImageManifest, repository: String): String? {
+internal fun nonImageError(manifest: ImageManifest, repository: String, reference: String = repository): String? {
     val image = manifest.artifactType == null &&
         manifest.config.mediaType in IMAGE_CONFIG_MEDIA_TYPES &&
         manifest.layers.all { isFilesystemLayer(it.mediaType) && "in-toto.io/predicate-type" !in it.annotations }
@@ -385,8 +385,8 @@ internal fun nonImageError(manifest: ImageManifest, repository: String): String?
         .map { classifyAttestation(it.annotations["in-toto.io/predicate-type"], it.mediaType, manifest.artifactType) }
         .distinct()
     val hints = buildList {
-        if ("sbom" in kinds) add("kirc sbom $target")
-        if ("provenance" in kinds) add("kirc provenance $target")
+        if ("sbom" in kinds) add("kirc artifact sbom $target")
+        if ("provenance" in kinds) add("kirc artifact provenance $target")
     }
     return when {
         hints.isNotEmpty() -> "not an image: this is an attestation (${kinds.joinToString(", ")})\n" +
@@ -394,7 +394,10 @@ internal fun nonImageError(manifest: ImageManifest, repository: String): String?
 
         "signature" in kinds -> "not an image: this is a signature (cosign / Sigstore)\nhint: kirc verify $target"
 
-        else -> "not an image (artifact type ${manifest.artifactType ?: manifest.config.mediaType})"
+        else -> {
+            val type = manifest.artifactType ?: manifest.config.mediaType
+            "not an image: this is an artifact (${artifactKind(manifest).label}, $type)\nhint: kirc artifact show $reference"
+        }
     }
 }
 

@@ -18,10 +18,13 @@ import java.util.Base64
 internal const val PREDICATE_TYPE_ANNOTATION = "in-toto.io/predicate-type"
 
 /** The referrer annotation naming the predicate type of a Sigstore bundle's DSSE statement. */
-private const val BUNDLE_PREDICATE_TYPE_ANNOTATION = "dev.sigstore.bundle.predicateType"
+internal const val BUNDLE_PREDICATE_TYPE_ANNOTATION = "dev.sigstore.bundle.predicateType"
 
-private const val REFERENCE_TYPE_ANNOTATION = "vnd.docker.reference.type"
-private const val REFERENCE_DIGEST_ANNOTATION = "vnd.docker.reference.digest"
+/** The index entry annotation BuildKit marks its attestation manifests with (`attestation-manifest`). */
+internal const val REFERENCE_TYPE_ANNOTATION = "vnd.docker.reference.type"
+
+/** The index entry annotation naming the image manifest a BuildKit attestation manifest describes. */
+internal const val REFERENCE_DIGEST_ANNOTATION = "vnd.docker.reference.digest"
 
 /** The SLSA provenance predicate types (`https://slsa.dev/provenance/v0.2`, `https://slsa.dev/provenance/v1`). */
 internal const val SLSA_PROVENANCE_PREFIX = "https://slsa.dev/provenance/"

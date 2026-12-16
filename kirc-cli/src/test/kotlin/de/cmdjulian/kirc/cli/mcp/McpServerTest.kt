@@ -663,8 +663,8 @@ class McpServerTest {
         fun writeLayout(layout: Path): Path = writeTestLayout(layout)
 
         val READ_ONLY_TOOLS = listOf(
-            "version", "inspect", "list", "dive", "diff", "analyze_packages", "analyze_files", "analyze_file", "sbom", "scan",
-            "provenance", "verify",
+            "version", "inspect", "list", "dive", "diff", "analyze_packages", "analyze_files", "analyze_file", "artifact_sbom",
+            "scan", "artifact_provenance", "verify", "artifact_list", "artifact_show", "artifact_cat",
         )
         val WRITE_TOOLS = listOf("copy", "sync", "tag", "delete", "mutate", "index_create")
     }

@@ -97,6 +97,12 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
 
     fun blob(repository: String, digest: Digest): ByteArray? = blobs["$repository/$digest"]
 
+    /** Stores blob [bytes] in [repository] and returns its descriptor of [mediaType] with [annotations]. */
+    fun putBlob(repository: String, mediaType: String, bytes: ByteArray, annotations: Map<String, String> = emptyMap()): Descriptor {
+        blobs["$repository/${Digest.of(bytes)}"] = bytes
+        return Descriptor(mediaType, Digest.of(bytes), bytes.size.toLong(), annotations = annotations)
+    }
+
     fun putManifest(repository: String, reference: String, mediaType: String, bytes: ByteArray) {
         manifests["$repository/${Digest.of(bytes)}"] = mediaType to bytes
         manifests["$repository/$reference"] = mediaType to bytes

@@ -277,7 +277,7 @@ class CommandBehaviourTest {
                     error = shouldThrow<CliExecutionError> { InspectCommand().parse(listOf(mode, "--insecure", image)) }
                 }
                 out shouldBe ""
-                error.shouldNotBeNull().message shouldContain "hint: kirc sbom ${registry.authority}/app@$subject"
+                error.shouldNotBeNull().message shouldContain "hint: kirc artifact sbom ${registry.authority}/app@$subject"
             }
         }
     }

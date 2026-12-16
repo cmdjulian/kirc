@@ -46,7 +46,7 @@ internal data class ImageSummary(
     val labels: Map<String, String> = emptyMap(),
     /** The base image named by the OCI annotations, if the build recorded it. */
     val baseImage: String? = null,
-    /** The kinds of attestations attached (sbom, provenance, signature, ...); read them with the sbom/provenance tools. */
+    /** The kinds of attestations attached (sbom, provenance, signature, ...); read them with the artifact_* tools. */
     val attestations: List<String> = emptyList(),
     val historySteps: Int = 0,
     val history: List<HistoryStep>? = null,

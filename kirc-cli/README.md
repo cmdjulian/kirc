@@ -104,11 +104,14 @@ kirc analyze files alpine:3.21 /etc                  # a directory as a tree wit
 kirc analyze file alpine:3.21 /etc/passwd            # print one file (symlinks followed; --layer N, --json)
 
 # Supply chain
-kirc sbom ghcr.io/org/app:1.0 --package openssl     # the attached SBOM (fails if none: use analyze)
-kirc sbom ghcr.io/org/app:1.0 --format cyclonedx > sbom.json
+kirc artifact list ghcr.io/org/app:1.0              # attestations, referrers, cosign tags, inline cache
+kirc artifact show ghcr.io/org/charts:1.0.0          # what an artifact is: kind, files, config, annotations
+kirc artifact cat ghcr.io/org/app@sha256:... [FILE]  # print one file of an artifact
+kirc artifact sbom ghcr.io/org/app:1.0 openssl       # the attached SBOM (fails if none: use analyze packages)
+kirc artifact sbom ghcr.io/org/app:1.0 --format cyclonedx > sbom.json
 kirc scan alpine:3.21 --severity high --fail-on critical   # known vulnerabilities (OSV)
 kirc scan alpine:3.21 --cve CVE-2024-6119            # is this image affected by one CVE?
-kirc provenance ghcr.io/org/app:1.0                  # SLSA provenance, base images and whether they are current
+kirc artifact provenance ghcr.io/org/app:1.0         # SLSA provenance, base images and whether they are current
 kirc verify ghcr.io/org/app:1.0                      # cosign signatures (keyless), shows who signed
 kirc verify ghcr.io/org/app:1.0 \
   --certificate-identity-regexp '^https://github.com/org/app/' \
@@ -172,12 +175,11 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | Command | What it does |
 |---|---|
 | `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
-| `inspect` | Images only (attestations, signatures and other artifacts are rejected with a pointer to `sbom`, `provenance` or `verify`): manifest tree with full digests and tagged attestation kinds, OCI labels, and a layer size waterfall (`--uncompressed-size` estimates unpacked sizes); registries, archives, `oci:` and `docker-daemon:`; `--json` is Skopeo `inspect` compatible |
+| `inspect` | Images only (attestations, signatures and other artifacts are rejected with a pointer to `artifact sbom`, `artifact provenance`, `artifact show` or `verify`): manifest tree with full digests and tagged attestation kinds, OCI labels, and a layer size waterfall (`--uncompressed-size` estimates unpacked sizes); registries, archives, `oci:` and `docker-daemon:`; `--json` is Skopeo `inspect` compatible |
 | `diff` | Compares two images like container-diff: `-t size|metadata|history|layers|packages|files|all`, repeatable (default size, metadata and packages; packages always from the layers), `-t file=PATH` adds the unified diff of one file, `--sort name\|size`, `--limit` (default 30, 0 = all). A static report, `--json` for tooling |
 | `analyze` | What is in an image's layers, one subcommand per output: `packages IMAGE [NAME]` (detected from apk, dpkg, rpm, Java archives, npm, Python and Go binaries, never an attached SBOM; `--layer N\|digest`, `--format table\|plain\|cyclonedx`, `--json`), `files IMAGE [PATH]` (a directory as a tree with mode, uid:gid and sizes, `--depth N`, or a glob; `--layer`, `--sort name\|size`, `--limit`, `--format table\|plain`, `--json`), `file IMAGE PATH` (byte for byte, or `--json` with mode, size and layer; `--layer`, `--max-bytes`). Layers are read from the top and only as far as needed |
+| `artifact` | What is attached to an image and any other OCI artifact, without pulling it: `list IMAGE` (BuildKit attestations, OCI referrers, cosign `.sig`/`.att` tags, inline cache), `show REFERENCE` (kind such as SBOM, provenance, Helm chart, Docker model or BuildKit cache; files, config fields, annotations, subject), `cat REFERENCE [FILE]` (one file by title, position or digest prefix), `sbom IMAGE [NAME]` (the attached SPDX or CycloneDX SBOM; fails with a hint to `analyze packages` without one; `--format table\|plain\|cyclonedx`), `provenance IMAGE` (SLSA builder, source, build args, base images and whether their tags still point to the same digest); `--json` |
 | `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--tag-regex`, `--digest` (the tags pointing to an image); `--json` / `--plain` / `-1` for scripts |
-| `provenance` | The SLSA provenance of an image (BuildKit attestation, referrer or cosign attestation): builder, source repository and commit, build args, base images and whether their tags still point to the same digest (`--json`) |
-| `sbom` | The SBOM attached to an image (SPDX or CycloneDX from a BuildKit attestation, referrer or cosign attestation); fails with a hint to `analyze` without one; `--package`, `--format table\|plain\|cyclonedx`, `--json` |
 | `scan` | Known vulnerabilities of the image's packages from [OSV](https://osv.dev): severity counts and findings with fixed versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI, live progress on a terminal, `--plain`, `--json` |
 | `verify` | Verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers): keyless against Fulcio and Rekor, or `--key`; pin the signer with `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]`. Exits 1 unless verified (`--plain`, `--json`) |
 | `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |

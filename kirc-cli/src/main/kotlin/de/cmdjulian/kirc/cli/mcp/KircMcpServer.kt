@@ -41,8 +41,10 @@ internal const val MCP_INSTRUCTIONS: String =
         "(name filter). A file's content (/etc/os-release, a JDK release file): analyze_file; find files: " +
         "analyze_files (directory tree or glob, sort size). Which users exist: analyze_file /etc/passwd (and " +
         "/etc/group) + inspect (user)\n" +
-        "- the SBOM the image declares (attached): sbom; known vulnerabilities or one CVE: scan\n" +
-        "- how and from what it was built, base image and whether it is current: provenance\n" +
+        "- what is attached to an image (attestations, signatures, referrers, caches): artifact_list; any artifact " +
+        "(Helm chart, Docker model, Compose project, ORAS files): artifact_show, a file of it: artifact_cat\n" +
+        "- the SBOM the image declares (attached): artifact_sbom; known vulnerabilities or one CVE: scan\n" +
+        "- how and from what it was built, base image and whether it is current: artifact_provenance\n" +
         "- is it signed and verified (cosign, keyless): verify\n" +
         "- what changed between two images: diff (default size, metadata, packages; add files, or one file's " +
         "unified diff, only when needed)\n" +

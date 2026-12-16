@@ -1,0 +1,116 @@
+package de.cmdjulian.kirc.cli.mcp
+
+import de.cmdjulian.kirc.cli.CHART
+import de.cmdjulian.kirc.cli.artifactRegistry
+import io.kotest.assertions.withClue
+import io.kotest.matchers.booleans.shouldBeFalse
+import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import java.util.Base64
+
+@Timeout(120)
+class ArtifactToolsTest {
+    private fun args(block: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject {
+        put("insecure", true)
+        block()
+    }
+
+    private fun <T> client(block: (McpTestClient) -> T): T = McpTestClient().use { client ->
+        client.start(kircMcpServer(readOnly = true))
+        client.initialize()
+        block(client)
+    }
+
+    private fun McpTestClient.ok(name: String, arguments: JsonObject): JsonObject = callTool(name, arguments).also {
+        withClue(it.toString()) { it.isError.shouldBeFalse() }
+    }
+
+    private fun JsonObject.str(key: String): String = getValue(key).jsonPrimitive.content
+
+    @Test
+    fun `artifact_list returns every attached artifact with its kind and origin`() {
+        artifactRegistry { registry, image ->
+            client { client ->
+                val result = client.ok("artifact_list", args { put("image", "${registry.authority}/app:1") })
+                result.text shouldContain "1 sbom"
+                val entries = result.structured.getValue("entries").jsonArray.map { it.jsonObject }
+                entries.map { it.str("kind") to it.str("origin") } shouldContainExactlyInAnyOrder
+                    listOf("sbom" to "referrer", "signature" to "cosign-tag", "cache" to "config")
+                entries.first { it.str("kind") == "signature" }.str("reference") shouldBe
+                    "${registry.authority}/app:sha256-${image.digest.hex}.sig"
+            }
+        }
+    }
+
+    @Test
+    fun `artifact_show describes an artifact and refuses an image`() {
+        artifactRegistry { registry, _ ->
+            client { client ->
+                val chart = client.ok("artifact_show", args { put("reference", "${registry.authority}/charts:1.0.0") })
+                chart.text shouldContain "Helm chart"
+                chart.structured.str("kind") shouldBe "helm"
+                chart.structured.getValue("files").jsonArray.single().jsonObject.str("title") shouldBe "demo-1.0.0.tgz"
+
+                val image = client.callTool("artifact_show", args { put("reference", "${registry.authority}/app:1") })
+                image.isError.shouldBeTrue()
+                image.text shouldContain "is an image, not an artifact"
+            }
+        }
+    }
+
+    @Test
+    fun `artifact_cat returns text, base64 and truncates`() {
+        artifactRegistry { registry, _ ->
+            client { client ->
+                val files = "${registry.authority}/files:v1"
+                val text = client.ok(
+                    "artifact_cat",
+                    args {
+                        put("reference", files)
+                        put("file", "b.txt")
+                    },
+                ).structured
+                text.str("encoding") shouldBe "text"
+                text.str("content") shouldBe "second\n"
+                text.str("truncated") shouldBe "false"
+
+                val capped = client.ok(
+                    "artifact_cat",
+                    args {
+                        put("reference", files)
+                        put("file", "1")
+                        put("maxBytes", 2)
+                    },
+                ).structured
+                capped.str("content") shouldBe "fi"
+                capped.str("truncated") shouldBe "true"
+
+                val chart = client.ok("artifact_cat", args { put("reference", "${registry.authority}/charts:1.0.0") }).structured
+                chart.str("file") shouldBe "demo-1.0.0.tgz"
+                val content = chart.str("content")
+                if (chart.str("encoding") ==
+                    "base64"
+                ) {
+                    Base64.getDecoder().decode(content).decodeToString() shouldBe CHART
+                } else {
+                    content shouldBe CHART
+                }
+
+                val ambiguous = client.callTool("artifact_cat", args { put("reference", files) })
+                ambiguous.isError.shouldBeTrue()
+                ambiguous.text shouldContain "has 2 files"
+            }
+        }
+    }
+}
