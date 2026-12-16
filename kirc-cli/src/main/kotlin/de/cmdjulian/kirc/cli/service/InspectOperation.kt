@@ -376,7 +376,8 @@ private fun isFilesystemLayer(mediaType: String): Boolean = "image.layer" in med
  * hints; an artifact with a `subject` names that digest. [reference] is the artifact as the user named it.
  */
 internal fun nonImageError(manifest: ImageManifest, repository: String, reference: String = repository): String? {
-    val image = manifest.artifactType == null &&
+    // an image may name its config media type as its artifact type (the OCI image spec allows it, cgr.dev does)
+    val image = (manifest.artifactType == null || manifest.artifactType in IMAGE_CONFIG_MEDIA_TYPES) &&
         manifest.config.mediaType in IMAGE_CONFIG_MEDIA_TYPES &&
         manifest.layers.all { isFilesystemLayer(it.mediaType) && "in-toto.io/predicate-type" !in it.annotations }
     if (image) return null

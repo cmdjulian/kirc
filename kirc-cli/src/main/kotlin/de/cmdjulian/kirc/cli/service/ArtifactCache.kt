@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.cli.ImageLocation
+import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageIndex
@@ -58,26 +60,32 @@ internal data class ArtifactCacheOutput(
 
 /** Reads the cache of [request]; an image without an inline cache or another artifact fails with a hint. */
 internal suspend fun readCache(request: ArtifactCacheRequest): ArtifactCacheOutput {
-    val registryCache = openContent(request.reference, request.access).use { content ->
-        runInterruptibly {
-            val root = content.source.root()
-            val bytes = content.source.manifest(root)
-            val (config, layers) = if (MediaTypes.isIndex(root.mediaType)) {
-                val entries = ImageIndex.parse(bytes).manifests
-                val config = entries.firstOrNull { it.mediaType == BUILDKIT_CACHE_CONFIG } ?: return@runInterruptibly null
-                config to entries.filterNot { it.mediaType == BUILDKIT_CACHE_CONFIG }
-            } else {
-                val manifest = ImageManifest.parse(bytes)
-                if (manifest.config.mediaType != BUILDKIT_CACHE_CONFIG) return@runInterruptibly null
-                manifest.config to manifest.layers
+    // the Docker daemon holds images only; skip the cache probe there, it would export the image twice
+    val daemon = parseImageLocation(request.reference) is ImageLocation.DockerDaemonLoc
+    val registryCache = if (daemon) {
+        null
+    } else {
+        openContent(request.reference, request.access).use { content ->
+            runInterruptibly {
+                val root = content.source.root()
+                val bytes = content.source.manifest(root)
+                val (config, layers) = if (MediaTypes.isIndex(root.mediaType)) {
+                    val entries = ImageIndex.parse(bytes).manifests
+                    val config = entries.firstOrNull { it.mediaType == BUILDKIT_CACHE_CONFIG } ?: return@runInterruptibly null
+                    config to entries.filterNot { it.mediaType == BUILDKIT_CACHE_CONFIG }
+                } else {
+                    val manifest = ImageManifest.parse(bytes)
+                    if (manifest.config.mediaType != BUILDKIT_CACHE_CONFIG) return@runInterruptibly null
+                    manifest.config to manifest.layers
+                }
+                if (config.size >
+                    MAX_CACHE_CONFIG_BYTES
+                ) {
+                    throw OperationFailedException("the cache config of ${request.reference} is too large")
+                }
+                val text = content.openBlob(config).use { it.readNBytes(MAX_CACHE_CONFIG_BYTES).decodeToString() }
+                cacheOutput(request.reference, "registry", root.digest.toString(), null, parseCacheConfig(text, request.reference), layers)
             }
-            if (config.size >
-                MAX_CACHE_CONFIG_BYTES
-            ) {
-                throw OperationFailedException("the cache config of ${request.reference} is too large")
-            }
-            val text = content.openBlob(config).use { it.readNBytes(MAX_CACHE_CONFIG_BYTES).decodeToString() }
-            cacheOutput(request.reference, "registry", root.digest.toString(), null, parseCacheConfig(text, request.reference), layers)
         }
     }
     if (registryCache != null) return registryCache

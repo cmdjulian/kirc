@@ -196,6 +196,13 @@ class ArtifactWriteTest {
             image.status shouldBe 1
             image.stderr shouldContain "is an image, not an artifact"
 
+            // an image may name its config media type as its artifact type (cgr.dev does): still an image
+            val (_, plainBytes) = registry.manifest("app", "1").shouldNotBeNull()
+            val typed = ImageManifest.parse(plainBytes).copy(artifactType = MediaTypes.OCI_CONFIG).encode()
+            registry.putManifest("app", "typed", MediaTypes.OCI_MANIFEST, typed)
+            runKirc("artifact", "rm", "--insecure", "$host/app:typed").status shouldBe 1
+            registry.manifest("app", "typed").shouldNotBeNull()
+
             val statement =
                 registry.putBlob(
                     "app",
@@ -215,20 +222,41 @@ class ArtifactWriteTest {
     }
 
     @Test
-    fun `pull refuses a title that leaves the destination`() {
+    fun `pull refuses titles that leave the destination, name it or carry control characters`() {
         MiniRegistry().use { registry ->
-            val blob = registry.putBlob("evil", "text/plain", "x".encodeToByteArray(), mapOf(TITLE_ANNOTATION to "../escape.txt"))
-            val manifest = ImageManifest(
-                mediaType = MediaTypes.OCI_MANIFEST,
-                artifactType = "application/x-evil",
-                config = registry.putBlob("evil", MediaTypes.OCI_EMPTY, "{}".encodeToByteArray()),
-                layers = listOf(blob),
-            ).encode()
-            registry.putManifest("evil", "1", MediaTypes.OCI_MANIFEST, manifest)
-            val run = runKirc("artifact", "pull", "--insecure", "${registry.authority}/evil:1", "${dir.resolve("out")}")
-            run.status shouldBe 1
-            run.stderr shouldContain "outside the destination"
+            val out = Files.createDirectories(dir.resolve("out"))
+            for ((i, title) in listOf("../escape.txt", ".", "a/..", "x\u001b[31m").withIndex()) {
+                val blob = registry.putBlob("evil", "text/plain", "x$i".encodeToByteArray(), mapOf(TITLE_ANNOTATION to title))
+                val manifest = ImageManifest(
+                    mediaType = MediaTypes.OCI_MANIFEST,
+                    artifactType = "application/x-evil",
+                    config = registry.putBlob("evil", MediaTypes.OCI_EMPTY, "{}".encodeToByteArray()),
+                    layers = listOf(blob),
+                ).encode()
+                registry.putManifest("evil", "$i", MediaTypes.OCI_MANIFEST, manifest)
+                val run = runKirc("artifact", "pull", "--insecure", "--overwrite", "${registry.authority}/evil:$i", "$out")
+                withClue(title) {
+                    run.status shouldBe 1
+                    run.stderr shouldContain "outside the destination"
+                }
+            }
             Files.exists(dir.resolve("escape.txt")) shouldBe false
+            Files.isDirectory(out) shouldBe true
+        }
+    }
+
+    @Test
+    fun `a pushed artifact with a config but no artifact type is listed in the referrers tag under the config type`() {
+        MiniRegistry().use { registry ->
+            val host = registry.authority
+            registry.tagImage("app", "1", Platform("linux", "amd64"))
+            val config = file("cfg.json", "{}")
+            val pushed = file("f", "f").toString()
+            val type = "application/vnd.example.config+json"
+            ok("artifact", "push", "--insecure", "--config", "$config:$type", "--subject", "$host/app:1", "$host/app", pushed)
+            val image = registry.manifest("app", "1").shouldNotBeNull().second
+            val (entry, _) = referrerOf(registry, Digest.of(image))
+            entry.artifactType shouldBe "application/vnd.example.config+json"
         }
     }
 

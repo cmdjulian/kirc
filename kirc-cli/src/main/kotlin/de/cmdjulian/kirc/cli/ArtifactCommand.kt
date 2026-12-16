@@ -153,7 +153,7 @@ private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
         when {
             output.destination == "-" -> Unit
             jsonOutput || globalConfig().json -> println(CliJson.encodeToString(ArtifactPullOutput.serializer(), output))
-            else -> output.files.forEach { println("${it.path}  ${ProgressRenderer.formatBytes(it.size)}") }
+            else -> output.files.forEach { println("${sanitizeForTerminal(it.path.orEmpty())}  ${ProgressRenderer.formatBytes(it.size)}") }
         }
     }
 }

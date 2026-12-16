@@ -114,6 +114,19 @@ class ArtifactToolsTest {
                     content shouldBe CHART
                 }
 
+                for (maxBytes in listOf(-1, Int.MAX_VALUE)) {
+                    val bad = client.callTool(
+                        "artifact_cat",
+                        args {
+                            put("reference", files)
+                            put("file", "1")
+                            put("maxBytes", maxBytes)
+                        },
+                    )
+                    bad.isError.shouldBeTrue()
+                    bad.structured.str("error") shouldBe "usage_error"
+                }
+
                 val ambiguous = client.callTool("artifact_cat", args { put("reference", files) })
                 ambiguous.isError.shouldBeTrue()
                 ambiguous.text shouldContain "has 2 files"

@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.predicateName
 import de.cmdjulian.kirc.cli.runInterruptibly
+import de.cmdjulian.kirc.cli.sanitizeForTerminal
 import de.cmdjulian.kirc.cli.supplychain.imagefs.isText
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -200,17 +201,24 @@ internal suspend fun catArtifact(request: ArtifactCatRequest, out: OutputStream)
     }
 
 /** Reads the file of [request], at most [maxBytes] bytes. */
-internal suspend fun readArtifactFile(request: ArtifactCatRequest, maxBytes: Int): ArtifactFileContent =
-    openArtifact(request.reference, request.access).use { artifact ->
+internal suspend fun readArtifactFile(request: ArtifactCatRequest, maxBytes: Int): ArtifactFileContent {
+    if (maxBytes !in 0..MAX_READ_BYTES) throw InvalidRequestException("maxBytes must be between 0 and $MAX_READ_BYTES")
+    return openArtifact(request.reference, request.access).use { artifact ->
         val index = selectFile(artifact, request.file)
         val bytes = runInterruptibly { artifact.openBlob(artifact.manifest.layers[index]).use { it.readNBytes(maxBytes + 1) } }
         ArtifactFileContent(artifact.files[index], bytes.copyOf(minOf(bytes.size, maxBytes)), bytes.size > maxBytes)
     }
+}
+
+/** The most bytes [readArtifactFile] reads into memory. */
+internal const val MAX_READ_BYTES = 16 shl 20
 
 /** The index of the file [wanted] names in [artifact]: a title, a digest (prefix) or a 1-based position. */
 private fun selectFile(artifact: OpenedArtifact, wanted: String?): Int {
     val files = artifact.files
-    val listing = files.withIndex().joinToString("\n") { (i, file) -> "  ${i + 1}: ${file.name}  ${file.mediaType}  ${file.size} B" }
+    val listing = files.withIndex().joinToString("\n") { (i, file) ->
+        sanitizeForTerminal("  ${i + 1}: ${file.name}  ${file.mediaType}  ${file.size} B")
+    }
     if (files.isEmpty()) throw OperationFailedException("${artifact.name} has no files")
     if (wanted == null) {
         if (files.size == 1) return 0
@@ -331,7 +339,13 @@ private fun registryEntries(image: OpenedImage, notes: MutableList<String>): Lis
             val manifest =
                 noting(notes, "the cosign tag $tag") { registry.client.manifest(repository.withTag(tag)).parsed as? ImageManifest }
             entries += attachedEntry(manifest, found, "cosign-tag", "$repository:${tag.value}", subject).let { entry ->
-                if (suffix == ".sig") entry.copy(kind = ArtifactKind.SIGNATURE.id, type = "cosign signature") else entry
+                if (suffix ==
+                    ".sig"
+                ) {
+                    entry.copy(kind = ArtifactKind.SIGNATURE.id, type = "cosign signature")
+                } else {
+                    cosignAttestation(entry, manifest)
+                }
             }
         }
     }
@@ -359,6 +373,18 @@ private fun attachedEntry(
         subject = subject.toString(),
     )
 }
+
+/**
+ * A cosign `.att` tag holds DSSE envelopes whose layers name their predicate under `predicateType`: the entry gets the
+ * kind and type of that predicate (an SBOM, a provenance or another attestation).
+ */
+private fun cosignAttestation(entry: ArtifactEntry, manifest: ImageManifest?): ArtifactEntry {
+    val predicate = manifest?.layers?.firstNotNullOfOrNull { it.annotations[COSIGN_PREDICATE_ANNOTATION] }
+    val kind = ArtifactKind.ofAttestation(classifyAttestation(predicate, null, null))
+    return entry.copy(kind = kind.id, type = predicate?.let(::predicateName) ?: "cosign attestation")
+}
+
+private const val COSIGN_PREDICATE_ANNOTATION = "predicateType"
 
 /** The BuildKit inline cache stored in the image config, null without one. */
 private fun inlineCacheEntry(image: OpenedImage): ArtifactEntry? {

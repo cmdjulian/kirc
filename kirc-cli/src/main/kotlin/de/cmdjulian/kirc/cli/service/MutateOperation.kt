@@ -316,9 +316,12 @@ private fun validateRemovals(request: MutateRequest, labels: Map<String, String>
     }
 }
 
-/** Whether [platform] is this one: same OS and architecture, and the same variant when this names one. */
-private fun Platform.matches(platform: Platform): Boolean =
-    os == platform.os && architecture == platform.architecture && (variant == null || variant == platform.variant)
+/** Whether [platform] is this one, both normalized: `linux/arm` is `arm/v7`, `arm64/v8` is `arm64`. */
+private fun Platform.matches(platform: Platform): Boolean {
+    val wanted = normalize()
+    val entry = platform.normalize()
+    return wanted.os == entry.os && wanted.architecture == entry.architecture && wanted.variant == entry.variant
+}
 
 /** What the index changes of a mutation removed, for the receipt and the summary. */
 private data class IndexEditSummary(val strippedAttestations: Int? = null, val removedPlatforms: List<String> = emptyList()) {

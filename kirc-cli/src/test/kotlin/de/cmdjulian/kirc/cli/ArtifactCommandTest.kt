@@ -1,6 +1,9 @@
 package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
@@ -95,6 +98,32 @@ class ArtifactCommandTest {
         list.out shouldContain "BuildKit index"
         list.out shouldNotContain "kirc artifact show|cat"
         runKirc("artifact", "list", "oci:${writeAlpineLayout(dir.resolve("plain"))}").out shouldContain "nothing attached"
+    }
+
+    @Test
+    fun `artifact list names the predicate of a cosign attestation tag`() {
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "1", Platform("linux", "amd64"))
+            val image = Digest.of(registry.manifest("app", "1")!!.second)
+            val envelope = registry.putBlob(
+                "app",
+                "application/vnd.dsse.envelope.v1+json",
+                "{}".encodeToByteArray(),
+                mapOf("predicateType" to "https://spdx.dev/Document"),
+            )
+            val config = registry.putBlob("app", MediaTypes.OCI_CONFIG, "{}".encodeToByteArray())
+            registry.putManifest(
+                "app",
+                "sha256-${image.hex}.att",
+                MediaTypes.OCI_MANIFEST,
+                ImageManifest(MediaTypes.OCI_MANIFEST, config, listOf(envelope)).encode(),
+            )
+            val run = runKirc("artifact", "list", "--insecure", "--json", "${registry.authority}/app:1")
+            withClue(run.stderr) { run.status shouldBe 0 }
+            val entry = Json.parseToJsonElement(run.out).jsonObject.getValue("entries").jsonArray.single().jsonObject
+            entry.getValue("kind").jsonPrimitive.content shouldBe "sbom"
+            entry.getValue("origin").jsonPrimitive.content shouldBe "cosign-tag"
+        }
     }
 
     @Test

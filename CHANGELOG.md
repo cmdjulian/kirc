@@ -90,7 +90,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   (the BuildKit attestations of every platform of an index; `=sbom` or `=provenance` keeps the other kind) and
   `--remove-platform` (a platform image and its attestations). The receipt names `strippedAttestations` and
   `removedPlatforms`; MCP `mutate` takes `removeLabels`, `removeEnv`, `removeAnnotations`, `stripInlineCache`,
-  `stripAttestations` and `removePlatforms`
+  `stripAttestations` and `removePlatforms`. Like the other image changes, the config and annotation removals change
+  one platform of an index (this machine's or `--platform`) and drop that platform's BuildKit attestations, which
+  describe the image before the change
 - `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
   names the version tags of `latest`
 

@@ -104,6 +104,21 @@ class MutateRemovalTest {
     }
 
     @Test
+    fun `--remove-platform compares normalized platforms`() {
+        MiniRegistry().use { registry ->
+            val v6 = registry.image(Platform("linux", "arm", "v6"), content = "v6")
+            val v7 = registry.image(Platform("linux", "arm", "v7"), content = "v7")
+            val arm64 = registry.image(Platform("linux", "arm64"))
+            registry.putManifest("app", "arm", MediaTypes.OCI_INDEX, ImageIndex(MediaTypes.OCI_INDEX, listOf(v6, v7, arm64)).encode())
+            val host = registry.authority
+            ok("mutate", "--insecure", "--remove-platform", "linux/arm", "$host/app:arm")
+            registry.index("arm").manifests shouldBe listOf(v6, arm64)
+            ok("mutate", "--insecure", "--remove-platform", "linux/arm64/v8", "$host/app:arm")
+            registry.index("arm").manifests shouldBe listOf(v6)
+        }
+    }
+
+    @Test
     fun `an image change and index removals combine on one index`() {
         registry { registry, amd64, arm64 ->
             val host = registry.authority

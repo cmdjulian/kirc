@@ -195,8 +195,9 @@ internal suspend fun pushArtifact(request: ArtifactPushRequest): ArtifactPushOut
         val digest = Digest.of(bytes)
         val pushed = client.putManifest(if (byDigest) repository.withDigest(digest) else target, bytes, MediaTypes.OCI_MANIFEST)
         val referrersTag = if (subject != null && pushed.subject == null) {
-            val entry =
-                Descriptor(MediaTypes.OCI_MANIFEST, pushed.digest, pushed.size, artifactType = artifactType, annotations = annotations)
+            // like the referrers API: without an artifact type the config media type stands in
+            val type = artifactType ?: configDescriptor.mediaType
+            val entry = Descriptor(MediaTypes.OCI_MANIFEST, pushed.digest, pushed.size, artifactType = type, annotations = annotations)
             addToReferrersTag(client, repository, subject.digest, entry)
         } else {
             null
@@ -303,9 +304,13 @@ private fun fileNames(artifact: OpenedArtifact): List<String> {
 
 private const val SHORT_NAME_DIGEST = 12
 
-/** Whether the file [title] (as [path], normalized) would be written outside the destination directory. */
+/**
+ * Whether the file [title] (as [path], normalized) is no file inside the destination directory: outside it, the
+ * directory itself, or a name with control characters.
+ */
 private fun leavesDirectory(title: String, path: Path): Boolean =
-    title.isBlank() || title.contains('\\') || path.isAbsolute || path.startsWith("..")
+    title.isBlank() || title.contains('\\') || title.any { it.isISOControl() } || path.isAbsolute ||
+        path.startsWith("..") || path.toString().isEmpty() || path.toString() == "."
 
 private fun pullToDirectory(artifact: OpenedArtifact, names: List<String>, directory: Path, overwrite: Boolean): List<PulledFile> {
     val targets = names.map { directory.resolve(it) }
