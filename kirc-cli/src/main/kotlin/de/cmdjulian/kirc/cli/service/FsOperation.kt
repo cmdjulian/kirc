@@ -13,11 +13,12 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.octalMode
 import de.cmdjulian.kirc.cli.supplychain.imagefs.readFile
 import de.cmdjulian.kirc.cli.supplychain.imagefs.resolveFinalPath
 import kotlinx.serialization.Serializable
+import java.util.Base64
 
-/** Default cap on the bytes `analyze -t file=PATH` reads over MCP. */
+/** Default cap on the bytes `analyze_file` reads over MCP. */
 internal const val DEFAULT_MCP_CAT_BYTES: Int = 64 * 1024
 
-/** Default cap on the bytes `kirc analyze -t file=PATH` writes. */
+/** Default cap on the bytes `kirc analyze file` writes. */
 internal const val DEFAULT_CLI_CAT_BYTES: Int = 256 shl 20
 
 /**
@@ -51,7 +52,7 @@ internal data class FsCatRequest(
     val access: RegistryAccess = RegistryAccess(),
 )
 
-/** One path of an `analyze -t files` listing; [layer] counts from 1 (the base layer) like `inspect` shows the layers. */
+/** One path of an `analyze files` listing; [layer] counts from 1 (the base layer) like `inspect` shows the layers. */
 @Serializable
 internal data class FsEntryOutput(
     val path: String,
@@ -67,7 +68,7 @@ internal data class FsEntryOutput(
     val gid: Long = 0,
 )
 
-/** The result of `analyze -t files`. */
+/** The result of `analyze files`. */
 @Serializable
 internal data class FsLsOutput(
     val image: String,
@@ -84,7 +85,7 @@ internal data class FsLsOutput(
     val truncated: Boolean,
 )
 
-/** The result of `analyze -t file=PATH`: the file's [bytes] (at most the requested cap) and where they came from. */
+/** The result of `analyze file`: the file's [bytes] (at most the requested cap) and where they came from. */
 @Suppress("LongParameterList") // the file's bytes and where they came from, one property each
 internal class FsCatResult(
     val image: String,
@@ -99,6 +100,39 @@ internal class FsCatResult(
     /** The layer that supplied the content, 1 is the base layer. */
     val layer: Int,
     val layerDigest: String,
+)
+
+/** [FsCatResult] as JSON: text content as is, binary content base64 encoded ([encoding] says which). */
+@Serializable
+internal data class FsFileOutput(
+    val image: String,
+    val platform: String,
+    val path: String,
+    /** The path the content came from after following symlinks, when it differs from [path]. */
+    val resolvedPath: String? = null,
+    val size: Long,
+    val mode: String,
+    val layer: Int,
+    val layerDigest: String,
+    val truncated: Boolean,
+    /** `text` or `base64`. */
+    val encoding: String,
+    val content: String,
+)
+
+/** This file as [FsFileOutput]. */
+internal fun FsCatResult.toOutput(): FsFileOutput = FsFileOutput(
+    image = image,
+    platform = platform,
+    path = path,
+    resolvedPath = resolvedPath.takeIf { it != path },
+    size = size,
+    mode = mode,
+    layer = layer,
+    layerDigest = layerDigest,
+    truncated = truncated,
+    encoding = if (isText) "text" else "base64",
+    content = if (isText) bytes.decodeToString() else Base64.getEncoder().encodeToString(bytes),
 )
 
 /**
@@ -294,7 +328,7 @@ private fun catResult(image: OpenedImage, result: ReadFileResult): FsCatResult =
 
     is ReadFileResult.IsDirectory -> throw OperationFailedException(
         "${result.path} is a directory" + (if (result.resolvedPath != result.path) " (${result.resolvedPath})" else "") +
-            "\nhint: list it with 'kirc analyze ${image.name} -t files=${result.path}' (MCP: analyze with type files=${result.path})",
+            "\nhint: list it with 'kirc analyze files ${image.name} ${result.path}' (MCP: analyze_files)",
     )
 
     is ReadFileResult.Symlink -> throw OperationFailedException(
@@ -317,7 +351,7 @@ private inline fun <T> limitErrors(block: () -> T): T = try {
     throw OperationFailedException(e.message ?: "the image has too many layer entries")
 }
 
-/** The `ls -l` style type and permission string of an `analyze -t files` entry, e.g. `drwxr-xr-x`. */
+/** The `ls -l` style type and permission string of an `analyze files` entry, e.g. `drwxr-xr-x`. */
 internal fun FsEntryOutput.modeString(): String {
     val typeChar = when (type) {
         "directory" -> 'd'
@@ -337,9 +371,9 @@ internal fun FsEntryOutput.modeString(): String {
     return "$typeChar$perms"
 }
 
-/** The `uid:gid` owner of an `analyze -t files` entry. */
+/** The `uid:gid` owner of an `analyze files` entry. */
 internal fun FsEntryOutput.owner(): String = "$uid:$gid"
 
-/** One line of an `analyze -t files` listing: mode, owner, size, path and link target. */
+/** One line of an `analyze files` listing: mode, owner, size, path and link target. */
 internal fun FsEntryOutput.line(sizeWidth: Int = 0, ownerWidth: Int = 0): String =
     "${modeString()} ${owner().padEnd(ownerWidth)} ${size.toString().padStart(sizeWidth)} $path" + linkTarget?.let { " -> $it" }.orEmpty()

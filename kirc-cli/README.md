@@ -99,9 +99,9 @@ kirc inspect --uncompressed-size nginx:1.27          # unpacked layer sizes, est
 kirc diff nginx:1.26 nginx:1.27                      # size, metadata and package changes (-t all for everything)
 kirc diff -t files --sort size nginx:1.26 nginx:1.27 # file changes, largest first
 kirc diff -t file=/etc/nginx/nginx.conf nginx:1.26 nginx:1.27  # unified diff of one file (repeatable, combinable)
-kirc analyze alpine:3.21                             # packages detected from the layers (-t packages=NAME, --format)
-kirc analyze -t files=/etc alpine:3.21               # a directory as a tree with owners and sizes (--depth N); or a glob: -t 'files=**/*.conf'
-kirc analyze -t file=/etc/passwd alpine:3.21         # print one file (symlinks followed; --layer N for one layer)
+kirc analyze packages alpine:3.21 [NAME]             # packages detected from the layers (--layer N, --format)
+kirc analyze files alpine:3.21 /etc                  # a directory as a tree with owners and sizes (--depth N); or a glob: '**/*.conf'
+kirc analyze file alpine:3.21 /etc/passwd            # print one file (symlinks followed; --layer N, --json)
 
 # Supply chain
 kirc sbom ghcr.io/org/app:1.0 --package openssl     # the attached SBOM (fails if none: use analyze)
@@ -174,7 +174,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
 | `inspect` | Images only (attestations, signatures and other artifacts are rejected with a pointer to `sbom`, `provenance` or `verify`): manifest tree with full digests and tagged attestation kinds, OCI labels, and a layer size waterfall (`--uncompressed-size` estimates unpacked sizes); registries, archives, `oci:` and `docker-daemon:`; `--json` is Skopeo `inspect` compatible |
 | `diff` | Compares two images like container-diff: `-t size|metadata|history|layers|packages|files|all`, repeatable (default size, metadata and packages; packages always from the layers), `-t file=PATH` adds the unified diff of one file, `--sort name\|size`, `--limit` (default 30, 0 = all). A static report, `--json` for tooling |
-| `analyze` | What is in an image's layers: `-t packages[=NAME]` (default; detected from apk, dpkg, rpm, Java archives, npm, Python and Go binaries, never an attached SBOM; `--format table\|plain\|cyclonedx`), `-t files[=PATH]` (a directory as a tree with mode, uid:gid and sizes, `--depth N`; or a glob; `--layer N\|digest`, `--sort name\|size`, `--limit`, `--format table\|plain`), `-t file=PATH` prints one file byte for byte; `--json`. Layers are read from the top and only as far as needed |
+| `analyze` | What is in an image's layers, one subcommand per output: `packages IMAGE [NAME]` (detected from apk, dpkg, rpm, Java archives, npm, Python and Go binaries, never an attached SBOM; `--layer N\|digest`, `--format table\|plain\|cyclonedx`, `--json`), `files IMAGE [PATH]` (a directory as a tree with mode, uid:gid and sizes, `--depth N`, or a glob; `--layer`, `--sort name\|size`, `--limit`, `--format table\|plain`, `--json`), `file IMAGE PATH` (byte for byte, or `--json` with mode, size and layer; `--layer`, `--max-bytes`). Layers are read from the top and only as far as needed |
 | `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--tag-regex`, `--digest` (the tags pointing to an image); `--json` / `--plain` / `-1` for scripts |
 | `provenance` | The SLSA provenance of an image (BuildKit attestation, referrer or cosign attestation): builder, source repository and commit, build args, base images and whether their tags still point to the same digest (`--json`) |
 | `sbom` | The SBOM attached to an image (SPDX or CycloneDX from a BuildKit attestation, referrer or cosign attestation); fails with a hint to `analyze` without one; `--package`, `--format table\|plain\|cyclonedx`, `--json` |

@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli.service
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.imagefs.ImageFsLimitException
+import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerSource
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.sbom.PackageSearchResult
 import de.cmdjulian.kirc.cli.supplychain.sbom.SbomDocument
@@ -29,6 +30,8 @@ internal data class PackagesRequest(
     val platform: String? = null,
     val access: RegistryAccess = RegistryAccess(),
     val packageName: String? = null,
+    /** Detect only the packages one layer's files record, see [selectLayer]; null for the final filesystem. */
+    val layer: String? = null,
 )
 
 /** The SBOM of an image and where it came from; [search] holds the matches of the request's package filter. */
@@ -61,7 +64,10 @@ internal suspend fun imagePackages(request: PackagesRequest, progress: StepProgr
     val packageName = packageFilter(request.packageName)
     progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
-        val (document, source) = runInterruptibly { generatedSbom(image, "detected from the layers", emptyList(), progress) }
+        val index = request.layer?.let { selectLayer(image.layers, it) }
+        val layers = index?.let { listOf(image.layers[it]) } ?: image.layers
+        val reason = index?.let { "detected from layer ${it + 1}" } ?: "detected from the layers"
+        val (document, source) = runInterruptibly { generatedSbom(image, reason, emptyList(), progress, layers) }
         SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
     }
 }
@@ -77,7 +83,7 @@ private fun packageFilter(name: String?): String? {
 internal fun noAttachedSbomMessage(image: String, notes: List<String>): String = buildString {
     append("no SBOM is attached to ").append(image)
     for (note in notes) append("\n  ").append(note)
-    append("\nhint: kirc analyze ").append(image).append(" lists the packages detected from its layers")
+    append("\nhint: kirc analyze packages ").append(image).append(" lists the packages detected from its layers")
 }
 
 /**
@@ -122,15 +128,16 @@ private fun generatedSbom(
     reason: String,
     notes: List<String>,
     progress: StepProgress,
+    layers: List<LayerSource> = image.layers,
 ): Pair<SbomDocument, ScanSource> {
-    progress.step("Detecting packages in ${image.layers.size} layers")
+    progress.step(if (layers.size == 1) "Detecting packages in 1 layer" else "Detecting packages in ${layers.size} layers")
     val document = try {
-        generateSbom(image.layers, image.name)
+        generateSbom(layers, image.name)
     } catch (e: ImageFsLimitException) {
         throw OperationFailedException(e.message ?: "the image has too many layer entries")
     }
     return document.copy(notes = notes + document.notes) to
-        ScanSource.generated("${image.name} (${image.platform}), $reason", image.layers.map { it.digest })
+        ScanSource.generated("${image.name} (${image.platform}), $reason", layers.map { it.digest })
 }
 
 /** [document] with only the packages of [search], exact matches first. */

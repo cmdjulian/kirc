@@ -1,8 +1,8 @@
 package de.cmdjulian.kirc.cli.mcp
 
-import de.cmdjulian.kirc.cli.service.AnalyzeType
 import de.cmdjulian.kirc.cli.service.DEFAULT_MCP_CAT_BYTES
 import de.cmdjulian.kirc.cli.service.FsCatRequest
+import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
@@ -23,6 +23,7 @@ import de.cmdjulian.kirc.cli.service.listImageFiles
 import de.cmdjulian.kirc.cli.service.readImageFile
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
+import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.service.verifyImageSignatures
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
@@ -41,9 +42,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.util.Base64
 
-/** Default number of packages or paths `analyze` returns. */
+/** Default number of packages or paths `analyze_packages` and `analyze_files` return. */
 private const val DEFAULT_ANALYZE_ENTRIES = 200
 
 /** Default number of packages `sbom` returns. */
@@ -59,76 +59,102 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
     "top (-1 is the top layer), or a layer digest prefix. Default: the final filesystem"
 
 /**
- * The tools that interpret an image's content: its layers (`analyze`: packages and files), attached SBOM (`sbom`), known
+ * The tools that interpret an image's content: its layers (`analyze_packages`, `analyze_files`, `analyze_file`), attached SBOM (`sbom`), known
  * vulnerabilities (`scan`), build provenance (`provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
  * OSV API to scan with (`KIRC_OSV_URL`, default the public API); tests replace it.
  */
 internal class SupplyChainTools(private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) }) {
     /** The tools, in the order `tools/list` shows them. */
-    fun tools(): List<KircTool> = listOf(analyzeTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
+    fun tools(): List<KircTool> =
+        listOf(analyzePackagesTool(), analyzeFilesTool(), analyzeFileTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
 
-    private fun analyzeTool() = KircTool(
+    private fun analyzePackagesTool() = KircTool(
         Tool(
-            name = "analyze",
-            title = "Analyze the layers of an image",
+            name = "analyze_packages",
+            title = "List the packages in an image's layers",
             description = """
-                What is actually in an image's layers, read without pulling or running it (an attached SBOM is never
-                used: that is the sbom tool). 'type' names what to read and its argument. 'packages' (default): the
-                packages installed in the layers (OS packages apk/deb/rpm, Java, npm, Python, Go modules), the input for
-                'is X installed' and 'which version of X'; 'packages=NAME' returns only the packages named like NAME
-                (exact matches first). 'files' or 'files=PATH': the paths below a directory (default /) as a tree, depth
-                first, 'depth' levels deep (default 1, 0 for all), a directory's size the total below it; or the paths
-                matching a glob (* within a directory, ** any depth, ?; without / it matches file names anywhere, e.g.
-                'files=*.jar'). One line each: mode, uid:gid, size, path, symlink target; 'sort' size orders the largest
-                first; 'layer' lists what one layer adds. 'file=PATH': the content of one file, symlinks followed (text
-                as text, binary as base64, at most maxBytes, default 64 KiB), e.g. file=/etc/passwd for the users (plus
-                inspect's user field for the user the image runs as), file=/etc/os-release for the OS,
-                file=/usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
+                The packages actually installed in an image's layers, read without pulling or running it (OS packages
+                apk/deb/rpm, Java, npm, Python, Go modules); an attached SBOM is never used (that is artifact_sbom).
+                The input for 'is X installed' and 'which version of X': 'name' returns only the packages named like
+                it (exact matches first). 'layer' detects only what one layer installed.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
-                string("type", "packages[=NAME] (default), files[=PATH or glob] or file=PATH, e.g. files=/etc or file=/etc/passwd")
-                integer("depth", "files of a directory: levels to expand, 0 for all", minimum = 0, default = 1)
-                enum("sort", "files: order by name (default) or size, largest first", listOf("name", "size"))
-                string("layer", LAYER_DESCRIPTION + " (files and file)")
-                integer(
-                    "limit",
-                    "Return at most this many packages or paths, 0 for all",
-                    minimum = 0,
-                    default = DEFAULT_ANALYZE_ENTRIES.toLong(),
-                )
-                integer("maxBytes", "file: return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
+                string("name", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
+                string("layer", LAYER_DESCRIPTION)
+                integer("limit", "Return at most this many packages, 0 for all", minimum = 0, default = DEFAULT_ANALYZE_ENTRIES.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
-            annotations = readOnlyAnnotations("Analyze the layers of an image"),
+            annotations = readOnlyAnnotations("List the packages in an image's layers"),
         ),
         readOnly = true,
     ) { args, _ ->
-        when (val type = AnalyzeType.parse(args.string("type"))) {
-            is AnalyzeType.File -> readFileOutcome(args, type.path)
-
-            is AnalyzeType.Files -> listFilesOutcome(args, type.path)
-
-            is AnalyzeType.Packages -> {
-                if (args.layer() != null) throw InvalidRequestException("layer reads files; use type files or file=PATH")
-                val request = PackagesRequest(
-                    image = args.requiredString("image"),
-                    platform = args.string("platform"),
-                    access = args.access(),
-                    packageName = type.name,
-                )
-                val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
-                val result = imagePackages(request)
-                ToolOutcome(sbomSummary(result, "the layers"), sbomStructured(result, if (limit == 0) Int.MAX_VALUE else limit))
-            }
-        }
+        val request = PackagesRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            access = args.access(),
+            packageName = args.string("name"),
+            layer = args.layer(),
+        )
+        val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
+        val result = imagePackages(request)
+        ToolOutcome(sbomSummary(result, "the layers"), sbomStructured(result, if (limit == 0) Int.MAX_VALUE else limit))
     }
 
-    private suspend fun listFilesOutcome(args: McpArguments, path: String?): ToolOutcome {
+    private fun analyzeFilesTool() = KircTool(
+        Tool(
+            name = "analyze_files",
+            title = "List the files in an image's layers",
+            description = """
+                The paths of an image's filesystem, read without pulling or running it. 'path' is a directory (default
+                /), listed as a tree depth first, 'depth' levels deep (default 1, 0 for all), each directory's size the
+                total below it; or a glob (* within a directory, ** any depth, ?; without / it matches file names
+                anywhere, e.g. '*.jar'). One line per path: mode, uid:gid, size, path, symlink target. 'sort' size
+                orders the largest first; 'layer' lists what one layer adds.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("path", "Directory (default /) or glob, e.g. /etc or /etc/**/*.conf")
+                integer("depth", "Directory levels to expand, 0 for all", minimum = 0, default = 1)
+                enum("sort", "Order by name (default) or size, largest first", listOf("name", "size"))
+                string("layer", LAYER_DESCRIPTION)
+                integer("limit", "Return at most this many paths, 0 for all", minimum = 0, default = DEFAULT_ANALYZE_ENTRIES.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("List the files in an image's layers"),
+        ),
+        readOnly = true,
+    ) { args, _ -> listFilesOutcome(args) }
+
+    private fun analyzeFileTool() = KircTool(
+        Tool(
+            name = "analyze_file",
+            title = "Read one file of an image",
+            description = """
+                The content of one file of an image, symlinks followed (text as text, binary as base64, at most
+                maxBytes, default 64 KiB), read top-down so only the layers down to it are downloaded. E.g.
+                /etc/passwd for the users (plus inspect's user field for the user the image runs as), /etc/os-release
+                for the OS, /usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("path", "Absolute path of the file, e.g. /etc/os-release", required = true)
+                string("layer", LAYER_DESCRIPTION)
+                integer("maxBytes", "Return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Read one file of an image"),
+        ),
+        readOnly = true,
+    ) { args, _ -> readFileOutcome(args, args.requiredString("path")) }
+
+    private suspend fun listFilesOutcome(args: McpArguments): ToolOutcome {
         val request = FsLsRequest(
             image = args.requiredString("image"),
-            glob = path,
+            glob = args.string("path"),
             layer = args.layer(),
             limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
             platform = args.string("platform"),
@@ -163,20 +189,9 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             access = args.access(),
         )
         val result = readImageFile(request)
-        val encoding = if (result.isText) "text" else "base64"
-        val structured = buildJsonObject {
-            put("image", result.image)
-            put("platform", result.platform)
-            put("path", result.path)
-            if (result.resolvedPath != result.path) put("resolvedPath", result.resolvedPath)
-            put("size", result.size)
-            put("mode", result.mode)
-            put("layer", result.layer)
-            put("layerDigest", result.layerDigest)
-            put("truncated", result.truncated)
-            put("encoding", encoding)
-            put("content", if (result.isText) result.bytes.decodeToString() else Base64.getEncoder().encodeToString(result.bytes))
-        }
+        val output = result.toOutput()
+        val encoding = output.encoding
+        val structured = encode(FsFileOutput.serializer(), output)
         val via = if (result.resolvedPath != result.path) " -> ${result.resolvedPath}" else ""
         val truncated = if (result.truncated) ", truncated to ${result.bytes.size}" else ""
         return ToolOutcome("${result.path}$via: ${result.size} bytes ($encoding$truncated), layer ${result.layer}", structured)
@@ -189,7 +204,7 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             description = """
                 The SBOM the image declares: attached as a BuildKit attestation, an OCI referrer or a verified cosign
                 attestation; the result names which. Fails with a hint when none is attached: the packages actually in
-                the layers are the analyze tool's. Returns the counts per package type and the packages as 'type name
+                the layers are analyze_packages'. Returns the counts per package type and the packages as 'type name
                 version' lines, capped by limit; 'package' returns only the packages named like it (exact matches
                 first). For known vulnerabilities use scan.
             """.trimIndent().replace('\n', ' '),
@@ -221,7 +236,7 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             title = "Scan an image for vulnerabilities",
             description = """
                 The one call to answer 'does image X have known vulnerabilities' and 'is image X affected by CVE-Y':
-                takes the image's SBOM (the attached one, else the packages detected from the layers, see analyze) and checks every package
+                takes the image's SBOM (the attached one, else the packages detected from the layers, see analyze_packages) and checks every package
                 against OSV (osv.dev). Without 'cve': the vulnerabilities, most severe first (capped by limit), with
                 severity, score, affected package and the fixed versions; filter with severity, fixable and package.
                 With 'cve' (a CVE, GHSA or distribution id): whether the image is affected, by which package and

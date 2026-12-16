@@ -54,9 +54,9 @@ kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core registry.example.com/app:1.0
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
 kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files, -t file=PATH
-kirc analyze alpine:3.21 -t packages=openssl            # packages detected from the layers
-kirc analyze alpine:3.21 -t files=/etc                  # files in the layers as a tree (--depth N, --sort size, --layer N)
-kirc analyze alpine:3.21 -t file=/etc/os-release        # one file, read top-down; stops downloading once found
+kirc analyze packages alpine:3.21 openssl               # packages detected from the layers
+kirc analyze files alpine:3.21 /etc                     # files in the layers as a tree (--depth N, --sort size, --layer N)
+kirc analyze file alpine:3.21 /etc/os-release           # one file, read top-down; stops downloading once found
 kirc sbom alpine:3.21                                    # the SBOM attached to the image (BuildKit, referrers, cosign)
 kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV; --cve CVE-2024-... for one
 kirc provenance ghcr.io/org/app:1.0                      # SLSA provenance: builder, source, base images and if current
@@ -109,7 +109,7 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 
 ### Use with AI Agents (MCP)
 
-`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `analyze`, `sbom`, `scan`, `provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `analyze` with a `file` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
+`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `sbom`, `scan`, `provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `analyze` with a `file` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
 
 - **`--read-only`** exposes only the tools that never change anything.
 - **Credentials** come from the Docker config and credential helpers, as for every other command (`kirc login` first). There are no login tools, and tools never take passwords.

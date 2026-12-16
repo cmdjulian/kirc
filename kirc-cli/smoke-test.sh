@@ -321,49 +321,51 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
 "$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
 "$kirc" copy -q "oci:$sc" "$work/sc.tar"
 
-step "analyze -t files and -t file=PATH (OCI layout, registry, archive)"
-"$kirc" analyze -t files --depth 1 --format plain "oci:$sc" > "$work/fs-root.txt"
+step "analyze files and file (OCI layout, registry, archive)"
+"$kirc" analyze files --depth 1 --format plain "oci:$sc" > "$work/fs-root.txt"
 expect " /etc$" "$work/fs-root.txt"
 expect " /usr$" "$work/fs-root.txt"
 grep -q " /etc/passwd$" "$work/fs-root.txt" && fail "analyze --depth 1 expanded /etc"
-"$kirc" analyze -t files=/etc "oci:$sc" > "$work/fs-tree.txt"
+"$kirc" analyze files "oci:$sc" /etc > "$work/fs-tree.txt"
 expect "Owner" "$work/fs-tree.txt"
 expect "└──" "$work/fs-tree.txt"
-"$kirc" analyze -t 'files=/etc/**/*.conf' "$R3/smoke/sc:1" > "$work/fs-conf.txt"
+"$kirc" analyze files "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
 expect "/etc/nginx/nginx.conf" "$work/fs-conf.txt"
 expect "/etc/nginx/conf.d/default.conf" "$work/fs-conf.txt"
 expect "Mode" "$work/fs-conf.txt"
-"$kirc" analyze -t 'files=/**' --json --layer -1 "oci:$sc" > "$work/fs-top.json"
+"$kirc" analyze files --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
 expect '"/app/data.bin"' "$work/fs-top.json"
-"$kirc" analyze -t 'files=/**' --format plain --sort size --limit 1 "oci:$sc" > "$work/fs-largest.txt" 2> /dev/null
+"$kirc" analyze files --format plain --sort size --limit 1 "oci:$sc" '/**' > "$work/fs-largest.txt" 2> /dev/null
 expect " /etc/os-release$" "$work/fs-largest.txt"
-"$kirc" analyze -t file=/etc/passwd "$R3/smoke/sc:1" > "$work/fs-passwd.txt"
+"$kirc" analyze file "$R3/smoke/sc:1" /etc/passwd > "$work/fs-passwd.txt"
 expect "^app:x:1000:1000:" "$work/fs-passwd.txt"
-"$kirc" analyze -t file=/usr/lib/jvm/default-jvm/release "$work/sc.tar" | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze -t file=through a symlinked directory"
-"$kirc" analyze -t file=/app/data.bin "oci:$sc" | cmp -s - "$work/sc2/app/data.bin" || fail "analyze -t file=changed binary bytes"
-"$kirc" analyze --layer 1 -t file=/etc/secret "oci:$sc" | grep -q hunter2 || fail "analyze -t file=--layer 1"
-expect_code 1 "$kirc" analyze -t file=/etc/secret "oci:$sc"
-"$kirc" analyze -t file=/etc/secret "oci:$sc" 2> "$work/fs-deleted.txt" || true
+"$kirc" analyze file "$work/sc.tar" /usr/lib/jvm/default-jvm/release | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze file through a symlinked directory"
+"$kirc" analyze file "oci:$sc" /app/data.bin | cmp -s - "$work/sc2/app/data.bin" || fail "analyze file changed binary bytes"
+"$kirc" analyze file --layer 1 "oci:$sc" /etc/secret | grep -q hunter2 || fail "analyze file --layer 1"
+expect_code 1 "$kirc" analyze file "oci:$sc" /etc/secret
+"$kirc" analyze file "oci:$sc" /etc/secret 2> "$work/fs-deleted.txt" || true
 expect "deleted in layer 2" "$work/fs-deleted.txt"
-"$kirc" analyze -t file=/etc "oci:$sc" 2> "$work/fs-dir.txt" || true
-expect "kirc analyze oci:$sc -t files=/etc" "$work/fs-dir.txt"
-expect_code 2 "$kirc" analyze -t file=/etc/passwd --json "oci:$sc"
-expect_code 2 "$kirc" analyze -t files --format cyclonedx "oci:$sc"
+"$kirc" analyze file "oci:$sc" /etc 2> "$work/fs-dir.txt" || true
+expect "kirc analyze files oci:$sc /etc" "$work/fs-dir.txt"
+"$kirc" analyze file --json "oci:$sc" /etc/passwd > "$work/fs-passwd.json"
+expect '"encoding": "text"' "$work/fs-passwd.json"
+expect_code 2 "$kirc" analyze file --depth 1 "oci:$sc" /etc/passwd
+expect_code 2 "$kirc" analyze files --format cyclonedx "oci:$sc"
 expect_code 2 "$kirc" fs ls "oci:$sc"
 
 step "analyze packages (from the layers) and sbom (attached only: OCI referrer)"
-"$kirc" analyze "oci:$sc" > "$work/pkgs.txt"
+"$kirc" analyze packages "oci:$sc" > "$work/pkgs.txt"
 expect "detected from 2 layers" "$work/pkgs.txt"
 expect "libssl3" "$work/pkgs.txt"
-"$kirc" analyze --format plain "oci:$sc" > "$work/pkgs-plain.txt"
+"$kirc" analyze packages --format plain "oci:$sc" > "$work/pkgs-plain.txt"
 expect "^apk libssl3" "$work/pkgs-plain.txt"
-"$kirc" analyze --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
+"$kirc" analyze packages --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
 expect '"bomFormat"' "$work/pkgs-cdx.json"
 expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
 expect_code 1 "$kirc" sbom "oci:$sc"
 "$kirc" sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
 expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
-expect "hint: kirc analyze oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
+expect "hint: kirc analyze packages oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
 expect_code 2 "$kirc" sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
 "$kirc" mutate --attach "$work/sc-spdx.json" --artifact-type application/spdx+json "$R3/smoke/sc:1" > /dev/null
@@ -375,7 +377,7 @@ expect 'smoke-lib' "$work/sbom-ref.json"
 expect "attached" "$work/sbom-ref.txt"
 "$kirc" sbom --format plain --package smoke "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
 expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
-"$kirc" analyze --format plain -t packages=zlib "$R3/smoke/sc:1" > "$work/pkgs-zlib.txt"
+"$kirc" analyze packages --format plain "$R3/smoke/sc:1" zlib > "$work/pkgs-zlib.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
 grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
@@ -481,7 +483,7 @@ expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
 expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
 # the image filesystem of a daemon image, read through a spool of the one layer it needs
-DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze -t file=/hello.txt "docker-daemon:smoke/renamed:1" > "$work/dind-fs.txt"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze file "docker-daemon:smoke/renamed:1" /hello.txt > "$work/dind-fs.txt"
 expect "hello from the kirc smoke test" "$work/dind-fs.txt"
 
 step "completion"
@@ -557,9 +559,9 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
   '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages","file=/hello.txt"]}}' \
-  '{"name":"analyze","arguments":{"image":"'"$R3"'/smoke/sc:1","type":"files=/etc/**/*.conf"}}' \
-  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'","type":"file=/app/data.bin"}}' \
-  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"analyze_files","arguments":{"image":"'"$R3"'/smoke/sc:1","path":"/etc/**/*.conf"}}' \
+  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
+  '{"name":"analyze_packages","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
   '{"name":"provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
@@ -594,7 +596,7 @@ mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
 expect '"name":"diff"' "$work/mcp-ro.jsonl"
-for tool in analyze sbom scan provenance verify; do
+for tool in analyze_packages analyze_files analyze_file sbom scan provenance verify; do
   expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
 done
 grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"

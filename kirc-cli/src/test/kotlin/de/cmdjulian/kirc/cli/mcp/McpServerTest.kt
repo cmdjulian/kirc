@@ -57,14 +57,11 @@ class McpServerTest {
             init.str("instructions") shouldContain "Docker config"
 
             val tools = client.toolsByName()
-            tools.keys shouldContainExactlyInAnyOrder listOf(
-                "version", "inspect", "list", "dive", "diff", "copy", "sync", "tag", "delete", "mutate", "index_create",
-                "analyze", "sbom", "scan", "provenance", "verify",
-            )
-            for (name in listOf("version", "inspect", "list", "dive", "diff", "analyze", "sbom", "scan", "provenance", "verify")) {
+            tools.keys shouldContainExactlyInAnyOrder READ_ONLY_TOOLS + WRITE_TOOLS
+            for (name in READ_ONLY_TOOLS) {
                 withClue(name) { obj(tools.getValue(name)["annotations"]).str("readOnlyHint") shouldBe "true" }
             }
-            for (name in listOf("copy", "sync", "tag", "delete", "mutate", "index_create")) {
+            for (name in WRITE_TOOLS) {
                 val annotations = obj(tools.getValue(name)["annotations"])
                 withClue(name) {
                     annotations.str("readOnlyHint") shouldBe "false"
@@ -81,9 +78,7 @@ class McpServerTest {
     @Test
     fun `--read-only lists only the tools that change nothing`() {
         client(readOnly = true).use { client ->
-            client.toolsByName().keys shouldContainExactlyInAnyOrder listOf(
-                "version", "inspect", "list", "dive", "diff", "analyze", "sbom", "scan", "provenance", "verify",
-            )
+            client.toolsByName().keys shouldContainExactlyInAnyOrder READ_ONLY_TOOLS
             val result = client.callTool("delete", args { put("target", "localhost:1/app:1") })
             result.isError.shouldBeTrue()
         }
@@ -666,5 +661,11 @@ class McpServerTest {
 
     private companion object {
         fun writeLayout(layout: Path): Path = writeTestLayout(layout)
+
+        val READ_ONLY_TOOLS = listOf(
+            "version", "inspect", "list", "dive", "diff", "analyze_packages", "analyze_files", "analyze_file", "sbom", "scan",
+            "provenance", "verify",
+        )
+        val WRITE_TOOLS = listOf("copy", "sync", "tag", "delete", "mutate", "index_create")
     }
 }

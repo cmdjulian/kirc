@@ -78,7 +78,7 @@ class SupplyChainToolsTest {
     fun `the supply-chain tools are read-only and listed in read-only mode`() {
         client { client ->
             val tools = client.request("tools/list").getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
-            val names = listOf("analyze", "sbom", "scan", "provenance", "verify")
+            val names = listOf("analyze_packages", "analyze_files", "analyze_file", "sbom", "scan", "provenance", "verify")
             tools.map { it.str("name") }.filter { it in names } shouldContainExactlyInAnyOrder names
             for (tool in tools.filter { it.str("name") in names }) {
                 withClue(tool.str("name")) {
@@ -90,13 +90,13 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `analyze type files lists a directory, globs at any depth and one layer`() {
+    fun `analyze_files lists a directory, globs at any depth and one layer`() {
         client { client ->
             val etc = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/etc")
+                    put("path", "/etc")
                 },
             )
             etc.structured.str("directory") shouldBe "/etc"
@@ -105,20 +105,20 @@ class SupplyChainToolsTest {
             etc.structured.strings("files").first() shouldContain " 0:0 "
             etc.text shouldContain "paths below /etc in "
             val deep = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/etc")
+                    put("path", "/etc")
                     put("depth", 0)
                 },
             )
             deep.structured.strings("files").joinToString("\n") shouldContain "/etc/nginx/nginx.conf"
 
             val confs = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/etc/**/*.conf")
+                    put("path", "/etc/**/*.conf")
                 },
             )
             confs.structured.strings("files").map { it.substringAfterLast(' ') } shouldContainExactlyInAnyOrder
@@ -126,10 +126,10 @@ class SupplyChainToolsTest {
             confs.structured.int("count") shouldBe 3
 
             val top = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/**")
+                    put("path", "/**")
                     put("layer", -1)
                 },
             )
@@ -137,10 +137,10 @@ class SupplyChainToolsTest {
             top.structured.strings("files").joinToString("\n") shouldContain "/app/data.bin"
 
             val limited = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/**")
+                    put("path", "/**")
                     put("limit", 2)
                 },
             )
@@ -151,13 +151,13 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `analyze file returns text, base64 and truncated content and resolves symlinked directories`() {
+    fun `analyze_file returns text, base64 and truncated content and resolves symlinked directories`() {
         client { client ->
             val passwd = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/passwd")
+                    put("path", "/etc/passwd")
                 },
             )
             passwd.structured.str("encoding") shouldBe "text"
@@ -167,20 +167,20 @@ class SupplyChainToolsTest {
             users shouldContainExactly listOf("root", "nobody", "app")
 
             val java = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/usr/lib/jvm/default-jvm/release")
+                    put("path", "/usr/lib/jvm/default-jvm/release")
                 },
             )
             java.structured.str("content") shouldBe JAVA_RELEASE
             java.structured.str("resolvedPath") shouldBe "/usr/lib/jvm/java-21-openjdk/release"
 
             val binary = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/app/data.bin")
+                    put("path", "/app/data.bin")
                 },
             )
             binary.structured.str("encoding") shouldBe "base64"
@@ -188,10 +188,10 @@ class SupplyChainToolsTest {
             binary.structured.int("layer") shouldBe 2
 
             val cut = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/passwd")
+                    put("path", "/etc/passwd")
                     put("maxBytes", 4)
                 },
             )
@@ -199,10 +199,10 @@ class SupplyChainToolsTest {
             cut.structured.str("truncated") shouldBe "true"
 
             val base = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/os-release")
+                    put("path", "/etc/os-release")
                     put("layer", "1")
                 },
             )
@@ -211,44 +211,44 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `analyze file explains directories, deleted files and bad layers`() {
+    fun `analyze_file explains directories, deleted files and bad layers`() {
         client { client ->
             val directory = client.callTool(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc")
+                    put("path", "/etc")
                 },
             )
             directory.isError.shouldBeTrue()
             directory.text shouldContain "is a directory"
-            directory.structured.str("hint") shouldContain "analyze with type files"
+            directory.structured.str("hint") shouldContain "analyze_files"
 
             val deleted = client.callTool(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/secret")
+                    put("path", "/etc/secret")
                 },
             )
             deleted.isError.shouldBeTrue()
             deleted.text shouldContain "deleted in layer 2"
 
             val missing = client.callTool(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/nope")
+                    put("path", "/nope")
                 },
             )
             missing.isError.shouldBeTrue()
             missing.text shouldContain "no such file in the image"
 
             val layer = client.callTool(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/passwd")
+                    put("path", "/etc/passwd")
                     put("layer", 9)
                 },
             )
@@ -263,10 +263,10 @@ class SupplyChainToolsTest {
             val user = client.ok("inspect", args { put("image", image) }).structured.str("user")
             user shouldBe "app"
             val passwd = client.ok(
-                "analyze",
+                "analyze_file",
                 args {
                     put("image", image)
-                    put("type", "file=/etc/passwd")
+                    put("path", "/etc/passwd")
                 },
             ).structured.str("content")
             passwd.lines().single { it.startsWith("$user:") } shouldContain ":1000:1000:"
@@ -274,9 +274,9 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `analyze returns the packages of the layers as counts, a capped list and package searches`() {
+    fun `analyze_packages returns the packages of the layers as counts, a capped list and package searches`() {
         client { client ->
-            val all = client.ok("analyze", args { put("image", image) })
+            val all = client.ok("analyze_packages", args { put("image", image) })
             all.structured.int("packageCount") shouldBe 3
             obj(all.structured["byType"]).int("apk") shouldBe 3
             obj(all.structured["source"]).str("kind") shouldBe "generated"
@@ -287,7 +287,7 @@ class SupplyChainToolsTest {
             all.text shouldContain "from the layers"
 
             val capped = client.ok(
-                "analyze",
+                "analyze_packages",
                 args {
                     put("image", image)
                     put("limit", 1)
@@ -297,20 +297,20 @@ class SupplyChainToolsTest {
             capped.structured.str("truncated") shouldBe "true"
 
             val search = client.ok(
-                "analyze",
+                "analyze_packages",
                 args {
                     put("image", image)
-                    put("type", "packages=libssl3")
+                    put("name", "libssl3")
                 },
             )
             search.structured.strings("exact").single() shouldStartWith "apk libssl3 3.3.1-r0"
             search.text shouldContain "'libssl3': 1 exact"
 
             val none = client.ok(
-                "analyze",
+                "analyze_packages",
                 args {
                     put("image", image)
-                    put("type", "packages=glibc")
+                    put("name", "glibc")
                 },
             )
             none.text shouldContain "no package named like 'glibc'"
@@ -318,11 +318,11 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `analyze rejects arguments of the other type`() {
+    fun `the analyze tools reject bad arguments as usage errors`() {
         client { client ->
-            fun usage(vararg pairs: Pair<String, Any>): String {
+            fun usage(tool: String, vararg pairs: Pair<String, Any>): String {
                 val result = client.callTool(
-                    "analyze",
+                    tool,
                     args {
                         put("image", image)
                         for ((key, value) in pairs) if (value is Int) put(key, value) else put(key, value.toString())
@@ -332,29 +332,29 @@ class SupplyChainToolsTest {
                 result.structured.str("error") shouldBe "usage_error"
                 return result.text
             }
-            usage("type" to "file=") shouldContain "file needs a path"
-            usage("layer" to 1) shouldContain "layer reads files"
-            usage("type" to "layers") shouldContain "expected packages[=NAME], files[=PATH] or file=PATH"
+            usage("analyze_file") shouldContain "path"
+            usage("analyze_files", "depth" to -1) shouldContain "depth"
+            usage("analyze_packages", "layer" to 0) shouldContain "layers count from 1"
         }
     }
 
     @Test
-    fun `analyze type files sorts by size and limit 0 lists all`() {
+    fun `analyze_files sorts by size and limit 0 lists all`() {
         client { client ->
             val all = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/**")
+                    put("path", "/**")
                     put("limit", 0)
                 },
             )
             all.structured.str("truncated") shouldBe "false"
             val largest = client.ok(
-                "analyze",
+                "analyze_files",
                 args {
                     put("image", image)
-                    put("type", "files=/**")
+                    put("path", "/**")
                     put("sort", "size")
                     put("limit", 1)
                 },

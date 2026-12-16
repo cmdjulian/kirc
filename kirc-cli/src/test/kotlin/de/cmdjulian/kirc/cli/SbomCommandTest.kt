@@ -44,7 +44,7 @@ class SbomCommandTest {
         run.status shouldBe 1
         run.out shouldBe ""
         run.stderr shouldContain "no SBOM is attached to $image"
-        run.stderr shouldContain "hint: kirc analyze $image lists the packages detected from its layers"
+        run.stderr shouldContain "hint: kirc analyze packages $image lists the packages detected from its layers"
         runKirc("sbom", "--generate", image).status shouldBe 2
     }
 

@@ -36,15 +36,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `--sort name|size` orders the files and `--limit` caps them (default 30, 0 = all). Size,
   metadata, history and layers read only manifests and configs; packages and files download each layer once, also
   when both images share it. Also an MCP tool (`diff`), which leaves files out unless asked
-- `kirc analyze IMAGE` shows what is actually in an image's layers (MCP `analyze`), from registries, layouts,
-  archives and the Docker daemon. `-t packages` (default) detects the installed packages (apk, dpkg, rpm sqlite, Java
-  archives, npm, Python, Go build info) with live progress on a terminal, never reading an attached SBOM;
-  `-t packages=NAME` filters, `--format table` (default) shows counts per ecosystem and a package table, `--format plain` one line per
-  package, `--format cyclonedx` a CycloneDX document. `-t files[=PATH]` lists a directory (default /) as a tree with
-  mode, uid:gid and sizes (a directory's size is the total below it), `--depth N` levels deep, or the paths matching a
-  glob, in a table or as plain lines; `--layer N|digest` lists what one layer adds, `--sort name|size` orders them,
-  `--limit` caps them (0 = all, the default). `-t file=PATH` prints one file byte for byte. Layers are read from the top and only as far as needed, a registry download stops once the file is found;
-  symlinks (also in parent directories) are followed and whiteouts respected
+- `kirc analyze packages|files|file` shows what is actually in an image's layers (MCP `analyze_packages`,
+  `analyze_files`, `analyze_file`), from registries, layouts, archives and the Docker daemon; each subcommand takes only
+  its own options. `packages IMAGE [NAME]` detects the installed packages (apk, dpkg, rpm sqlite, Java archives, npm,
+  Python, Go build info) with live progress on a terminal, never reading an attached SBOM; NAME filters, `--layer`
+  detects what one layer installed, `--format table` (default) shows counts per ecosystem and a package table,
+  `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. `files IMAGE [PATH]` lists a
+  directory (default /) as a tree with mode, uid:gid and sizes (a directory's size is the total below it), `--depth N`
+  levels deep, or the paths matching a glob, in a table or as plain lines; `--layer N|digest` lists what one layer
+  adds, `--sort name|size` orders them, `--limit` caps them (0 = all, the default). `file IMAGE PATH` prints one file
+  byte for byte, or with `--json` its mode, size, layer and content. Layers are read from the top and only as far as
+  needed, a registry download stops once the file is found; symlinks (also in parent directories) are followed and
+  whiteouts respected
 - `kirc sbom` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit attestation, an OCI referrer or a
   verified cosign attestation); `--package`. `--format table` (default) shows the source, counts per ecosystem and a
   package table, `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. Without an attached

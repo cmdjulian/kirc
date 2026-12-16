@@ -3,7 +3,9 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
@@ -11,9 +13,9 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.restrictTo
-import de.cmdjulian.kirc.cli.service.AnalyzeType
 import de.cmdjulian.kirc.cli.service.DEFAULT_CLI_CAT_BYTES
 import de.cmdjulian.kirc.cli.service.FsCatRequest
+import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
@@ -24,6 +26,7 @@ import de.cmdjulian.kirc.cli.service.line
 import de.cmdjulian.kirc.cli.service.listImageFiles
 import de.cmdjulian.kirc.cli.service.owner
 import de.cmdjulian.kirc.cli.service.readImageFile
+import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageList
 import de.cmdjulian.kirc.cli.supplychain.sbom.toCycloneDx
 import kotlinx.serialization.json.JsonObject
@@ -46,92 +49,57 @@ internal const val LAYER_HELP: String =
         "or a layer digest (prefix). Default: the final filesystem"
 
 /**
- * `kirc analyze`: what the layers of an image hold, read without pulling or running it. `-t packages` (the default)
- * detects the installed packages, `-t files[=PATH]` lists the paths as a tree, `-t file=PATH` prints one file. An
- * attached SBOM is never read: that is `kirc sbom`.
+ * `kirc analyze`: what the layers of an image hold, read without pulling or running it. Each subcommand is one output
+ * with only its own options: `packages` (detected, never an attached SBOM: that is `kirc artifact sbom`), `files` (a
+ * tree or a glob) and `file` (one file's bytes).
  */
 internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
-    private val auth by AuthOptions()
-    private val tls by TlsOptions()
-    private val platform by PlatformOptions("analyze")
-    private val type: String? by option(
-        "-t",
-        "--type",
-        metavar = "TYPE",
-        help = "packages[=NAME]: the installed packages, those named like NAME (default); files[=PATH]: the paths below a " +
-            "directory (default /) or matching a glob (*, ** and ?); file=PATH: print this file, symlinks followed",
-    )
-    private val layer: String? by option("--layer", help = "$LAYER_HELP (files and file)")
-    private val format: String? by option(
-        "--format",
-        help = "table (default): a rich table; plain: one line per package or path; cyclonedx: a CycloneDX SBOM (packages)",
-    ).choice("table", "plain", "cyclonedx")
-    private val depth: Int by option("--depth", metavar = "N", help = "files: expand directories N levels deep, 0 for all")
-        .int()
-        .restrictTo(min = 0)
-        .default(0)
-    private val sort: String? by option("--sort", help = "files: order by name (default) or by size, largest first")
-        .choice("name", "size")
-    private val limit: Int by option("--limit", metavar = "N", help = "files: list at most N paths, 0 for all")
-        .int()
-        .restrictTo(min = 0)
-        .default(0)
-    private val maxBytes: Int by option("--max-bytes", help = "file: fail for files larger than this (read into memory)")
-        .int()
-        .restrictTo(min = 0)
-        .default(DEFAULT_CLI_CAT_BYTES)
-    private val jsonOutput: Boolean by option("--json", help = "Output the packages or paths as JSON").flag()
-    private val image: String by argument("IMAGE", help = "Image to analyze")
+    init {
+        subcommands(AnalyzePackagesCommand(), AnalyzeFilesCommand(), AnalyzeFileCommand())
+    }
 
     override fun help(context: Context): String = "Show the packages and files in an image's layers."
 
     override fun helpEpilog(context: Context): String = """
         ```
         Examples:
-          kirc analyze debian:12                               Installed packages
-          kirc analyze debian:12 -t packages=openssl           Packages named like openssl
-          kirc analyze debian:12 -t files=/etc --depth 1       One directory level
-          kirc analyze debian:12 -t files='**/*.conf'          Paths matching a glob
-          kirc analyze debian:12 -t file=/etc/os-release       Print one file
+          kirc analyze packages debian:12                     Installed packages
+          kirc analyze packages debian:12 openssl             Packages named like openssl
+          kirc analyze files debian:12 /etc --depth 1         One directory level
+          kirc analyze files debian:12 '**/*.conf'            Paths matching a glob
+          kirc analyze file debian:12 /etc/os-release         Print one file
         ```
-    """.trimIndent() + "\n\n" + CONTENT_LOCATIONS_EPILOG.trimMargin()
+    """.trimIndent()
+
+    override suspend fun run() = Unit
+}
+
+/** `kirc analyze packages IMAGE [NAME]`: the packages detected in the layers (or one layer). */
+private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packages") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("analyze")
+    private val layer: String? by option("--layer", help = "$LAYER_HELP; only what that layer installed")
+    private val format: String? by option(
+        "--format",
+        help = "table (default): a rich table; plain: one line per package; cyclonedx: a CycloneDX SBOM",
+    ).choice("table", "plain", "cyclonedx")
+    private val jsonOutput: Boolean by option("--json", help = "Output the packages as JSON").flag()
+    private val image: String by argument("IMAGE", help = "Image to analyze")
+    private val packageName: String? by argument(
+        "NAME",
+        help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
+    ).optional()
+
+    override fun help(context: Context): String = "List the packages installed in an image's layers."
+
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        val selected = usageErrors { AnalyzeType.parse(type) }
-        validate(selected, json)
-        val _ = platform.selectedPlatform()
-        when (selected) {
-            is AnalyzeType.File -> printFile(selected.path)
-            is AnalyzeType.Files -> listFiles(selected.path, json)
-            is AnalyzeType.Packages -> listPackages(selected.name, json)
-        }
-    }
-
-    /** Rejects the options the selected type has no use for, before anything is read. */
-    private fun validate(selected: AnalyzeType, json: Boolean) {
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
-        val unused = listOfNotNull(
-            "--layer".takeIf { layer != null && selected is AnalyzeType.Packages },
-            "--format".takeIf { format != null && selected is AnalyzeType.File },
-            "--format cyclonedx".takeIf { format == "cyclonedx" && selected is AnalyzeType.Files },
-            "--json".takeIf { jsonOutput && selected is AnalyzeType.File },
-            "--depth".takeIf { depth != 0 && selected !is AnalyzeType.Files },
-            "--sort".takeIf { sort != null && selected !is AnalyzeType.Files },
-            "--limit".takeIf { limit != 0 && selected !is AnalyzeType.Files },
-        )
-        if (unused.isNotEmpty()) {
-            val name = when (selected) {
-                is AnalyzeType.File -> "file"
-                is AnalyzeType.Files -> "files"
-                is AnalyzeType.Packages -> "packages"
-            }
-            throw UsageError("${unused.joinToString(", ")} cannot be used with -t $name")
-        }
-    }
-
-    private suspend fun listPackages(packageName: String?, json: Boolean) {
-        val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName)
+        val _ = platform.selectedPlatform()
+        val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName, layer)
         val spinner = StepSpinner(enabled = !json && format != "cyclonedx" && !globalConfig().quiet && isStderrTerminal())
         val result = spinner.track { usageErrors { imagePackages(request, it) } }
         val document = filteredDocument(result.document, result.search)
@@ -148,8 +116,42 @@ internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
             else -> print(renderPackages(result, document))
         }
     }
+}
 
-    private suspend fun listFiles(path: String?, json: Boolean) {
+/** `kirc analyze files IMAGE [PATH]`: a directory as a tree, or the paths matching a glob. */
+private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("analyze")
+    private val layer: String? by option("--layer", help = "$LAYER_HELP; what that layer adds")
+    private val depth: Int by option("--depth", metavar = "N", help = "Expand directories N levels deep, 0 for all")
+        .int()
+        .restrictTo(min = 0)
+        .default(0)
+    private val sort: String? by option("--sort", help = "Order by name (default) or by size, largest first")
+        .choice("name", "size")
+    private val limit: Int by option("--limit", metavar = "N", help = "List at most N paths, 0 for all")
+        .int()
+        .restrictTo(min = 0)
+        .default(0)
+    private val format: String? by option("--format", help = "table (default): a rich table; plain: one line per path")
+        .choice("table", "plain")
+    private val jsonOutput: Boolean by option("--json", help = "Output the paths as JSON").flag()
+    private val image: String by argument("IMAGE", help = "Image to analyze")
+    private val path: String? by argument(
+        "PATH",
+        help = "A directory, listed as a tree (default: /), or a glob with * (within a directory), ** (any depth) and ?, " +
+            "e.g. '/etc/**/*.conf'; a glob without / matches file names anywhere",
+    ).optional()
+
+    override fun help(context: Context): String = "List the files in an image's layers."
+
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+
+    override suspend fun run() {
+        val json = jsonOutput || globalConfig().json
+        if (json && format == "plain") throw UsageError("--json and --format plain exclude each other")
+        val _ = platform.selectedPlatform()
         val request = FsLsRequest(
             image = image,
             glob = path,
@@ -175,12 +177,40 @@ internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
             else -> print(renderFiles(output))
         }
     }
+}
 
-    private suspend fun printFile(path: String) {
+/** `kirc analyze file IMAGE PATH`: one file byte for byte, or as JSON with where it came from. */
+private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("analyze")
+    private val layer: String? by option("--layer", help = "$LAYER_HELP; the file as that layer wrote it")
+    private val maxBytes: Int by option("--max-bytes", help = "Fail for files larger than this (read into memory)")
+        .int()
+        .restrictTo(min = 0)
+        .default(DEFAULT_CLI_CAT_BYTES)
+    private val jsonOutput: Boolean by option(
+        "--json",
+        help = "Output the file with its mode, size and layer as JSON (text as is, binary base64)",
+    ).flag()
+    private val image: String by argument("IMAGE", help = "Image to read from")
+    private val path: String by argument("PATH", help = "The file, e.g. /etc/os-release; symlinks are followed")
+
+    override fun help(context: Context): String = "Print one file of an image."
+
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+
+    override suspend fun run() {
+        val json = jsonOutput || globalConfig().json
+        val _ = platform.selectedPlatform()
         val request = FsCatRequest(image, path, layer, maxBytes, platform.platforms.singleOrNull(), registryAccess(auth, tls))
         val result = usageErrors { readImageFile(request) }
         if (result.truncated) {
             throw CliExecutionError("${result.path} has ${result.size} bytes, more than --max-bytes $maxBytes")
+        }
+        if (json) {
+            println(CliJson.encodeToString(FsFileOutput.serializer(), result.toOutput()))
+            return
         }
         System.out.write(result.bytes)
         System.out.flush()

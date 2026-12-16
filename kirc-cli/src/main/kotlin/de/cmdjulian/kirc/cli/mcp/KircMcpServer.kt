@@ -37,9 +37,10 @@ internal const val MCP_INSTRUCTIONS: String =
         "shell workarounds like 'crane export | tar' or pulling the image, and prefer the cheapest tool:\n" +
         "- metadata, user, entrypoint, env, labels, platforms, sizes: inspect (no layer download; uncompressedSize " +
         "estimates unpacked sizes)\n" +
-        "- what is in the layers: analyze. Installed packages, 'is X installed', 'which version of X': analyze " +
-        "(package filter). A file's content (/etc/os-release, a JDK release file): analyze file; find files: analyze " +
-        "type files (glob, sort size). Which users exist: analyze file /etc/passwd (and /etc/group) + inspect (user)\n" +
+        "- what is in the layers: installed packages, 'is X installed', 'which version of X': analyze_packages " +
+        "(name filter). A file's content (/etc/os-release, a JDK release file): analyze_file; find files: " +
+        "analyze_files (directory tree or glob, sort size). Which users exist: analyze_file /etc/passwd (and " +
+        "/etc/group) + inspect (user)\n" +
         "- the SBOM the image declares (attached): sbom; known vulnerabilities or one CVE: scan\n" +
         "- how and from what it was built, base image and whether it is current: provenance\n" +
         "- is it signed and verified (cosign, keyless): verify\n" +
