@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -62,19 +63,15 @@ internal class BlobCache(
 
     /**
      * The cached file of blob [descriptor], `null` if it is not cached. A hit counts as a use (its modification time
-     * is set to now); a file of another size than the descriptor's is removed and counts as a miss.
+     * is set to now); a file of another size than the descriptor's counts as a miss (a manifest naming a wrong size
+     * does not evict it; a download replaces it).
      */
     fun lookup(descriptor: Descriptor): Path? {
         val file = fileOf(descriptor.digest) ?: return null
         return try {
             when {
                 !Files.isRegularFile(file) -> null
-
-                descriptor.size >= 0 && Files.size(file) != descriptor.size -> {
-                    Files.deleteIfExists(file)
-                    null
-                }
-
+                descriptor.size >= 0 && Files.size(file) != descriptor.size -> null
                 else -> file.also(::touch)
             }
         } catch (_: IOException) {
@@ -89,7 +86,7 @@ internal class BlobCache(
     fun open(descriptor: Descriptor, write: Boolean, network: () -> InputStream): InputStream {
         lookup(descriptor)?.let { file ->
             try {
-                return CachedBlobStream(Files.newInputStream(file))
+                return CachedBlobStream(Files.newInputStream(file), file, descriptor.digest)
             } catch (_: IOException) {
                 // evicted or unreadable since the lookup: downloaded as without a cache
             }
@@ -282,6 +279,9 @@ internal class BlobCache(
             } catch (_: KircException) {
                 // a download that fails at its end (a digest mismatch): the read already got what it wanted
                 writing = false
+            } catch (@Suppress("TooGenericExceptionCaught") _: RuntimeException) {
+                // anything else of the transport: closing must not fail a read that has what it wanted
+                writing = false
             }
         }
 
@@ -346,8 +346,54 @@ internal class BlobCache(
     }
 }
 
-/** A blob read from the [BlobCache], not downloaded: a progress view shows it as cached. */
-internal class CachedBlobStream(input: InputStream) : FilterInputStream(input)
+/**
+ * A blob read from the [BlobCache] [file], not downloaded: a progress view shows it as cached. A read to its end is
+ * checked against [digest]: content that changed on disk is removed from the cache and fails the read with a
+ * [DigestMismatchException] (the next read downloads it again).
+ */
+internal class CachedBlobStream(input: InputStream, private val file: Path? = null, private val digest: Digest? = null) :
+    FilterInputStream(input) {
+    private val hash: MessageDigest? = digest?.algorithm?.newMessageDigest()
+    private var checked = false
+
+    override fun read(): Int {
+        val value = super.read()
+        if (value < 0) check() else hash?.update(value.toByte())
+        return value
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val read = super.read(b, off, len)
+        if (read < 0) {
+            check()
+        } else if (read > 0) {
+            hash?.update(b, off, read)
+        }
+        return read
+    }
+
+    // skipped bytes are read, so the check stays complete
+    override fun skip(n: Long): Long {
+        if (n <= 0) return 0
+        val buffer = ByteArray(minOf(n, SKIP_BUFFER.toLong()).toInt())
+        val read = read(buffer, 0, buffer.size)
+        return if (read < 0) 0 else read.toLong()
+    }
+
+    override fun markSupported(): Boolean = false
+
+    private fun check() {
+        val hash = hash ?: return
+        val expected = digest ?: return
+        if (checked) return
+        checked = true
+        val actual = Digest(expected.algorithm, hex(hash.digest()))
+        if (actual != expected) {
+            file?.let(::deleteQuietly)
+            throw DigestMismatchException(expected, actual)
+        }
+    }
+}
 
 /** How an operation uses the blob cache: it reads [cache], and adds downloaded blobs to it with [write]. */
 internal class CacheUse(val cache: BlobCache, val write: Boolean = true) {

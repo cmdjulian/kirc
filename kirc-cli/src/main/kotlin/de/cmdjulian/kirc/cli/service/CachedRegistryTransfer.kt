@@ -13,6 +13,8 @@ import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.image.ProgressListener
 import de.cmdjulian.kirc.image.TransferOption
 import de.cmdjulian.kirc.image.TransferResult
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
 import java.io.OutputStream
 import java.nio.file.Path
@@ -110,4 +112,22 @@ internal class CachedRegistryTransfer(
         }.toTypedArray()
 
     override fun toString(): String = "CachedRegistryTransfer($reference via $client)"
+}
+
+/**
+ * Whether [cache] holds any blob of the image [reference] (its [platforms]), read from the manifests only. A registry
+ * to registry copy that would only read the cache goes through the cache only then: otherwise the library's registry
+ * copy streams (with range requests on retries) as without a cache.
+ */
+internal suspend fun cacheHoldsAnyBlob(
+    client: SuspendingRegistryClient,
+    reference: ImageReference,
+    cache: BlobCache,
+    platforms: PlatformFilter,
+): Boolean {
+    val plan = PlanningSink()
+    SuspendingImageOperations.copy(RegistryImageSource(client.blocking, reference), plan, reference, platforms = platforms, parallelism = 1)
+    return plan.blobSizes.any { (digest, size) ->
+        Digest.parseOrNull(digest)?.let { cache.lookup(Descriptor("application/octet-stream", it, size)) } != null
+    }
 }

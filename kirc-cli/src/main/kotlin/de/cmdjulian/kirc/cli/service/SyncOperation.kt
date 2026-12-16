@@ -107,7 +107,9 @@ private class Sync(
                     val srcRef = srcRepo.withTag(Tag(tagName))
                     val destRef = destRepo.withTag(Tag(tagName))
                     progress.transfer("Syncing", tagName, finalizing = "writing manifest...")
-                    val result = cache?.let {
+                    // without --cache, the cache is only read: worth it only when it holds a blob of the tag
+                    val throughCache = cache?.takeIf { it.write || cacheHoldsAnyBlob(srcClient, srcRef, it.cache, filter) }
+                    val result = throughCache?.let {
                         CachedRegistryTransfer(srcClient, srcRef, it, progress).push(destClient, destRef, filter, request.parallelism)
                     } ?: srcClient.images().copy(
                         srcRef,

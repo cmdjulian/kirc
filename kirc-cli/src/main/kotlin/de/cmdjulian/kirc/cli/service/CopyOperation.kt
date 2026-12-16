@@ -251,8 +251,15 @@ internal class CopyOperation(
         private fun destinationClient(reference: ImageReference) =
             createClient(request.destAccess, listOf(reference.registry), request.authfile, maxParallel = parallelism)
 
-        private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc): CopyOutput =
-            sourceCache?.let { copyThroughCache(src, it) } ?: copyFromRegistryDirectly(src)
+        private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc): CopyOutput {
+            val cache = sourceCache ?: return copyFromRegistryDirectly(src)
+            // registry to registry without --cache only reads the cache: worth it only when it holds a blob
+            val readOnly = dest is ImageLocation.RegistryRefLoc && !cache.write
+            if (readOnly && !sourceClient(src.reference).use { cacheHoldsAnyBlob(it, src.reference, cache.cache, filter) }) {
+                return copyFromRegistryDirectly(src)
+            }
+            return copyThroughCache(src, cache)
+        }
 
         /** The copy of a registry image whose blobs are read through [cache], see [CachedRegistryTransfer]. */
         private suspend fun copyThroughCache(src: ImageLocation.RegistryRefLoc, cache: CacheUse): CopyOutput =

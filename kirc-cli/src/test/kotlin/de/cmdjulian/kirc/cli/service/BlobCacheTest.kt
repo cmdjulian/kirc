@@ -173,16 +173,39 @@ class BlobCacheTest {
     }
 
     @Test
-    fun `a cached file of the wrong size is removed and downloaded again`() {
+    fun `a cached file of the wrong size is a miss and replaced by the next download`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
         cache.read(descriptor, bytes)
         Files.write(file(descriptor), bytes.copyOf(50))
 
         cache.lookup(descriptor).shouldBeNull()
+        cache.read(descriptor, bytes) shouldBe bytes
+        downloads shouldBe 2
+        Files.readAllBytes(file(descriptor)) shouldBe bytes
+    }
+
+    @Test
+    fun `a cached file whose content changed fails its read once and is removed`() {
+        val cache = cache()
+        val (descriptor, bytes) = blob(100)
+        cache.read(descriptor, bytes)
+        Files.write(file(descriptor), bytes.copyOf().also { it[10] = (it[10] + 1).toByte() })
+
+        shouldThrow<DigestMismatchException> { cache.read(descriptor, bytes) }
         Files.exists(file(descriptor)).shouldBeFalse()
         cache.read(descriptor, bytes) shouldBe bytes
         downloads shouldBe 2
+
+        // a partial read is not checked, skipping reads through
+        cache.open(descriptor, true, network(bytes)).use { input ->
+            input.markSupported().shouldBeFalse()
+            input.skip(0) shouldBe 0
+            input.skip(50) shouldBe 50
+            input.read() shouldBe (bytes[50].toInt() and 0xFF)
+            input.readAllBytes().size shouldBe 49
+            input.read() shouldBe -1
+        }
     }
 
     @Test

@@ -72,6 +72,10 @@ internal class PlanningSink : ImageSink {
     private val blobs = ConcurrentHashMap<String, Long>()
     private val manifests = ConcurrentHashMap.newKeySet<String>()
 
+    /** The sizes of the distinct blobs recorded so far, by digest. */
+    val blobSizes: Map<String, Long>
+        get() = blobs.toMap()
+
     /** The plan recorded so far. */
     val plan: TransferPlan
         get() = TransferPlan(manifests.size, blobs.size, blobs.values.sum())
