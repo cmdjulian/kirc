@@ -33,7 +33,8 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
                 if (trailingNewline) out.println(message) else out.print(message)
             }
         }
-        subcommands(
+        // sorted by name, so `kirc --help` lists the commands alphabetically however they are added here
+        val commands = listOf(
             CopyCommand(),
             DeleteCommand(),
             DiveCommand(),
@@ -51,6 +52,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             McpCommand(),
             SuspendingCompletionCommand(name = "completion"),
         )
+        subcommands(commands.sortedBy { it.commandName })
     }
 
     override fun aliases(): Map<String, List<String>> = mapOf(
