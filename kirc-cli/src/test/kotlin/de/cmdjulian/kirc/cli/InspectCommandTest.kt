@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -21,6 +22,20 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Path
 
 class InspectCommandTest {
+    @Test
+    fun `inspect --uncompressed-size estimates gzip layers of an OCI layout in the plain view`(@TempDir dir: Path): Unit = runBlocking {
+        val layout = writeTestLayout(dir.resolve("gz")) {
+            gzip = true
+            layer { file("big.txt", "b".repeat(40_000)) }
+        }
+        val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--uncompressed-size", "oci:$layout")) }
+        plain shouldContain "UncompressedSize: "
+        plain shouldContain " uncompressed="
+        val pretty = captureStdout { InspectCommand().parse(listOf("--uncompressed-size", "oci:$layout")) }
+        pretty shouldContain "uncompressed"
+        shouldThrow<UsageError> { InspectCommand().parse(listOf("--json", "--uncompressed-size", "oci:$layout")) }
+    }
+
     @Test
     fun `inspect --json prints null labels and env for an image without them, like skopeo`(): Unit = runBlocking {
         MockRegistry().use { registry ->

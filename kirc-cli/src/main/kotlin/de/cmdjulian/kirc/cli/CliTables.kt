@@ -33,7 +33,14 @@ internal data class PlatformRow(
     val attestationKinds: List<String> = emptyList(),
 )
 
-internal data class LayerRow(val index: Int, val digest: String, val mediaType: String, val sizeBytes: Long)
+/** A layer of the inspect view; [uncompressedSizeBytes] is only estimated on request (see `estimateUncompressedSize`). */
+internal data class LayerRow(
+    val index: Int,
+    val digest: String,
+    val mediaType: String,
+    val sizeBytes: Long,
+    val uncompressedSizeBytes: Long? = null,
+)
 
 internal data class HistoryRow(val index: Int, val created: String, val emptyLayer: Boolean, val command: String)
 
@@ -78,7 +85,11 @@ internal data class InspectViewData(
     val healthcheck: List<String> = emptyList(),
     val attestations: List<AttestationBlob> = emptyList(),
     val isAttestationOnly: Boolean = false,
-)
+) {
+    /** The estimated uncompressed size of all layers, `null` unless every layer's size is known. */
+    val uncompressedSizeBytes: Long?
+        get() = layers.map { it.uncompressedSizeBytes }.takeIf { it.isNotEmpty() && null !in it }?.sumOf { it ?: 0L }
+}
 
 @Serializable
 internal data class CatalogRow(
@@ -170,10 +181,9 @@ internal object CliTables {
                 if (data.created.isNotEmpty()) {
                     row(gray("Created"), data.created)
                 }
-                row(
-                    gray("Size"),
-                    "${green(ProgressRenderer.formatBytes(data.totalSizeBytes))} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)",
-                )
+                val uncompressed = data.uncompressedSizeBytes?.let { " · ~${ProgressRenderer.formatBytes(it)} uncompressed" }.orEmpty()
+                val compressed = ProgressRenderer.formatBytes(data.totalSizeBytes)
+                row(gray("Size"), "${green(compressed)} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)$uncompressed")
                 if (data.repoTags.isNotEmpty()) {
                     val shown = data.repoTags.take(15).joinToString(", ")
                     val suffix = if (data.repoTags.size > 15) " ${gray("(+${data.repoTags.size - 15} more)")}" else ""
@@ -265,10 +275,12 @@ internal object CliTables {
         if (maintainer.isNotEmpty()) emit("Maintainer: $maintainer")
         emit("Created: ${data.created}")
         emit("Size: ${data.totalSizeBytes}")
+        data.uncompressedSizeBytes?.let { emit("UncompressedSize: $it") }
         emit("Layers: ${data.layers.size}")
         if (!data.isAttestationOnly) {
             for (layer in data.layers) {
-                emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
+                val uncompressed = layer.uncompressedSizeBytes?.let { " uncompressed=$it" }.orEmpty()
+                emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}$uncompressed")
             }
             for (h in data.history) {
                 emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")

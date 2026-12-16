@@ -65,6 +65,8 @@ internal data class InspectRequest(
     val access: RegistryAccess = RegistryAccess(),
     /** Leaves out the contents of attestations (an SBOM can be megabytes); their kinds are still listed. */
     val light: Boolean = false,
+    /** Estimates the uncompressed size of every layer of the view from a few bytes of each blob. */
+    val uncompressedSize: Boolean = false,
 )
 
 /** What `inspect` found, one kind per [InspectMode]. */
@@ -165,7 +167,13 @@ private class RegistryInspection(
             attestations = referrerAttestations(reference.repositoryRef, subjects),
             platform = resolved.platform,
         )
-        return InspectResult.View(view)
+        if (!request.uncompressedSize) return InspectResult.View(view)
+        val repository = reference.repositoryRef
+        return InspectResult.View(
+            view.withUncompressedSizes(manifest.layers) { layer, offset, length ->
+                client.blocking.blobRange(repository, layer.digest, offset, length.toLong()).use { it.readNBytes(length) }
+            },
+        )
     }
 
     /** The result of the modes that need neither tags nor the view, `null` for [InspectMode.SUMMARY] and [InspectMode.VIEW]. */

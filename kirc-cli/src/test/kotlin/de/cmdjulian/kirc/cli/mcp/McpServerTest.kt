@@ -381,6 +381,45 @@ class McpServerTest {
     }
 
     @Test
+    fun `inspect estimates uncompressed sizes from the gzip trailers only on request`(@TempDir dir: Path) {
+        val content = "a".repeat(50_000)
+        val layout = writeTestLayout(dir.resolve("gz")) {
+            gzip = true
+            layer { file("big.txt", content) }
+        }
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "1", Platform("linux", "amd64"))
+            client().use { client ->
+                val plain = client.callTool("inspect", args { put("image", "oci:$layout") })
+                plain.structured.containsKey("uncompressedSizeBytes") shouldBe false
+
+                val sized = client.callTool(
+                    "inspect",
+                    args {
+                        put("image", "oci:$layout")
+                        put("uncompressedSize", true)
+                    },
+                )
+                withClue(sized.text) { sized.isError.shouldBeFalse() }
+                val uncompressed = sized.structured.str("uncompressedSizeBytes").toLong()
+                uncompressed shouldBeGreaterThan content.length.toLong()
+                uncompressed shouldBeGreaterThan sized.structured.str("compressedSizeBytes").toLong()
+                sized.text shouldContain "uncompressed"
+
+                // a registry layer is sized with a range request; the test layers are not gzip, so the estimate is unknown
+                val remote = client.callTool(
+                    "inspect",
+                    args {
+                        put("image", "${registry.authority}/app:1")
+                        put("uncompressedSize", true)
+                    },
+                )
+                withClue(remote.text) { remote.isError.shouldBeFalse() }
+            }
+        }
+    }
+
+    @Test
     fun `a copy dry run plans the transfer from manifests only`() {
         MiniRegistry().use { registry ->
             registry.tagImage("app", "1", Platform("linux", "amd64"))

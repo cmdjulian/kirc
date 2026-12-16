@@ -30,6 +30,8 @@ internal data class ImageSummary(
     val author: String? = null,
     /** What pulling this platform transfers: the config and all layers, compressed. */
     val compressedSizeBytes: Long,
+    /** With uncompressedSize: the estimated size of all layers unpacked, when every layer's size could be told. */
+    val uncompressedSizeBytes: Long? = null,
     val layers: List<LayerSummary> = emptyList(),
     /** The user the container runs as; `root` when the image sets none. */
     val user: String,
@@ -52,9 +54,14 @@ internal data class ImageSummary(
     val tags: List<String>? = null,
 )
 
-/** A layer: its position (1 = base), digest and compressed size. */
+/** A layer: its position (1 = base), digest, compressed and (with uncompressedSize, estimated) uncompressed size. */
 @Serializable
-internal data class LayerSummary(val index: Int, val digest: String, val compressedSizeBytes: Long)
+internal data class LayerSummary(
+    val index: Int,
+    val digest: String,
+    val compressedSizeBytes: Long,
+    val uncompressedSizeBytes: Long? = null,
+)
 
 /** A build step: the layer it created (none for metadata-only steps), when and the shortened command. */
 @Serializable
@@ -88,7 +95,8 @@ internal fun imageSummary(view: InspectViewData, withHistory: Boolean, withTags:
         created = view.created.ifEmpty { null },
         author = view.author,
         compressedSizeBytes = view.totalSizeBytes,
-        layers = view.layers.map { LayerSummary(it.index, it.digest.take(SHORT_DIGEST_LENGTH), it.sizeBytes) },
+        uncompressedSizeBytes = view.uncompressedSizeBytes,
+        layers = view.layers.map { LayerSummary(it.index, it.digest.take(SHORT_DIGEST_LENGTH), it.sizeBytes, it.uncompressedSizeBytes) },
         user = view.user?.ifEmpty { null } ?: "root",
         entrypoint = view.entrypoint,
         cmd = view.cmd,

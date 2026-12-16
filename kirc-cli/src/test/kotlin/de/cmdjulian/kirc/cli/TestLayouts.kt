@@ -7,6 +7,7 @@ import org.apache.commons.compress.archivers.tar.TarConstants
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.zip.GZIPOutputStream
 
 /** One entry of a test layer: a file, a directory, a symlink or a whiteout. */
 internal sealed interface TestEntry {
@@ -73,6 +74,9 @@ internal class TestImageBuilder {
     var tag: String = "v1"
     var history: List<String> = emptyList()
 
+    /** Stores the layers gzip compressed (`+gzip` media type) instead of as plain tars. */
+    var gzip: Boolean = false
+
     fun layer(block: TestLayerBuilder.() -> Unit) {
         layers += TestLayerBuilder().apply(block).entries.toList()
     }
@@ -113,8 +117,10 @@ internal fun writeTestLayout(layout: Path, block: TestImageBuilder.() -> Unit = 
         Files.write(layout.resolve("blobs/sha256/${digest.hex}"), bytes)
         return digest.toString()
     }
-    val layers = image.layers.map(::testTar).map { it to blob(it) }
-    val diffIds = layers.joinToString(",") { "\"${it.second}\"" }
+    val tars = image.layers.map(::testTar)
+    val diffIds = tars.joinToString(",") { "\"${Digest.of(it)}\"" }
+    val layers = tars.map { if (image.gzip) gzip(it) else it }.map { it to blob(it) }
+    val layerType = if (image.gzip) "application/vnd.oci.image.layer.v1.tar+gzip" else "application/vnd.oci.image.layer.v1.tar"
     val container = buildList {
         image.user?.let { add("\"User\":${json(it)}") }
         if (image.env.isNotEmpty()) add("\"Env\":[${image.env.joinToString(",", transform = ::json)}]")
@@ -131,7 +137,7 @@ internal fun writeTestLayout(layout: Path, block: TestImageBuilder.() -> Unit = 
         ).encodeToByteArray()
     val configDigest = blob(config)
     val layerDescriptors = layers.joinToString(",") { (bytes, digest) ->
-        """{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"$digest","size":${bytes.size}}"""
+        """{"mediaType":"$layerType","digest":"$digest","size":${bytes.size}}"""
     }
     val manifest = (
         """{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",""" +
@@ -147,6 +153,10 @@ internal fun writeTestLayout(layout: Path, block: TestImageBuilder.() -> Unit = 
     )
     return layout
 }
+
+/** [bytes] gzip compressed. */
+internal fun gzip(bytes: ByteArray): ByteArray =
+    ByteArrayOutputStream().also { out -> GZIPOutputStream(out).use { it.write(bytes) } }.toByteArray()
 
 private fun json(value: String): String = buildString {
     append('"')

@@ -33,6 +33,11 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         help = "List the OCI 1.1 referrers (signatures, SBOMs, attached artifacts) of the manifest as JSON",
     ).flag()
     private val noTags: Boolean by option("-n", "--no-tags", help = "Do not list repository tags").flag()
+    private val uncompressedSize: Boolean by option(
+        "--uncompressed-size",
+        help = "Estimate each layer's uncompressed size from a few bytes of its blob (gzip trailer, zstd header), " +
+            "without downloading layers; for the exact size use dive",
+    ).flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
     override fun help(context: Context): String = "Inspect low-level information about an image."
@@ -60,7 +65,17 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             effectiveJson -> InspectMode.SUMMARY
             else -> InspectMode.VIEW
         }
-        val request = InspectRequest(targetRaw, mode, platform.platforms.singleOrNull(), noTags, registryAccess(auth, tls))
+        if (uncompressedSize && mode != InspectMode.VIEW) {
+            throw UsageError("--uncompressed-size works with the default and --plain output only")
+        }
+        val request = InspectRequest(
+            targetRaw,
+            mode,
+            platform.platforms.singleOrNull(),
+            noTags,
+            registryAccess(auth, tls),
+            uncompressedSize = uncompressedSize,
+        )
         when (val result = usageErrors { inspectImage(request) }) {
             is InspectResult.Summary -> println(CliJson.encodeToString(InspectOutput.serializer(), result.output))
             is InspectResult.DigestOnly -> println(result.digest)

@@ -20,6 +20,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.file.Path
 
 /** Inspects the image of an OCI layout (`oci:`) or of the Docker daemon (`docker-daemon:`), which have no registry API. */
 internal suspend fun inspectLocal(target: ImageLocation, request: InspectRequest, selected: Platform?): InspectResult {
@@ -27,13 +29,19 @@ internal suspend fun inspectLocal(target: ImageLocation, request: InspectRequest
     return when (target) {
         is ImageLocation.OciDir -> {
             val source = target.selector?.let { ImageSource.ociLayout(target.path, it) } ?: ImageSource.ociLayout(target.path)
-            inspectSource(target.path.toString(), source, target.reference, request, selected)
+            val blobs = target.path.resolve("blobs")
+            inspectSource(target.path.toString(), source, target.reference, request, selected) { layer, offset, length ->
+                readFileRange(blobs.resolve(layer.digest.algorithm.toString()).resolve(layer.digest.hex), offset, length)
+            }
         }
 
         is ImageLocation.DockerDaemonLoc -> {
             // the daemon exports the image into a temporary archive, which the source owns and deletes on close
             val source = runInterruptible(Dispatchers.IO) { DockerDaemon.connect().use { it.source(target.reference) } }
-            source.use { inspectSource(target.reference.familiarString, it, target.reference, request, selected) }
+            // its layers are uncompressed tars, whose size is the blob size: nothing needs to be read
+            source.use {
+                inspectSource(target.reference.familiarString, it, target.reference, request, selected) { _, _, _ -> ByteArray(0) }
+            }
         }
 
         else -> throw InvalidRequestException("inspect supports registry images, archives, oci: layouts and docker-daemon: images")
@@ -46,6 +54,7 @@ private suspend fun inspectSource(
     reference: ImageReference?,
     request: InspectRequest,
     selected: Platform?,
+    readBlob: (layer: Descriptor, offset: Long, length: Int) -> ByteArray,
 ): InspectResult {
     val root = runInterruptible(Dispatchers.IO) { source.root() }
     val (filter, manifestDescriptor) = resolveImage(source, selected)
@@ -66,23 +75,30 @@ private suspend fun inspectSource(
     } else {
         null
     }
-    return InspectResult.View(
-        buildViewData(
-            repository = reference?.repositoryRef?.toString() ?: name,
-            reference = reference?.familiarString ?: name,
-            digest = root.digest.toString(),
-            selectedManifestDigest = manifestDescriptor.digest.toString(),
-            isIndex = index != null,
-            mediaType = root.mediaType,
-            platformSelection = if (selected != null) "selected via --platform" else "auto-selected",
-            manifest = manifest,
-            config = config,
-            repoTags = emptyList(),
-            platforms = index?.manifests.orEmpty().map(::archivePlatformRow),
-            annotations = index?.annotations.orEmpty() + manifest.annotations,
-            platform = config.platform,
-        ),
+    val view = buildViewData(
+        repository = reference?.repositoryRef?.toString() ?: name,
+        reference = reference?.familiarString ?: name,
+        digest = root.digest.toString(),
+        selectedManifestDigest = manifestDescriptor.digest.toString(),
+        isIndex = index != null,
+        mediaType = root.mediaType,
+        platformSelection = if (selected != null) "selected via --platform" else "auto-selected",
+        manifest = manifest,
+        config = config,
+        repoTags = emptyList(),
+        platforms = index?.manifests.orEmpty().map(::archivePlatformRow),
+        annotations = index?.annotations.orEmpty() + manifest.annotations,
+        platform = config.platform,
     )
+    return InspectResult.View(if (request.uncompressedSize) view.withUncompressedSizes(manifest.layers, readBlob) else view)
+}
+
+/** [length] bytes of [file] from [offset] (fewer at its end). */
+private fun readFileRange(file: Path, offset: Long, length: Int): ByteArray = RandomAccessFile(file.toFile(), "r").use { raf ->
+    raf.seek(offset)
+    val bytes = ByteArray(length)
+    val read = raf.read(bytes).coerceAtLeast(0)
+    bytes.copyOf(read)
 }
 
 /**

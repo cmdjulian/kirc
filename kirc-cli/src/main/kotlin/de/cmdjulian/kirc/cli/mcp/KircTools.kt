@@ -124,7 +124,8 @@ internal class KircTools(
                 reference (alpine:3.21, ghcr.io/org/app:v1, repo@sha256:...), archive path (.tar, .tar.gz, .tar.zst),
                 oci:<dir>[:tag] or docker-daemon:<name>. Mode 'summary' (default): platform and available platforms,
                 compressed size per layer and in total, user (root if unset), entrypoint, cmd, ports, env, labels,
-                base image, attestation kinds; history=true adds the build steps, tags=true the newest tags. 'digest':
+                base image, attestation kinds; history=true adds the build steps, tags=true the newest tags,
+                uncompressedSize=true the estimated unpacked sizes (exact sizes need dive, which downloads everything). 'digest':
                 the digest only. 'raw': manifest JSON. 'config': config JSON. 'referrers': OCI 1.1 referrers.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
@@ -133,6 +134,7 @@ internal class KircTools(
                 string("platform", "os/arch[/variant] of a multi-platform image (default: this machine's), e.g. linux/arm64")
                 boolean("history", "summary: include the build steps (Dockerfile commands)")
                 boolean("tags", "summary: include up to 30 of the repository's newest tags")
+                boolean("uncompressedSize", "summary: estimate the unpacked size of each layer from a few bytes of it (no layer download)")
                 registryOptions()
             },
             annotations = readOnlyAnnotations("Inspect an image"),
@@ -148,13 +150,15 @@ internal class KircTools(
             noTags = !withTags,
             access = args.access(),
             light = true,
+            uncompressedSize = args.boolean("uncompressedSize"),
         )
         when (val result = inspectImage(request)) {
             is InspectResult.View -> {
                 val summary = imageSummary(result.data, args.boolean("history"), withTags)
                 ToolOutcome(
                     "${summary.reference}@${summary.digest} (${summary.platform}, ${summary.layers.size} layers, " +
-                        "${summary.compressedSizeBytes} bytes compressed, user ${summary.user})",
+                        "${summary.compressedSizeBytes} bytes compressed" +
+                        summary.uncompressedSizeBytes?.let { ", ~$it bytes uncompressed" }.orEmpty() + ", user ${summary.user})",
                     summary.toJson(),
                 )
             }
