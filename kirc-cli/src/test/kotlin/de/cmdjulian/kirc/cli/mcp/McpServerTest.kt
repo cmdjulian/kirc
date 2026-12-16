@@ -2,7 +2,7 @@ package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.EndlessFifo
 import de.cmdjulian.kirc.cli.MiniRegistry
-import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.cli.writeTestLayout
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -26,13 +26,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import java.io.ByteArrayOutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -546,45 +543,6 @@ class McpServerTest {
     }
 
     private companion object {
-        /** An OCI layout with one single-layer image; returns its directory. */
-        fun writeLayout(layout: Path): Path {
-            Files.createDirectories(layout.resolve("blobs/sha256"))
-            fun blob(bytes: ByteArray): String {
-                val digest = Digest.of(bytes)
-                Files.write(layout.resolve("blobs/sha256/${digest.hex}"), bytes)
-                return digest.toString()
-            }
-            val layer = tar("hello.txt", "hello".encodeToByteArray())
-            val layerDigest = blob(layer)
-            val config = """{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":["$layerDigest"]},"config":{}}"""
-                .encodeToByteArray()
-            val configDigest = blob(config)
-            val manifest = (
-                """{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json",""" +
-                    """"config":{"mediaType":"application/vnd.oci.image.config.v1+json",""" +
-                    """"digest":"$configDigest","size":${config.size}},""" +
-                    """"layers":[{"mediaType":"application/vnd.oci.image.layer.v1.tar","digest":"$layerDigest","size":${layer.size}}]}"""
-                ).encodeToByteArray()
-            val manifestDigest = blob(manifest)
-            Files.writeString(layout.resolve("oci-layout"), """{"imageLayoutVersion":"1.0.0"}""")
-            Files.writeString(
-                layout.resolve("index.json"),
-                """{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json",""" +
-                    """"digest":"$manifestDigest","size":${manifest.size},"annotations":{"org.opencontainers.image.ref.name":"v1"}}]}""",
-            )
-            return layout
-        }
-
-        fun tar(name: String, content: ByteArray): ByteArray {
-            val out = ByteArrayOutputStream()
-            TarArchiveOutputStream(out).use { tar ->
-                val entry = TarArchiveEntry(name)
-                entry.size = content.size.toLong()
-                tar.putArchiveEntry(entry)
-                tar.write(content)
-                tar.closeArchiveEntry()
-            }
-            return out.toByteArray()
-        }
+        fun writeLayout(layout: Path): Path = writeTestLayout(layout)
     }
 }

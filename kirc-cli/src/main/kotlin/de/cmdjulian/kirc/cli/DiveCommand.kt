@@ -179,7 +179,8 @@ internal fun ciSummaryLines(analysis: DiveAnalysis): List<String> = buildList {
     }
 }
 
-private fun deleteRecursively(root: Path) {
+/** Deletes [root] and everything below it, if it exists. */
+internal fun deleteRecursively(root: Path) {
     if (!Files.exists(root)) return
     Files.walk(root).use { paths ->
         paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }

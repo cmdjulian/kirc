@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.cli.DirImageSink
 import de.cmdjulian.kirc.cli.DirImageSource
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.STDIN_STDOUT_PATH
+import de.cmdjulian.kirc.cli.deleteRecursively
 import de.cmdjulian.kirc.cli.isOnePassPath
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
@@ -27,7 +28,9 @@ import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Tag
+import java.io.IOException
 import java.io.OutputStream
+import java.io.UncheckedIOException
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -125,9 +128,24 @@ internal class CopyOperation(
         return PreparedCopy(request, src, dest, filter, resolveArchiveFormat(request, dest))
     }
 
-    /** Runs the [prepared] copy, reporting each transfer to [progress]. */
-    suspend fun run(prepared: PreparedCopy, progress: OperationProgress = OperationProgress.None): CopyOutput =
-        Copy(prepared, progress).run()
+    /**
+     * Runs the [prepared] copy, reporting each transfer to [progress]. An OCI layout or `dir:` destination that did not
+     * exist before is deleted again when the copy fails or is cancelled.
+     */
+    suspend fun run(prepared: PreparedCopy, progress: OperationProgress = OperationProgress.None): CopyOutput {
+        // a layout this copy creates is removed again if the copy fails or is cancelled, so no half-written layout remains
+        val created = when (val dest = prepared.dest) {
+            is ImageLocation.OciDir -> dest.path
+            is ImageLocation.DirLoc -> dest.path
+            else -> null
+        }?.takeUnless(Files::exists)
+        var completed = false
+        try {
+            return Copy(prepared, progress).run().also { completed = true }
+        } finally {
+            if (!completed && created != null) deleteQuietly(created)
+        }
+    }
 
     /**
      * The receipt of a dry run with what the copy would move: the source's manifests (filtered by platform like the
@@ -532,4 +550,15 @@ private class NamedSink(private val delegate: ImageSink, private val tag: Tag?, 
         name ?: if (tag != null) ImageReference(reference.registry, reference.repository, tag) else reference,
         root,
     )
+}
+
+/** Deletes [path] recursively; a failure to clean up must not hide the failure of the copy. */
+private fun deleteQuietly(path: Path) {
+    try {
+        deleteRecursively(path)
+    } catch (_: IOException) {
+        // best effort: the copy's own failure is what the caller sees
+    } catch (_: UncheckedIOException) {
+        // Files.walk wraps I/O failures while iterating
+    }
 }
