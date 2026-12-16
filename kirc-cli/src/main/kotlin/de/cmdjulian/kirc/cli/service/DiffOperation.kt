@@ -22,6 +22,7 @@ import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.readLayerTar
 import de.cmdjulian.kirc.cli.requireContainerImage
 import de.cmdjulian.kirc.cli.resolveImage
+import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.summarizeFiles
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
@@ -37,11 +38,9 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.InputStream
@@ -212,7 +211,7 @@ private class DiffSession(
 
     private fun <T : AutoCloseable> keep(resource: T): T = resource.also(resources::add)
 
-    private suspend fun registryClient(): SuspendingRegistryClient = client ?: run {
+    private fun registryClient(): SuspendingRegistryClient = client ?: run {
         val registries = listOf(request.imageA, request.imageB)
             .mapNotNull { (runCatching { parseImageLocation(it) }.getOrNull() as? ImageLocation.RegistryRefLoc)?.reference?.registry }
             .distinct()
@@ -250,7 +249,7 @@ private class DiffSession(
 
     private suspend fun openSource(name: String, source: ImageSource, reference: ImageReference?): DiffSide {
         val (filter, manifestDescriptor) = resolveImage(source, selected)
-        val manifest = ImageManifest.parse(runInterruptible(Dispatchers.IO) { source.manifest(manifestDescriptor) })
+        val manifest = ImageManifest.parse(runInterruptibly { source.manifest(manifestDescriptor) })
         requireContainerImage(name, manifest)
         var configBytes: ByteArray? = null
         copyBlobs(source, reference, filter, setOf(manifest.config.digest)) { _, input -> configBytes = input.readBytes() }

@@ -54,6 +54,7 @@ internal sealed interface SignedContent {
  * Everything found about one signature or attestation, before verification: what was signed, the Fulcio [certificate]
  * (keyless), the transparency log entries and the RFC 3161 timestamps (DER).
  */
+@Suppress("LongParameterList") // the parts of a signature, one property each
 internal class SignatureMaterial(
     val kind: SignatureKind,
     val source: SignatureSource,
@@ -183,7 +184,7 @@ internal fun bundleMaterial(blob: ByteArray, artifact: String): SignatureMateria
                 throw SigstoreException("unsupported message digest ${digest?.string("algorithm")}")
             }
             SignedContent.MessageDigest(
-                base64(digest.string("digest") ?: "", "message digest"),
+                base64(digest.string("digest").orEmpty(), "message digest"),
                 base64(
                     messageSignature.string("signature") ?: throw SigstoreException("message signature without a signature"),
                     "signature",
@@ -209,9 +210,9 @@ private fun bundleEntry(entry: JsonObject): TlogEntry {
         InclusionProof(
             logIndex = proof.long("logIndex") ?: throw SigstoreException("inclusion proof without a logIndex"),
             treeSize = proof.long("treeSize") ?: throw SigstoreException("inclusion proof without a treeSize"),
-            rootHash = base64(proof.string("rootHash") ?: "", "inclusion proof root hash"),
+            rootHash = base64(proof.string("rootHash").orEmpty(), "inclusion proof root hash"),
             hashes = (proof["hashes"] as? JsonArray).orEmpty().map {
-                base64((it as? JsonPrimitive)?.content ?: "", "inclusion proof hash")
+                base64((it as? JsonPrimitive)?.content.orEmpty(), "inclusion proof hash")
             },
             checkpoint = proof.obj("checkpoint")?.string("envelope"),
         )

@@ -51,6 +51,7 @@ internal fun verifyTimestamp(token: ByteArray, signature: ByteArray, root: Trust
 }
 
 /** The parts of a CMS SignedData timestamp token that verification needs. */
+@Suppress("LongParameterList") // the parts of a timestamp token, one property each
 private class TimestampToken(
     val tstInfo: ByteArray,
     val certificates: List<X509Certificate>,

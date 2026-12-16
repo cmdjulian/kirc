@@ -13,6 +13,7 @@ import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
 
 /** The largest signature, attestation or bundle blob read (an SBOM attestation can be large). */
 internal const val MAX_SIGNATURE_BLOB_SIZE: Long = 64L * 1024 * 1024
@@ -47,14 +48,16 @@ internal fun verifyImage(
     return VerifyReport.of("$repository@$digest", signatures.map { it.second }, attestations.map { it.second }, policy.isPinned)
 }
 
-/** [verifyImage] on [client]'s blocking client, run on [Dispatchers.IO]. */
+/** [verifyImage] on [client]'s blocking client, run on [context] (default [Dispatchers.IO]). */
+@Suppress("LongParameterList") // the blocking variant's parameters and the dispatcher
 internal suspend fun verifyImage(
     client: SuspendingRegistryClient,
     repository: RepositoryRef,
     digest: Digest,
     policy: VerificationPolicy = VerificationPolicy.discover(),
     trustedRoot: TrustedRoot = TrustedRoot.embedded(),
-): VerifyReport = withContext(Dispatchers.IO) { verifyImage(client.blocking, repository, digest, policy, trustedRoot) }
+    context: CoroutineContext = Dispatchers.IO,
+): VerifyReport = withContext(context) { verifyImage(client.blocking, repository, digest, policy, trustedRoot) }
 
 /** A discovered signature or attestation: its material, or why it could not be read. */
 internal sealed interface Found {

@@ -35,6 +35,7 @@ internal fun generateSbom(layers: List<LayerSource>, source: String, limits: Sbo
 }
 
 /** Caps of [generateSbom]. */
+@Suppress("LongParameterList") // one cap per property
 internal class SbomGenerationLimits(
     /** The largest text database or metadata file read (apk, dpkg, os-release, package.json, METADATA). */
     val maxTextFileBytes: Int = 64 shl 20,

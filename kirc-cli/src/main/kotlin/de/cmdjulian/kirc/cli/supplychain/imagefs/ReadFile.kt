@@ -74,6 +74,7 @@ internal sealed interface ReadFileResult {
     val layersOpened: Int
 
     /** The file's content, capped at the requested `maxBytes`. */
+    @Suppress("LongParameterList") // the content and where it was found, one property each
     class Found(
         override val path: String,
         /** The absolute path the content was read from, after following symlinks and hard links. */
@@ -178,6 +179,7 @@ private fun readFromLayer(layers: List<LayerSource>, index: Int, requested: Stri
         ?: ReadFileResult.NotFound(requested, "not in this layer", opened)
 }
 
+@Suppress("LongParameterList") // the layer, the link and the read caps
 private fun readHardLinkTarget(
     source: LayerSource,
     index: Int,
@@ -198,6 +200,7 @@ private fun readHardLinkTarget(
     return result ?: ReadFileResult.NotFound(requested, "hard link target /$linkTarget is missing from its layer", opened)
 }
 
+@Suppress("LongParameterList") // the entry, its content and where it was found
 private fun found(
     requested: String,
     entry: LayerEntry,

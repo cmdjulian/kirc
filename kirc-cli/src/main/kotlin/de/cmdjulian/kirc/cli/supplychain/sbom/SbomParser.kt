@@ -152,6 +152,7 @@ private fun cycloneDxLocation(component: JsonObject): String? = component.array(
 }?.str("value")?.let { if (it.startsWith("/")) it else "/$it" }
 
 /** A package from an SBOM entry: the type, namespace and distro details come from the purl when there is one. */
+@Suppress("LongParameterList") // the fields of an SBOM package entry
 private fun packageFrom(
     name: String,
     version: String?,

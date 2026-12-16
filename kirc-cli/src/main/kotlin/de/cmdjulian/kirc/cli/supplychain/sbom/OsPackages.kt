@@ -88,12 +88,12 @@ internal fun parseDpkgStatus(text: String, location: String): List<SbomPackage> 
 /** The paragraphs of a Debian control file as lower-cased field name to the field's first line. */
 private fun debianParagraphs(text: String): List<Map<String, String>> {
     val paragraphs = ArrayList<Map<String, String>>()
-    var current = HashMap<String, String>()
+    val current = HashMap<String, String>()
     for (line in text.lineSequence()) {
         when {
             line.isBlank() -> {
-                if (current.isNotEmpty()) paragraphs += current
-                current = HashMap()
+                if (current.isNotEmpty()) paragraphs += HashMap(current)
+                current.clear()
             }
 
             // continuation lines (descriptions, conffiles) are not needed

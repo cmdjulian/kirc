@@ -1,12 +1,11 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.InspectViewData
+import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.model.Descriptor
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -54,7 +53,7 @@ internal suspend fun InspectViewData.withUncompressedSizes(
     val sizes = layers.map { layer ->
         async {
             permits.withPermit {
-                runInterruptible(Dispatchers.IO) {
+                runInterruptibly {
                     estimateUncompressedSize(
                         layer,
                         tail = { length -> read(layer, (layer.size - length).coerceAtLeast(0), length) },

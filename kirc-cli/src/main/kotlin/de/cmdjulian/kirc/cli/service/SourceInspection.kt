@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli.service
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.buildInspectOutput
 import de.cmdjulian.kirc.cli.resolveImage
+import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.image.ImageSink
@@ -16,8 +17,6 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Manifest
 import de.cmdjulian.kirc.model.Platform
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runInterruptible
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
@@ -37,7 +36,7 @@ internal suspend fun inspectLocal(target: ImageLocation, request: InspectRequest
 
         is ImageLocation.DockerDaemonLoc -> {
             // the daemon exports the image into a temporary archive, which the source owns and deletes on close
-            val source = runInterruptible(Dispatchers.IO) { DockerDaemon.connect().use { it.source(target.reference) } }
+            val source = runInterruptibly { DockerDaemon.connect().use { it.source(target.reference) } }
             // its layers are uncompressed tars, whose size is the blob size: nothing needs to be read
             source.use {
                 inspectSource(target.reference.familiarString, it, target.reference, request, selected) { _, _, _ -> ByteArray(0) }
@@ -48,6 +47,7 @@ internal suspend fun inspectLocal(target: ImageLocation, request: InspectRequest
     }
 }
 
+@Suppress("LongParameterList") // the image, the request and how to read a blob range for the size estimate
 private suspend fun inspectSource(
     name: String,
     source: ImageSource,
@@ -56,14 +56,14 @@ private suspend fun inspectSource(
     selected: Platform?,
     readBlob: (layer: Descriptor, offset: Long, length: Int) -> ByteArray,
 ): InspectResult {
-    val root = runInterruptible(Dispatchers.IO) { source.root() }
+    val root = runInterruptibly { source.root() }
     val (filter, manifestDescriptor) = resolveImage(source, selected)
     if (request.mode == InspectMode.DIGEST) return InspectResult.DigestOnly(root.digest.toString())
     if (request.mode == InspectMode.RAW) {
         val descriptor = if (selected != null) manifestDescriptor else root
-        return InspectResult.RawManifest(runInterruptible(Dispatchers.IO) { source.manifest(descriptor) }.decodeToString())
+        return InspectResult.RawManifest(runInterruptibly { source.manifest(descriptor) }.decodeToString())
     }
-    val manifest = ImageManifest.parse(runInterruptible(Dispatchers.IO) { source.manifest(manifestDescriptor) })
+    val manifest = ImageManifest.parse(runInterruptibly { source.manifest(manifestDescriptor) })
     val configBytes = readConfig(source, reference, filter, manifest.config.digest)
     if (request.mode == InspectMode.CONFIG) return InspectResult.RawConfig(configBytes.decodeToString())
     val config = ImageConfig.parse(configBytes)
@@ -71,7 +71,7 @@ private suspend fun inspectSource(
         return InspectResult.Summary(buildInspectOutput(name, root.digest, manifest, config, emptyList()))
     }
     val index = if (root.digest != manifestDescriptor.digest) {
-        Manifest.parse(runInterruptible(Dispatchers.IO) { source.manifest(root) }, root.mediaType) as? ImageIndex
+        Manifest.parse(runInterruptibly { source.manifest(root) }, root.mediaType) as? ImageIndex
     } else {
         null
     }

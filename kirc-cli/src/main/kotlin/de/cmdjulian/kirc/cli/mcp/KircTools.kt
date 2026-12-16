@@ -591,5 +591,3 @@ internal fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title,
 
 private fun writeAnnotations(title: String, idempotent: Boolean) =
     ToolAnnotations(title = title, readOnlyHint = false, destructiveHint = true, idempotentHint = idempotent, openWorldHint = true)
-
-private val InspectMode.id: String get() = name.lowercase()

@@ -49,7 +49,7 @@ internal fun parseRpmHeader(blob: ByteArray, location: String): SbomPackage? {
     val version = header.string(RPMTAG_VERSION)
     val release = header.string(RPMTAG_RELEASE)
     val epoch = header.int(RPMTAG_EPOCH)
-    val full = version?.let { v -> (epoch?.let { "$it:" } ?: "") + v + (release?.let { "-$it" } ?: "") }
+    val full = version?.let { v -> epoch?.let { "$it:" }.orEmpty() + v + release?.let { "-$it" }.orEmpty() }
     val sourceRpm = header.string(RPMTAG_SOURCERPM)?.removeSuffix(".src.rpm")?.removeSuffix(".nosrc.rpm")
     // name-version-release: the name is all but the last two dash-separated parts
     val sourceName = sourceRpm?.split('-')?.takeIf { it.size >= 3 }?.dropLast(2)?.joinToString("-")
