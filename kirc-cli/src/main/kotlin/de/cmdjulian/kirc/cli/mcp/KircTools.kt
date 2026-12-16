@@ -94,6 +94,7 @@ internal class KircTools(
         inspectTool(),
         listTool(),
         diveTool(),
+        diffTool(),
         copyTool(),
         syncTool(),
         tagTool(),
@@ -543,7 +544,7 @@ private fun JsonObjectBuilder.putCapped(key: String, names: List<String>, max: I
 /** How many tag or repository names the list tool returns by default. */
 private const val DEFAULT_LIST_RESULTS = 100
 
-private fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject =
+internal fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject =
     McpOutputJson.encodeToJsonElement(serializer, value) as JsonObject
 
 /** The inspect modes the tool offers; 'summary' is the compact view, not the Skopeo-compatible one of `kirc inspect --json`. */
@@ -556,7 +557,7 @@ private val INSPECT_MODES: Map<String, InspectMode> = linkedMapOf(
 )
 
 /** The registry options of a tool that talks to one registry: `insecure` and `authfile`. */
-private fun SchemaBuilder.registryOptions() {
+internal fun SchemaBuilder.registryOptions() {
     boolean("insecure", "Allow plain HTTP and skip TLS verification for the registry")
     string("authfile", "Docker config file with credentials (default: the Docker config and its credential helpers)")
 }
@@ -568,11 +569,11 @@ private fun SchemaBuilder.transferOptions() {
     string("authfile", "Docker config file with credentials (default: the Docker config and its credential helpers)")
 }
 
-private fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = readablePath("authfile"))
+internal fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = readablePath("authfile"))
 
-private fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"))
+internal fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"))
 
-private fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
+internal fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
 
 private fun writeAnnotations(title: String, idempotent: Boolean) =
     ToolAnnotations(title = title, readOnlyHint = false, destructiveHint = true, idempotentHint = idempotent, openWorldHint = true)

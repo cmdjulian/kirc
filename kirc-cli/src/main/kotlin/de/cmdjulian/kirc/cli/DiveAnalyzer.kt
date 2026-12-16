@@ -39,6 +39,7 @@ import java.nio.file.Path
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -61,6 +62,8 @@ internal data class TarFileEntry(
     val gid: Long,
     val isSymlink: Boolean = false,
     val linkName: String? = null,
+    /** The modification time in seconds since the epoch (0 if the tar entry has none). */
+    val mtime: Long = 0L,
 )
 
 /** Node in a layer's filesystem tree snapshot. */
@@ -347,6 +350,7 @@ internal fun readTarEntries(
                 gid = entry.longGroupId,
                 isSymlink = isSymlink,
                 linkName = linkName,
+                mtime = entry.lastModifiedTime?.to(TimeUnit.SECONDS) ?: 0L,
             )
         }
     }
@@ -662,7 +666,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 }
 
 /** The command shown for layer [index]: from the config history, or a note for a foreign layer, which is never downloaded. */
-private fun layerCommand(layer: Descriptor, nonEmptyCommands: List<String>, index: Int): String = when {
+internal fun layerCommand(layer: Descriptor, nonEmptyCommands: List<String>, index: Int): String = when {
     MediaTypes.isNonDistributable(layer.mediaType) -> FOREIGN_LAYER_COMMAND
     else -> nonEmptyCommands.getOrNull(index) ?: "(layer $index)"
 }
@@ -800,10 +804,7 @@ private fun variantOf(config: ImageConfig, manifestDesc: Descriptor): String? = 
 @Suppress("TooGenericExceptionCaught") // any failure, also an interrupt, aborts the stream and is rethrown
 private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): List<TarFileEntry> {
     val entries = try {
-        val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
-            override fun close() = Unit
-        }
-        decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+        readLayerTar(raw, limits)
     } catch (e: Throwable) {
         raw.abort()
         throw e
@@ -811,6 +812,38 @@ private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): Lis
     // reads the rest of the layer and verifies it
     raw.close()
     return entries
+}
+
+/**
+ * The entries of the layer tar [raw] (plain, gzip or zstd), charged against [limits]. [raw] is left open (the caller
+ * closes and verifies it); the rest of the decompressed stream after the end-of-archive marker is not read.
+ */
+internal fun readLayerTar(raw: InputStream, limits: DiveLimits): List<TarFileEntry> {
+    val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
+        override fun close() = Unit
+    }
+    return decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+}
+
+/**
+ * The final filesystem of an image whose layers hold [layers] (base first): every path that exists after all layers
+ * were applied with their whiteouts and opaque directories, sorted by path. The directory holding a whiteout exists
+ * (as on an overlay filesystem), also when the layer does not list it and nothing else is left in it.
+ */
+internal fun finalFilesystem(layers: List<List<TarFileEntry>>): TreeMap<String, TarFileEntry> {
+    val files = TreeMap<String, TarFileEntry>()
+    for ((index, entries) in layers.withIndex()) {
+        applyLayer(LayerInput(index, "", 0L, "", entries), files, stats = null)
+        for (entry in entries) {
+            if (!entry.name.startsWith(".wh.")) continue
+            var parent = entry.path.substringBeforeLast('/', "")
+            while (parent.isNotEmpty() && parent !in files) {
+                files[parent] = TarFileEntry(parent, parent.substringAfterLast('/'), isDir = true, 0L, 0b111_101_101, 0L, 0L)
+                parent = parent.substringBeforeLast('/', "")
+            }
+        }
+    }
+    return files
 }
 
 /** Accumulates wasted-space statistics while layers are applied in order. */

@@ -37,6 +37,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         val commands = listOf(
             CopyCommand(),
             DeleteCommand(),
+            DiffCommand(),
             DiveCommand(),
             InspectCommand(),
             LsCommand(),
@@ -66,6 +67,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         ```
         Examples:
           kirc dive postgres:17                   Explore layers & wasted space interactively
+          kirc diff alpine:3.20 alpine:3.21       Compare config, layers, history & files
           kirc inspect alpine:3.21                Manifest tree, layer waterfall & attestations
           kirc ls library/alpine --wide           Tags, platforms, sizes & metadata
           kirc copy nginx:1.27 nginx.tar.gz       Export image to compressed archive

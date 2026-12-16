@@ -147,23 +147,23 @@ private class DiveLoader(private val request: DiveRequest) {
             analyzeImageSource(name, img.source(), img.reference, selected, parallelism, limits)
         }
     }
+}
 
-    /**
-     * Runs the blocking [open] (spooling a `docker save` stream or a piped archive) on a virtual thread that a cancel
-     * (Ctrl+C, SIGTERM, an MCP cancellation) interrupts, so the spool is deleted at once. A result that a cancel
-     * discards is closed.
-     */
-    private suspend fun <T : AutoCloseable> openInterruptibly(threadName: String, open: () -> T): T {
-        val opened = AtomicReference<T>()
-        return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(threadName, 0).factory())
-            .asCoroutineDispatcher()
-            .use { virtualDispatcher ->
-                try {
-                    runInterruptibly(virtualDispatcher) { open().also(opened::set) }
-                } catch (e: Throwable) {
-                    opened.get()?.close()
-                    throw e
-                }
+/**
+ * Runs the blocking [open] (spooling a `docker save` stream or a piped archive) on a virtual thread that a cancel
+ * (Ctrl+C, SIGTERM, an MCP cancellation) interrupts, so the spool is deleted at once. A result that a cancel
+ * discards is closed.
+ */
+internal suspend fun <T : AutoCloseable> openInterruptibly(threadName: String, open: () -> T): T {
+    val opened = AtomicReference<T>()
+    return Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name(threadName, 0).factory())
+        .asCoroutineDispatcher()
+        .use { virtualDispatcher ->
+            try {
+                runInterruptibly(virtualDispatcher) { open().also(opened::set) }
+            } catch (e: Throwable) {
+                opened.get()?.close()
+                throw e
             }
-    }
+        }
 }
