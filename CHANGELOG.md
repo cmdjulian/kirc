@@ -24,7 +24,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `index_create`, with JSON Schemas, read-only/destructive annotations, structured results equal to the `--json`
   receipts, progress notifications, cancellation and structured error results. `--read-only` exposes only the
   read-only tools. Credentials come from the Docker config and credential helpers; there are no login tools. stdout
-  carries only JSON-RPC, logs go to stderr
+  carries only JSON-RPC, logs go to stderr. The tools answer compactly: `inspect` returns a summary (platforms,
+  compressed sizes, user, entrypoint, env, labels, base image, attestation kinds; history, tags and size estimates on
+  request), `list` caps the names it returns, `dive` shortens commands and returns the largest wasted paths, and
+  `copy` dry runs report the manifests, blobs and bytes they would move without downloading a blob
+- `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff: metadata (config), layers (shared, only in A or
+  B), history and the files of the final filesystems (added, removed, modified, with size changes). On a terminal it
+  opens an explorer like `dive` (summary and layers on the left, the merged file tree on the right, filters for
+  added/removed/modified, search); without one it prints a report, `--json` the full result. Metadata, layers and
+  history read only manifests and configs; `--type files` downloads each layer once, also when both images share it.
+  Also an MCP tool (`diff`), which leaves files out unless asked
+- `kirc inspect --uncompressed-size` estimates each layer's unpacked size from a few bytes of it (the gzip ISIZE
+  trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
+  stay unknown
+- `kirc inspect` reads OCI layouts (`oci:`) and the Docker daemon (`docker-daemon:`), not only registries and archives
+- `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
+  names the version tags of `latest`
 
 ### Changed
 
@@ -74,6 +89,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Images whose index entry names the config media type as `artifactType` (Chainguard's `cgr.dev` images) resolve as
+  images; they used to be skipped as artifacts ("available: none")
+- `kirc dive` reports layer sizes uncompressed, like dive (the files each layer adds), and the compressed blob sizes
+  separately (`compressedSizeBytes`); it used to mix compressed layer sizes with an uncompressed total
+- `kirc ls nginx` lists the tags of Docker Hub's `library/nginx`; a single name used to be taken as a registry host.
+  Listing Docker Hub's repositories explains that it has no catalog API instead of failing with a raw 400
+- A `kirc copy` that fails or is cancelled removes the OCI layout or `dir:` it created instead of leaving it half written
+- `kirc --help` lists the commands alphabetically
 - `kirc copy`, `inspect` and `dive` recognise `app.tar.zstd` and `app.tzst` as zstd archives; they used to be parsed as
   Docker Hub references (`library/app.tar.zstd`) and failed with 401
 - `kirc copy` accepts the documented `docker-archive:` and `oci-archive:` transports (including `-`) as `archive:`
