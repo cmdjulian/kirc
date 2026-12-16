@@ -1,0 +1,152 @@
+{
+ "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+ "bomFormat": "CycloneDX",
+ "specVersion": "1.6",
+ "serialNumber": "urn:uuid:1b957f58-02ca-483c-a3a1-c17b5f508d0a",
+ "version": 1,
+ "metadata": {
+  "timestamp": "2026-12-01T10:23:02Z",
+  "tools": [
+   {
+    "vendor": "CycloneDX",
+    "name": "cyclonedx-gomod",
+    "version": "v1.12.0",
+    "externalReferences": [
+     {
+      "url": "https://github.com/CycloneDX/cyclonedx-gomod",
+      "type": "vcs"
+     },
+     {
+      "url": "https://cyclonedx.org",
+      "type": "website"
+     }
+    ]
+   }
+  ],
+  "component": {
+   "bom-ref": "pkg:golang/github.com/aquasecurity/trivy@v0.77.0?type=module",
+   "type": "application",
+   "name": "github.com/aquasecurity/trivy",
+   "version": "v0.77.0",
+   "purl": "pkg:golang/github.com/aquasecurity/trivy@v0.77.0?goarch=amd64&goos=linux&type=module",
+   "externalReferences": [
+    {
+     "url": "https://github.com/aquasecurity/trivy",
+     "type": "vcs"
+    }
+   ],
+   "evidence": {
+    "licenses": [
+     {
+      "license": {
+       "id": "Apache-2.0"
+      }
+     }
+    ]
+   }
+  }
+ },
+ "components": [
+  {
+   "bom-ref": "pkg:golang/buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go@v1.36.11-20250718181942-e35f9b667443.1?type=module",
+   "type": "library",
+   "name": "buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go",
+   "version": "v1.36.11-20250718181942-e35f9b667443.1",
+   "scope": "required",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "cd0f42ddee85b70499505b8a0107e920a18593966e4681ade60df9062c79e6c2"
+    }
+   ],
+   "purl": "pkg:golang/buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go@v1.36.11-20250718181942-e35f9b667443.1?goarch=amd64&goos=linux&type=module",
+   "evidence": {
+    "licenses": [
+     {
+      "license": {
+       "id": "Apache-2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "bom-ref": "pkg:golang/buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go@v1.36.11-20250109164928-1da0de137947.1?type=module",
+   "type": "library",
+   "name": "buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go",
+   "version": "v1.36.11-20250109164928-1da0de137947.1",
+   "scope": "required",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "1f0cf30914b866b126d7efabcd20f11e73b40ce8e24f56fc23fdb87bc6b87b16"
+    }
+   ],
+   "purl": "pkg:golang/buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go@v1.36.11-20250109164928-1da0de137947.1?goarch=amd64&goos=linux&type=module",
+   "evidence": {
+    "licenses": [
+     {
+      "license": {
+       "id": "Apache-2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "bom-ref": "pkg:golang/buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.11-20260415201107-50325440f8f2.1?type=module",
+   "type": "library",
+   "name": "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go",
+   "version": "v1.36.11-20260415201107-50325440f8f2.1",
+   "scope": "required",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "b3a873097b4d0ff2027463d330693b0befc1165af6260e46c87d0d29fe171978"
+    }
+   ],
+   "purl": "pkg:golang/buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.11-20260415201107-50325440f8f2.1?goarch=amd64&goos=linux&type=module",
+   "evidence": {
+    "licenses": [
+     {
+      "license": {
+       "id": "Apache-2.0"
+      }
+     }
+    ]
+   }
+  },
+  {
+   "bom-ref": "pkg:golang/buf.build/gen/go/bufbuild/registry/connectrpc/go@v1.20.0-20260507063250-43b0c5a6cd08.1?type=module",
+   "type": "library",
+   "name": "buf.build/gen/go/bufbuild/registry/connectrpc/go",
+   "version": "v1.20.0-20260507063250-43b0c5a6cd08.1",
+   "scope": "required",
+   "hashes": [
+    {
+     "alg": "SHA-256",
+     "content": "7fca5ae22cb506cfa1435e9fde3836dab57f4ad0ca2118f5acd3565f9acbc19f"
+    }
+   ],
+   "purl": "pkg:golang/buf.build/gen/go/bufbuild/registry/connectrpc/go@v1.20.0-20260507063250-43b0c5a6cd08.1?goarch=amd64&goos=linux&type=module",
+   "evidence": {
+    "licenses": [
+     {
+      "license": {
+       "id": "Apache-2.0"
+      }
+     }
+    ]
+   }
+  }
+ ],
+ "dependencies": [
+  {
+   "ref": "pkg:golang/github.com/aquasecurity/trivy@v0.77.0?type=module",
+   "dependsOn": [
+    "pkg:golang/github.com/Azure/azure-sdk-for-go/sdk/azcore@v1.24.0?type=module",
+    "pkg:golang/github.com/Azure/azure-sdk-for-go/sdk/azidentity@v1.15.0?type=module"
+   ]
+  }
+ ]
+}
