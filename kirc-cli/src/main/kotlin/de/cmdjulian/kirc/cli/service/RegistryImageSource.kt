@@ -4,9 +4,7 @@ import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.ImageSource
-import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.Descriptor
-import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import java.io.InputStream
@@ -15,17 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The image [reference] of a registry as an [ImageSource], so code written against sources (OCI layouts, archives,
- * the Docker daemon) reads registry images too. Manifests are fetched on demand and blobs streamed lazily: a sink that
- * already holds a blob, or only wants some, reads nothing else. With a [cache], blobs are read through it (see
- * [BlobCache.open]); [isCached] tells which ones it served.
+ * the Docker daemon) reads registry images too. Manifests are fetched on demand and blobs streamed lazily (through the
+ * client's blob cache, if it has one): a sink that already holds a blob, or only wants some, reads nothing else.
  */
-internal class RegistryImageSource(
-    private val client: RegistryClient,
-    private val reference: ImageReference,
-    private val cache: CacheUse? = null,
-) : ImageSource {
-    private val cached = ConcurrentHashMap.newKeySet<Digest>()
-
+internal class RegistryImageSource(private val client: RegistryClient, private val reference: ImageReference) : ImageSource {
     private val rootResponse: ManifestResponse by lazy { client.manifest(reference) }
 
     private val root: Descriptor by lazy {
@@ -41,24 +32,8 @@ internal class RegistryImageSource(
         return client.manifest(reference.withDigest(descriptor.digest)).bytes()
     }
 
-    override fun blob(descriptor: Descriptor): BlobSource = BlobSource.of({ open(descriptor) }, descriptor.size, descriptor.digest)
-
-    private fun open(descriptor: Descriptor): InputStream {
-        val download = { client.blob(reference.repositoryRef, descriptor.digest) }
-        val cache = cache ?: return download()
-        return cache.open(descriptor, download).also { if (it is CachedBlobStream) cached += descriptor.digest }
-    }
-
-    /** Whether blob [digest] was read from the cache, not downloaded. */
-    fun isCached(digest: Digest): Boolean = digest in cached
-
-    /** The progress events of a transfer from this source for [progress], blobs read from the cache marked as cached. */
-    fun progressTo(progress: OperationProgress): (ProgressEvent) -> Unit = { event ->
-        val update = LayerProgress.of(event)
-        progress.layer(
-            if (event.kind == ProgressEvent.Kind.COMPLETED && isCached(event.descriptor.digest)) update.copy(cached = true) else update,
-        )
-    }
+    override fun blob(descriptor: Descriptor): BlobSource =
+        BlobSource.of({ client.blob(reference.repositoryRef, descriptor.digest) }, descriptor.size, descriptor.digest)
 }
 
 /** What a transfer would move: [manifests] and the distinct [blobs] with their sizes. */
@@ -71,10 +46,6 @@ internal data class TransferPlan(val manifests: Int, val blobs: Int, val bytes: 
 internal class PlanningSink : ImageSink {
     private val blobs = ConcurrentHashMap<String, Long>()
     private val manifests = ConcurrentHashMap.newKeySet<String>()
-
-    /** The sizes of the distinct blobs recorded so far, by digest. */
-    val blobSizes: Map<String, Long>
-        get() = blobs.toMap()
 
     /** The plan recorded so far. */
     val plan: TransferPlan

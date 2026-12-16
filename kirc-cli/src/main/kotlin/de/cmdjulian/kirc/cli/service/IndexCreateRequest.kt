@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.IndexCreateOutput
 import de.cmdjulian.kirc.cli.parseRef
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.model.Annotations
 import de.cmdjulian.kirc.model.Descriptor
@@ -14,7 +15,8 @@ import de.cmdjulian.kirc.model.Platform
 /**
  * Merges the platform manifests of [sources] into one OCI image index at [destination]. [platforms] (empty: all)
  * selects the platforms taken from multi-platform sources. [auth] applies to the destination, [srcAuth] to the
- * sources and [destAuth] wins over [auth], see [SourceDestinationAuth].
+ * sources and [destAuth] wins over [auth], see [SourceDestinationAuth]. The sources are read through [cache] (`null`:
+ * none) without adding to it, like a registry to registry copy.
  */
 internal data class IndexCreateRequest(
     val destination: String,
@@ -25,6 +27,7 @@ internal data class IndexCreateRequest(
     val destAuth: AuthSettings = AuthSettings(),
     val insecure: Boolean = false,
     val dryRun: Boolean = false,
+    val cache: BlobCache? = null,
 )
 
 /** Creates the index of [request] and returns its receipt (with the pushed digest unless a dry run). */
@@ -44,7 +47,7 @@ internal suspend fun createIndex(request: IndexCreateRequest, progress: Operatio
     val registries = (sources + dest).map { it.registry }.toSet()
     val credentials = SourceDestinationAuth(request.auth, request.srcAuth, request.destAuth)
     val sourceCredentials = credentials.source(sources.map { it.registry }, dest.registry)
-    return registryClient(sourceCredentials, request.insecure, registries).use { srcClient ->
+    return registryClient(sourceCredentials, request.insecure, registries, cache = request.cache?.readOnly()).use { srcClient ->
         registryClient(credentials.destination(dest.registry), request.insecure, registries).use { destClient ->
             val (digest, count) = IndexBuilder(srcClient, destClient, dest, progress).build(sources, wanted)
             IndexCreateOutput(

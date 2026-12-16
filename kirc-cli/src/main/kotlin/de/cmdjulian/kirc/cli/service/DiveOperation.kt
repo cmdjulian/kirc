@@ -17,7 +17,6 @@ import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.withDiveTempDirectory
 import de.cmdjulian.kirc.docker.DockerDaemon
-import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Platform
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -117,13 +116,7 @@ private class DiveLoader(private val request: DiveRequest) {
                 // image resolve() chose and no other platform's layers are downloaded
                 val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
                 progress.transfer("Pulling", finalizing = "writing layout...")
-                val result = request.access.cache?.let { cache ->
-                    CachedRegistryTransfer(client, digestRef, cache, progress).pull(
-                        ImageSink.ociLayout(tempDir),
-                        PlatformFilter.all(),
-                        parallelism,
-                    )
-                } ?: client.images().pull(
+                val result = client.images().pull(
                     digestRef,
                     tempDir,
                     platforms = PlatformFilter.all(),

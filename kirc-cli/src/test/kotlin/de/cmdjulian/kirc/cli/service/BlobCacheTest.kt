@@ -1,9 +1,12 @@
 package de.cmdjulian.kirc.cli.service
 
-import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.cli.MiniRegistry
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.Registry
+import de.cmdjulian.kirc.model.Repository
+import de.cmdjulian.kirc.model.RepositoryRef
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -12,17 +15,15 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
-import io.kotest.matchers.types.shouldNotBeInstanceOf
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import java.io.ByteArrayInputStream
-import java.io.IOException
-import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import kotlin.random.Random
 
+@Timeout(60)
 class BlobCacheTest {
     @TempDir
     lateinit var dir: Path
@@ -30,25 +31,32 @@ class BlobCacheTest {
     private var now = 1_000_000L
     private var downloads = 0
 
-    private fun cache(maxBytes: Long = DEFAULT_CACHE_MAX_BYTES) = BlobCache(dir.resolve("blobs"), maxBytes) { now }
+    private fun cache(maxBytes: Long = DEFAULT_CACHE_MAX_BYTES) = DiskBlobCache(dir.resolve("blobs"), maxBytes) { now }
 
     private fun blob(size: Int, seed: Int = size): Pair<Descriptor, ByteArray> {
         val bytes = Random(seed).nextBytes(size)
         return Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(bytes), size.toLong()) to bytes
     }
 
-    private fun network(bytes: ByteArray): () -> InputStream = {
+    /** Reads [descriptor] as the library does: a hit from the cache, else a download committed to the cache. */
+    private fun DiskBlobCache.read(descriptor: Descriptor, bytes: ByteArray): ByteArray {
+        open(descriptor)?.use { return it.readAllBytes() }
         downloads++
-        ByteArrayInputStream(bytes)
+        writer(descriptor)?.let { writer ->
+            writer.write(bytes, 0, bytes.size)
+            writer.commit()
+        }
+        return bytes
     }
-
-    private fun BlobCache.read(descriptor: Descriptor, bytes: ByteArray, write: Boolean = true): ByteArray =
-        open(descriptor, write, network(bytes)).use { it.readAllBytes() }
 
     private fun file(descriptor: Descriptor): Path = dir.resolve("blobs/sha256/${descriptor.digest.hex}")
 
+    private fun temps(): List<Path> = Files.list(dir.resolve("blobs/sha256")).use { files -> files.toList() }.filter {
+        it.fileName.toString().endsWith(".tmp")
+    }
+
     @Test
-    fun `a blob read to its end is cached and read from the cache the next time`() {
+    fun `a committed blob is read from the cache the next time`() {
         val cache = cache()
         val (descriptor, bytes) = blob(1000)
 
@@ -56,84 +64,65 @@ class BlobCacheTest {
         downloads shouldBe 1
         Files.readAllBytes(file(descriptor)) shouldBe bytes
 
-        val again = cache.open(descriptor, write = true, network(bytes))
-        again.shouldBeInstanceOf<CachedBlobStream>()
-        again.use { it.readAllBytes() } shouldBe bytes
+        cache.read(descriptor, bytes) shouldBe bytes
         downloads shouldBe 1
         cache.stats() shouldBe CacheStats(1, 1000)
+        cache.toString() shouldContain dir.resolve("blobs").toString()
     }
 
     @Test
-    fun `a read without write uses the cache but adds nothing`() {
+    fun `a read-only view reads the cache but adds nothing`() {
+        val cache = cache()
+        val (cached, cachedBytes) = blob(100, 1)
+        val (other, _) = blob(100, 2)
+        cache.read(cached, cachedBytes)
+        val readOnly = cache.readOnly()
+
+        readOnly.open(cached).shouldNotBeNull().use { it.readAllBytes() } shouldBe cachedBytes
+        readOnly.writer(other).shouldBeNull()
+        readOnly.readOnly() shouldBe readOnly
+        readOnly.toString() shouldContain "ReadOnly"
+        readOnly.invalidate(cached)
+        cache.lookup(cached).shouldBeNull()
+    }
+
+    @Test
+    fun `an aborted write leaves nothing behind`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
 
-        cache.read(descriptor, bytes, write = false) shouldBe bytes
-        cache.lookup(descriptor).shouldBeNull()
+        val writer = cache.writer(descriptor).shouldNotBeNull()
+        writer.write(bytes, 0, 50)
+        writer.abort()
 
+        cache.lookup(descriptor).shouldBeNull()
+        temps() shouldBe emptyList()
+    }
+
+    @Test
+    fun `a commit of fewer bytes than the descriptor's size is dropped`() {
+        val cache = cache()
+        val (descriptor, bytes) = blob(100)
+
+        val writer = cache.writer(descriptor).shouldNotBeNull()
+        writer.write(bytes, 0, 50)
+        writer.commit()
+
+        cache.lookup(descriptor).shouldBeNull()
+        temps() shouldBe emptyList()
+    }
+
+    @Test
+    fun `an invalidated blob is removed`() {
+        val cache = cache()
+        val (descriptor, bytes) = blob(100)
         cache.read(descriptor, bytes)
-        cache.open(descriptor, write = false, network(bytes)).shouldBeInstanceOf<CachedBlobStream>().close()
+
+        cache.invalidate(descriptor)
+
+        Files.exists(file(descriptor)).shouldBeFalse()
+        cache.read(descriptor, bytes)
         downloads shouldBe 2
-    }
-
-    @Test
-    fun `content that does not match its digest is not cached`() {
-        val cache = cache()
-        val (descriptor, bytes) = blob(100)
-        val wrong = bytes.copyOf().also { it[0] = (it[0] + 1).toByte() }
-
-        cache.read(descriptor, wrong) shouldBe wrong
-
-        cache.lookup(descriptor).shouldBeNull()
-        cache.stats() shouldBe CacheStats(0, 0)
-        Files.list(dir.resolve("blobs/sha256")).use { it.count() } shouldBe 0
-    }
-
-    @Test
-    fun `a failing download is not cached and fails as without the cache`() {
-        val cache = cache()
-        val (descriptor, bytes) = blob(100)
-        val failing = object : InputStream() {
-            private val input = ByteArrayInputStream(bytes)
-
-            override fun read(): Int = input.read().also { if (it < 0) throw DigestMismatchException(descriptor.digest, null) }
-
-            override fun read(b: ByteArray, off: Int, len: Int): Int =
-                input.read(b, off, len).also { if (it < 0) throw DigestMismatchException(descriptor.digest, null) }
-        }
-
-        shouldThrow<DigestMismatchException> { cache.open(descriptor, true) { failing }.use { it.readAllBytes() } }
-
-        cache.lookup(descriptor).shouldBeNull()
-    }
-
-    @Test
-    fun `a stream closed early is not cached, one closed just before its end is read to its end`() {
-        val cache = cache()
-        val (large, largeBytes) = blob(3 shl 20)
-        cache.open(large, true, network(largeBytes)).use { it.readNBytes(10) }
-        cache.lookup(large).shouldBeNull()
-
-        val (small, smallBytes) = blob(4096)
-        cache.open(small, true, network(smallBytes)).use { it.readNBytes(4000) }
-        Files.readAllBytes(file(small)) shouldBe smallBytes
-    }
-
-    @Test
-    fun `skipped bytes are cached too`() {
-        val cache = cache()
-        val (descriptor, bytes) = blob(500)
-
-        cache.open(descriptor, true, network(bytes)).use { input ->
-            input.skip(200) shouldBe 200
-            input.read() shouldBe (bytes[200].toInt() and 0xFF)
-            input.markSupported().shouldBeFalse()
-            input.readAllBytes().size shouldBe 299
-            input.skip(10) shouldBe 0
-            input.read() shouldBe -1
-        }
-
-        Files.readAllBytes(file(descriptor)) shouldBe bytes
     }
 
     @Test
@@ -158,78 +147,59 @@ class BlobCacheTest {
     }
 
     @Test
-    fun `nothing is added with a limit of 0, nor a blob larger than the limit or of another algorithm`() {
+    fun `nothing is added with a limit of 0, nor a blob larger than the limit, of unknown size or another algorithm`() {
         val (descriptor, bytes) = blob(100)
         cache(maxBytes = 0).read(descriptor, bytes)
         cache(maxBytes = 0).lookup(descriptor).shouldBeNull()
 
         cache(maxBytes = 99).accepts(descriptor).shouldBeFalse()
         cache(maxBytes = 100).accepts(descriptor).shouldBeTrue()
+        cache().writer(descriptor.copy(size = -1)).shouldBeNull()
 
         val sha512 = Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(bytes, Digest.Algorithm.SHA512), 100)
         cache().accepts(sha512).shouldBeFalse()
         cache().read(sha512, bytes) shouldBe bytes
         cache().lookup(sha512).shouldBeNull()
+        cache().open(sha512).shouldBeNull()
+        cache().invalidate(sha512)
     }
 
     @Test
-    fun `a cached file of the wrong size is a miss and replaced by the next download`() {
+    fun `a cached file of the wrong size is a miss and replaced by the next download, one of unknown size a hit`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
         cache.read(descriptor, bytes)
         Files.write(file(descriptor), bytes.copyOf(50))
 
         cache.lookup(descriptor).shouldBeNull()
+        cache.lookup(descriptor.copy(size = -1)).shouldNotBeNull()
         cache.read(descriptor, bytes) shouldBe bytes
         downloads shouldBe 2
         Files.readAllBytes(file(descriptor)) shouldBe bytes
     }
 
     @Test
-    fun `a cached file whose content changed fails its read once and is removed`() {
-        val cache = cache()
-        val (descriptor, bytes) = blob(100)
-        cache.read(descriptor, bytes)
-        Files.write(file(descriptor), bytes.copyOf().also { it[10] = (it[10] + 1).toByte() })
-
-        shouldThrow<DigestMismatchException> { cache.read(descriptor, bytes) }
-        Files.exists(file(descriptor)).shouldBeFalse()
-        cache.read(descriptor, bytes) shouldBe bytes
-        downloads shouldBe 2
-
-        // a partial read is not checked, skipping reads through
-        cache.open(descriptor, true, network(bytes)).use { input ->
-            input.markSupported().shouldBeFalse()
-            input.skip(0) shouldBe 0
-            input.skip(50) shouldBe 50
-            input.read() shouldBe (bytes[50].toInt() and 0xFF)
-            input.readAllBytes().size shouldBe 49
-            input.read() shouldBe -1
-        }
-    }
-
-    @Test
-    fun `an unwritable cache only downloads`() {
+    fun `an unwritable cache adds nothing`() {
         Files.writeString(dir.resolve("blobs"), "not a directory")
         val cache = cache()
         val (descriptor, bytes) = blob(100)
 
-        val input = cache.open(descriptor, true, network(bytes))
-        input.shouldNotBeInstanceOf<CachedBlobStream>()
-        input.use { it.readAllBytes() } shouldBe bytes
+        cache.writer(descriptor).shouldBeNull()
+        cache.read(descriptor, bytes) shouldBe bytes
         cache.stats() shouldBe CacheStats(0, 0)
         cache.evict(0) shouldBe PruneResult(0, 0, 0, 0)
     }
 
     @Test
-    fun `a full disk while writing leaves the blob uncached and the read intact`() {
+    fun `a temporary file that disappears leaves the blob uncached`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
-        val input = cache.open(descriptor, true, network(bytes))
-        // the temporary file disappears under the stream: the move into place fails
-        Files.list(dir.resolve("blobs/sha256")).use { files -> files.toList() }.forEach(Files::delete)
+        val writer = cache.writer(descriptor).shouldNotBeNull()
+        writer.write(bytes, 0, bytes.size)
+        temps().forEach(Files::delete)
 
-        input.use { it.readAllBytes() } shouldBe bytes
+        writer.commit()
+
         cache.lookup(descriptor).shouldBeNull()
     }
 
@@ -240,7 +210,7 @@ class BlobCacheTest {
         blobs.forEach { (descriptor, bytes) ->
             now += 1000
             // a limit as large as all of them while adding, so prune has something to do
-            BlobCache(dir.resolve("blobs")) { now }.read(descriptor, bytes)
+            DiskBlobCache(dir.resolve("blobs")) { now }.read(descriptor, bytes)
         }
         val stale = dir.resolve("blobs/sha256/abc.tmp")
         Files.write(stale, ByteArray(10))
@@ -259,20 +229,23 @@ class BlobCacheTest {
     }
 
     @Test
-    fun `a blob two readers add at once is cached once`() {
+    fun `a blob two writers add at once is cached once`() {
         val cache = cache()
         val (descriptor, bytes) = blob(1000)
-        val one = cache.open(descriptor, true, network(bytes))
-        val two = cache.open(descriptor, true, network(bytes))
+        val one = cache.writer(descriptor).shouldNotBeNull()
+        val two = cache.writer(descriptor).shouldNotBeNull()
+        one.write(bytes, 0, bytes.size)
+        two.write(bytes, 0, bytes.size)
 
-        one.use { it.readAllBytes() }
-        two.use { it.readAllBytes() } shouldBe bytes
+        one.commit()
+        two.commit()
 
         cache.stats() shouldBe CacheStats(1, 1000)
+        temps() shouldBe emptyList()
     }
 
     @Test
-    fun `a cached file that cannot be opened is downloaded`() {
+    fun `a cached file that cannot be opened is a miss`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
         cache.read(descriptor, bytes)
@@ -280,10 +253,51 @@ class BlobCacheTest {
         file.toFile().setReadable(false).shouldBeTrue()
         try {
             if (Files.isReadable(file)) return // running as root: every file is readable
-            cache.read(descriptor, bytes) shouldBe bytes
-            downloads shouldBe 2
+            cache.open(descriptor).shouldBeNull()
         } finally {
             file.toFile().setReadable(true)
+        }
+    }
+
+    @Test
+    fun `a registry blob closed just before its end is read to it and cached, one closed early is not`() {
+        MiniRegistry().use { registry ->
+            val repository = RepositoryRef(Registry(registry.authority), Repository("app"))
+            val small = registry.putBlob("app", MediaTypes.OCI_LAYER_TAR_GZIP, Random(1).nextBytes(4096))
+            val large = registry.putBlob("app", MediaTypes.OCI_LAYER_TAR_GZIP, Random(2).nextBytes(3 shl 20))
+            val cache = cache()
+            createClient(RegistryAccess(insecure = true, cache = cache), listOf(repository.registry)).use { client ->
+                openRegistryBlob(client.blocking, repository, small, drain = true).use { it.readNBytes(4000) }
+                openRegistryBlob(client.blocking, repository, large, drain = true).use { it.readNBytes(10) }
+                cache.lookup(small).shouldNotBeNull()
+                cache.lookup(large).shouldBeNull()
+
+                val reads = registry.blobReads
+                openRegistryBlob(client.blocking, repository, small, drain = true).use { input ->
+                    input.shouldBeInstanceOf<RegistryBlobStream>()
+                    input.markSupported().shouldBeFalse()
+                    input.skip(0) shouldBe 0
+                    input.skip(96) shouldBe 96
+                    input.read() shouldBe (registry.blob("app", small.digest)!![96].toInt() and 0xFF)
+                    input.cached.shouldBeTrue()
+                    input.readAllBytes().size shouldBe 3999
+                    input.skip(10) shouldBe 0
+                }
+                registry.blobReads shouldBe reads
+            }
+        }
+    }
+
+    @Test
+    fun `without drain a registry blob closed early is not cached`() {
+        MiniRegistry().use { registry ->
+            val repository = RepositoryRef(Registry(registry.authority), Repository("app"))
+            val small = registry.putBlob("app", MediaTypes.OCI_LAYER_TAR_GZIP, Random(1).nextBytes(4096))
+            val cache = cache()
+            createClient(RegistryAccess(insecure = true, cache = cache), listOf(repository.registry)).use { client ->
+                openRegistryBlob(client.blocking, repository, small, drain = false).use { it.readNBytes(4000) }
+            }
+            cache.lookup(small).shouldBeNull()
         }
     }
 
@@ -306,29 +320,17 @@ class BlobCacheTest {
 
     @Test
     fun `the cache lives under XDG_CACHE_HOME, else the home, with the limit of KIRC_CACHE_MAX`() {
-        BlobCache.defaultRoot(mapOf("XDG_CACHE_HOME" to "/x"), "/h") shouldBe Path.of("/x/kirc/blobs")
-        BlobCache.defaultRoot(mapOf("HOME" to "/home/u"), "/h", "Linux") shouldBe Path.of("/home/u/.cache/kirc/blobs")
-        BlobCache.defaultRoot(emptyMap(), "/h", "Linux") shouldBe Path.of("/h/.cache/kirc/blobs")
-        BlobCache.defaultRoot(emptyMap(), null, "Linux").shouldBeNull()
+        DiskBlobCache.defaultRoot(mapOf("XDG_CACHE_HOME" to "/x"), "/h") shouldBe Path.of("/x/kirc/blobs")
+        DiskBlobCache.defaultRoot(mapOf("HOME" to "/home/u"), "/h", "Linux") shouldBe Path.of("/home/u/.cache/kirc/blobs")
+        DiskBlobCache.defaultRoot(emptyMap(), "/h", "Linux") shouldBe Path.of("/h/.cache/kirc/blobs")
+        DiskBlobCache.defaultRoot(emptyMap(), null, "Linux").shouldBeNull()
 
-        BlobCache.fromEnvironment(env = emptyMap(), userHome = null).shouldBeNull()
-        BlobCache.fromEnvironment(env = mapOf("HOME" to "/home/u"))!!.maxBytes shouldBe DEFAULT_CACHE_MAX_BYTES
-        val limited = BlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "500M"))!!
+        DiskBlobCache.fromEnvironment(env = emptyMap(), userHome = null).shouldBeNull()
+        DiskBlobCache.fromEnvironment(env = mapOf("HOME" to "/home/u"))!!.maxBytes shouldBe DEFAULT_CACHE_MAX_BYTES
+        val limited = DiskBlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "500M"))!!
         limited.root shouldBe dir
         limited.maxBytes shouldBe (500L shl 20)
-        shouldThrow<InvalidRequestException> { BlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "lots")) }.message shouldContain
+        shouldThrow<InvalidRequestException> { DiskBlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "lots")) }.message shouldContain
             "KIRC_CACHE_MAX=lots"
-    }
-
-    @Test
-    fun `a cache use names its directory`() {
-        CacheUse(cache(), write = false).toString() shouldContain "write=false"
-    }
-
-    @Test
-    fun `a read error of the download is no cache error`() {
-        val cache = cache()
-        val (descriptor, _) = blob(100)
-        shouldThrow<IOException> { cache.open(descriptor, true) { throw IOException("down") } }
     }
 }

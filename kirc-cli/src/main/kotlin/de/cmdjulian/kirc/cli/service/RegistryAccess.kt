@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.coroutines.suspending
@@ -58,32 +59,35 @@ internal data class AuthSettings(
 
 /**
  * How an operation reaches one side (source or destination) of a registry: its credentials, `--insecure` and the
- * [cache] the blobs of registry images are read through (`null`: none, as with `--no-cache`).
+ * [cache] its client reads the blobs of registry images through (`null`: none, as with `--no-cache`).
  */
-internal data class RegistryAccess(val auth: AuthSettings = AuthSettings(), val insecure: Boolean = false, val cache: CacheUse? = null)
+internal data class RegistryAccess(val auth: AuthSettings = AuthSettings(), val insecure: Boolean = false, val cache: BlobCache? = null)
 
 /**
  * Creates the client for [registries]; with [access] insecure they may be reached over plain HTTP, see [registryClient].
- * [maxParallel] is the operation's parallelism, see [registryClient].
+ * [maxParallel] is the operation's parallelism, see [registryClient]. The client reads blobs through the cache of
+ * [access].
  */
 internal fun createClient(
     access: RegistryAccess,
     registries: Collection<Registry>,
     fallbackAuthfile: Path? = null,
     maxParallel: Int? = null,
-): SuspendingRegistryClient = registryClient(access.auth.resolveProvider(fallbackAuthfile), access.insecure, registries, maxParallel)
+): SuspendingRegistryClient =
+    registryClient(access.auth.resolveProvider(fallbackAuthfile), access.insecure, registries, maxParallel, access.cache)
 
 /**
  * Creates a client using [credentials]. With [insecure] every one of [registries] is marked insecure, so plain `http`
  * is tried after `https` failed, and TLS certificates are not verified. [maxParallel] is the operation's parallelism:
  * the library clamps the parallelism of each transfer to the client's `maxParallelTransfers` (5 by default), so the
- * client gets the operation's value.
+ * client gets the operation's value. Every blob the client reads goes through [cache] (`null`: none).
  */
 internal fun registryClient(
     credentials: CredentialProvider,
     insecure: Boolean,
     registries: Collection<Registry>,
     maxParallel: Int? = null,
+    cache: BlobCache? = null,
 ): SuspendingRegistryClient {
     if (maxParallel != null && maxParallel < 1) throw InvalidRequestException("--parallelism must be at least 1")
     return RegistryClient {
@@ -93,6 +97,7 @@ internal fun registryClient(
         if (maxParallel != null) {
             transfers { this.maxParallel = maxParallel }
         }
+        blobCache = cache
         if (insecure) {
             hosts {
                 registries.forEach(::insecure)

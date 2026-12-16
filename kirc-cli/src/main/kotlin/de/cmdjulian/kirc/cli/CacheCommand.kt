@@ -6,8 +6,8 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
-import de.cmdjulian.kirc.cli.service.BlobCache
 import de.cmdjulian.kirc.cli.service.CACHE_MAX_ENV
+import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import de.cmdjulian.kirc.cli.service.PruneResult
 import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
 import kotlinx.serialization.Serializable
@@ -22,8 +22,9 @@ internal class CacheCommand : CoreSuspendingCliktCommand(name = "cache") {
     override fun help(context: Context): String = "Show or prune the local blob cache."
 
     override fun helpEpilog(context: Context): String = """
-        |Layers and configs read from registries (analyze, diff, dive, scan, artifact cat/pull, and copy/sync from a
-        |registry) are kept in `blobs` under $USER_CACHE_DIR_HELP, checked against their digest, so reading them
+        |Layers and configs read from registries (analyze, diff, dive, scan, artifact cat/pull, copy/sync from a
+        |registry, and the sources of mutate and index create) are kept in `blobs` under $USER_CACHE_DIR_HELP,
+        |checked against their digest, so reading them
         |again costs no download (`kirc cache ls` shows the path). Manifests always come from the registry.
         |
         |The cache holds at most 10 GiB; `$CACHE_MAX_ENV` sets another limit (e.g. `500M`, `20G`; `0` adds nothing).
@@ -50,7 +51,7 @@ internal data class CachePruneOutput(
 )
 
 /** The blob cache of the hidden `--cache-dir` (tests), else of the environment. */
-private fun cacheAt(dir: Path?): BlobCache = usageErrors { BlobCache.fromEnvironment(dir) }
+private fun cacheAt(dir: Path?): DiskBlobCache = usageErrors { DiskBlobCache.fromEnvironment(dir) }
     ?: throw CliExecutionError("no cache directory: neither XDG_CACHE_HOME nor HOME is set")
 
 /** The limit as `10.0 GiB`, or what `0` means. */

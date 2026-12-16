@@ -7,8 +7,7 @@ import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.cli.service.AuthSettings
-import de.cmdjulian.kirc.cli.service.BlobCache
-import de.cmdjulian.kirc.cli.service.CacheUse
+import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import de.cmdjulian.kirc.cli.service.RegistryAccess
 import de.cmdjulian.kirc.cli.service.platformFilter
 import de.cmdjulian.kirc.cli.service.singlePlatform
@@ -54,7 +53,7 @@ internal fun registryAccess(auth: AuthOptions, tls: TlsOptions): RegistryAccess 
 
 /** The registry access of [auth] and [tls], reading and adding blobs through the blob cache of [cache]. */
 internal fun registryAccess(auth: AuthOptions, tls: TlsOptions, cache: CacheOptions): RegistryAccess =
-    registryAccess(auth, tls).copy(cache = cache.use())
+    registryAccess(auth, tls).copy(cache = cache.cache())
 
 /**
  * `--no-cache` of a command that reads blobs of registry images: without it they are read through the blob cache
@@ -65,10 +64,7 @@ internal class CacheOptions : OptionGroup(name = "Cache") {
     private val cacheDir: Path? by option("--cache-dir", hidden = true, help = "Directory of the blob cache").path()
 
     /** The blob cache, `null` with `--no-cache` (or without a home directory). */
-    fun cache(): BlobCache? = if (noCache) null else usageErrors { BlobCache.fromEnvironment(cacheDir) }
-
-    /** How a read uses the cache: read it and, with [write], add downloaded blobs; `null` with `--no-cache`. */
-    fun use(write: Boolean = true): CacheUse? = cache()?.let { CacheUse(it, write) }
+    fun cache(): DiskBlobCache? = if (noCache) null else usageErrors { DiskBlobCache.fromEnvironment(cacheDir) }
 }
 
 /**

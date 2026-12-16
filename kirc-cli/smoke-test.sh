@@ -434,7 +434,7 @@ expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
 grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
-step "blob cache: ls, analyze twice (from the cache), --no-cache, prune, KIRC_CACHE_MAX, copy write policy"
+step "blob cache: ls, analyze twice (from the cache), --no-cache, prune, KIRC_CACHE_MAX, copy write policy, mutate and index create"
 cache_blobs() { "$kirc" cache ls --json | sed -n 's/.*"blobs": \([0-9]*\).*/\1/p'; }
 "$kirc" cache prune --all --json > "$work/cache-prune-all.json"
 expect '"blobs": 0' "$work/cache-prune-all.json"
@@ -474,6 +474,10 @@ KIRC_CACHE_MAX=0 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /d
 [ "$(cache_blobs)" = 3 ] || fail "a copy to an archive did not add the blobs"
 "$kirc" analyze files --format plain "$work/cache-sc.tar" /etc | grep -q " /etc/passwd$" || fail "archive copied from the cache"
 "$kirc" copy -q --no-cache "$R3/smoke/sc:1" "oci:$work/cache-nocache"
+# mutate and index create read their sources through the cache, but add nothing (registry to registry)
+"$kirc" mutate --label cached=yes -t "$R2/smoke/sc-mutated:1" "$R3/smoke/sc:1" > /dev/null
+"$kirc" index create --no-cache "$R2/smoke/sc-index:1" "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 3 ] || fail "mutate or index create changed the cache: $(cache_blobs)"
 expect_code 2 "$kirc" copy --cache --no-cache "$R3/smoke/sc:1" "oci:$work/cache-both"
 
 step "scan against a fake OSV and NVD (KIRC_OSV_URL, KIRC_NVD_URL, offline)"

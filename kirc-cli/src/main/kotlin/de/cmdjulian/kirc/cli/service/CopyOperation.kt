@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.parseRef
 import de.cmdjulian.kirc.cli.stdoutArchiveSink
 import de.cmdjulian.kirc.cli.writesToStdout
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
@@ -64,7 +65,7 @@ internal enum class CompressionOption(val id: String, val compression: Compressi
  *
  * A registry source reads its blobs through [cache] (`null`: `--no-cache`): blobs the cache holds are not downloaded.
  * Downloaded blobs are added to it for a local destination (archive, `oci:`, `dir:`, `docker-daemon:`), for a registry
- * destination only with [cacheRegistryCopy] (`--cache`). [includeReferrers] copies bypass the cache.
+ * destination only with [cacheRegistryCopy] (`--cache`); referrers included.
  */
 internal data class CopyRequest(
     val source: String,
@@ -196,11 +197,11 @@ internal class CopyOperation(
         private val finalizingLabel = prepared.finalizingLabel
 
         /**
-         * How a registry source uses the blob cache: always read, written for a local destination or with `--cache`;
-         * `null` without a cache, and for a copy with referrers (the library copies those registry to registry).
+         * The blob cache of the source client: always read, written for a local destination or with `--cache`; `null`
+         * without a cache.
          */
-        private val sourceCache: CacheUse? = request.cache?.takeUnless { request.includeReferrers }?.let { cache ->
-            CacheUse(cache, write = dest !is ImageLocation.RegistryRefLoc || request.cacheRegistryCopy)
+        private val sourceCache: BlobCache? = request.cache?.let { cache ->
+            if (dest is ImageLocation.RegistryRefLoc && !request.cacheRegistryCopy) cache.readOnly() else cache
         }
 
         suspend fun run(): CopyOutput = when {
@@ -245,59 +246,17 @@ internal class CopyOperation(
             )
         }
 
-        private fun sourceClient(reference: ImageReference) =
-            createClient(request.srcAccess, listOf(reference.registry), request.authfile, maxParallel = parallelism)
+        private fun sourceClient(reference: ImageReference) = createClient(
+            request.srcAccess.copy(cache = sourceCache),
+            listOf(reference.registry),
+            request.authfile,
+            maxParallel = parallelism,
+        )
 
         private fun destinationClient(reference: ImageReference) =
             createClient(request.destAccess, listOf(reference.registry), request.authfile, maxParallel = parallelism)
 
-        private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc): CopyOutput {
-            val cache = sourceCache ?: return copyFromRegistryDirectly(src)
-            // registry to registry without --cache only reads the cache: worth it only when it holds a blob
-            val readOnly = dest is ImageLocation.RegistryRefLoc && !cache.write
-            if (readOnly && !sourceClient(src.reference).use { cacheHoldsAnyBlob(it, src.reference, cache.cache, filter) }) {
-                return copyFromRegistryDirectly(src)
-            }
-            return copyThroughCache(src, cache)
-        }
-
-        /** The copy of a registry image whose blobs are read through [cache], see [CachedRegistryTransfer]. */
-        private suspend fun copyThroughCache(src: ImageLocation.RegistryRefLoc, cache: CacheUse): CopyOutput =
-            sourceClient(src.reference).use { client ->
-                val transfer = CachedRegistryTransfer(client, src.reference, cache, progress)
-                when (dest) {
-                    is ImageLocation.RegistryRefLoc -> destinationClient(dest.reference).use { destClient ->
-                        receipt("transferred", transfer.push(destClient, dest.reference, filter, parallelism))
-                    }
-
-                    is ImageLocation.OciDir -> receipt(
-                        "pulled",
-                        transfer.pull(NamedSink(ImageSink.ociLayout(dest.path), dest.tag, dest.reference), filter, parallelism),
-                    )
-
-                    is ImageLocation.DirLoc -> receipt("pulled", transfer.pull(DirImageSink(dest.path), filter, parallelism))
-
-                    is ImageLocation.Archive -> {
-                        val target = dest.path
-                        val savedAs = dest.tag?.let(::parseRef)
-                        val compression = resolveCompression(target)
-                        val result = if (target == STDIN_STDOUT_PATH) {
-                            val out = stdout()
-                            transfer.export(out, savedAs, archiveFormat, compression, filter, parallelism).also { out.flush() }
-                        } else {
-                            transfer.export(target, savedAs, archiveFormat, compression, filter, parallelism)
-                        }
-                        receipt("exported", result)
-                    }
-
-                    is ImageLocation.DockerDaemonLoc -> connectDaemon().use { daemon ->
-                        val compression = resolveCompression() ?: Compression.NONE
-                        receipt("loaded", transfer.load(daemon, dest.reference, filter, compression, parallelism))
-                    }
-                }
-            }
-
-        private suspend fun copyFromRegistryDirectly(src: ImageLocation.RegistryRefLoc): CopyOutput = when (dest) {
+        private suspend fun copyFromRegistry(src: ImageLocation.RegistryRefLoc): CopyOutput = when (dest) {
             is ImageLocation.RegistryRefLoc -> sourceClient(src.reference).use { srcClient ->
                 destinationClient(dest.reference).use { destClient ->
                     val result = srcClient.images().copy(

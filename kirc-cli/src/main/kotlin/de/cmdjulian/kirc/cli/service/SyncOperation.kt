@@ -4,8 +4,8 @@ import de.cmdjulian.kirc.cli.DEFAULT_PARALLELISM
 import de.cmdjulian.kirc.cli.SyncOutput
 import de.cmdjulian.kirc.cli.SyncTagEntry
 import de.cmdjulian.kirc.cli.parseRepo
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
-import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
@@ -25,7 +25,7 @@ internal enum class SyncTransport(val id: String) {
  * (default: [SyncTransport.OCI] for an `oci:` destination, [SyncTransport.DOCKER] otherwise) must agree with the
  * destination's prefix. [platforms] and [all] select the platforms, [includeReferrers] also copies OCI 1.1 referrers.
  * Blobs are read through [cache] like a copy does (`null`: `--no-cache`): added to it for an OCI destination, for a
- * registry only with [cacheRegistryCopy]; [includeReferrers] bypasses it.
+ * registry only with [cacheRegistryCopy]; referrers included.
  */
 internal data class SyncRequest(
     val source: String,
@@ -52,7 +52,10 @@ internal suspend fun syncRepository(request: SyncRequest, progress: OperationPro
     }
     val filter = platformFilter(request.platforms, request.all)
     val srcRepo = parseRepo(request.source.removePrefix("docker://"))
-    return createClient(request.srcAccess, listOf(srcRepo.registry), request.authfile, request.parallelism).use { srcClient ->
+    // the cache is always read; downloads are added for an OCI destination, for a registry only with --cache
+    val cache = request.cache?.let { if (transport == SyncTransport.DOCKER && !request.cacheRegistryCopy) it.readOnly() else it }
+    val access = request.srcAccess.copy(cache = cache)
+    return createClient(access, listOf(srcRepo.registry), request.authfile, request.parallelism).use { srcClient ->
         val tagPattern = tagPattern(request.tagRegex)
         progress.step("Listing the tags of $srcRepo")
         val allTags = srcClient.tags(srcRepo)
@@ -85,11 +88,6 @@ private class Sync(
     private val filter: PlatformFilter,
     private val progress: OperationProgress,
 ) {
-    /** How the blobs of the source are read through the blob cache, see [SyncRequest]; `null` for none. */
-    private val cache: CacheUse? = request.cache?.takeUnless { request.includeReferrers }?.let { cache ->
-        CacheUse(cache, write = transport == SyncTransport.OCI || request.cacheRegistryCopy)
-    }
-
     /** The entry of [tag] in a dry run: where it would be synced to, as the real sync reports it. */
     fun planned(tag: String): SyncTagEntry {
         val destination = when (transport) {
@@ -107,11 +105,7 @@ private class Sync(
                     val srcRef = srcRepo.withTag(Tag(tagName))
                     val destRef = destRepo.withTag(Tag(tagName))
                     progress.transfer("Syncing", tagName, finalizing = "writing manifest...")
-                    // without --cache, the cache is only read: worth it only when it holds a blob of the tag
-                    val throughCache = cache?.takeIf { it.write || cacheHoldsAnyBlob(srcClient, srcRef, it.cache, filter) }
-                    val result = throughCache?.let {
-                        CachedRegistryTransfer(srcClient, srcRef, it, progress).push(destClient, destRef, filter, request.parallelism)
-                    } ?: srcClient.images().copy(
+                    val result = srcClient.images().copy(
                         srcRef,
                         destRef,
                         platforms = filter,
@@ -137,9 +131,7 @@ private class Sync(
             val srcRef = srcRepo.withTag(Tag(tagName))
             val targetDir = ociDestination(tagName)
             progress.transfer("Syncing", tagName, finalizing = "writing layout...")
-            val result = cache?.let {
-                CachedRegistryTransfer(srcClient, srcRef, it, progress).pull(ImageSink.ociLayout(targetDir), filter, request.parallelism)
-            } ?: srcClient.images().pull(
+            val result = srcClient.images().pull(
                 srcRef,
                 targetDir,
                 platforms = filter,

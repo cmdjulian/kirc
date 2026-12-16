@@ -246,11 +246,12 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Blob cache**: the layers and configs kirc reads from registries are kept in `$XDG_CACHE_HOME/kirc/blobs`
   (`blobs` in `$XDG_CACHE_HOME/kirc`, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there the next time instead of downloaded: by `analyze`, `diff`, `dive`,
-  `scan`, `artifact cat`/`pull` and the MCP tools, and by `copy` and `sync` from a registry. A blob is added only after
+  `scan`, `artifact cat`/`pull` and the MCP tools, by `copy` and `sync` from a registry, and for the sources of
+  `mutate` and `index create`; configs read while resolving a platform too. A blob is added only after
   it was read to its end and its SHA-256 matched, atomically, so several kirc processes can share the cache; manifests
   always come from the registry, local sources (`oci:`, `dir:`, archives, the Docker daemon) are never cached. `copy`
-  and `sync` add blobs for a local destination, registry to registry only with `--cache` (they always read the cache;
-  `--include-referrers` copies bypass it). The cache holds at most 10 GiB: `KIRC_CACHE_MAX` sets another limit
+  and `sync` add blobs for a local destination, registry to registry only with `--cache` (they always read the cache,
+  referrers included); `mutate` and `index create` only read it. The cache holds at most 10 GiB: `KIRC_CACHE_MAX` sets another limit
   (`500M`, `20G`; `0` adds nothing), the least recently used blobs go first. `--no-cache` on a command neither reads nor
   adds blobs; `kirc cache ls` and `kirc cache prune [--all]` show and shrink it. A layer served from the cache shows
   `✔ cached` and is counted on the finished line (`✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`). An unwritable
