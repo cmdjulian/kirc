@@ -213,8 +213,10 @@ class AnalyzeCommandTest {
         run.out shouldContain "detected from 2 layers"
         run.out shouldContain "Alpine Linux v3.20"
         run.out shouldContain "apk 3"
-        run.out shouldContain "Packages (3)"
-        run.out shouldContain "all found in /lib/apk/db/installed"
+        run.out shouldContain "jdk 1"
+        run.out shouldContain "Packages (4)"
+        run.out shouldContain "openjdk (Eclipse Adoptium Temurin)"
+        run.out shouldContain "21.0.5+11"
         run.out shouldContain "libssl3"
         run.out shouldContain "3.3.1-r0"
         runKirc("analyze", "packages", image, "nothing-like-it").out shouldContain "no package named like 'nothing-like-it'"
@@ -258,7 +260,10 @@ class AnalyzeCommandTest {
         val cdx = Json.parseToJsonElement(runKirc("analyze", "packages", "--format", "cyclonedx", image).out).jsonObject
         cdx.getValue("bomFormat").jsonPrimitive.content shouldBe "CycloneDX"
         cdx.getValue("components").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly
-            listOf("alpine", "libssl3", "libcrypto3", "zlib")
+            listOf("alpine", "libssl3", "libcrypto3", "zlib", "openjdk")
+        val jdk = cdx.getValue("components").jsonArray.last().jsonObject
+        jdk.getValue("cpe").jsonPrimitive.content shouldBe "cpe:2.3:a:oracle:openjdk:21.0.5:*:*:*:*:*:*:*"
+        jdk.getValue("purl").jsonPrimitive.content shouldBe "pkg:generic/openjdk@21.0.5%2B11"
     }
 
     @Test

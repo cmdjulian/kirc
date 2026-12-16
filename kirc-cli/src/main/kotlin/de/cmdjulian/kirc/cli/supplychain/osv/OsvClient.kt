@@ -167,7 +167,7 @@ internal class OsvClient(
             affectedPackages = affectedPackages,
             candidates = candidates,
             notPresent = candidates.isEmpty(),
-            message = verdict(record.id, affectedPackages, candidates, if (searched) mapped.values.sumOf { it.size } else null),
+            message = cveVerdict(record.id, affectedPackages, candidates, if (searched) mapped.values.sumOf { it.size } else null),
             unchecked = unchecked,
             notes = notes,
         )
@@ -201,29 +201,6 @@ internal class OsvClient(
 
     private fun matchesAny(vuln: OsvVulnerability, ids: Set<String>): Boolean =
         vuln.id.uppercase() in ids || (vuln.aliases + vuln.upstream).any { it.uppercase() in ids }
-
-    private fun verdict(id: String, affectedPackages: List<OsvPackage>, candidates: List<CveCandidate>, searched: Int?): String {
-        val affected = candidates.filter { it.affected }
-        if (affected.isNotEmpty()) {
-            return "$id: affected: " + affected.joinToString { c ->
-                "${c.pkg.name} ${c.version}" +
-                    if (c.fixedVersions.isEmpty()) " (no fix listed)" else " (fixed in ${c.fixedVersions.joinToString(" / ")})"
-            }
-        }
-        if (candidates.isNotEmpty()) {
-            val packages = if (candidates.size == 1) "package is" else "packages are"
-            return "$id: not affected: ${candidates.size} matching $packages at a fixed version"
-        }
-        val names = affectedPackages.map { it.name }.distinct()
-        val listed = if (names.isEmpty()) {
-            "OSV names no affected package"
-        } else {
-            "none of the ${names.size} packages OSV lists as affected is in it: " + names.take(10).joinToString() +
-                if (names.size > 10) ", ..." else ""
-        }
-        val checked = searched?.let { "; none of the $it packages checked has it" }.orEmpty()
-        return "$id: not present in the image ($listed$checked)"
-    }
 
     /** `GET /v1/vulns/<id>`, cached per client (records are fetched once however many packages or scans name them). */
     fun getVulnerability(id: String): OsvVulnerability {
@@ -349,4 +326,38 @@ internal fun sameOsvPackage(a: OsvPackage, b: OsvPackage): Boolean {
     val family = ecosystemFamily(a.ecosystem)
     if (family != ecosystemFamily(b.ecosystem)) return false
     return if (family == "pypi") normalizePythonName(a.name) == normalizePythonName(b.name) else a.name.equals(b.name, ignoreCase = true)
+}
+
+/**
+ * The one-line verdict of a CVE check: the affected packages with their fixed versions, else how many matching packages
+ * are at a fixed version, else that no package of [affectedPackages] is in the image ([searched] packages checked one
+ * by one, when they were); [database] names who lists them.
+ */
+internal fun cveVerdict(
+    id: String,
+    affectedPackages: List<OsvPackage>,
+    candidates: List<CveCandidate>,
+    searched: Int?,
+    database: String = "OSV",
+): String {
+    val affected = candidates.filter { it.affected }
+    if (affected.isNotEmpty()) {
+        return "$id: affected: " + affected.joinToString { c ->
+            "${c.pkg.name} ${c.version}" +
+                if (c.fixedVersions.isEmpty()) " (no fix listed)" else " (fixed in ${c.fixedVersions.joinToString(" / ")})"
+        }
+    }
+    if (candidates.isNotEmpty()) {
+        val packages = if (candidates.size == 1) "package is" else "packages are"
+        return "$id: not affected: ${candidates.size} matching $packages at a fixed version"
+    }
+    val names = affectedPackages.map { it.name }.distinct()
+    val listed = if (names.isEmpty()) {
+        "$database names no affected package"
+    } else {
+        "none of the ${names.size} packages $database lists as affected is in it: " + names.take(10).joinToString() +
+            if (names.size > 10) ", ..." else ""
+    }
+    val checked = searched?.let { "; none of the $it packages checked has it" }.orEmpty()
+    return "$id: not present in the image ($listed$checked)"
 }

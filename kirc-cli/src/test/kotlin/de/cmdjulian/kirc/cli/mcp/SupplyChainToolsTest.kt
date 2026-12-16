@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.cli.MiniRegistry
 import de.cmdjulian.kirc.cli.PASSWD
 import de.cmdjulian.kirc.cli.attachBuildKitAttestations
 import de.cmdjulian.kirc.cli.pushLayout
+import de.cmdjulian.kirc.cli.supplychain.nvd.FakeNvd
 import de.cmdjulian.kirc.cli.supplychain.osv.FakeOsv
 import de.cmdjulian.kirc.cli.supplychain.osv.queries
 import de.cmdjulian.kirc.cli.supplychain.sigstore.SigstoreFixture
@@ -47,11 +48,17 @@ class SupplyChainToolsTest {
 
     private fun args(block: JsonObjectBuilder.() -> Unit): JsonObject = buildJsonObject(block)
 
-    private fun <T> client(osv: FakeOsv? = null, readOnly: Boolean = true, block: (McpTestClient) -> T): T = McpTestClient().use { client ->
-        client.start(kircMcpServer(readOnly, tools = KircTools(supplyChain = SupplyChainTools { osv?.baseUrl?.toString() })))
-        client.initialize()
-        block(client)
-    }
+    private fun <T> client(osv: FakeOsv? = null, nvd: FakeNvd? = null, readOnly: Boolean = true, block: (McpTestClient) -> T): T =
+        McpTestClient().use { client ->
+            val supplyChain = SupplyChainTools(
+                osvUrl = { osv?.baseUrl?.toString() },
+                nvdUrl = { nvd?.baseUrl?.toString() ?: UNREACHABLE_NVD },
+                nvdCacheDir = { null },
+            )
+            client.start(kircMcpServer(readOnly, tools = KircTools(supplyChain = supplyChain)))
+            client.initialize()
+            block(client)
+        }
 
     private fun McpTestClient.ok(name: String, arguments: JsonObject): JsonObject = callTool(name, arguments).also {
         withClue(it.toString()) { it.isError.shouldBeFalse() }
@@ -278,13 +285,14 @@ class SupplyChainToolsTest {
     fun `analyze_packages returns the packages of the layers as counts, a capped list and package searches`() {
         client { client ->
             val all = client.ok("analyze_packages", args { put("image", image) })
-            all.structured.int("packageCount") shouldBe 3
+            all.structured.int("packageCount") shouldBe 4
             obj(all.structured["byType"]).int("apk") shouldBe 3
+            obj(all.structured["byType"]).int("jdk") shouldBe 1
             obj(all.structured["source"]).str("kind") shouldBe "generated"
             all.structured.str("os") shouldBe "Alpine Linux v3.20"
             all.structured.strings("packages").map { it.substringBefore("  ") } shouldContainExactly
-                listOf("apk libcrypto3 3.3.1-r0", "apk libssl3 3.3.1-r0", "apk zlib 1.3.1-r1")
-            all.text shouldStartWith "3 packages in "
+                listOf("apk libcrypto3 3.3.1-r0", "apk libssl3 3.3.1-r0", "apk zlib 1.3.1-r1", "jdk openjdk 21.0.5+11")
+            all.text shouldStartWith "4 packages in "
             all.text shouldContain "from the layers"
 
             val capped = client.ok(
@@ -387,10 +395,17 @@ class SupplyChainToolsTest {
     fun `scan lists findings with fake OSV and checks a single CVE`() {
         fakeOsv().use { osv ->
             client(osv) { client ->
-                val full = client.ok("scan", args { put("image", image) })
+                val full = client.ok(
+                    "scan",
+                    args {
+                        put("image", image)
+                        put("source", "osv")
+                    },
+                )
                 full.structured.int("scannedPackages") shouldBe 3
                 val findings = full.structured.getValue("findings").jsonArray.map { it.jsonObject }
                 findings.size shouldBe 2
+                findings.map { it.str("source") }.distinct() shouldContainExactly listOf("osv")
                 findings.flatMap { it.strings("packages") }.joinToString("\n") shouldContain "libssl3 3.3.1-r0 -> 3.3.2-r0"
                 full.text shouldContain "2 vulnerabilities"
 
@@ -416,6 +431,12 @@ class SupplyChainToolsTest {
                     )
                 filtered.structured.getValue("findings").jsonArray.size shouldBe 0
 
+                // the JDK of the image has no OSV ecosystem; the unreachable NVD leaves a note, not a failure
+                val all = client.ok("scan", args { put("image", image) })
+                all.structured.int("scannedPackages") shouldBe 3
+                all.structured.strings("unscanned").joinToString("\n") shouldContain "1 packages: NVD could not be asked"
+                all.structured.strings("notes").joinToString("\n") shouldContain "NVD was not asked about a:oracle:jdk"
+
                 val cve = client.ok(
                     "scan",
                     args {
@@ -438,6 +459,45 @@ class SupplyChainToolsTest {
                 )
                 bad.isError.shouldBeTrue()
                 bad.structured.str("error") shouldBe "usage_error"
+            }
+        }
+    }
+
+    @Test
+    fun `scan asks NVD about the JDK and labels the findings with their source`() {
+        fakeOsv().use { osv ->
+            FakeNvd.forTestJdk().use { nvd ->
+                client(osv, nvd) { client ->
+                    val full = client.ok("scan", args { put("image", image) })
+                    full.structured.strings("sources") shouldContainExactly listOf("osv", "nvd")
+                    full.structured.int("scannedPackages") shouldBe 4
+                    val findings = full.structured.getValue("findings").jsonArray.map { it.jsonObject }
+                    findings.filter { it.str("source") == "nvd" }.map { it.str("id") } shouldContainExactlyInAnyOrder
+                        listOf("CVE-2025-21502", "CVE-2026-114938")
+                    full.text shouldContain "4 vulnerabilities"
+
+                    val nvdOnly = client.ok(
+                        "scan",
+                        args {
+                            put("image", image)
+                            put("source", "nvd")
+                        },
+                    )
+                    nvdOnly.structured.strings("sources") shouldContainExactly listOf("nvd")
+                    nvdOnly.structured.getValue("findings").jsonArray.size shouldBe 2
+
+                    val cve = client.ok(
+                        "scan",
+                        args {
+                            put("image", image)
+                            put("cve", "CVE-2025-21502")
+                        },
+                    )
+                    cve.structured.str("affected") shouldBe "true"
+                    val pkg = cve.structured.getValue("packages").jsonArray.single().jsonObject
+                    pkg.str("name") shouldBe "openjdk"
+                    pkg.str("source") shouldBe "nvd"
+                }
             }
         }
     }
@@ -539,3 +599,6 @@ class SupplyChainToolsTest {
 }
 
 private fun JsonObject.int(key: String): Int = getValue(key).jsonPrimitive.int
+
+/** An NVD endpoint nothing listens on (port 9, discard), so tests never reach the real NVD. */
+private const val UNREACHABLE_NVD = "http://127.0.0.1:9/rest/json/cves/2.0"

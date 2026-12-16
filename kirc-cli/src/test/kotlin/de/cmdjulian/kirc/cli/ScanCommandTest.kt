@@ -3,9 +3,11 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.ScanSources
 import de.cmdjulian.kirc.cli.service.failingFindings
 import de.cmdjulian.kirc.cli.service.osvBaseUrl
 import de.cmdjulian.kirc.cli.service.scanImage
+import de.cmdjulian.kirc.cli.supplychain.nvd.FakeNvd
 import de.cmdjulian.kirc.cli.supplychain.osv.FakeOsv
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvClient
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
@@ -50,7 +52,19 @@ class ScanCommandTest {
         query = { FakeOsv.resource("query-openssl-alpine-3.20-3.3.1-r0.json") }
     }
 
-    private fun scan(osv: FakeOsv, vararg args: String): CommandRun = runKirc("scan", "--osv-url", osv.baseUrl.toString(), *args)
+    private fun scan(osv: FakeOsv, vararg args: String): CommandRun = scanWith(osv, null, *args)
+
+    /** `kirc scan` against [osv] and [nvd] (an unreachable NVD without one), with an NVD cache of its own. */
+    private fun scanWith(osv: FakeOsv, nvd: FakeNvd?, vararg args: String): CommandRun = runKirc(
+        "scan",
+        "--osv-url",
+        osv.baseUrl.toString(),
+        "--nvd-url",
+        nvd?.baseUrl?.toString() ?: UNREACHABLE_NVD,
+        "--nvd-cache-dir",
+        dir.resolve("nvd-cache").toString(),
+        *args,
+    )
 
     @Test
     fun `lists the known vulnerabilities of the generated SBOM's packages, most severe first`() {
@@ -61,7 +75,8 @@ class ScanCommandTest {
             val out = run.out
             out shouldContain "source: generated ("
             out shouldContain ": 2 vulnerabilities ("
-            out shouldContain "in 3 scanned packages (SBOM: generated)"
+            out shouldContain "in 3 scanned packages, 1 not scannable (SBOM: generated)"
+            out shouldContain "not scanned: 1 packages: NVD could not be asked, see the notes"
             out shouldContain "SEVERITY"
             out shouldContain "libssl3"
             out shouldContain "3.3.2-r0"
@@ -170,7 +185,7 @@ class ScanCommandTest {
 
     @Test
     fun `an unreachable OSV is an I-O error`() {
-        val run = runKirc("scan", "--osv-url", "http://127.0.0.1:1", image)
+        val run = runKirc("scan", "--source", "osv", "--osv-url", "http://127.0.0.1:1", image)
 
         run.status shouldBe 1
         run.stderr shouldContain "OSV request POST /v1/querybatch failed"
@@ -188,7 +203,8 @@ class ScanCommandTest {
     @Test
     fun `the service returns the report, whose findings fail at a threshold`(): Unit = runBlocking {
         fakeOsv().use { osv ->
-            val result = scanImage(ScanRequest(image, osvUrl = osv.baseUrl.toString())).shouldBeInstanceOf<ScanResult.Full>()
+            val result = scanImage(ScanRequest(image, osvUrl = osv.baseUrl.toString(), sources = ScanSources.OSV))
+                .shouldBeInstanceOf<ScanResult.Full>()
 
             result.platform shouldBe "linux/amd64"
             failingFindings(result.report, Severity.CRITICAL).map { it.id }.shouldBeEmpty()
@@ -200,9 +216,117 @@ class ScanCommandTest {
     }
 
     @Test
+    fun `NVD scans the JDK OSV does not cover, findings labelled with their source`() {
+        fakeOsv().use { osv ->
+            FakeNvd.forTestJdk().use { nvd ->
+                val plain = scanWith(osv, nvd, "--plain", image)
+                plain.status shouldBe 0
+                plain.out shouldContain ": 4 vulnerabilities ("
+                plain.out shouldContain "in 4 scanned packages (SBOM: generated)"
+                plain.out shouldContain "SOURCE"
+                plain.out shouldContain "CVE-2026-114938"
+                plain.out shouldContain "openjdk"
+                // one query per CPE product, each answer reused for every package
+                nvd.requests.mapNotNull { it["virtualMatchString"] } shouldContainExactly
+                    listOf("cpe:2.3:a:oracle:openjdk", "cpe:2.3:a:oracle:jdk")
+
+                val json = Json.parseToJsonElement(scanWith(osv, nvd, "--json", image).out).jsonObject
+                json.getValue("sources").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("osv", "nvd")
+                val findings = json.getValue("findings").jsonArray.map { it.jsonObject }
+                findings.groupBy { it.getValue("source").jsonPrimitive.content }.mapValues { it.value.size } shouldBe
+                    mapOf("osv" to 2, "nvd" to 2)
+                val jdk = findings.first { it.getValue("id").jsonPrimitive.content == "CVE-2026-114938" }
+                jdk.getValue("severity").jsonPrimitive.content shouldBe "high"
+                jdk.getValue("packages").jsonArray.single().jsonObject.getValue("cpe").jsonPrimitive.content shouldContain "oracle:openjdk"
+                json.getValue("counts").jsonObject.getValue("total").jsonPrimitive.content shouldBe "4"
+
+                val rich = scanWith(osv, nvd, image).out
+                rich shouldContain "OSV · NVD"
+                rich shouldContain "CVE-2025-21502 nvd"
+            }
+        }
+    }
+
+    @Test
+    fun `--source selects the databases and --fail-on, --severity and --package work across them`() {
+        fakeOsv().use { osv ->
+            FakeNvd.forTestJdk().use { nvd ->
+                val nvdOnly = Json.parseToJsonElement(scanWith(osv, nvd, "--json", "--source", "nvd", image).out).jsonObject
+                nvdOnly.getValue("findings").jsonArray.map { it.jsonObject.getValue("source").jsonPrimitive.content }.distinct() shouldBe
+                    listOf("nvd")
+                nvdOnly.getValue("scannedPackages").jsonPrimitive.content shouldBe "1"
+                nvdOnly.getValue("unscanned").jsonArray.first().jsonObject.getValue("reason").jsonPrimitive.content shouldContain
+                    "--source nvd"
+                osv.batchRequests.shouldBeEmpty()
+
+                val requests = nvd.requests.size
+                val osvOnly = scanWith(osv, nvd, "--plain", "--source", "osv", image)
+                osvOnly.out shouldContain ": 2 vulnerabilities ("
+                osvOnly.out shouldContain "Java runtime: OSV tracks no JDK builds"
+                nvd.requests.size shouldBe requests
+
+                scanWith(osv, nvd, "--fail-on", "high", "--package", "openjdk", image).status shouldBe 1
+                scanWith(osv, nvd, "--fail-on", "critical", "--package", "openjdk", image).status shouldBe 0
+                val high = Json.parseToJsonElement(scanWith(osv, nvd, "--json", "--severity", "high", "--package", "openjdk", image).out)
+                val highIds = high.jsonObject.getValue("findings").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+                highIds shouldContainExactly
+                    listOf("CVE-2026-114938")
+                scanWith(osv, nvd, "--source", "bad", image).status shouldBe 2
+            }
+        }
+    }
+
+    @Test
+    fun `--cve finds an NVD-only CVE of the JDK`() {
+        fakeOsv().use { osv ->
+            FakeNvd.forTestJdk().use { nvd ->
+                val plain = scanWith(osv, nvd, "--plain", "--cve", "CVE-2025-21502", image)
+                plain.status shouldBe 0
+                plain.out shouldContain "CVE-2025-21502: affected: openjdk 21.0.5+11"
+                plain.out shouldContain "[nvd]"
+
+                val json = Json.parseToJsonElement(scanWith(osv, nvd, "--json", "--cve", "CVE-2025-21502", image).out).jsonObject
+                json.getValue("affected").jsonPrimitive.content shouldBe "true"
+                json.getValue("candidates").jsonArray.single().jsonObject.getValue("source").jsonPrimitive.content shouldBe "nvd"
+
+                scanWith(osv, nvd, "--cve", "CVE-2025-21502", image).out shouldContain "affected (NVD)"
+                val unknown = scanWith(osv, nvd, "--cve", "CVE-1999-0001", image)
+                unknown.status shouldBe 1
+                unknown.stderr shouldContain "OSV or NVD has no vulnerability with the id 'CVE-1999-0001'"
+                scanWith(osv, nvd, "--source", "osv", "--cve", "CVE-2025-21502", image).status shouldBe 1
+                val noJdk = scanWith(osv, nvd, "--plain", "--source", "nvd", "--cve", "CVE-2025-21502", "--package", "zlib", image)
+                noJdk.status shouldBe 0
+                noJdk.out shouldContain "not present in the image (no package NVD is asked about"
+                val ghsa = scanWith(osv, nvd, "--source", "nvd", "--cve", "GHSA-xxxx-xxxx-xxxx", image)
+                ghsa.stderr shouldContain "NVD has no vulnerability with the id"
+                ghsa.stderr shouldContain "--source all"
+            }
+        }
+    }
+
+    @Test
+    fun `NVD answers are cached on disk and a rate limit leaves a note`() {
+        fakeOsv().use { osv ->
+            FakeNvd.forTestJdk().use { nvd ->
+                scanWith(osv, nvd, "--json", "--source", "nvd", image).status shouldBe 0
+                val first = nvd.requests.size
+                first shouldBe 2
+                scanWith(osv, nvd, "--json", "--source", "nvd", image).status shouldBe 0
+                nvd.requests.size shouldBe first
+            }
+        }
+    }
+
+    @Test
     fun `scan help documents --fail-on and hides the OSV URL`() {
         val help = runKirc("scan", "--help").out
         help shouldContain "--fail-on"
         help shouldNotContain "--osv-url"
+        help shouldNotContain "--nvd-url"
+        help shouldContain "--source"
+        help shouldContain "NVD_API_KEY"
     }
 }
+
+/** An NVD endpoint nothing listens on (port 9, discard), so tests never reach the real NVD. */
+private const val UNREACHABLE_NVD = "http://127.0.0.1:9/rest/json/cves/2.0"

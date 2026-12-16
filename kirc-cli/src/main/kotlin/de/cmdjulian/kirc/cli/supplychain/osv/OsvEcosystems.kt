@@ -27,6 +27,7 @@ internal fun osvMapping(pkg: SbomPackage, os: OsRelease?): OsvMapping {
         PackageTypes.GEM -> "RubyGems"
         PackageTypes.NUGET -> "NuGet"
         PackageTypes.COMPOSER -> "Packagist"
+        PackageTypes.JDK -> return OsvMapping.Unmapped(JAVA_RUNTIME_UNMAPPED)
         else -> return OsvMapping.Unmapped("unknown ecosystem '${pkg.type}'")
     }
     val name = when (pkg.type) {
@@ -42,6 +43,9 @@ internal fun osvMapping(pkg: SbomPackage, os: OsRelease?): OsvMapping {
     }
     return OsvMapping.Mapped(OsvPackage(name, ecosystem), osvVersion)
 }
+
+/** Why OSV is not asked about Java runtimes. */
+internal const val JAVA_RUNTIME_UNMAPPED = "Java runtime: OSV tracks no JDK builds, NVD does (--source nvd or all)"
 
 /** How a package of the SBOM is asked about at OSV, or why it cannot be. */
 internal sealed interface OsvMapping {

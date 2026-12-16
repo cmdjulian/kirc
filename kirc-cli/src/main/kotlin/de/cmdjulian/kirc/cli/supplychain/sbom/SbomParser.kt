@@ -94,7 +94,10 @@ private fun parseSpdx(doc: JsonObject, source: String): SbomDocument {
         }?.str("referenceLocator")
         val licenses = listOfNotNull(pkg.str("licenseConcluded"), pkg.str("licenseDeclared"))
             .filter { it.isNotEmpty() && it != "NOASSERTION" && it != "NONE" }.distinct()
-        packages += packageFrom(name, version, purl, licenses, location = spdxLocation(pkg.str("sourceInfo")))
+        val cpes = pkg.array("externalRefs").mapNotNull { it as? JsonObject }
+            .filter { it.str("referenceType").equals("cpe23Type", ignoreCase = true) }
+            .mapNotNull { it.str("referenceLocator") }
+        packages += packageFrom(name, version, purl, licenses, location = spdxLocation(pkg.str("sourceInfo")), cpes = cpes)
     }
     return SbomDocument("spdx-$version", source, packages, os ?: osFromPurls(packages))
 }
@@ -125,6 +128,7 @@ private fun parseCycloneDx(doc: JsonObject, source: String): SbomDocument {
                     licenses = cycloneDxLicenses(component),
                     location = cycloneDxLocation(component),
                     group = component.str("group")?.takeIf { it.isNotEmpty() },
+                    cpes = listOfNotNull(component.str("cpe")) + cycloneDxProperties(component, "kirc:cpe"),
                 )
             }
             if (depth < MAX_COMPONENT_DEPTH) visit(component.array("components"), depth + 1)
@@ -151,7 +155,21 @@ private fun cycloneDxLocation(component: JsonObject): String? = component.array(
     (name.startsWith("syft:location:") && name.endsWith(":path")) || name == "aquasecurity:trivy:FilePath"
 }?.str("value")?.let { if (it.startsWith("/")) it else "/$it" }
 
-/** A package from an SBOM entry: the type, namespace and distro details come from the purl when there is one. */
+private fun cycloneDxProperties(component: JsonObject, name: String): List<String> =
+    component.array("properties").mapNotNull { it as? JsonObject }.filter { it.str("name") == name }.mapNotNull { it.str("value") }
+
+/** The package names of Java runtimes in SBOMs. */
+private val JAVA_RUNTIME_NAMES = setOf("openjdk", "jdk", "jre")
+
+/** The CPE products of Java runtimes (`vendor:product`), see [javaCpes]. */
+private val JAVA_RUNTIME_CPE_PRODUCTS = setOf("oracle:openjdk", "oracle:jdk", "oracle:jre")
+
+/**
+ * A package from an SBOM entry: the type, namespace and distro details come from the purl when there is one. A
+ * generic package with a Java runtime CPE (`oracle:openjdk`, `oracle:jdk`, `oracle:jre`, as syft names the runtimes it
+ * finds) or named `openjdk`, `jdk` or `jre` (BuildKit's `pkg:generic/.../openjdk`) is a [PackageTypes.JDK] package with
+ * the CPEs kirc gives runtimes added.
+ */
 @Suppress("LongParameterList") // the fields of an SBOM package entry
 private fun packageFrom(
     name: String,
@@ -160,9 +178,20 @@ private fun packageFrom(
     licenses: List<String>,
     location: String?,
     group: String? = null,
+    cpes: List<String> = emptyList(),
 ): SbomPackage {
     val parsed = purl?.let(Purl::parse)
-    val type = parsed?.type ?: PackageTypes.GENERIC
+    val cpeProducts = cpes.map { it.split(':').drop(3).take(2).joinToString(":").lowercase() }
+    val javaRuntime = (parsed == null || parsed.type == PackageTypes.GENERIC) &&
+        (cpeProducts.any { it in JAVA_RUNTIME_CPE_PRODUCTS } || name.lowercase() in JAVA_RUNTIME_NAMES)
+    val type = if (javaRuntime) PackageTypes.JDK else parsed?.type ?: PackageTypes.GENERIC
+    val runtimeVersion = version ?: parsed?.version
+    val allCpes = if (javaRuntime && runtimeVersion != null) {
+        val jre = name.equals("jre", ignoreCase = true) || ("oracle:jre" in cpeProducts && "oracle:jdk" !in cpeProducts)
+        (cpes + javaCpes(runtimeVersion, jre)).distinct()
+    } else {
+        cpes
+    }
     val upstream = parsed?.qualifiers?.get("upstream")
     // a Maven package is split into group (namespace) and artifact; an npm name keeps its scope
     val namespace = if (type == PackageTypes.MAVEN) group ?: parsed?.namespace else null
@@ -182,6 +211,7 @@ private fun packageFrom(
         arch = parsed?.qualifiers?.get("arch"),
         sourceName = upstream?.substringBefore('@')?.takeIf { it.isNotEmpty() && it != pkgName },
         sourceVersion = upstream?.substringAfter('@', "")?.takeIf { it.isNotEmpty() && it != version },
+        cpes = allCpes,
     )
 }
 
