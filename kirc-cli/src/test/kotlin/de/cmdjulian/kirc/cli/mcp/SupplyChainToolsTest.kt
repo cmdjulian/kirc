@@ -22,6 +22,7 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -95,20 +96,29 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/etc")
+                    put("type", "files=/etc")
                 },
             )
-            etc.structured.str("resolvedGlob") shouldBe "/etc/*"
+            etc.structured.str("directory") shouldBe "/etc"
             etc.structured.strings("files").joinToString("\n") shouldContain "/etc/passwd"
-            etc.text shouldContain "paths match /etc in "
+            etc.structured.strings("files").joinToString("\n") shouldNotContain "/etc/nginx/nginx.conf"
+            etc.structured.strings("files").first() shouldContain " 0:0 "
+            etc.text shouldContain "paths below /etc in "
+            val deep = client.ok(
+                "analyze",
+                args {
+                    put("image", image)
+                    put("type", "files=/etc")
+                    put("depth", 0)
+                },
+            )
+            deep.structured.strings("files").joinToString("\n") shouldContain "/etc/nginx/nginx.conf"
 
             val confs = client.ok(
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/etc/**/*.conf")
+                    put("type", "files=/etc/**/*.conf")
                 },
             )
             confs.structured.strings("files").map { it.substringAfterLast(' ') } shouldContainExactlyInAnyOrder
@@ -119,8 +129,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/**")
+                    put("type", "files=/**")
                     put("layer", -1)
                 },
             )
@@ -131,8 +140,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/**")
+                    put("type", "files=/**")
                     put("limit", 2)
                 },
             )
@@ -149,7 +157,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/passwd")
+                    put("type", "file=/etc/passwd")
                 },
             )
             passwd.structured.str("encoding") shouldBe "text"
@@ -162,7 +170,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/usr/lib/jvm/default-jvm/release")
+                    put("type", "file=/usr/lib/jvm/default-jvm/release")
                 },
             )
             java.structured.str("content") shouldBe JAVA_RELEASE
@@ -172,7 +180,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/app/data.bin")
+                    put("type", "file=/app/data.bin")
                 },
             )
             binary.structured.str("encoding") shouldBe "base64"
@@ -183,7 +191,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/passwd")
+                    put("type", "file=/etc/passwd")
                     put("maxBytes", 4)
                 },
             )
@@ -194,7 +202,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/os-release")
+                    put("type", "file=/etc/os-release")
                     put("layer", "1")
                 },
             )
@@ -209,7 +217,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc")
+                    put("type", "file=/etc")
                 },
             )
             directory.isError.shouldBeTrue()
@@ -220,7 +228,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/secret")
+                    put("type", "file=/etc/secret")
                 },
             )
             deleted.isError.shouldBeTrue()
@@ -230,7 +238,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/nope")
+                    put("type", "file=/nope")
                 },
             )
             missing.isError.shouldBeTrue()
@@ -240,7 +248,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/passwd")
+                    put("type", "file=/etc/passwd")
                     put("layer", 9)
                 },
             )
@@ -258,7 +266,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("file", "/etc/passwd")
+                    put("type", "file=/etc/passwd")
                 },
             ).structured.str("content")
             passwd.lines().single { it.startsWith("$user:") } shouldContain ":1000:1000:"
@@ -292,8 +300,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("package", "libssl3")
-                    put("type", "packages")
+                    put("type", "packages=libssl3")
                 },
             )
             search.structured.strings("exact").single() shouldStartWith "apk libssl3 3.3.1-r0"
@@ -303,7 +310,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("package", "glibc")
+                    put("type", "packages=glibc")
                 },
             )
             none.text shouldContain "no package named like 'glibc'"
@@ -325,12 +332,9 @@ class SupplyChainToolsTest {
                 result.structured.str("error") shouldBe "usage_error"
                 return result.text
             }
-            usage("file" to "/etc/passwd", "type" to "files") shouldContain "file reads one file; it excludes type"
-            usage("file" to "/etc/passwd", "glob" to "/etc") shouldContain "excludes glob"
-            usage("type" to "files", "package" to "zlib") shouldContain "package filters packages"
-            usage("glob" to "/etc") shouldContain "glob list files; set type to files"
-            usage("layer" to 1) shouldContain "layer list files"
-            usage("type" to "layers") shouldContain "type must be packages or files"
+            usage("type" to "file=") shouldContain "file needs a path"
+            usage("layer" to 1) shouldContain "layer reads files"
+            usage("type" to "layers") shouldContain "expected packages[=NAME], files[=PATH] or file=PATH"
         }
     }
 
@@ -341,8 +345,7 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/**")
+                    put("type", "files=/**")
                     put("limit", 0)
                 },
             )
@@ -351,14 +354,13 @@ class SupplyChainToolsTest {
                 "analyze",
                 args {
                     put("image", image)
-                    put("type", "files")
-                    put("glob", "/**")
+                    put("type", "files=/**")
                     put("sort", "size")
                     put("limit", 1)
                 },
             )
-            val sizes = all.structured.strings("files").map { it.split(Regex(" +"))[1].toLong() }
-            largest.structured.strings("files").single().split(Regex(" +"))[1].toLong() shouldBe sizes.max()
+            val sizes = all.structured.strings("files").map { it.split(Regex(" +"))[2].toLong() }
+            largest.structured.strings("files").single().split(Regex(" +"))[2].toLong() shouldBe sizes.max()
         }
     }
 

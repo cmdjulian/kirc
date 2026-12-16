@@ -41,7 +41,16 @@ internal enum class EntryKind {
  * A normalized tar entry: [path] is relative to the image root without a leading slash, [target] is the normalized
  * removed path of a whiteout or opaque marker, the image path of a hard link's target, or the raw target of a symlink.
  */
-internal class LayerEntry(val path: String, val kind: EntryKind, val size: Long, val mode: Int, val target: String?)
+@Suppress("LongParameterList") // one property per tar header field kirc reads
+internal class LayerEntry(
+    val path: String,
+    val kind: EntryKind,
+    val size: Long,
+    val mode: Int,
+    val target: String?,
+    val uid: Long = 0,
+    val gid: Long = 0,
+)
 
 /** Default cap on the entries visited across all layers of one walk. */
 internal const val DEFAULT_MAX_WALK_ENTRIES: Long = 5_000_000L
@@ -96,7 +105,7 @@ private fun toLayerEntry(entry: TarArchiveEntry): LayerEntry? {
     val size = if (kind == EntryKind.FILE) entry.size.coerceAtLeast(0L) else 0L
     val defaultMode = if (kind == EntryKind.DIRECTORY) DEFAULT_DIR_MODE else DEFAULT_FILE_MODE
     val mode = if (entry.mode != 0) entry.mode and 0b111_111_111_111 else defaultMode
-    return LayerEntry(path, kind, size, mode, target)
+    return LayerEntry(path, kind, size, mode, target, entry.longUserId, entry.longGroupId)
 }
 
 /** The parent of a normalized [path], "" for a top-level entry. */

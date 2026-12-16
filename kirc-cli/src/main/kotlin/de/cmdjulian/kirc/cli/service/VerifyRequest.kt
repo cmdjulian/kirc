@@ -102,6 +102,8 @@ internal suspend fun verifyImageSignatures(request: VerifyRequest): VerifyReport
             named != null -> named
             else -> client.headManifest(reference)?.digest ?: client.manifest(reference).digest
         }
-        runInterruptibly { verifyImage(client.blocking, reference.repositoryRef, digest, policy, root) }
+        val report = runInterruptibly { verifyImage(client.blocking, reference.repositoryRef, digest, policy, root) }
+        val tag = reference.tag
+        if (tag == null) report else report.copy(reference = "${reference.repositoryRef}:${tag.value}")
     }
 }

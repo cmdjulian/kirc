@@ -156,6 +156,8 @@ internal data class VerifyReport(
     val reason: String? = null,
     val signatures: List<SignatureReport> = emptyList(),
     val attestations: List<SignatureReport> = emptyList(),
+    /** The tagged reference the image was resolved from, e.g. `docker.io/library/alpine:latest`; null for a digest. */
+    val reference: String? = null,
 ) {
     /** The in-toto statements of the verified attestations, only those of [predicateType] if given. */
     fun verifiedStatements(predicateType: String? = null): List<JsonObject> = attestations

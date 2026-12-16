@@ -28,6 +28,8 @@ internal class TableColumn(
     val whole: Boolean = false,
     val secondary: Boolean = false,
     val style: (String) -> String = { it },
+    /** Keeps the spaces of the cells (a tree's indentation) instead of collapsing them, still wrapping. */
+    val preserveSpaces: Boolean = false,
 )
 
 /** The left and right padding of a table cell, which Mordant adds to a fixed column width. */
@@ -85,7 +87,7 @@ internal fun fittedTable(
                 if (column.whole) {
                     whitespace = Whitespace.NOWRAP
                 } else {
-                    whitespace = Whitespace.NORMAL
+                    whitespace = if (column.preserveSpaces) Whitespace.PRE_WRAP else Whitespace.NORMAL
                     overflowWrap = OverflowWrap.BREAK_WORD
                 }
             }

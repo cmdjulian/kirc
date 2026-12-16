@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.cli.PackagesDiff
 import de.cmdjulian.kirc.cli.SizeDiff
 import de.cmdjulian.kirc.cli.VersionChange
 import de.cmdjulian.kirc.cli.service.DiffRequest
+import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.diffImages
@@ -42,8 +43,8 @@ internal fun diffTool() = KircTool(
             layer: fast, the default. 'packages' detects the OS and language packages in the layers of both images
             and lists version changes (upgraded/downgraded), added and removed packages; 'files' compares the final
             filesystems (added, removed, modified paths, directories rolled up; narrow it with 'path'). Both read
-            every layer, so ask for them only when needed. 'file' instead returns a unified diff of one file (or size
-            and sha256 of a binary one), reading only the layers down to it. Counts come first, lists are capped at
+            every layer, so ask for them only when needed. 'file=PATH' (repeatable, combinable) adds a unified diff of
+            that file (or size and sha256 of a binary one), reading only the layers down to it. Counts come first, lists are capped at
             'limit' with a 'truncated' count. Empty sections are left out. Images: registry reference,
             oci:<dir>[:tag], dir:<dir>, archive path or docker-daemon:<name>.
         """.trimIndent().replace('\n', ' '),
@@ -53,9 +54,9 @@ internal fun diffTool() = KircTool(
             string("platform", "os/arch[/variant] of both images (default: this machine's, else the first of the index)")
             strings(
                 "types",
-                "What to compare: size, metadata, history, layers, packages, files, all (default: size, metadata, history, layers)",
+                "What to compare: size, metadata, history, layers, packages, files, all, file=PATH (e.g. file=/etc/passwd) " +
+                    "(default: size, metadata, history, layers)",
             )
-            string("file", "Compare only this file (absolute path, e.g. /etc/passwd) as a unified diff; excludes 'types'")
             string("path", "files: only paths under this directory, e.g. /usr/lib")
             integer("limit", "Entries listed per category", minimum = 1, default = DEFAULT_DIFF_LIMIT.toLong())
             registryOptions()
@@ -64,10 +65,8 @@ internal fun diffTool() = KircTool(
     ),
     readOnly = true,
 ) { args, progress ->
-    val file = args.string("file")?.takeIf { it.isNotBlank() }
-    val requestedTypes = DiffType.parse(args.strings("types"))
-    if (file != null && requestedTypes.isNotEmpty()) throw InvalidRequestException("'file' and 'types' exclude each other")
-    val types = requestedTypes.ifEmpty { DiffType.WITHOUT_LAYERS }
+    val selection = DiffSelection.parse(args.strings("types"))
+    val types = if (selection.isEmpty()) DiffType.WITHOUT_LAYERS else selection.types
     val path = args.string("path")?.takeIf { it.isNotBlank() }
     if (path != null && DiffType.FILES !in types) throw InvalidRequestException("'path' filters the files diff: add 'files' to types")
     val limit = args.int("limit") ?: DEFAULT_DIFF_LIMIT
@@ -77,7 +76,7 @@ internal fun diffTool() = KircTool(
         imageB = args.requiredString("imageB"),
         platform = args.string("platform"),
         types = types,
-        file = file,
+        files = selection.files,
         access = args.access(),
     )
     val output = diffToolOutput(diffImages(request, progress), path, limit)
@@ -97,7 +96,7 @@ internal data class DiffToolOutput(
     val layers: DiffToolLayers? = null,
     val packages: DiffToolPackages? = null,
     val files: DiffToolFiles? = null,
-    val file: DiffToolFile? = null,
+    val fileDiffs: List<DiffToolFile> = emptyList(),
 )
 
 /** An image of the diff: as given, its manifest digest, platform and compressed size. */
@@ -248,7 +247,7 @@ internal fun diffToolOutput(diff: ImageDiff, path: String?, limit: Int): DiffToo
         },
         packages = report.packages?.let { packagesOutput(it, limit) },
         files = diff.fileTree?.let { filesOutput(it, path, limit) },
-        file = report.file?.toTool(),
+        fileDiffs = report.fileDiffs.orEmpty().map { it.toTool() },
     )
 }
 
@@ -346,22 +345,6 @@ private fun HistoryLine.toTool(index: Int?) = DiffToolStep(index ?: 0, shortenCo
 internal fun diffToolSummary(output: DiffToolOutput): String {
     val head = "${output.a.image} → ${output.b.image} (${output.b.platform})"
     if (output.identical) return "$head: identical (same manifest ${output.a.digest})"
-    output.file?.let { file ->
-        val what = when (file.change) {
-            FileChange.ADDED -> "only in B (A: ${file.missingA})"
-
-            FileChange.REMOVED -> "only in A (B: ${file.missingB})"
-
-            FileChange.UNCHANGED -> "identical content"
-
-            FileChange.MODIFIED -> when {
-                file.binary -> "binary, differs"
-                file.tooLarge -> "too large for a line diff, differs"
-                else -> "differs"
-            }
-        }
-        return "$head: ${file.path} $what"
-    }
     val parts = buildList {
         output.size?.let { size -> add("size ${signed(size.compressedB - size.compressedA)} bytes compressed") }
         if ("metadata" in output.types) add("${output.metadata?.count ?: 0} metadata changes")
@@ -385,8 +368,23 @@ internal fun diffToolSummary(output: DiffToolOutput): String {
                 "files +${files.added?.count ?: 0} -${files.removed?.count ?: 0} ~${files.modified?.count ?: 0} (${signed(files.delta)} bytes)",
             )
         }
+        output.fileDiffs.forEach { add("${it.path} ${fileVerdict(it)}") }
     }
     return "$head: ${parts.joinToString(", ")}"
+}
+
+private fun fileVerdict(file: DiffToolFile): String = when (file.change) {
+    FileChange.ADDED -> "only in B (A: ${file.missingA})"
+
+    FileChange.REMOVED -> "only in A (B: ${file.missingB})"
+
+    FileChange.UNCHANGED -> "identical content"
+
+    FileChange.MODIFIED -> when {
+        file.binary -> "binary, differs"
+        file.tooLarge -> "too large for a line diff, differs"
+        else -> "differs"
+    }
 }
 
 private fun signed(value: Long): String = if (value > 0) "+$value" else "$value"

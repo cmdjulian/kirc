@@ -64,7 +64,8 @@ private fun verdict(report: VerifyReport): String {
 private fun summaryRows(report: VerifyReport, lead: SignatureReport?): List<Pair<String, String>> {
     val workflow = lead?.workflow
     return listOf(
-        "Image" to clean(report.image),
+        "Image" to clean(report.reference ?: report.image),
+        "Digest" to report.reference?.let { gray(clean(report.image.substringAfter('@'))) }.orEmpty(),
         "Signer" to lead?.identity?.let { bold(clean(it)) }.orEmpty(),
         "Issuer" to lead?.issuer?.let(::issuerText).orEmpty(),
         "Key" to lead?.keyFingerprint?.let(::clean).orEmpty(),

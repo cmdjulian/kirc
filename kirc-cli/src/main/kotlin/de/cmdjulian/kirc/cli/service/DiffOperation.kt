@@ -99,22 +99,50 @@ internal enum class DiffType(val id: String, val needsLayers: Boolean) {
 
         /** The types that read no whole layer, what the MCP tool compares by default. */
         val WITHOUT_LAYERS: Set<DiffType> = entries.filterNot { it.needsLayers }.toSet()
+    }
+}
 
-        /** The types [values] name (ids, comma separated values split, `all` for every type); empty for none. */
-        fun parse(values: List<String>): Set<DiffType> {
-            val ids = values.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter(String::isNotEmpty)
-            if ("all" in ids) return ALL
-            return ids.mapTo(LinkedHashSet()) { id ->
-                entries.firstOrNull { it.id == id }
-                    ?: throw InvalidRequestException("unknown diff type '$id', expected one of ${entries.joinToString { it.id }} or all")
+/** What one `diff` compares: the [types] and the [files] (absolute paths) to diff line by line. */
+internal data class DiffSelection(val types: Set<DiffType>, val files: List<String>) {
+    /** Whether nothing was selected. */
+    fun isEmpty(): Boolean = types.isEmpty() && files.isEmpty()
+
+    companion object {
+        private const val FILE_PREFIX = "file="
+
+        /**
+         * The selection [values] name, one per value: a type id, `all` for every type, or `file=PATH` for the unified
+         * diff of the file `PATH` (repeatable). Empty for none.
+         */
+        fun parse(values: List<String>): DiffSelection {
+            val types = LinkedHashSet<DiffType>()
+            val files = ArrayList<String>()
+            for (raw in values) {
+                val value = raw.trim()
+                if (value.startsWith(FILE_PREFIX, ignoreCase = true)) {
+                    val path = value.substring(FILE_PREFIX.length).trim()
+                    if (path.isEmpty()) throw InvalidRequestException("file= needs a path, e.g. file=/etc/passwd")
+                    if (path !in files) files += path
+                    continue
+                }
+                val id = value.lowercase()
+                if (id == "all") {
+                    types += DiffType.ALL
+                    continue
+                }
+                types += DiffType.entries.firstOrNull { it.id == id }
+                    ?: throw InvalidRequestException(
+                        "unknown diff type '$value', expected one of ${DiffType.entries.joinToString { it.id }}, all or file=PATH",
+                    )
             }
+            return DiffSelection(types, files)
         }
     }
 }
 
 /**
  * Compares [imageA] with [imageB] (each a registry reference, `oci:`, `dir:`, archive or `docker-daemon:` image) in
- * the [types] asked for, or only the one [file] (an absolute path in the images) when set. [platform] selects the
+ * the [types] asked for, plus a unified diff of each of [files] (absolute paths in the images). [platform] selects the
  * platform of both (default: the current one, else the first of the index); [parallelism] layers are read at once;
  * [maxEntries] (both images together) and [maxPathLength] guard memory against crafted layers, as for `dive`.
  */
@@ -123,7 +151,7 @@ internal data class DiffRequest(
     val imageB: String,
     val platform: String? = null,
     val types: Set<DiffType> = DiffType.DEFAULT,
-    val file: String? = null,
+    val files: List<String> = emptyList(),
     val parallelism: Int = DEFAULT_PARALLELISM,
     val maxEntries: Long = DiveLimits.DEFAULT_MAX_ENTRIES,
     val maxPathLength: Int = DiveLimits.DEFAULT_MAX_PATH_LENGTH,
@@ -131,8 +159,8 @@ internal data class DiffRequest(
 ) {
     /** Checks the options of this request. */
     fun validate() {
-        if (file == null && types.isEmpty()) throw InvalidRequestException("no diff type selected")
-        if (file != null && file.isBlank()) throw InvalidRequestException("the file to compare is empty")
+        if (files.isEmpty() && types.isEmpty()) throw InvalidRequestException("no diff type selected")
+        if (files.any { it.isBlank() }) throw InvalidRequestException("the file to compare is empty")
         if (parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
         if (maxEntries < 1) throw InvalidRequestException("--max-entries must be at least 1")
         if (maxPathLength < 1) throw InvalidRequestException("--max-path-length must be at least 1")
@@ -174,7 +202,7 @@ internal suspend fun diffImages(request: DiffRequest, progress: OperationProgres
         DiffSession(request, selected).use { session ->
             val a = session.open(request.imageA)
             val b = session.open(request.imageB)
-            if (request.file != null) compareFile(a, b, request.file) else compareImages(a, b, request.types, options)
+            compareImages(a, b, request.types, options, request.files)
         }
     } catch (e: DiveLimitExceededException) {
         throw OperationFailedException(e.message ?: "images exceed kirc diff limits")
@@ -186,34 +214,41 @@ internal suspend fun diffImages(request: DiffRequest, progress: OperationProgres
 /**
  * Compares [a] with [b] in [types]. Images with the same manifest digest are identical: no layer is read. Otherwise
  * the files diff reads each layer digest once, even when both images hold it, and the packages are detected from each
- * image's layers (a second, streamed read of the layers when files are compared too).
+ * image's layers (a second, streamed read of the layers when files are compared too). Each of [paths] gets a unified
+ * diff, see [compareFile].
  */
-internal suspend fun compareImages(a: DiffSide, b: DiffSide, types: Set<DiffType>, options: DiffOptions = DiffOptions()): ImageDiff =
-    coroutineScope {
-        val identical = a.manifestDescriptor.digest == b.manifestDescriptor.digest
-        // the files first: registry blobs they download are kept for the packages (see DiffSession)
-        val fileTree = if (DiffType.FILES in types && !identical) readFileTree(a, b, options) else null
-        val packages = if (DiffType.PACKAGES in types && !identical) {
-            val documents = listOf(a, b).map { async { packagesOf(it, options) } }.awaitAll()
-            diffPackages(documents[0], documents[1])
-        } else {
-            null
-        }
-        val files = fileTree?.let { summarizeFiles(it) }
-        val report = DiffReport(
-            imageA = diffImageInfo(a.name, a.manifestDescriptor.digest.toString(), a.manifest, a.config, a.manifestDescriptor),
-            imageB = diffImageInfo(b.name, b.manifestDescriptor.digest.toString(), b.manifest, b.config, b.manifestDescriptor),
-            identical = identical,
-            types = DiffType.entries.filter { it in types }.map { it.id },
-            size = if (DiffType.SIZE in types) sizeDiff(a, b, files, identical) else null,
-            metadata = if (DiffType.METADATA in types) diffMetadata(a.config, b.config) else null,
-            history = if (DiffType.HISTORY in types) diffHistory(a.config, b.config) else null,
-            layers = if (DiffType.LAYERS in types) diffLayers(a.manifest, a.config, b.manifest, b.config) else null,
-            packages = packages,
-            files = files,
-        )
-        ImageDiff(report, fileTree)
+internal suspend fun compareImages(
+    a: DiffSide,
+    b: DiffSide,
+    types: Set<DiffType>,
+    options: DiffOptions = DiffOptions(),
+    paths: List<String> = emptyList(),
+): ImageDiff = coroutineScope {
+    val identical = a.manifestDescriptor.digest == b.manifestDescriptor.digest
+    // the files first: registry blobs they download are kept for the packages (see DiffSession)
+    val fileTree = if (DiffType.FILES in types && !identical) readFileTree(a, b, options) else null
+    val packages = if (DiffType.PACKAGES in types && !identical) {
+        val documents = listOf(a, b).map { async { packagesOf(it, options) } }.awaitAll()
+        diffPackages(documents[0], documents[1])
+    } else {
+        null
     }
+    val files = fileTree?.let { summarizeFiles(it) }
+    val report = DiffReport(
+        imageA = diffImageInfo(a.name, a.manifestDescriptor.digest.toString(), a.manifest, a.config, a.manifestDescriptor),
+        imageB = diffImageInfo(b.name, b.manifestDescriptor.digest.toString(), b.manifest, b.config, b.manifestDescriptor),
+        identical = identical,
+        types = DiffType.entries.filter { it in types }.map { it.id },
+        size = if (DiffType.SIZE in types) sizeDiff(a, b, files, identical) else null,
+        metadata = if (DiffType.METADATA in types) diffMetadata(a.config, b.config) else null,
+        history = if (DiffType.HISTORY in types) diffHistory(a.config, b.config) else null,
+        layers = if (DiffType.LAYERS in types) diffLayers(a.manifest, a.config, b.manifest, b.config) else null,
+        packages = packages,
+        files = files,
+        fileDiffs = if (paths.isEmpty() || identical) null else paths.map { compareFile(a, b, it) },
+    )
+    ImageDiff(report, fileTree)
+}
 
 /** Reads the layers of [a] and [b] (each digest once, [DiffOptions.parallelism] at once) and merges their final filesystems. */
 private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions) = coroutineScope {
@@ -304,25 +339,10 @@ private suspend fun estimatedSize(side: DiffSide): Long? = coroutineScope {
  * layers down to the one holding the file are opened. Text files up to [DEFAULT_MAX_READ_BYTES] get a unified diff;
  * binary or larger files are compared by size and SHA-256. Fails when neither image has the file.
  */
-internal suspend fun compareFile(a: DiffSide, b: DiffSide, path: String): ImageDiff {
-    val identical = a.manifestDescriptor.digest == b.manifestDescriptor.digest
-    val file = if (identical) {
-        null
-    } else {
-        coroutineScope {
-            val readA = async { runInterruptibly { readFile(layerSources(a), path, DEFAULT_MAX_READ_BYTES) } }
-            val readB = async { runInterruptibly { readFile(layerSources(b), path, DEFAULT_MAX_READ_BYTES) } }
-            fileDiff(a, b, readA.await(), readB.await())
-        }
-    }
-    val report = DiffReport(
-        imageA = diffImageInfo(a.name, a.manifestDescriptor.digest.toString(), a.manifest, a.config, a.manifestDescriptor),
-        imageB = diffImageInfo(b.name, b.manifestDescriptor.digest.toString(), b.manifest, b.config, b.manifestDescriptor),
-        identical = identical,
-        types = emptyList(),
-        file = file,
-    )
-    return ImageDiff(report, null)
+internal suspend fun compareFile(a: DiffSide, b: DiffSide, path: String): FileDiff = coroutineScope {
+    val readA = async { runInterruptibly { readFile(layerSources(a), path, DEFAULT_MAX_READ_BYTES) } }
+    val readB = async { runInterruptibly { readFile(layerSources(b), path, DEFAULT_MAX_READ_BYTES) } }
+    fileDiff(a, b, readA.await(), readB.await())
 }
 
 private suspend fun fileDiff(a: DiffSide, b: DiffSide, resultA: ReadFileResult, resultB: ReadFileResult): FileDiff {
@@ -418,7 +438,7 @@ private class DiffSession(private val request: DiffRequest, private val selected
     private var client: SuspendingRegistryClient? = null
     private var spoolDir: Path? = null
     private val kept = ConcurrentHashMap<Digest, Path>()
-    private val keepDownloads = request.file == null && DiffType.FILES in request.types && DiffType.PACKAGES in request.types
+    private val keepDownloads = DiffType.FILES in request.types && DiffType.PACKAGES in request.types
 
     suspend fun open(raw: String): DiffSide = when (val target = parseImageLocation(raw)) {
         is ImageLocation.RegistryRefLoc -> openRegistry(raw, target.reference)

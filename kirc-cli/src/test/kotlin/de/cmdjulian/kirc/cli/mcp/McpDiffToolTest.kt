@@ -98,25 +98,29 @@ class McpDiffToolTest {
     }
 
     @Test
-    fun `file returns a unified diff and excludes types`(): Unit = client { client ->
-        val result = client.callTool("diff", args { put("file", "/usr/bin/tool") })
+    fun `file=PATH types return unified diffs next to the other types`(): Unit = client { client ->
+        val result = client.callTool("diff", args { put("types", "file=/usr/bin/tool") })
         withClue(result.text) { result.isError.shouldBeFalse() }
-        val file = obj(result.structured["file"])
+        val file = obj(result.structured.getValue("fileDiffs").jsonArray.single())
         file.str("change") shouldBe "modified"
         file.str("diff") shouldBe "@@ -1 +1 @@\n-tool-v1\n\\ No newline at end of file\n+tool-v2-longer\n\\ No newline at end of file"
         obj(file["b"]).str("layer") shouldBe "2"
         result.text shouldContain "/usr/bin/tool differs"
 
-        val added = client.callTool("diff", args { put("file", "/app/new.txt") })
-        added.text shouldContain "only in B"
-        client.callTool("diff", args { put("file", "/nothing") }).isError.shouldBeTrue()
-        client.callTool(
+        val combined = client.callTool(
             "diff",
             args {
-                put("file", "/etc/passwd")
-                put("types", "files")
+                putJsonArray("types") {
+                    add("size")
+                    add("file=/app/new.txt")
+                }
             },
-        ).structured.str("error") shouldBe "usage_error"
+        )
+        withClue(combined.text) { combined.isError.shouldBeFalse() }
+        combined.text shouldContain "only in B"
+        combined.text shouldContain "size "
+        client.callTool("diff", args { put("types", "file=/nothing") }).isError.shouldBeTrue()
+        client.callTool("diff", args { put("types", "file=") }).structured.str("error") shouldBe "usage_error"
     }
 
     @Test

@@ -41,8 +41,9 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         help = "Fail in --ci mode if wasted percentage (%) exceeds this threshold",
     ).double()
     private val parallelism: Int by option(
+        "-j",
         "--parallelism",
-        help = "Concurrent layer downloads / analyses",
+        help = "Concurrent layer downloads",
     ).int().default(DEFAULT_PARALLELISM)
     private val maxEntries: Long by option(
         "--max-entries",

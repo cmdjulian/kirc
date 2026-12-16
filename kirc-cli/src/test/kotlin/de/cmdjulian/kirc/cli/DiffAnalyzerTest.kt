@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffSide
 import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
@@ -279,12 +280,17 @@ class DiffAnalyzerTest {
     }
 
     @Test
-    fun `diff types parse ids, commas and all`() {
-        DiffType.parse(listOf("files,metadata")) shouldBe setOf(DiffType.FILES, DiffType.METADATA)
-        DiffType.parse(listOf("layers", "all")) shouldBe DiffType.ALL
-        DiffType.parse(emptyList()).shouldBeEmpty()
-        DiffType.parse(listOf("size,packages")) shouldBe setOf(DiffType.SIZE, DiffType.PACKAGES)
-        shouldThrow<InvalidRequestException> { DiffType.parse(listOf("tags")) }
+    fun `diff selections parse one id, all or file=PATH per value`() {
+        DiffSelection.parse(listOf("files", "metadata")).types shouldBe setOf(DiffType.FILES, DiffType.METADATA)
+        DiffSelection.parse(listOf("layers", "all")).types shouldBe DiffType.ALL
+        DiffSelection.parse(emptyList()).isEmpty() shouldBe true
+        val mixed = DiffSelection.parse(listOf("size", "file=/etc/passwd", "FILE=/a,b", "file=/etc/passwd"))
+        mixed.types shouldBe setOf(DiffType.SIZE)
+        mixed.files shouldBe listOf("/etc/passwd", "/a,b")
+        mixed.isEmpty() shouldBe false
+        shouldThrow<InvalidRequestException> { DiffSelection.parse(listOf("size,packages")) }
+        shouldThrow<InvalidRequestException> { DiffSelection.parse(listOf("file=")) }
+        shouldThrow<InvalidRequestException> { DiffSelection.parse(listOf("tags")) }
         DiffType.DEFAULT shouldBe setOf(DiffType.SIZE, DiffType.METADATA, DiffType.PACKAGES)
     }
 

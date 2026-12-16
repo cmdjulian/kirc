@@ -53,10 +53,10 @@ kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress 
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core registry.example.com/app:1.0
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
-kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files, --file PATH
-kirc analyze alpine:3.21 --package openssl               # packages detected from the layers
-kirc analyze -t files alpine:3.21 '/etc/**/*.conf'       # files in the layers (--sort size, --layer N)
-kirc analyze --file /etc/os-release alpine:3.21          # one file, read top-down; stops downloading once found
+kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files, -t file=PATH
+kirc analyze alpine:3.21 -t packages=openssl            # packages detected from the layers
+kirc analyze alpine:3.21 -t files=/etc                  # files in the layers as a tree (--depth N, --sort size, --layer N)
+kirc analyze alpine:3.21 -t file=/etc/os-release        # one file, read top-down; stops downloading once found
 kirc sbom alpine:3.21                                    # the SBOM attached to the image (BuildKit, referrers, cosign)
 kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV; --cve CVE-2024-... for one
 kirc provenance ghcr.io/org/app:1.0                      # SLSA provenance: builder, source, base images and if current

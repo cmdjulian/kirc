@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.cli.service.FsCatRequest
 import de.cmdjulian.kirc.cli.service.FsLsRequest
+import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.OperationFailedException
 import de.cmdjulian.kirc.cli.service.listImageFiles
@@ -11,6 +12,7 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerSource
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -33,55 +35,56 @@ class AnalyzeCommandTest {
     private val image: String by lazy { "oci:${writeAlpineLayout(dir.resolve("alpine"))}" }
 
     @Test
-    fun `analyze --file prints a file byte for byte`() {
-        val run = runKirc("analyze", "--file", "/etc/passwd", image)
+    fun `analyze -t file=PATH prints a file byte for byte`() {
+        val run = runKirc("analyze", "-t", "file=/etc/passwd", image)
 
         run.status shouldBe 0
         run.out shouldBe PASSWD
     }
 
     @Test
-    fun `analyze --file writes binary content unchanged`() {
-        runKirc("analyze", "--file", "app/data.bin", image).stdout shouldBe BINARY_CONTENT
+    fun `analyze -t file=PATH writes binary content unchanged`() {
+        runKirc("analyze", "-t", "file=app/data.bin", image).stdout shouldBe BINARY_CONTENT
     }
 
     @Test
-    fun `analyze --file follows a symlinked parent directory to the JDK release file`() {
-        runKirc("analyze", "--file", "/usr/lib/jvm/default-jvm/release", image).out shouldContain "JAVA_VERSION=\"21.0.5\""
+    fun `analyze -t file=PATH follows a symlinked parent directory to the JDK release file`() {
+        runKirc("analyze", "-t", "file=/usr/lib/jvm/default-jvm/release", image).out shouldContain "JAVA_VERSION=\"21.0.5\""
     }
 
     @Test
-    fun `analyze --file of a directory fails with a hint to analyze -t files`() {
-        val run = runKirc("analyze", "--file", "/etc", image)
+    fun `analyze -t file=PATH of a directory fails with a hint to analyze -t files`() {
+        val run = runKirc("analyze", "-t", "file=/etc", image)
 
         run.status shouldBe 1
         run.stderr shouldContain "/etc is a directory"
-        run.stderr shouldContain "hint: list it with 'kirc analyze -t files"
+        run.stderr shouldContain "-t files=/etc'"
     }
 
     @Test
-    fun `analyze --file of a missing and of a deleted file names the reason`() {
-        runKirc("analyze", "--file", "/nope", image).stderr shouldContain "/nope: no such file in the image"
-        val deleted = runKirc("analyze", "--file", "/etc/secret", image)
+    fun `analyze -t file=PATH of a missing and of a deleted file names the reason`() {
+        runKirc("analyze", "-t", "file=/nope", image).stderr shouldContain "/nope: no such file in the image"
+        val deleted = runKirc("analyze", "-t", "file=/etc/secret", image)
         deleted.status shouldBe 1
         deleted.stderr shouldContain "deleted in layer 2 by the whiteout /etc/.wh.secret"
     }
 
     @Test
-    fun `analyze --file --layer reads one layer, counted from the base or the top or named by digest`(): Unit = runBlocking {
-        runKirc("analyze", "--layer", "1", "--file", "/etc/secret", image).out shouldBe "hunter2"
-        runKirc("analyze", "--layer", "-1", "--file", "/etc/secret", image).stderr shouldContain "deleted in layer 2 by the whiteout"
-        runKirc("analyze", "--layer", "2", "--file", "/usr/lib/jvm/default-jvm", image).stderr shouldContain
+    fun `analyze -t file=PATH --layer reads one layer, counted from the base or the top or named by digest`(): Unit = runBlocking {
+        runKirc("analyze", "--layer", "1", "-t", "file=/etc/secret", image).out shouldBe "hunter2"
+        runKirc("analyze", "--layer", "-1", "-t", "file=/etc/secret", image).stderr shouldContain "deleted in layer 2 by the whiteout"
+        runKirc("analyze", "--layer", "2", "-t", "file=/usr/lib/jvm/default-jvm", image).stderr shouldContain
             "is a symlink to java-21-openjdk"
-        runKirc("analyze", "--layer", "2", "--file", "/etc/passwd", image).stderr shouldContain "not in this layer"
+        runKirc("analyze", "--layer", "2", "-t", "file=/etc/passwd", image).stderr shouldContain "not in this layer"
 
         val top = listImageFiles(FsLsRequest(image, "/app/*")).entries.single().layerDigest
-        runKirc("analyze", "--layer", top.removePrefix("sha256:").take(12), "--file", "/app/data.bin", image).stdout shouldBe BINARY_CONTENT
+        runKirc("analyze", "--layer", top.removePrefix("sha256:").take(12), "-t", "file=/app/data.bin", image).stdout shouldBe
+            BINARY_CONTENT
     }
 
     @Test
-    fun `analyze --file --max-bytes fails for a larger file instead of printing part of it`() {
-        val run = runKirc("analyze", "--max-bytes", "4", "--file", "/etc/passwd", image)
+    fun `analyze -t file=PATH --max-bytes fails for a larger file instead of printing part of it`() {
+        val run = runKirc("analyze", "--max-bytes", "4", "-t", "file=/etc/passwd", image)
 
         run.status shouldBe 1
         run.out shouldBe ""
@@ -90,11 +93,11 @@ class AnalyzeCommandTest {
 
     @Test
     fun `analyze -t files lists the root by default and a directory given without wildcards`() {
-        val root = runKirc("analyze", "-t", "files", "--format", "plain", image).out.lines().filter { it.isNotEmpty() }
+        val root = runKirc("analyze", "-t", "files", "--depth", "1", "--format", "plain", image).out.lines().filter { it.isNotEmpty() }
         root.map { it.substringAfterLast(' ') } shouldContainExactly listOf("/app", "/bin", "/etc", "/lib", "/usr")
         root.first() shouldStartWith "d"
 
-        val etc = runKirc("analyze", "-t", "files", "--format", "plain", image, "/etc").out
+        val etc = runKirc("analyze", "-t", "files=/etc", "--format", "plain", image).out
         etc shouldContain "-rw-r--r-- "
         etc shouldContain "/etc/passwd"
         etc shouldContain "/etc/nginx"
@@ -104,7 +107,7 @@ class AnalyzeCommandTest {
     @Test
     fun `analyze -t files finds config files at any depth`() {
         val paths =
-            runKirc("analyze", "-t", "files", "--format", "plain", image, "/etc/**/*.conf").out.lines().filter {
+            runKirc("analyze", "-t", "files=/etc/**/*.conf", "--format", "plain", image).out.lines().filter {
                 it.isNotEmpty()
             }.map { it.substringAfterLast(' ') }
 
@@ -113,40 +116,40 @@ class AnalyzeCommandTest {
 
     @Test
     fun `analyze -t files shows symlink targets, lists through symlinked directories and prints the mode`() {
-        runKirc("analyze", "-t", "files", "--format", "plain", image, "/usr/lib/jvm").out shouldContain
+        runKirc("analyze", "-t", "files=/usr/lib/jvm", "--format", "plain", image).out shouldContain
             "/usr/lib/jvm/default-jvm -> java-21-openjdk"
-        runKirc("analyze", "-t", "files", "--format", "plain", image, "/usr/lib/jvm/default-jvm").out shouldContain
+        runKirc("analyze", "-t", "files=/usr/lib/jvm/default-jvm", "--format", "plain", image).out shouldContain
             "/usr/lib/jvm/default-jvm/release"
-        runKirc("analyze", "-t", "files", "--format", "plain", image, "/bin/busybox").out shouldStartWith "-rwxr-xr-x"
+        runKirc("analyze", "-t", "files=/bin/busybox", "--format", "plain", image).out shouldStartWith "-rwxr-xr-x"
     }
 
     @Test
     fun `analyze -t files --layer lists what one layer adds`() {
-        val top = runKirc("analyze", "-t", "files", "--format", "plain", "--layer", "-1", image, "/**").out
+        val top = runKirc("analyze", "-t", "files=/**", "--format", "plain", "--layer", "-1", image).out
         top shouldContain "/app/data.bin"
         top shouldContain "/usr/lib/jvm/default-jvm -> java-21-openjdk"
         (top.contains("/etc/passwd")).shouldBeFalse()
-        runKirc("analyze", "-t", "files", "--format", "plain", "--layer", "1", image, "/etc/ssl").out shouldContain "/etc/ssl/openssl.conf"
-        runKirc("analyze", "-t", "files", "--format", "plain", "--layer", "1", image, "/etc/passwd").out shouldContain "/etc/passwd"
+        runKirc("analyze", "-t", "files=/etc/ssl", "--format", "plain", "--layer", "1", image).out shouldContain "/etc/ssl/openssl.conf"
+        runKirc("analyze", "-t", "files=/etc/passwd", "--format", "plain", "--layer", "1", image).out shouldContain "/etc/passwd"
     }
 
     @Test
     fun `analyze -t files --json reports layers from 1 and --limit truncates`() {
-        val json = Json.parseToJsonElement(runKirc("analyze", "-t", "files", "--json", "--limit", "2", image, "/etc/*").out).jsonObject
+        val json = Json.parseToJsonElement(runKirc("analyze", "-t", "files=/etc/*", "--json", "--limit", "2", image).out).jsonObject
 
         json.getValue("entries").jsonArray.size shouldBe 2
         json.getValue("truncated").jsonPrimitive.content shouldBe "true"
         json.getValue("platform").jsonPrimitive.content shouldBe "linux/amd64"
         json.getValue("entries").jsonArray.first().jsonObject.getValue("layer").jsonPrimitive.content shouldBe "1"
 
-        val truncated = runKirc("analyze", "-t", "files", "--format", "plain", "--limit", "1", image, "/etc/*")
+        val truncated = runKirc("analyze", "-t", "files=/etc/*", "--format", "plain", "--limit", "1", image)
         truncated.stderr shouldContain "more paths match"
     }
 
     @Test
     fun `analyze -t files of a glob without matches says so and of a missing path fails`() {
-        runKirc("analyze", "-t", "files", "--format", "plain", image, "/etc/*.nothing").stderr shouldContain "no paths match"
-        val missing = runKirc("analyze", "-t", "files", "--format", "plain", image, "/missing")
+        runKirc("analyze", "-t", "files=/etc/*.nothing", "--format", "plain", image).stderr shouldContain "no paths match"
+        val missing = runKirc("analyze", "-t", "files=/missing", "--format", "plain", image)
         missing.status shouldBe 1
         missing.stderr shouldContain "/missing: no such file in the image"
     }
@@ -214,7 +217,7 @@ class AnalyzeCommandTest {
         run.out shouldContain "all found in /lib/apk/db/installed"
         run.out shouldContain "libssl3"
         run.out shouldContain "3.3.1-r0"
-        runKirc("analyze", "--package", "nothing-like-it", image).out shouldContain "no package named like 'nothing-like-it'"
+        runKirc("analyze", "-t", "packages=nothing-like-it", image).out shouldContain "no package named like 'nothing-like-it'"
     }
 
     @Test
@@ -236,17 +239,17 @@ class AnalyzeCommandTest {
         plain.out.lines().first() shouldBe "os: Alpine Linux v3.20"
         plain.out shouldContain "apk zlib 1.3.1-r1"
 
-        val filtered = runKirc("analyze", "--format", "plain", "--package", "openssl", image).out
+        val filtered = runKirc("analyze", "--format", "plain", "-t", "packages=openssl", image).out
         filtered shouldContain "apk libcrypto3 3.3.1-r0"
         filtered shouldContain "apk libssl3 3.3.1-r0"
         filtered shouldNotContain "zlib"
-        runKirc("analyze", "--format", "plain", "--package", "nothing-like-it", image).stderr shouldContain
+        runKirc("analyze", "--format", "plain", "-t", "packages=nothing-like-it", image).stderr shouldContain
             "no package named like 'nothing-like-it'"
     }
 
     @Test
     fun `analyze --json reports the packages as generated and cyclonedx is a document`() {
-        val json = Json.parseToJsonElement(runKirc("analyze", "--json", "--package", "zlib", image).out).jsonObject
+        val json = Json.parseToJsonElement(runKirc("analyze", "--json", "-t", "packages=zlib", image).out).jsonObject
         json.getValue("packages").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly listOf("zlib")
         json.getValue("sbomSource").jsonPrimitive.content shouldBe "generated"
         json.getValue("source").jsonPrimitive.content shouldContain "detected from the layers"
@@ -260,21 +263,21 @@ class AnalyzeCommandTest {
 
     @Test
     fun `analyze -t files shows a rich table with mode, size, path and link target`() {
-        val run = runKirc("analyze", "-t", "files", image, "/usr/lib/jvm")
+        val run = runKirc("analyze", "-t", "files=/usr/lib/jvm", image)
 
         run.status shouldBe 0
         run.out shouldContain "Files"
         run.out shouldContain "final filesystem"
         run.out shouldContain "Mode"
         run.out shouldContain "lrw-r--r--"
-        run.out shouldContain "/usr/lib/jvm/default-jvm"
+        run.out shouldContain "default-jvm"
         run.out shouldContain "→ java-21-openjdk"
 
-        val layer = runKirc("analyze", "-t", "files", "--layer", "1", image, "/etc/*").out
+        val layer = runKirc("analyze", "-t", "files=/etc/*", "--layer", "1", image).out
         layer shouldContain "1 only"
         layer shouldContain "/etc/passwd"
-        runKirc("analyze", "-t", "files", image, "/etc/*.nothing").out shouldContain "no paths match"
-        runKirc("analyze", "-t", "files", "--limit", "1", image, "/etc/*").out shouldContain "more paths match"
+        runKirc("analyze", "-t", "files=/etc/*.nothing", image).out shouldContain "no paths match"
+        runKirc("analyze", "-t", "files=/etc/*", "--limit", "1", image).out shouldContain "more paths match"
     }
 
     @Test
@@ -285,37 +288,74 @@ class AnalyzeCommandTest {
         val largest = everything.entries.sortedByDescending { it.size }.take(2).map { it.path }
 
         val json = Json.parseToJsonElement(
-            runKirc("analyze", "-t", "files", "--json", "--sort", "size", "--limit", "2", image, "/**").out,
+            runKirc("analyze", "-t", "files=/**", "--json", "--sort", "size", "--limit", "2", image).out,
         ).jsonObject
         json.getValue("entries").jsonArray.map { it.jsonObject.getValue("path").jsonPrimitive.content } shouldBe largest
         json.getValue("truncated").jsonPrimitive.content shouldBe "true"
 
-        val plain = runKirc("analyze", "-t", "files", "--format", "plain", "--sort", "size", "--limit", "2", image, "/**")
+        val plain = runKirc("analyze", "-t", "files=/**", "--format", "plain", "--sort", "size", "--limit", "2", image)
         plain.out.lines().first() shouldContain largest.first()
         plain.stderr shouldContain "more paths match"
-        val all = runKirc("analyze", "-t", "files", "--format", "plain", "--limit", "0", image, "/**").out
+        val all = runKirc("analyze", "-t", "files=/**", "--format", "plain", "--limit", "0", image).out
         all.lines().count { it.isNotEmpty() } shouldBe everything.entries.size
     }
 
     @Test
-    fun `analyze rejects options of the other type and --file excludes the listing options`() {
+    fun `analyze rejects the options the selected type has no use for`() {
         fun usage(vararg args: String): String {
             val run = runKirc("analyze", *args)
             run.status shouldBe 2
             return run.stderr
         }
-        usage("--file", "/etc/passwd", "-t", "files", image) shouldContain "--file prints one file; it excludes -t/--type"
-        usage("--file", "/etc/passwd", image, "/etc") shouldContain "excludes GLOB"
-        usage("--file", "/etc/passwd", "--format", "plain", image) shouldContain "excludes --format"
-        usage("--file", "/etc/passwd", "--json", image) shouldContain "excludes --json"
-        usage(image, "/etc") shouldContain "GLOB list files; add -t files"
-        usage("--layer", "1", image) shouldContain "--layer list files"
-        usage("--sort", "size", image) shouldContain "--sort list files"
-        usage("-t", "files", "--package", "zlib", image) shouldContain "--package filters packages"
-        usage("-t", "files", "--format", "cyclonedx", image) shouldContain "not of files"
+        usage("-t", "file=/etc/passwd", "--format", "plain", image) shouldContain "--format cannot be used with -t file"
+        usage("-t", "file=/etc/passwd", "--json", image) shouldContain "--json cannot be used with -t file"
+        usage("-t", "file=", image) shouldContain "file needs a path"
+        usage("--layer", "1", image) shouldContain "--layer cannot be used with -t packages"
+        usage("--sort", "size", "--depth", "2", image) shouldContain "--depth, --sort cannot be used with -t packages"
+        usage("--limit", "3", "-t", "file=/etc/passwd", image) shouldContain "--limit cannot be used with -t file"
+        usage("-t", "files", "--format", "cyclonedx", image) shouldContain "--format cyclonedx cannot be used with -t files"
         usage("--json", "--format", "plain", image) shouldContain "exclude each other"
         usage("-t", "files", "--limit", "-1", image)
-        usage("-t", "layers", image)
+        usage("-t", "files", "--depth", "-1", image)
+        usage("-t", "layers", image) shouldContain "expected packages[=NAME], files[=PATH] or file=PATH"
+        usage(image, "/etc")
+    }
+
+    @Test
+    fun `analyze -t files draws a directory as a tree with owners and directory totals`() {
+        val run = runKirc("analyze", "-t", "files=/etc", image)
+        run.status shouldBe 0
+        run.out shouldContain "Owner"
+        run.out shouldContain "0:0"
+        run.out shouldContain "├──"
+        run.out shouldContain "└──"
+        run.out shouldContain "│   └── nginx.conf"
+        run.out shouldContain "nginx.conf"
+
+        val shallow = runKirc("analyze", "-t", "files=/etc", "--depth", "1", "--format", "plain", image).out
+        shallow shouldContain "/etc/nginx"
+        shallow shouldNotContain "/etc/nginx/nginx.conf"
+        val deep = runKirc("analyze", "-t", "files=/etc", "--format", "plain", image).out
+        deep shouldContain "/etc/nginx/nginx.conf"
+    }
+
+    @Test
+    fun `a tree lists depth first, sums directories and orders siblings by size`(): Unit = runBlocking {
+        val tree = listImageFiles(FsLsRequest(image, "/etc", limit = 0, depth = 0))
+        tree.directory shouldBe "/etc"
+        val paths = tree.entries.map { it.path }
+        paths.indexOf("/etc/nginx/conf.d") shouldBe paths.indexOf("/etc/nginx") + 1
+        val nginx = tree.entries.single { it.path == "/etc/nginx" }
+        nginx.size shouldBe tree.entries.filter { it.path.startsWith("/etc/nginx/") && it.type == "file" }.sumOf { it.size }
+
+        val shallow = listImageFiles(FsLsRequest(image, "/etc", limit = 0, depth = 1))
+        shallow.entries.single { it.path == "/etc/nginx" }.size shouldBe nginx.size
+        shallow.entries.none { it.path.startsWith("/etc/nginx/") } shouldBe true
+
+        val bySize = listImageFiles(FsLsRequest(image, "/etc", limit = 0, depth = 1, sort = FsSort.SIZE)).entries.map { it.size }
+        bySize shouldBe bySize.sortedDescending()
+        listImageFiles(FsLsRequest(image, "/", limit = 0, depth = 0)).entries.map { it.path } shouldContain "/etc/nginx/nginx.conf"
+        shouldThrow<InvalidRequestException> { listImageFiles(FsLsRequest(image, depth = -1)) }
     }
 
     @Test
@@ -324,7 +364,8 @@ class AnalyzeCommandTest {
         help shouldContain "Locations"
         help shouldContain "--layer"
         help shouldContain "packages"
-        help shouldContain "--file"
+        help shouldContain "file=PATH"
+        help shouldContain "--depth"
         runKirc("fs", "ls", image).status shouldBe 2
     }
 

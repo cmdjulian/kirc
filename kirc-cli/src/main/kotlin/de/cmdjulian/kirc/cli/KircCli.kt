@@ -73,7 +73,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         Examples:
           kirc inspect alpine:3.21                 manifest, config, layers
           kirc analyze alpine:3.21                 packages in the layers
-          kirc analyze -t files alpine:3.21 /etc   files in the layers
+          kirc analyze alpine:3.21 -t files=/etc   files in the layers
           kirc diff alpine:3.20 alpine:3.21        what changed
           kirc scan nginx:1.27                     known vulnerabilities
           kirc verify ghcr.io/org/app:1.0          who signed it

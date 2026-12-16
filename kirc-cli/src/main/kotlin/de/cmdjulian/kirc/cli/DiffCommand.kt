@@ -13,12 +13,13 @@ import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.long
 import de.cmdjulian.kirc.cli.service.DiffRequest
+import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.diffImages
 
 /**
  * `kirc diff`: compares two images in the types asked for (by default sizes, config and packages) and prints a report,
- * or the unified diff of one file (`--file`); `--json` prints the [DiffReport]. [progressRenderer] creates the progress
+ * plus the unified diff of each file `-t file=PATH` names; `--json` prints the [DiffReport]. [progressRenderer] creates the progress
  * renderer of the layer reads (replaceable in tests).
  */
 internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
@@ -29,15 +30,15 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     private val types: List<String> by option(
         "-t",
         "--type",
-        help = "What to compare: size, metadata, history, layers, packages, files or all; repeat or separate with commas " +
-            "(default: size,metadata,packages)",
+        metavar = "TYPE",
+        help = "What to compare, repeatable: size, metadata, history, layers, packages, files, all, or file=PATH for a " +
+            "unified diff of one file (default: size, metadata and packages)",
     ).multiple()
-    private val file: String? by option("--file", metavar = "PATH", help = "Show a unified diff of this file instead")
     private val sort: DiffSort by option("--sort", help = "Order of the file changes").choice(DiffSort.entries.associateBy { it.id })
         .default(DiffSort.NAME, defaultForHelp = "name")
     private val limit: Int by option("--limit", metavar = "N", help = "Rows per section, 0 for all").int().default(DEFAULT_DIFF_ROWS)
     private val jsonOutput: Boolean by option("--json", help = "Print the differences as JSON").flag()
-    private val parallelism: Int by option("--parallelism", help = "Concurrent layer downloads / analyses").int().default(
+    private val parallelism: Int by option("-j", "--parallelism", help = "Concurrent layer downloads").int().default(
         DEFAULT_PARALLELISM,
     )
     private val maxEntries: Long by option("--max-entries", hidden = true).long().default(DiveLimits.DEFAULT_MAX_ENTRIES)
@@ -51,25 +52,26 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     override fun helpEpilog(context: Context): String = """
         ```
         Examples:
-          kirc diff app:1.0 app:1.1                       Size, config, packages
-          kirc diff app:1.0 app:1.1 -t files --sort size  Largest file changes first
-          kirc diff app:1.0 app:1.1 --file /etc/passwd    Unified diff of one file
-          kirc diff app:1.0 app:1.1 -t all --json         Everything, for tooling
+          kirc diff app:1.0 app:1.1                         Size, config, packages
+          kirc diff app:1.0 app:1.1 -t files --sort size    Largest changes first
+          kirc diff app:1.0 app:1.1 -t file=/etc/passwd     Unified diff of one file
+          kirc diff app:1.0 app:1.1 -t size -t file=/a.txt  Sizes and one file
+          kirc diff app:1.0 app:1.1 -t all --json           Everything, for tooling
         ```
     """.trimIndent()
 
     override suspend fun run() {
         val global = globalConfig()
         val effectiveJson = jsonOutput || global.json
-        if (file != null && types.isNotEmpty()) throw UsageError("--file and --type exclude each other")
         if (limit < 0) throw UsageError("--limit must not be negative")
-        val selectedTypes = usageErrors { DiffType.parse(types) }.ifEmpty { DiffType.DEFAULT }
+        val selection =
+            usageErrors { DiffSelection.parse(types) }.takeUnless { it.isEmpty() } ?: DiffSelection(DiffType.DEFAULT, emptyList())
         val request = DiffRequest(
             imageA = imageA,
             imageB = imageB,
             platform = platform.platforms.singleOrNull(),
-            types = selectedTypes,
-            file = file,
+            types = selection.types,
+            files = selection.files,
             parallelism = parallelism,
             maxEntries = maxEntries,
             maxPathLength = maxPathLength,

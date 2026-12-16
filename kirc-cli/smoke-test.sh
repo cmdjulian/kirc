@@ -165,21 +165,23 @@ expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
 
-step "diff (report, --file, --json, registry & oci layout)"
+step "diff (report, -t file=PATH, --json, registry & oci layout)"
 "$kirc" diff --quiet "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff.txt"
 expect "══ Size" "$work/diff.txt"
 expect "══ Metadata  [0-9]* changed" "$work/diff.txt"
 expect "labels.org.example" "$work/diff.txt"
 expect "env.FOO" "$work/diff.txt"
 expect "══ Packages" "$work/diff.txt"
-"$kirc" diff --quiet -t layers,history,files --sort size "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-layers.txt"
+"$kirc" diff --quiet -t layers -t history -t files --sort size "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-layers.txt"
 expect "══ Layers  1 shared" "$work/diff-layers.txt"
 expect "══ Files  +0 −0 ~0" "$work/diff-layers.txt"
-"$kirc" diff --quiet --file /hello.txt "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-file.txt"
+"$kirc" diff --quiet -t size -t file=/hello.txt "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-file.txt"
+expect "══ Size" "$work/diff-file.txt"
+expect "══ File /hello.txt" "$work/diff-file.txt"
 expect "^--- A " "$work/diff-file.txt"
 expect "identical content" "$work/diff-file.txt"
-expect_code 2 "$kirc" diff --file /hello.txt -t files "$R2/smoke/app:1" "$R3/smoke/app:mutated"
-"$kirc" diff --json --type metadata,files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
+expect_code 2 "$kirc" diff -t size,files "$R2/smoke/app:1" "$R3/smoke/app:mutated"
+"$kirc" diff --json --type metadata --type files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
 expect '"identical": false' "$work/diff.json"
 expect '"files": {' "$work/diff.json"
 "$kirc" diff --json -t all "$R2/smoke/app:1" "oci:$layout" > "$work/diff-same.json"
@@ -319,29 +321,33 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
 "$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
 "$kirc" copy -q "oci:$sc" "$work/sc.tar"
 
-step "analyze -t files and --file (OCI layout, registry, archive)"
-"$kirc" analyze -t files --format plain "oci:$sc" > "$work/fs-root.txt"
+step "analyze -t files and -t file=PATH (OCI layout, registry, archive)"
+"$kirc" analyze -t files --depth 1 --format plain "oci:$sc" > "$work/fs-root.txt"
 expect " /etc$" "$work/fs-root.txt"
 expect " /usr$" "$work/fs-root.txt"
-"$kirc" analyze -t files "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
+grep -q " /etc/passwd$" "$work/fs-root.txt" && fail "analyze --depth 1 expanded /etc"
+"$kirc" analyze -t files=/etc "oci:$sc" > "$work/fs-tree.txt"
+expect "Owner" "$work/fs-tree.txt"
+expect "└──" "$work/fs-tree.txt"
+"$kirc" analyze -t 'files=/etc/**/*.conf' "$R3/smoke/sc:1" > "$work/fs-conf.txt"
 expect "/etc/nginx/nginx.conf" "$work/fs-conf.txt"
 expect "/etc/nginx/conf.d/default.conf" "$work/fs-conf.txt"
 expect "Mode" "$work/fs-conf.txt"
-"$kirc" analyze -t files --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
+"$kirc" analyze -t 'files=/**' --json --layer -1 "oci:$sc" > "$work/fs-top.json"
 expect '"/app/data.bin"' "$work/fs-top.json"
-"$kirc" analyze -t files --format plain --sort size --limit 1 "oci:$sc" '/**' > "$work/fs-largest.txt" 2> /dev/null
+"$kirc" analyze -t 'files=/**' --format plain --sort size --limit 1 "oci:$sc" > "$work/fs-largest.txt" 2> /dev/null
 expect " /etc/os-release$" "$work/fs-largest.txt"
-"$kirc" analyze --file /etc/passwd "$R3/smoke/sc:1" > "$work/fs-passwd.txt"
+"$kirc" analyze -t file=/etc/passwd "$R3/smoke/sc:1" > "$work/fs-passwd.txt"
 expect "^app:x:1000:1000:" "$work/fs-passwd.txt"
-"$kirc" analyze --file /usr/lib/jvm/default-jvm/release "$work/sc.tar" | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze --file through a symlinked directory"
-"$kirc" analyze --file /app/data.bin "oci:$sc" | cmp -s - "$work/sc2/app/data.bin" || fail "analyze --file changed binary bytes"
-"$kirc" analyze --layer 1 --file /etc/secret "oci:$sc" | grep -q hunter2 || fail "analyze --file --layer 1"
-expect_code 1 "$kirc" analyze --file /etc/secret "oci:$sc"
-"$kirc" analyze --file /etc/secret "oci:$sc" 2> "$work/fs-deleted.txt" || true
+"$kirc" analyze -t file=/usr/lib/jvm/default-jvm/release "$work/sc.tar" | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze -t file=through a symlinked directory"
+"$kirc" analyze -t file=/app/data.bin "oci:$sc" | cmp -s - "$work/sc2/app/data.bin" || fail "analyze -t file=changed binary bytes"
+"$kirc" analyze --layer 1 -t file=/etc/secret "oci:$sc" | grep -q hunter2 || fail "analyze -t file=--layer 1"
+expect_code 1 "$kirc" analyze -t file=/etc/secret "oci:$sc"
+"$kirc" analyze -t file=/etc/secret "oci:$sc" 2> "$work/fs-deleted.txt" || true
 expect "deleted in layer 2" "$work/fs-deleted.txt"
-"$kirc" analyze --file /etc "oci:$sc" 2> "$work/fs-dir.txt" || true
-expect "kirc analyze -t files" "$work/fs-dir.txt"
-expect_code 2 "$kirc" analyze --file /etc/passwd -t files "oci:$sc"
+"$kirc" analyze -t file=/etc "oci:$sc" 2> "$work/fs-dir.txt" || true
+expect "kirc analyze oci:$sc -t files=/etc" "$work/fs-dir.txt"
+expect_code 2 "$kirc" analyze -t file=/etc/passwd --json "oci:$sc"
 expect_code 2 "$kirc" analyze -t files --format cyclonedx "oci:$sc"
 expect_code 2 "$kirc" fs ls "oci:$sc"
 
@@ -369,7 +375,7 @@ expect 'smoke-lib' "$work/sbom-ref.json"
 expect "attached" "$work/sbom-ref.txt"
 "$kirc" sbom --format plain --package smoke "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
 expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
-"$kirc" analyze --format plain --package zlib "$R3/smoke/sc:1" > "$work/pkgs-zlib.txt"
+"$kirc" analyze --format plain -t packages=zlib "$R3/smoke/sc:1" > "$work/pkgs-zlib.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
 grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
@@ -475,7 +481,7 @@ expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
 expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
 # the image filesystem of a daemon image, read through a spool of the one layer it needs
-DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze --file /hello.txt "docker-daemon:smoke/renamed:1" > "$work/dind-fs.txt"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze -t file=/hello.txt "docker-daemon:smoke/renamed:1" > "$work/dind-fs.txt"
 expect "hello from the kirc smoke test" "$work/dind-fs.txt"
 
 step "completion"
@@ -550,9 +556,9 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
-  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages"]}}' \
-  '{"name":"analyze","arguments":{"image":"'"$R3"'/smoke/sc:1","type":"files","glob":"/etc/**/*.conf"}}' \
-  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'","file":"/app/data.bin"}}' \
+  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages","file=/hello.txt"]}}' \
+  '{"name":"analyze","arguments":{"image":"'"$R3"'/smoke/sc:1","type":"files=/etc/**/*.conf"}}' \
+  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'","type":"file=/app/data.bin"}}' \
   '{"name":"analyze","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
   '{"name":"provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \

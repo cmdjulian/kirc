@@ -146,11 +146,15 @@ class VerifyCommandTest {
             val report = Json.parseToJsonElement(tag.out).jsonObject
             report.getValue("status").jsonPrimitive.content shouldBe "unsigned"
             report.getValue("image").jsonPrimitive.content shouldBe "${registry.authority}/app@${Digest.of(index)}"
+            report.getValue("reference").jsonPrimitive.content shouldBe "${registry.authority}/app:1"
 
             val platform = runKirc("verify", "--insecure", "--plain", "--platform", "linux/arm64", image)
             platform.status shouldBe 1
             platform.out shouldContain "unsigned: no signatures found for ${registry.authority}/app@${arm64.digest}"
-            runKirc("verify", "--insecure", image).out shouldContain "○ Not signed"
+            val rich = runKirc("verify", "--insecure", image).out
+            rich shouldContain "○ Not signed"
+            rich shouldContain "Image         ${registry.authority}/app:1"
+            rich shouldContain "Digest        ${Digest.of(index).toString().take(40)}"
         }
     }
 

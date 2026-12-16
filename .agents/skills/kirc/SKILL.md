@@ -59,9 +59,9 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
 | `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
 | `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
-| `kirc diff <a> <b> --json` | Compare two images (`-t size,metadata,history,layers,packages,files` or `all`, default `size,metadata,packages`; `--file <path>` unified diff of one file; `--sort name\|size`, `--limit N`, 0 = all) | one field per type: `size`, `metadata[]`, `history`, `layers`, `packages`, `files` |
-| `kirc analyze <image> --json` | Packages detected from the layers, never an attached SBOM (`--package`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
-| `kirc analyze -t files <image> [glob] --json` / `kirc analyze --file <path> <image>` | List files (`--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed); reads layers top-down and stops early | entries with `path`, `mode`, `size`, `linkTarget`, `layer` |
+| `kirc diff <a> <b> --json` | Compare two images (`-t size|metadata|history|layers|packages|files|all`, repeatable, default size, metadata, packages; `-t file=<path>` adds a unified diff of one file; `--sort name\|size`, `--limit N`, 0 = all) | one field per type: `size`, `metadata[]`, `history`, `layers`, `packages`, `files` |
+| `kirc analyze <image> --json` | Packages detected from the layers, never an attached SBOM (`-t packages=<name>`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc analyze <image> -t files[=<dir or glob>] --json` / `kirc analyze <image> -t file=<path>` | List files, a directory as a tree (`--depth N`, `--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed); reads layers top-down and stops early | entries with `path`, `mode`, `uid`, `gid`, `size`, `linkTarget`, `layer` |
 | `kirc sbom <image> --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--package`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
 | `kirc scan <image> --json` | Known vulnerabilities via OSV (`--cve`, `--severity`, `--fixable`, `--fail-on`) | `counts`, `findings[]`, `scannedPackages`, `unscannedPackages` |
 | `kirc provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
@@ -74,7 +74,7 @@ If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelli
 
 ## Common Agent Recipes
 
-Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze --package`, files `analyze -t files`, one file `analyze --file`; users: `inspect` user + `analyze --file /etc/passwd`), the declared SBOM `sbom`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze -t packages=<name>`, files `analyze -t files=<dir>`, one file `analyze -t file=<path>`; users: `inspect` user + `analyze -t file=/etc/passwd`), the declared SBOM `sbom`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
 
 ```shell
 # Non-interactive login from env/stdin

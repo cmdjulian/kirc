@@ -31,18 +31,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff, as a static report colored with `+`/`−`/`~`
   markers and tables fitted to the terminal width, or `--json`. `-t/--type` picks `size`, `metadata` (config),
   `history`, `layers` (shared, only in A or B), `packages` (always detected from the layers) and `files` (added,
-  removed, modified, with size changes), or `all`; the default is `size,metadata,packages`. `--file PATH` prints the
-  unified diff of one file, `--sort name|size` orders the files and `--limit` caps them (default 30, 0 = all). Size,
+  removed, modified, with size changes), or `all`, one per value and repeatable; the default is size, metadata and
+  packages. `-t file=PATH` (repeatable, combinable with the other types) adds the unified diff of one file,
+  `--sort name|size` orders the files and `--limit` caps them (default 30, 0 = all). Size,
   metadata, history and layers read only manifests and configs; packages and files download each layer once, also
   when both images share it. Also an MCP tool (`diff`), which leaves files out unless asked
-- `kirc analyze IMAGE [GLOB]` shows what is actually in an image's layers (MCP `analyze`), from registries, layouts,
+- `kirc analyze IMAGE` shows what is actually in an image's layers (MCP `analyze`), from registries, layouts,
   archives and the Docker daemon. `-t packages` (default) detects the installed packages (apk, dpkg, rpm sqlite, Java
-  archives, npm, Python, Go build info) with live progress on a terminal, never reading an attached SBOM; `--package`
-  filters, `--format table` (default) shows counts per ecosystem and a package table, `--format plain` one line per
-  package, `--format cyclonedx` a CycloneDX document. `-t files` lists paths matching GLOB in a table (mode, size,
-  path, link target) or as plain lines; `--layer N|digest` lists what one layer adds, `--sort name|size` orders them
-  (size: the largest of all matches), `--limit` caps them (default 1000, 0 = all). `--file PATH` prints one file byte
-  for byte. Layers are read from the top and only as far as needed, a registry download stops once the file is found;
+  archives, npm, Python, Go build info) with live progress on a terminal, never reading an attached SBOM;
+  `-t packages=NAME` filters, `--format table` (default) shows counts per ecosystem and a package table, `--format plain` one line per
+  package, `--format cyclonedx` a CycloneDX document. `-t files[=PATH]` lists a directory (default /) as a tree with
+  mode, uid:gid and sizes (a directory's size is the total below it), `--depth N` levels deep, or the paths matching a
+  glob, in a table or as plain lines; `--layer N|digest` lists what one layer adds, `--sort name|size` orders them,
+  `--limit` caps them (0 = all, the default). `-t file=PATH` prints one file byte for byte. Layers are read from the top and only as far as needed, a registry download stops once the file is found;
   symlinks (also in parent directories) are followed and whiteouts respected
 - `kirc sbom` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit attestation, an OCI referrer or a
   verified cosign attestation); `--package`. `--format table` (default) shows the source, counts per ecosystem and a
@@ -58,9 +59,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   base images and whether their tags still point to the same digest. MCP `provenance`
 - `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
   against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
-  and shows who signed (verdict, signer, issuer, repository, commit and run of a GitHub workflow, and the exact flags
+  and shows who signed (the tag and digest verified, verdict, signer, issuer, repository, commit and run of a GitHub workflow, and the exact flags
   to pin it); `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]` pin the signer, `--plain`
   prints one line per signature. It exits 1 unless verified. MCP `verify`
+- `-j/--parallelism` is the same option on every command that downloads blobs concurrently: `copy`, `sync`, `ls`,
+  `diff` and `dive` (which had only `--parallelism`)
 - `kirc inspect --uncompressed-size` estimates each layer's unpacked size from a few bytes of it (the gzip ISIZE
   trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
   stay unknown

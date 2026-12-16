@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.service.AnalyzeType
 import de.cmdjulian.kirc.cli.service.DEFAULT_MCP_CAT_BYTES
 import de.cmdjulian.kirc.cli.service.FsCatRequest
 import de.cmdjulian.kirc.cli.service.FsLsRequest
@@ -72,23 +73,23 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             title = "Analyze the layers of an image",
             description = """
                 What is actually in an image's layers, read without pulling or running it (an attached SBOM is never
-                used: that is the sbom tool). type=packages (default): the packages installed in the layers (OS
-                packages apk/deb/rpm, Java, npm, Python, Go modules), the input for 'is X installed' and 'which version
-                of X'; 'package' returns only the packages named like it (exact matches first). type=files: paths,
-                one line each (mode, size, path, symlink target); 'glob' is a directory (default /) or a glob (*
-                within a directory, ** any depth, ?; without / it matches file names anywhere, e.g. '*.jar'); 'sort'
-                size lists the largest first; 'layer' lists what one layer adds. 'file': the content of one file,
-                symlinks followed (text as text, binary as base64, at most maxBytes, default 64 KiB), e.g. /etc/passwd
-                for the users (plus inspect's user field for the user the image runs as), /etc/os-release for the OS,
-                /usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
+                used: that is the sbom tool). 'type' names what to read and its argument. 'packages' (default): the
+                packages installed in the layers (OS packages apk/deb/rpm, Java, npm, Python, Go modules), the input for
+                'is X installed' and 'which version of X'; 'packages=NAME' returns only the packages named like NAME
+                (exact matches first). 'files' or 'files=PATH': the paths below a directory (default /) as a tree, depth
+                first, 'depth' levels deep (default 1, 0 for all), a directory's size the total below it; or the paths
+                matching a glob (* within a directory, ** any depth, ?; without / it matches file names anywhere, e.g.
+                'files=*.jar'). One line each: mode, uid:gid, size, path, symlink target; 'sort' size orders the largest
+                first; 'layer' lists what one layer adds. 'file=PATH': the content of one file, symlinks followed (text
+                as text, binary as base64, at most maxBytes, default 64 KiB), e.g. file=/etc/passwd for the users (plus
+                inspect's user field for the user the image runs as), file=/etc/os-release for the OS,
+                file=/usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
-                enum("type", "packages (default) or files; not with file", listOf("packages", "files"))
-                string("package", "packages: only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
-                string("glob", "files: directory or glob to list (default: /)")
+                string("type", "packages[=NAME] (default), files[=PATH or glob] or file=PATH, e.g. files=/etc or file=/etc/passwd")
+                integer("depth", "files of a directory: levels to expand, 0 for all", minimum = 0, default = 1)
                 enum("sort", "files: order by name (default) or size, largest first", listOf("name", "size"))
-                string("file", "Absolute path of one file to read instead, e.g. /etc/os-release")
                 string("layer", LAYER_DESCRIPTION + " (files and file)")
                 integer(
                     "limit",
@@ -104,30 +105,18 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
         ),
         readOnly = true,
     ) { args, _ ->
-        val file = args.string("file")
-        val type = args.string("type")
-        if (type != null && type !in listOf("packages", "files")) throw InvalidRequestException("type must be packages or files")
-        when {
-            file != null -> {
-                val excluded = listOf("type", "glob", "package", "sort").filter { args.string(it) != null }
-                if (excluded.isNotEmpty()) throw InvalidRequestException("file reads one file; it excludes ${excluded.joinToString()}")
-                readFileOutcome(args, file)
-            }
+        when (val type = AnalyzeType.parse(args.string("type"))) {
+            is AnalyzeType.File -> readFileOutcome(args, type.path)
 
-            type == "files" -> {
-                if (args.string("package") != null) throw InvalidRequestException("package filters packages, not files (use glob)")
-                listFilesOutcome(args)
-            }
+            is AnalyzeType.Files -> listFilesOutcome(args, type.path)
 
-            else -> {
-                val excluded =
-                    listOf("glob", "sort").filter { args.string(it) != null } + listOfNotNull("layer".takeIf { args.layer() != null })
-                if (excluded.isNotEmpty()) throw InvalidRequestException("${excluded.joinToString()} list files; set type to files")
+            is AnalyzeType.Packages -> {
+                if (args.layer() != null) throw InvalidRequestException("layer reads files; use type files or file=PATH")
                 val request = PackagesRequest(
                     image = args.requiredString("image"),
                     platform = args.string("platform"),
                     access = args.access(),
-                    packageName = args.string("package"),
+                    packageName = type.name,
                 )
                 val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
                 val result = imagePackages(request)
@@ -136,15 +125,16 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
         }
     }
 
-    private suspend fun listFilesOutcome(args: McpArguments): ToolOutcome {
+    private suspend fun listFilesOutcome(args: McpArguments, path: String?): ToolOutcome {
         val request = FsLsRequest(
             image = args.requiredString("image"),
-            glob = args.string("glob"),
+            glob = path,
             layer = args.layer(),
             limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
             platform = args.string("platform"),
             access = args.access(),
             sort = if (args.string("sort") == "size") FsSort.SIZE else FsSort.NAME,
+            depth = args.int("depth") ?: 1,
         )
         val output = listImageFiles(request)
         val structured = buildJsonObject {
@@ -153,12 +143,14 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             put("glob", output.glob)
             output.resolvedGlob?.let { put("resolvedGlob", it) }
             output.layer?.let { put("layer", it) }
+            output.directory?.let { put("directory", it) }
             put("count", output.entries.size)
             put("truncated", output.truncated)
             putJsonArray("files") { output.entries.forEach { add(it.line()) } }
         }
         val more = if (output.truncated) ", more not shown (raise limit)" else ""
-        return ToolOutcome("${output.entries.size} paths match ${output.glob} in ${output.image} (${output.platform})$more", structured)
+        val what = output.directory?.let { "${output.entries.size} paths below $it" } ?: "${output.entries.size} paths match ${output.glob}"
+        return ToolOutcome("$what in ${output.image} (${output.platform})$more", structured)
     }
 
     private suspend fun readFileOutcome(args: McpArguments, path: String): ToolOutcome {

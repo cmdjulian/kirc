@@ -14,16 +14,18 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.readFile
 import de.cmdjulian.kirc.cli.supplychain.imagefs.resolveFinalPath
 import kotlinx.serialization.Serializable
 
-/** Default cap on the bytes `analyze --file` reads over MCP. */
+/** Default cap on the bytes `analyze -t file=PATH` reads over MCP. */
 internal const val DEFAULT_MCP_CAT_BYTES: Int = 64 * 1024
 
-/** Default cap on the bytes `kirc analyze --file` writes. */
+/** Default cap on the bytes `kirc analyze -t file=PATH` writes. */
 internal const val DEFAULT_CLI_CAT_BYTES: Int = 256 shl 20
 
 /**
  * Lists the paths of [image] matching [glob] (`**`, `*`, `?`; a path without wildcards lists that directory, or names
  * the file itself). [layer] restricts the listing to one layer, see [selectLayer]; [limit] caps the entries (0: all).
- * [sort] orders them by path or by size (largest first; the largest of all matches, not of the first [limit]).
+ * [sort] orders them by path or by size (largest first; the largest of all matches, not of the first [limit]). A
+ * directory is listed as a tree, [depth] levels deep (0: all), depth first with the siblings in [sort] order; its
+ * directories report the bytes of all files below them.
  */
 internal data class FsLsRequest(
     val image: String,
@@ -33,6 +35,7 @@ internal data class FsLsRequest(
     val platform: String? = null,
     val access: RegistryAccess = RegistryAccess(),
     val sort: FsSort = FsSort.NAME,
+    val depth: Int = 1,
 )
 
 /** The order of a file listing: by path, or by size with the largest first. */
@@ -60,6 +63,8 @@ internal data class FsEntryOutput(
     val linkTarget: String? = null,
     val layer: Int,
     val layerDigest: String,
+    val uid: Long = 0,
+    val gid: Long = 0,
 )
 
 /** The result of `analyze -t files`. */
@@ -72,12 +77,14 @@ internal data class FsLsOutput(
     val resolvedGlob: String? = null,
     /** The layer listed (1 is the base layer), `null` for the final filesystem. */
     val layer: Int? = null,
+    /** The directory listed as a tree (entries depth first, a directory's size the total below it); null for a glob. */
+    val directory: String? = null,
     val entries: List<FsEntryOutput>,
     /** Whether more paths matched than [entries] holds. */
     val truncated: Boolean,
 )
 
-/** The result of `analyze --file`: the file's [bytes] (at most the requested cap) and where they came from. */
+/** The result of `analyze -t file=PATH`: the file's [bytes] (at most the requested cap) and where they came from. */
 @Suppress("LongParameterList") // the file's bytes and where they came from, one property each
 internal class FsCatResult(
     val image: String,
@@ -138,20 +145,23 @@ internal fun selectLayer(layers: List<LayerSource>, raw: String): Int {
 internal suspend fun listImageFiles(request: FsLsRequest): FsLsOutput {
     if (request.limit < 0) throw InvalidRequestException("limit must not be negative (0 lists all paths)")
     val limit = if (request.limit == 0) Int.MAX_VALUE else request.limit
-    val glob = request.glob?.trim()?.takeIf { it.isNotEmpty() } ?: "/*"
+    if (request.depth < 0) throw InvalidRequestException("depth must not be negative (0 lists all levels)")
+    val glob = request.glob?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
     return openImage(request.image, request.platform, request.access).use { image ->
         val layerIndex = request.layer?.let { selectLayer(image.layers, it) }
         runInterruptibly {
-            limitErrors { listFiles(image, glob, layerIndex, limit, request.sort) }
+            limitErrors { listFiles(image, glob, layerIndex, limit, request.sort, request.depth) }
         }
     }
 }
 
-private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit: Int, sort: FsSort): FsLsOutput {
+@Suppress("LongParameterList") // the listing's options, one parameter each
+private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit: Int, sort: FsSort, depth: Int): FsLsOutput {
     val layers = layerIndex?.let { listOf(image.layers[it]) } ?: image.layers
-    val effective = if (hasWildcard(glob)) glob else directoryGlob(layers, glob, layerIndex != null)
+    val directory = if (hasWildcard(glob)) null else directoryOf(layers, glob, layerIndex != null)
+    if (directory != null) return listTree(image, glob, layers, layerIndex, directory, limit, sort, depth)
     // the largest paths need all matches; the walk's entry budget bounds them
-    val found = findFiles(layers, effective, maxResults = if (sort == FsSort.SIZE) Int.MAX_VALUE else limit)
+    val found = findFiles(layers, glob, maxResults = if (sort == FsSort.SIZE) Int.MAX_VALUE else limit)
     val sorted = when (sort) {
         FsSort.NAME -> found.matches.sortedBy { it.path }
         FsSort.SIZE -> found.matches.sortedWith(compareByDescending<FoundFile> { it.size }.thenBy { it.path })
@@ -161,32 +171,98 @@ private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit:
         image = image.name,
         platform = image.platform,
         glob = glob,
-        resolvedGlob = found.resolvedGlob ?: effective.takeIf { it != glob },
+        resolvedGlob = found.resolvedGlob,
         layer = layerIndex?.let { it + 1 },
         entries = entries,
         truncated = found.truncated || sorted.size > limit,
     )
 }
 
-/** For a path without wildcards: the glob of its children if it is a directory, else the path itself. */
-private fun directoryGlob(layers: List<LayerSource>, path: String, singleLayer: Boolean): String {
-    val normalized = "/" + normalizeImagePath(path)
-    if (normalized == "/") return "/*"
-    if (singleLayer) {
-        // within one layer a directory may have no entry of its own: its children decide
-        return if (findFiles(layers, "$normalized/*", maxResults = 1).matches.isNotEmpty()) "$normalized/*" else normalized
+/**
+ * The tree below [directory] ([depth] levels, 0: all), depth first with the siblings in [sort] order; a directory's
+ * size is the bytes of all regular files below it, also those deeper than [depth].
+ */
+@Suppress("LongParameterList") // the listing's options, one parameter each
+private fun listTree(
+    image: OpenedImage,
+    glob: String,
+    layers: List<LayerSource>,
+    layerIndex: Int?,
+    directory: String,
+    limit: Int,
+    sort: FsSort,
+    depth: Int,
+): FsLsOutput {
+    val effective = if (directory == "/") "/**" else "$directory/**"
+    val found = findFiles(layers, effective, maxResults = Int.MAX_VALUE)
+    val below = found.matches.filter { it.path != directory && isUnder(it.path, directory) }
+    val totals = HashMap<String, Long>()
+    for (file in below) {
+        if (file.type != "file") continue
+        var parent = file.path.substringBeforeLast('/')
+        while (parent.length > directory.trimEnd('/').length) {
+            totals.merge(parent, file.size, Long::plus)
+            parent = parent.substringBeforeLast('/')
+        }
     }
+    val sized = below.map { if (it.type == "directory") it.copy(size = totals[it.path] ?: 0L) else it }
+    val shown = if (depth == 0) sized else sized.filter { levelBelow(it.path, directory) <= depth }
+    val ordered = depthFirst(shown, directory, sort)
+    return FsLsOutput(
+        image = image.name,
+        platform = image.platform,
+        glob = glob,
+        resolvedGlob = found.resolvedGlob,
+        layer = layerIndex?.let { it + 1 },
+        directory = directory,
+        entries = ordered.take(limit).map { it.toOutput(layerIndex) },
+        truncated = ordered.size > limit,
+    )
+}
+
+/** Whether [path] is [root] or below it (`/` holds every path). */
+private fun isUnder(path: String, root: String): Boolean = root == "/" || path == root || path.startsWith("$root/")
+
+/** How many levels [path] is below [root]: 1 for a child. */
+private fun levelBelow(path: String, root: String): Int = path.removePrefix(root.trimEnd('/')).count { it == '/' }
+
+/** [entries] depth first from [root], the children of each directory in [sort] order. */
+private fun depthFirst(entries: List<FoundFile>, root: String, sort: FsSort): List<FoundFile> {
+    val order = when (sort) {
+        FsSort.NAME -> compareBy<FoundFile> { it.path }
+        FsSort.SIZE -> compareByDescending<FoundFile> { it.size }.thenBy { it.path }
+    }
+    val children = entries.groupBy { it.path.substringBeforeLast('/').ifEmpty { "/" } }
+    val result = ArrayList<FoundFile>(entries.size)
+    val stack = ArrayDeque<FoundFile>()
+    children[root.trimEnd('/').ifEmpty { "/" }].orEmpty().sortedWith(order).asReversed().forEach(stack::addLast)
+    while (stack.isNotEmpty()) {
+        val entry = stack.removeLast()
+        result += entry
+        children[entry.path].orEmpty().sortedWith(order).asReversed().forEach(stack::addLast)
+    }
+    return result
+}
+
+/**
+ * For a path without wildcards: the normalized directory it names (`/` for the root), or null when it names a file.
+ * Within one layer a directory may have no entry of its own: its children decide.
+ */
+private fun directoryOf(layers: List<LayerSource>, path: String, singleLayer: Boolean): String? {
+    val normalized = "/" + normalizeImagePath(path)
+    if (normalized == "/") return normalized
+    if (singleLayer) return normalized.takeIf { findFiles(layers, "$normalized/*", maxResults = 1).matches.isNotEmpty() }
     return when (val resolved = resolveFinalPath(layers, normalized)) {
-        is ReadFileResult.IsDirectory -> "$normalized/*"
+        is ReadFileResult.IsDirectory -> normalized
         is ReadFileResult.NotFound -> throw OperationFailedException("$normalized: ${resolved.reason}")
-        else -> normalized
+        else -> null
     }
 }
 
 private fun hasWildcard(glob: String): Boolean = '*' in glob || '?' in glob
 
 private fun FoundFile.toOutput(layerIndex: Int?): FsEntryOutput =
-    FsEntryOutput(path, type, size, mode, linkTarget, (layerIndex ?: this.layerIndex) + 1, layerDigest)
+    FsEntryOutput(path, type, size, mode, linkTarget, (layerIndex ?: this.layerIndex) + 1, layerDigest, uid, gid)
 
 /** Reads the file of [request]. */
 internal suspend fun readImageFile(request: FsCatRequest): FsCatResult {
@@ -218,7 +294,7 @@ private fun catResult(image: OpenedImage, result: ReadFileResult): FsCatResult =
 
     is ReadFileResult.IsDirectory -> throw OperationFailedException(
         "${result.path} is a directory" + (if (result.resolvedPath != result.path) " (${result.resolvedPath})" else "") +
-            "\nhint: list it with 'kirc analyze -t files ${image.name} ${result.path}' (MCP: analyze with type files)",
+            "\nhint: list it with 'kirc analyze ${image.name} -t files=${result.path}' (MCP: analyze with type files=${result.path})",
     )
 
     is ReadFileResult.Symlink -> throw OperationFailedException(
@@ -261,6 +337,9 @@ internal fun FsEntryOutput.modeString(): String {
     return "$typeChar$perms"
 }
 
-/** One line of an `analyze -t files` listing: mode, size, path and link target. */
-internal fun FsEntryOutput.line(sizeWidth: Int = 0): String =
-    "${modeString()} ${size.toString().padStart(sizeWidth)} $path" + linkTarget?.let { " -> $it" }.orEmpty()
+/** The `uid:gid` owner of an `analyze -t files` entry. */
+internal fun FsEntryOutput.owner(): String = "$uid:$gid"
+
+/** One line of an `analyze -t files` listing: mode, owner, size, path and link target. */
+internal fun FsEntryOutput.line(sizeWidth: Int = 0, ownerWidth: Int = 0): String =
+    "${modeString()} ${owner().padEnd(ownerWidth)} ${size.toString().padStart(sizeWidth)} $path" + linkTarget?.let { " -> $it" }.orEmpty()

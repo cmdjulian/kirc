@@ -27,15 +27,10 @@ private const val VALUE_CAP = 36
 /**
  * The report of `kirc diff`: the two images (`A` and `B`), then one section per compared type in the arrow style
  * `field  A → B`, with `+` (only in B, green), `−` (only in A, red) and `~`/`↑`/`↓` (changed, yellow) markers. At
- * most [limit] rows per section (0: all), the rest counted. `--file` prints a unified diff instead. Strings an image
+ * most [limit] rows per section (0: all), the rest counted. Each `file=PATH` gets a section with its unified diff. Strings an image
  * supplied are sanitized.
  */
 internal fun renderDiff(report: DiffReport, view: ReportView = ReportView(), limit: Int = DEFAULT_DIFF_ROWS): String {
-    val file = report.file
-    if (file != null) {
-        renderFileDiff(report, file, view)
-        return view.text()
-    }
     images(report, view)
     if (report.identical) {
         view.line()
@@ -49,6 +44,7 @@ internal fun renderDiff(report: DiffReport, view: ReportView = ReportView(), lim
     report.layers?.let { layersSection(it, view, rows) }
     report.packages?.let { packagesSection(it, view, rows) }
     report.files?.let { filesSection(it, view, rows) }
+    report.fileDiffs?.forEach { renderFileDiff(report, it, view) }
     return view.text()
 }
 
@@ -331,12 +327,9 @@ private fun fileDetail(entry: FileDiffEntry): String = when (entry.change) {
     }.joinToString(" · ")
 }
 
-/** `--file`: a unified diff with `---`/`+++` lines naming image, size and layer, or size and SHA-256 of a binary file. */
+/** `file=PATH`: a unified diff with `---`/`+++` lines naming image, size and layer, or size and SHA-256 of a binary file. */
 private fun renderFileDiff(report: DiffReport, file: FileDiff, view: ReportView) {
-    if (report.identical) {
-        view.line(bold(green("✔ The images are identical (same manifest digest)")), indent = false)
-        return
-    }
+    view.section("File ${clean(file.path)}")
     view.line(bold(red(fileHeader("---", "A", report.imageA, file.a, file.missingA))), indent = false)
     view.line(bold(green(fileHeader("+++", "B", report.imageB, file.b, file.missingB))), indent = false)
     val diff = file.diff

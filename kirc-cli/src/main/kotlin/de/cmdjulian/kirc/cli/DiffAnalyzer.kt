@@ -16,8 +16,7 @@ internal class ImageDiff(val report: DiffReport, val fileTree: DiffNode?)
 
 /**
  * Everything `kirc diff` found. A section is `null` when its type was not requested; [packages] and [files] are also
- * `null` when the images are [identical] (same manifest digest), as no layer is read then. [file] is the diff of the
- * one file `--file` asked for, with no [types].
+ * `null` when the images are [identical] (same manifest digest), as no layer is read then.
  */
 @Serializable
 internal data class DiffReport(
@@ -31,7 +30,8 @@ internal data class DiffReport(
     val layers: LayersDiff? = null,
     val packages: PackagesDiff? = null,
     val files: FilesDiff? = null,
-    val file: FileDiff? = null,
+    /** The unified diffs of the files `-t file=PATH` asked for, in that order; `null` for none or identical images. */
+    val fileDiffs: List<FileDiff>? = null,
 )
 
 /**
@@ -49,7 +49,7 @@ internal data class SizeDiff(
 )
 
 /**
- * One file compared (`diff --file`): [change] tells whether only B ([FileChange.ADDED]) or A has it, or whether its
+ * One file compared (`diff -t file=PATH`): [change] tells whether only B ([FileChange.ADDED]) or A has it, or whether its
  * content differs. [a] and [b] describe it per image, [missingA] and [missingB] say why an image has no such file.
  * [diff] holds the unified diff hunks of a text file; a [binary] file (NUL bytes or not UTF-8) or one [tooLarge] to
  * compare line by line is compared by size and SHA-256 only.

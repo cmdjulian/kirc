@@ -1,7 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.cli.service.OperationFailedException
-import de.cmdjulian.kirc.cli.service.compareFile
+import de.cmdjulian.kirc.cli.service.compareImages
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
@@ -21,14 +21,16 @@ class DiffFileTest {
 
     private fun compare(a: TestImage, b: TestImage, path: String, opened: MutableList<String> = Collections.synchronizedList(ArrayList())) =
         runBlocking {
-            compareFile(testDiffSide("a", a) { opened += "a" }, testDiffSide("b", b) { opened += "b" }, path).report
+            val sideA = testDiffSide("a", a) { opened += "a" }
+            val sideB = testDiffSide("b", b) { opened += "b" }
+            compareImages(sideA, sideB, emptySet(), paths = listOf(path)).report
         }
 
     @Test
     fun `a text file gets a unified diff and only the layers down to it are read`() {
         val opened: MutableList<String> = Collections.synchronizedList(ArrayList())
         val report = compare(image(), image(file("etc/passwd", "root:x:0:0\napp:x:2:2\n")), "/etc/passwd", opened)
-        val file = report.file.shouldNotBeNull()
+        val file = report.fileDiffs.shouldNotBeNull().single()
         file.change shouldBe FileChange.MODIFIED
         file.a.shouldNotBeNull().layer shouldBe 1
         file.b.shouldNotBeNull().layer shouldBe 2
@@ -46,12 +48,12 @@ class DiffFileTest {
 
     @Test
     fun `the same content is identical, a symlink is followed`() {
-        val same = compare(image(), image(file("other", "x")), "/etc/hostname").file.shouldNotBeNull()
+        val same = compare(image(), image(file("other", "x")), "/etc/hostname").fileDiffs.shouldNotBeNull().single()
         same.change shouldBe FileChange.UNCHANGED
         same.diff.shouldBeNull()
         same.a.shouldNotBeNull().sha256 shouldBe sha256("box\n")
 
-        val linked = compare(image(), image(symlink("etc/hostname", "/etc/passwd")), "/etc/hostname").file.shouldNotBeNull()
+        val linked = compare(image(), image(symlink("etc/hostname", "/etc/passwd")), "/etc/hostname").fileDiffs.shouldNotBeNull().single()
         linked.b.shouldNotBeNull().resolvedPath shouldBe "/etc/passwd"
         linked.change shouldBe FileChange.MODIFIED
         renderDiff(compare(image(), image(file("other", "x")), "/etc/hostname"), ReportView(testTerminal())) shouldContain
@@ -60,8 +62,8 @@ class DiffFileTest {
 
     @Test
     fun `a binary file is compared by size and sha256`() {
-        val file =
-            compare(image(file("bin/tool", "ELF\u0000one")), image(file("bin/tool", "ELF\u0000two!")), "/bin/tool").file.shouldNotBeNull()
+        val report = compare(image(file("bin/tool", "ELF\u0000one")), image(file("bin/tool", "ELF\u0000two!")), "/bin/tool")
+        val file = report.fileDiffs.shouldNotBeNull().single()
         file.binary shouldBe true
         file.diff.shouldBeNull()
         file.a.shouldNotBeNull().sha256 shouldBe sha256("ELF\u0000one")
@@ -78,7 +80,7 @@ class DiffFileTest {
     @Test
     fun `a file larger than 1 MiB is hashed from its layer`() {
         val large = "x".repeat((1 shl 20) + 10)
-        val file = compare(image(file("data", large)), image(file("data", large + "y")), "/data").file.shouldNotBeNull()
+        val file = compare(image(file("data", large)), image(file("data", large + "y")), "/data").fileDiffs.shouldNotBeNull().single()
         file.tooLarge shouldBe true
         file.binary shouldBe false
         file.diff.shouldBeNull()
@@ -90,14 +92,14 @@ class DiffFileTest {
 
     @Test
     fun `a path one image lacks is added or removed, none at all fails`() {
-        val added = compare(image(), image(file("etc/new.conf", "on\n")), "/etc/new.conf").file.shouldNotBeNull()
+        val added = compare(image(), image(file("etc/new.conf", "on\n")), "/etc/new.conf").fileDiffs.shouldNotBeNull().single()
         added.change shouldBe FileChange.ADDED
         added.missingA.shouldNotBeNull()
         added.diff shouldBe listOf("@@ -0,0 +1 @@", "+on")
         renderDiff(compare(image(), image(file("etc/new.conf", "on\n")), "/etc/new.conf"), ReportView(testTerminal())) shouldContain
             "--- A  a   (missing:"
 
-        val removed = compare(image(file("etc/new.conf", "on\n")), image(), "/etc/new.conf").file.shouldNotBeNull()
+        val removed = compare(image(file("etc/new.conf", "on\n")), image(), "/etc/new.conf").fileDiffs.shouldNotBeNull().single()
         removed.change shouldBe FileChange.REMOVED
         removed.missingB.shouldNotBeNull()
 
@@ -111,7 +113,7 @@ class DiffFileTest {
         val opened: MutableList<String> = Collections.synchronizedList(ArrayList())
         val report = compare(image(), image(), "/etc/passwd", opened)
         report.identical shouldBe true
-        report.file.shouldBeNull()
+        report.fileDiffs.shouldBeNull()
         opened shouldContainExactly emptyList()
         renderDiff(report, ReportView(testTerminal())) shouldContain "✔ The images are identical (same manifest digest)"
     }

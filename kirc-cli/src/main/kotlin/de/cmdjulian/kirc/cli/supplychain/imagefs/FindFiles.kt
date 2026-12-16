@@ -18,6 +18,9 @@ internal data class FoundFile(
     /** The index of the layer that last wrote the path (0 is the base layer). */
     val layerIndex: Int,
     val layerDigest: String,
+    /** The numeric owner and group of the entry (0 for a directory without a tar entry of its own). */
+    val uid: Long = 0,
+    val gid: Long = 0,
 )
 
 /** The result of [findFiles]. */
@@ -170,7 +173,7 @@ private fun foundFile(entry: LayerEntry, shownPath: String, index: Int, digest: 
         EntryKind.HARDLINK -> entry.target?.let { "/$it" }
         else -> null
     }
-    return FoundFile("/$shownPath", type, size, octalMode(entry.mode), linkTarget, index, digest)
+    return FoundFile("/$shownPath", type, size, octalMode(entry.mode), linkTarget, index, digest, entry.uid, entry.gid)
 }
 
 /**
