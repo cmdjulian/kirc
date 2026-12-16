@@ -605,7 +605,7 @@ private class DiffSession(private val request: DiffRequest, private val selected
         val resolved = resolveRegistryImage(client, reference, selected)
         val manifest = resolved.imageManifest
         requireContainerImage(name, manifest)
-        val registryBlobs = RegistryBlobs(client.blocking, reference.repositoryRef)
+        val registryBlobs = RegistryBlobs(client.blocking, reference.repositoryRef, request.access.cache)
         val blobs = if (keepDownloads) KeepingBlobs(registryBlobs, kept, ::spoolDirectory) else registryBlobs
         return DiffSide(displayLocation(name), resolved.descriptor, manifest, resolved.config.parsed, blobs)
     }
@@ -670,12 +670,27 @@ private class FileBlobs(private val file: (Descriptor) -> Path) : LayerBlobs {
         file(layer).takeIf(Files::isRegularFile) ?: throw IOException("blob ${layer.digest} is missing from the layout")
 }
 
-/** The blobs of a registry repository, streamed; ranges are range requests. */
-private class RegistryBlobs(private val client: RegistryClient, private val repository: RepositoryRef) : LayerBlobs {
-    override fun open(layer: Descriptor): InputStream = client.blob(repository, layer.digest)
+/**
+ * The blobs of a registry repository, streamed or read from the blob [cache]; ranges are range requests, or reads of
+ * the cached file.
+ */
+private class RegistryBlobs(private val client: RegistryClient, private val repository: RepositoryRef, private val cache: CacheUse?) :
+    LayerBlobs {
+    override fun open(layer: Descriptor): InputStream {
+        val download = { client.blob(repository, layer.digest) }
+        return cache?.open(layer, download) ?: download()
+    }
 
-    override fun range(layer: Descriptor, offset: Long, length: Int): ByteArray =
-        client.blobRange(repository, layer.digest, offset, length.toLong()).use { it.readNBytes(length) }
+    override fun range(layer: Descriptor, offset: Long, length: Int): ByteArray {
+        cache?.cache?.lookup(layer)?.let { file ->
+            try {
+                return readRange(file, offset, length)
+            } catch (_: IOException) {
+                // evicted since the lookup: the registry answers
+            }
+        }
+        return client.blobRange(repository, layer.digest, offset, length.toLong()).use { it.readNBytes(length) }
+    }
 }
 
 /** Blobs without direct access (an archive, a daemon export): all layers are spooled to files by [spool] when first needed. */
@@ -704,11 +719,13 @@ private class KeepingBlobs(
 ) : LayerBlobs {
     override fun open(layer: Descriptor): InputStream {
         kept[layer.digest]?.let { return Files.newInputStream(it) }
-        val part = Files.createTempFile(directory(), layer.digest.hex.take(SHORT_HEX), ".part")
-        val input = try {
-            delegate.open(layer)
+        val input = delegate.open(layer)
+        // a blob of the blob cache is read from there again
+        if (input is CachedBlobStream) return input
+        val part = try {
+            Files.createTempFile(directory(), layer.digest.hex.take(SHORT_HEX), ".part")
         } catch (e: Throwable) {
-            Files.deleteIfExists(part)
+            input.close()
             throw e
         }
         return TeeInputStream(input, part) { complete ->

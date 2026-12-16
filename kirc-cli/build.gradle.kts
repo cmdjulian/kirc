@@ -292,4 +292,6 @@ tasks.test {
     inputs.file(skillFile).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("skillFile")
     systemProperty("kirc.skillFile", skillFile.asFile.relativeTo(projectDir).path)
     systemProperty("kirc.skillLink", rootProject.file("docs/SKILL.md").relativeTo(projectDir).path)
+    // commands read registry blobs through the blob cache (and scans the NVD cache): never the user's ~/.cache
+    environment("XDG_CACHE_HOME", layout.buildDirectory.dir("test-cache").get().asFile.absolutePath)
 }

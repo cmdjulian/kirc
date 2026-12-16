@@ -128,7 +128,8 @@ internal suspend fun openImage(image: String, platform: String?, access: Registr
 internal suspend fun openContent(image: String, access: RegistryAccess): ImageContent {
     val location = parseImageLocation(image)
     return when (location) {
-        is ImageLocation.RegistryRefLoc -> RegistryContent(createClient(access, listOf(location.reference.registry)), location.reference)
+        is ImageLocation.RegistryRefLoc ->
+            RegistryContent(createClient(access, listOf(location.reference.registry)), location.reference, access.cache)
 
         is ImageLocation.OciDir -> OciLayoutContent(location)
 
@@ -158,11 +159,18 @@ private suspend fun open(name: String, content: ImageContent, selected: Platform
     }
 }
 
-/** A registry image: manifests on demand, blobs streamed (closing a stream aborts the download). */
-private class RegistryContent(val client: SuspendingRegistryClient, val reference: ImageReference) : ImageContent {
+/**
+ * A registry image: manifests on demand, blobs streamed (closing a stream aborts the download) or read from the
+ * [cache].
+ */
+private class RegistryContent(val client: SuspendingRegistryClient, val reference: ImageReference, private val cache: CacheUse?) :
+    ImageContent {
     override val source: ImageSource = RegistryImageSource(client.blocking, reference)
 
-    override fun openBlob(descriptor: Descriptor): InputStream = client.blocking.blob(reference.repositoryRef, descriptor.digest)
+    override fun openBlob(descriptor: Descriptor): InputStream {
+        val download = { client.blocking.blob(reference.repositoryRef, descriptor.digest) }
+        return cache?.open(descriptor, download) ?: download()
+    }
 
     override fun close() = client.close()
 }

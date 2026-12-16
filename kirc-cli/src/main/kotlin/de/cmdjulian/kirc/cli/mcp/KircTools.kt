@@ -15,6 +15,8 @@ import de.cmdjulian.kirc.cli.TagRow
 import de.cmdjulian.kirc.cli.VersionOutput
 import de.cmdjulian.kirc.cli.service.ArchiveFormatOption
 import de.cmdjulian.kirc.cli.service.AuthSettings
+import de.cmdjulian.kirc.cli.service.BlobCache
+import de.cmdjulian.kirc.cli.service.CacheUse
 import de.cmdjulian.kirc.cli.service.CompressionOption
 import de.cmdjulian.kirc.cli.service.CopyOperation
 import de.cmdjulian.kirc.cli.service.CopyRequest
@@ -350,6 +352,7 @@ internal class KircTools(
             verifyDiffIds = args.boolean("verifyDiffIds"),
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
             dryRun = args.boolean("dryRun"),
+            cache = BlobCache.fromEnvironment(),
         )
         val receipt = if (request.dryRun) copy.plan(copy.prepare(request)) else copy.copy(request, progress)
         ToolOutcome(
@@ -401,6 +404,7 @@ internal class KircTools(
             destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
             authfile = args.readablePath("authfile"),
             dryRun = args.boolean("dryRun"),
+            cache = BlobCache.fromEnvironment(),
         )
         val receipt = syncRepository(request, progress)
         val verb = if (receipt.dryRun) "would sync" else "synced"
@@ -595,7 +599,9 @@ private fun SchemaBuilder.transferOptions() {
 
 internal fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = readablePath("authfile"))
 
-internal fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"))
+/** The registry access of a tool: its credentials and `insecure`, blobs read and added through the blob cache. */
+internal fun McpArguments.access(): RegistryAccess =
+    RegistryAccess(auth(), boolean("insecure"), BlobCache.fromEnvironment()?.let(::CacheUse))
 
 internal fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
 

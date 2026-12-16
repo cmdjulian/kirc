@@ -35,6 +35,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         }
         // sorted by name, so `kirc --help` lists the commands alphabetically however they are added here
         val commands = listOf(
+            CacheCommand(),
             CopyCommand(),
             DeleteCommand(),
             DiffCommand(),

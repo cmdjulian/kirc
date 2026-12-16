@@ -13,7 +13,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The Docker-like bars of the blobs of a running transfer, one row per blob in the order they appeared: a bar with
- * percentage and bytes while it moves, `Waiting` while queued, `Done`, `Already exists` or `Mounted` when finished.
+ * percentage and bytes while it moves, `Waiting` while queued, `Done`, `✔ cached` (read from the blob cache), `Already
+ * exists` or `Mounted` when finished.
  * [TerminalProgress] draws the rows nested under the transfer's step line and keeps the totals for the line it
  * collapses to. Not thread-safe: the owner synchronizes.
  */
@@ -22,6 +23,7 @@ internal class ProgressRenderer {
         var transferred: Long = 0L
         var queued: Boolean = false
         var status: String? = null
+        var cached: Boolean = false
     }
 
     /** Blobs of the transfer in fixed insertion order. */
@@ -46,7 +48,8 @@ internal class ProgressRenderer {
             ProgressEvent.Kind.COMPLETED -> {
                 state.queued = false
                 state.transferred = update.total
-                state.status = "Done"
+                state.cached = update.cached
+                state.status = if (update.cached) CACHED else "Done"
             }
 
             ProgressEvent.Kind.EXISTED -> {
@@ -81,6 +84,9 @@ internal class ProgressRenderer {
     /** The layers (no config blobs) that took part (not only queued), for the line a finished transfer collapses to. */
     fun layerCount(): Int = active.values.count { it.isLayer && !(it.queued && it.status == null) }
 
+    /** The layers of [layerCount] that were read from the blob cache. */
+    fun cachedLayers(): Int = active.values.count { it.isLayer && it.cached }
+
     /** The size of the layers that [layerCount] counts. */
     fun layerBytes(): Long = active.values.filter { it.isLayer && !(it.queued && it.status == null) }.sumOf { it.total }
 
@@ -95,6 +101,7 @@ internal class ProgressRenderer {
     companion object {
         /** Default upper bound of the redrawn area: fits standard 24-row terminals. */
         private const val BAR_WIDTH = 20
+        private const val CACHED = "✔ cached"
 
         internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
             "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"

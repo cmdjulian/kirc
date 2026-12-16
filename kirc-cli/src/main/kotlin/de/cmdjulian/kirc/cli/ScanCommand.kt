@@ -40,6 +40,7 @@ private const val SEVERITIES = "critical, high, medium, low"
 internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("scan")
     private val cve: String? by option(
         "--cve",
@@ -89,7 +90,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
         val request = ScanRequest(
             image = image,
             platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
             generate = generate,
             cve = cve,
             minSeverity = severity,

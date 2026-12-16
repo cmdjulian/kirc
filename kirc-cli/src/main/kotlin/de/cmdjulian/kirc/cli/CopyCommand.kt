@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
@@ -24,6 +25,11 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
     private val destTls by TlsOptions("dest-")
+    private val cache by CacheOptions()
+    private val cacheRegistryCopy: Boolean by option(
+        "--cache",
+        help = "Also add the blobs of a registry to registry copy to the blob cache (a local destination always does)",
+    ).flag()
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures of a multi-platform index").flag()
@@ -89,9 +95,14 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         |**Piping (`-`)**:
         |Use `-` (or `archive:-`) to stream uncompressed tar over stdout/stdin (progress stays on stderr).
         |Pipe stdout into `gzip` / `zstd` to compress in the pipeline; on stdin, tar/gzip/zstd is auto-detected.
+        |
+        |**Blob cache**: a registry source reads the blobs kirc has cached (`kirc cache ls`) instead of downloading them.
+        |A copy to a local destination adds the downloaded blobs, a registry to registry copy only with `--cache`;
+        |`--no-cache` does neither. Manifests always come from the registry.
     """.trimMargin()
 
     override suspend fun run() {
+        if (cacheRegistryCopy && cache.noCache) throw UsageError("--cache and --no-cache exclude each other")
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
         val request = CopyRequest(
@@ -100,6 +111,8 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             srcAccess = registryAccess(srcAuth, srcTls),
             destAccess = registryAccess(destAuth, destTls),
             authfile = authfile,
+            cache = cache.cache(),
+            cacheRegistryCopy = cacheRegistryCopy,
             platforms = platform.platforms,
             all = all,
             includeReferrers = includeReferrers,

@@ -70,6 +70,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc scan <image> --json` | Known vulnerabilities via OSV, Java runtimes (JDK/JRE) via NVD (`--source osv\|nvd\|all`, `--cve`, `--severity`, `--fixable`, `--fail-on`; `NVD_API_KEY` raises NVD's rate limit of 5 requests per 30 s) | `counts`, `findings[]` (with `source`), `sources`, `scannedPackages`, `unscannedPackages` |
 | `kirc artifact provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
 | `kirc verify <image> --json` | cosign signatures: keyless or `--key`, pin with `--certificate-identity` + `--certificate-oidc-issuer`; exit 1 if not verified | `status`, `verified`, `identityPinned`, `summary`, `signatures[]` |
+| `kirc cache ls --json` / `kirc cache prune [--all] --json` | The local blob cache (layers and configs read from registries, `~/.cache/kirc/blobs`, 10 GiB unless `KIRC_CACHE_MAX`, e.g. `20G`) / evict least recently used blobs down to the limit (`--all`: everything) | `path`, `blobs`, `bytes`, `limit` / `removed`, `freedBytes`, `blobs`, `bytes` |
 | `kirc mcp [--read-only]` | Serve these operations as MCP tools over stdio (see below) | JSON-RPC on stdout, logs on stderr |
 
 ## MCP Server
@@ -78,7 +79,7 @@ If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelli
 
 ## Common Agent Recipes
 
-Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze packages <image> <name>`, files `analyze files <image> <dir>`, one file `analyze file <image> <path>`; users: `inspect` user + `analyze file <image> /etc/passwd`), what is attached `artifact list` (then `artifact show`/`cat`), the declared SBOM `artifact sbom`, vulnerabilities `scan` (`--cve`), build origin `artifact provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze packages <image> <name>`, files `analyze files <image> <dir>`, one file `analyze file <image> <path>`; users: `inspect` user + `analyze file <image> /etc/passwd`), what is attached `artifact list` (then `artifact show`/`cat`), the declared SBOM `artifact sbom`, vulnerabilities `scan` (`--cve`), build origin `artifact provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space. Layers read once are kept in the blob cache, so a second `analyze`, `diff`, `scan`, `dive` or `copy` of the same image downloads only its manifests (the MCP tools use the cache too); `--no-cache` skips it, `copy`/`sync` add to it for local destinations (registry to registry only with `--cache`).
 
 ```shell
 # Non-interactive login from env/stdin

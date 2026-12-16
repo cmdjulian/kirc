@@ -124,6 +124,7 @@ private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
 private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val reference: String by argument("REFERENCE", help = "The artifact: a tag or repo@digest (see artifact list)")
     private val file: String? by argument(
         "FILE",
@@ -133,7 +134,7 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
     override fun help(context: Context): String = "Print one file of an artifact."
 
     override suspend fun run() {
-        val request = ArtifactCatRequest(reference, file, registryAccess(auth, tls))
+        val request = ArtifactCatRequest(reference, file, registryAccess(auth, tls, cache))
         val _ = progressView().track { usageErrors { catArtifact(request, System.out, it) } }
     }
 }
@@ -142,6 +143,7 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
 private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val overwrite: Boolean by option("--overwrite", help = "Replace files that exist").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the pulled files as JSON").flag()
     private val reference: String by argument("REFERENCE", help = "The artifact: a tag or repo@digest (see artifact list)")
@@ -151,7 +153,7 @@ private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
     override fun help(context: Context): String = "Download the files of an artifact."
 
     override suspend fun run() {
-        val request = ArtifactPullRequest(reference, destination, overwrite, registryAccess(auth, tls))
+        val request = ArtifactPullRequest(reference, destination, overwrite, registryAccess(auth, tls, cache))
         val json = jsonOutput || globalConfig().json
         val output =
             progressView(silent = json, report = destination != "-").track { usageErrors { pullArtifact(request, System.out, it) } }

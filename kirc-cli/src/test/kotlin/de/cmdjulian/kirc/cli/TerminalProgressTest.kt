@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.CachedBlobStream
 import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.cli.service.reportingRead
@@ -170,6 +171,23 @@ class TerminalProgressTest {
         }
         screen(out) shouldContainExactly listOf("✔ Reading 1 layer · 1.5 MiB (0.0s)")
         reportingRead(ByteArrayInputStream(content), layer, OperationProgress.None).javaClass shouldBe ByteArrayInputStream::class.java
+    }
+
+    @Test
+    fun `layers read from the blob cache are counted on the finished line`() {
+        val out = ByteArrayOutputStream()
+        var now = 0L
+        val content = ByteArray(1024)
+        val layers = (1..3).map { Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(byteArrayOf(it.toByte())), 1024) }
+        view(out, clock = { now }, blankLineAfter = false).use { progress ->
+            progress.transfer("Reading")
+            reportingRead(CachedBlobStream(ByteArrayInputStream(content)), layers[0], progress, 3).use { it.readAllBytes() }
+            reportingRead(CachedBlobStream(ByteArrayInputStream(content)), layers[1], progress, 3).use { it.readAllBytes() }
+            screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ cached"
+            reportingRead(ByteArrayInputStream(content), layers[2], progress, 3).use { it.readAllBytes() }
+            now = 300
+        }
+        screen(out) shouldContainExactly listOf("✔ Reading 3 layers · 3.0 KiB (2 cached, 0.3s)")
     }
 
     @Test
