@@ -103,7 +103,7 @@ internal fun errorResult(failure: OperationFailure): CallToolResult {
 internal suspend fun serveMcp(server: Server, input: InputStream, output: OutputStream) {
     val transport = StdioServerTransport(input.asSource().buffered(), output.asSink().buffered())
     val closed = CompletableDeferred<Unit>()
-    StdioPolicy.reservedFor = "MCP"
+    StdioPolicy.reserve("MCP")
     try {
         val session = server.createSession(transport)
         session.onClose { closed.complete(Unit) }
@@ -111,7 +111,7 @@ internal suspend fun serveMcp(server: Server, input: InputStream, output: Output
         if (session.transport == null) closed.complete(Unit)
         closed.await()
     } finally {
-        StdioPolicy.reservedFor = null
+        StdioPolicy.release()
         withContext(NonCancellable) { server.close() }
     }
 }

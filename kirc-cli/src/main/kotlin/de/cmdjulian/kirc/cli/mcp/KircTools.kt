@@ -56,6 +56,7 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -183,13 +184,21 @@ internal class KircTools(
             name = "list",
             title = "List repositories or tags",
             description = """
-                Lists the tags of a repository (target with a path, e.g. ghcr.io/org/app or library/alpine), newest
-                first, or the repositories of a registry (target without a path, e.g. ghcr.io; needs the registry's
+                Lists the tags of a repository (e.g. nginx, ghcr.io/org/app), newest first, filtered by tagRegex or
+                by the digest they point to, or the repositories of a registry (target without a path, e.g. ghcr.io; needs the registry's
                 catalog API). With 'details' the digest, platforms, size, layer count and creation time of the first
                 'limit' entries are fetched too (one request per entry).
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("target", "Repository (tags) or registry host (repositories)", required = true)
+                string("tagRegex", "Only tags matching this regular expression")
+                string("digest", "Only tags pointing to this manifest digest, e.g. to find which version 'latest' is")
+                integer(
+                    "maxResults",
+                    "Names returned at most (the total is always reported)",
+                    minimum = 1,
+                    default = DEFAULT_LIST_RESULTS.toLong(),
+                )
                 boolean("details", "Fetch metadata (digest, platforms, size, created) for the first 'limit' entries")
                 boolean("wide", "With details: also fetch labels, annotations and env vars")
                 integer("limit", "With details: how many entries get metadata", minimum = 0, default = DEFAULT_LS_LIMIT.toLong())
@@ -207,13 +216,16 @@ internal class KircTools(
             wide = args.boolean("wide"),
             limit = args.int("limit") ?: DEFAULT_LS_LIMIT,
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+            tagRegex = args.string("tagRegex"),
+            digest = args.string("digest"),
         )
+        val maxResults = args.int("maxResults") ?: DEFAULT_LIST_RESULTS
         when (val result = listTarget(request)) {
             is LsResult.Catalog -> ToolOutcome(
                 "${result.output.repositories.size} repositories in ${result.output.registry}",
                 buildJsonObject {
                     put("registry", result.output.registry)
-                    put("repositories", McpOutputJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.repositories))
+                    putCapped("repositories", result.output.repositories, maxResults)
                     result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(CatalogRow.serializer()), it)) }
                 },
             )
@@ -222,7 +234,7 @@ internal class KircTools(
                 "${result.output.tags.size} tags in ${result.output.repository}",
                 buildJsonObject {
                     put("repository", result.output.repository)
-                    put("tags", McpOutputJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.tags))
+                    putCapped("tags", result.output.tags, maxResults)
                     result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
                 },
             )
@@ -520,6 +532,16 @@ private fun rawOutcome(what: String, text: String): ToolOutcome {
     val parsed = runCatching { RawJson.parseToJsonElement(text) }.getOrElse { JsonPrimitive(text) }
     return ToolOutcome("$what JSON (${text.length} bytes)", encode(RawJsonOutput.serializer(), RawJsonOutput(json = parsed)))
 }
+
+/** The first [max] of [names] under [key], with `total` and, when cut, `truncated` (how many were left out). */
+private fun JsonObjectBuilder.putCapped(key: String, names: List<String>, max: Int) {
+    put(key, McpOutputJson.encodeToJsonElement(ListSerializer(String.serializer()), names.take(max)))
+    put("total", names.size)
+    if (names.size > max) put("truncated", names.size - max)
+}
+
+/** How many tag or repository names the list tool returns by default. */
+private const val DEFAULT_LIST_RESULTS = 100
 
 private fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject =
     McpOutputJson.encodeToJsonElement(serializer, value) as JsonObject

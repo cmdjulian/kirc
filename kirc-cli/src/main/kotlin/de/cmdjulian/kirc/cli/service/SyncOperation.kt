@@ -48,14 +48,7 @@ internal suspend fun syncRepository(request: SyncRequest, progress: OperationPro
     val filter = platformFilter(request.platforms, request.all)
     val srcRepo = parseRepo(request.source.removePrefix("docker://"))
     return createClient(request.srcAccess, listOf(srcRepo.registry), request.authfile, request.parallelism).use { srcClient ->
-        val tagPattern = request.tagRegex?.let {
-            @Suppress("SwallowedException")
-            try {
-                Regex(it)
-            } catch (e: IllegalArgumentException) {
-                throw InvalidRequestException("invalid --tag-regex: ${e.message}")
-            }
-        }
+        val tagPattern = tagPattern(request.tagRegex)
         val allTags = srcClient.tags(srcRepo)
         val tags = if (tagPattern != null) allTags.filter { tagPattern.containsMatchIn(it) } else allTags
         val sync = Sync(request, transport, srcClient, srcRepo, filter, progress)
@@ -150,4 +143,14 @@ private class Sync(
 
     /** One OCI layout per tag below the destination directory. */
     private fun ociDestination(tag: String): Path = Path.of(request.destination.removePrefix("oci:")).resolve(tag)
+}
+
+/** The `--tag-regex` [raw] as a pattern a tag must contain a match of (like sync and ls), `null` for none. */
+internal fun tagPattern(raw: String?): Regex? = raw?.let {
+    @Suppress("SwallowedException")
+    try {
+        Regex(it)
+    } catch (e: IllegalArgumentException) {
+        throw InvalidRequestException("invalid --tag-regex: ${e.message}")
+    }
 }

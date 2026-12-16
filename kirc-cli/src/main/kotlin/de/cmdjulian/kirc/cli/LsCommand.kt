@@ -27,6 +27,11 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         "--parallelism",
         help = "Maximum concurrent tag metadata fetches",
     ).int().default(DEFAULT_PARALLELISM)
+    private val tagRegex: String? by option("--tag-regex", help = "Only list tags matching this regular expression")
+    private val digest: String? by option(
+        "--digest",
+        help = "Only list tags pointing to this manifest digest (one request per tag), e.g. the version tags of latest",
+    )
     private val targetRaw: String by argument(
         "TARGET",
         help = "Registry host (catalog, e.g. ghcr.io) or repository (tags, e.g. ghcr.io/org/app)",
@@ -42,6 +47,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         || Registry | `kirc ls ghcr.io` | List repositories in registry (with tag counts) |
         || Repository | `kirc ls ghcr.io/org/app` | List newest tags with platforms, size, and layers |
         || Wide | `kirc ls ghcr.io/org/app --wide` | Include labels, annotations, and env vars |
+        || Filter | `kirc ls nginx --tag-regex '^1\.27'` | Only tags matching a regular expression |
+        || Digest | `kirc ls nginx --digest sha256:...` | The tags pointing to a digest (which version is latest?) |
     """.trimMargin()
 
     override suspend fun run() {
@@ -55,6 +62,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
             limit = limit,
             all = all,
             parallelism = parallelism,
+            tagRegex = tagRegex,
+            digest = digest,
         )
         when (val result = usageErrors { listTarget(request) }) {
             is LsResult.Catalog -> when {

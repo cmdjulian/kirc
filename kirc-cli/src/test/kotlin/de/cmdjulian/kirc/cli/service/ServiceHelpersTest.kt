@@ -98,9 +98,11 @@ class ServiceHelpersTest {
     @Test
     fun `stdio stays usable until a protocol reserves it`(@TempDir dir: Path) {
         val file = dir.resolve("image.tar")
-        StdioPolicy.checkReadable(Path.of("-"))
-        StdioPolicy.checkWritable(Path.of("-"))
-        StdioPolicy.reservedFor = "TEST"
+        if (StdioPolicy.reservedFor == null) {
+            StdioPolicy.checkReadable(Path.of("-"))
+            StdioPolicy.checkWritable(Path.of("-"))
+        }
+        StdioPolicy.reserve("TEST")
         try {
             shouldThrow<InvalidRequestException> { StdioPolicy.checkReadable(Path.of("-")) }
                 .message shouldContain "stdin carries the TEST protocol"
@@ -108,8 +110,12 @@ class ServiceHelpersTest {
                 .message shouldContain "stdout carries the TEST protocol"
             StdioPolicy.checkReadable(file)
             StdioPolicy.checkWritable(file)
+            // a nested reservation that ends leaves the outer one in place
+            StdioPolicy.reserve("TEST")
+            StdioPolicy.release()
+            shouldThrow<InvalidRequestException> { StdioPolicy.checkReadable(Path.of("-")) }
         } finally {
-            StdioPolicy.reservedFor = null
+            StdioPolicy.release()
         }
     }
 

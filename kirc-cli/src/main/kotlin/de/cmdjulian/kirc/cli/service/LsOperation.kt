@@ -10,6 +10,7 @@ import de.cmdjulian.kirc.cli.platformText
 import de.cmdjulian.kirc.cli.runCatchingUnlessCancelled
 import de.cmdjulian.kirc.cli.sortTagsNewestFirst
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.Registry
@@ -29,6 +30,8 @@ internal const val DEFAULT_LS_LIMIT = 20
  * Lists the repositories of a registry ([target] without a `/`, e.g. `ghcr.io`) or the tags of a repository
  * (`ghcr.io/org/app`), newest first. With [details] the metadata of the first [limit] entries (all with [all]) is
  * fetched with [parallelism] concurrent requests; [wide] also fetches labels, annotations and env of each entry.
+ * [tagRegex] keeps only the tags containing a match (like sync); [digest] keeps only the tags that point to that manifest digest
+ * (one HEAD request per remaining tag), e.g. to find the version tags of `latest`.
  */
 internal data class LsRequest(
     val target: String,
@@ -38,6 +41,8 @@ internal data class LsRequest(
     val limit: Int = DEFAULT_LS_LIMIT,
     val all: Boolean = false,
     val parallelism: Int = DEFAULT_PARALLELISM,
+    val tagRegex: String? = null,
+    val digest: String? = null,
 )
 
 /** What `ls` found: the repositories of a registry or the tags of a repository, with their metadata rows if asked for. */
@@ -57,21 +62,33 @@ internal suspend fun listTarget(request: LsRequest): LsResult {
     // like docker: a single name without a dot, a port or `localhost` is a Docker Hub repository (nginx), not a host
     val isRepository = '/' in clean || !(clean.contains('.') || clean.contains(':') || clean == "localhost")
     val registry = if (isRepository) parseRepo(clean).registry else Registry(clean)
+    if (!isRepository && (request.tagRegex != null || request.digest != null)) {
+        throw InvalidRequestException("--tag-regex and --digest filter the tags of a repository, not the repositories of a registry")
+    }
     if (!isRepository && clean.lowercase() in DOCKER_HUB_HOSTS) {
         throw OperationFailedException(
             "Docker Hub does not offer the catalog API, so its repositories cannot be listed\n" +
                 "hint: list the tags of a repository instead, e.g. docker.io/library/nginx or nginx",
         )
     }
+    val pattern = tagPattern(request.tagRegex)
+    val digest = request.digest?.let {
+        Digest.parseOrNull(it) ?: throw InvalidRequestException("invalid --digest '$it', expected e.g. sha256:<64 hex digits>")
+    }
     return createClient(request.access, listOf(registry)).use { client ->
-        val lister = Lister(client, request)
+        val lister = Lister(client, request, pattern, digest)
         if (isRepository) lister.tags(parseRepo(clean)) else lister.catalog(registry)
     }
 }
 
 private val DOCKER_HUB_HOSTS = setOf("docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com")
 
-private class Lister(private val client: SuspendingRegistryClient, private val request: LsRequest) {
+private class Lister(
+    private val client: SuspendingRegistryClient,
+    private val request: LsRequest,
+    private val pattern: Regex?,
+    private val digest: Digest?,
+) {
     private val semaphore = Semaphore(request.parallelism)
 
     suspend fun catalog(registry: Registry): LsResult.Catalog {
@@ -88,7 +105,7 @@ private class Lister(private val client: SuspendingRegistryClient, private val r
     }
 
     suspend fun tags(repo: RepositoryRef): LsResult.Tags {
-        val tags = sortTagsNewestFirst(client.tags(repo))
+        val tags = pointingTo(repo, sortTagsNewestFirst(client.tags(repo)).filter { pattern?.containsMatchIn(it) ?: true })
         val output = ListTagsOutput(repo.toString(), tags)
         if (!request.details) return LsResult.Tags(output, null)
         val selected = if (request.all) tags else tags.take(request.limit)
@@ -96,6 +113,22 @@ private class Lister(private val client: SuspendingRegistryClient, private val r
             selected.map { tagName -> async { semaphore.withPermit { tagRow(repo, tagName) } } }.awaitAll()
         }
         return LsResult.Tags(output, rows)
+    }
+
+    /** The [tags] of [repo] that point to the requested digest, all of them without one. */
+    private suspend fun pointingTo(repo: RepositoryRef, tags: List<String>): List<String> {
+        val digest = digest ?: return tags
+        return coroutineScope {
+            tags.map { tag ->
+                async {
+                    semaphore.withPermit {
+                        tag.takeIf {
+                            runCatchingUnlessCancelled { client.images().manifestDigest(repo.withTag(Tag(tag))) }.getOrNull() == digest
+                        }
+                    }
+                }
+            }.awaitAll().filterNotNull()
+        }
     }
 
     private suspend fun catalogRow(registry: Registry, idx: Int, repoName: String): CatalogRow {

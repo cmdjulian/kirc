@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli.mcp
 import de.cmdjulian.kirc.cli.EndlessFifo
 import de.cmdjulian.kirc.cli.MiniRegistry
 import de.cmdjulian.kirc.cli.writeTestLayout
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -438,6 +439,66 @@ class McpServerTest {
                 plan.structured.str("transferredBytes").toLong() shouldBeGreaterThan 0L
                 registry.blobReads shouldBe 0
                 registry.manifest("mirror", "1").shouldBeNull()
+            }
+        }
+    }
+
+    @Test
+    fun `list filters tags by regex and by the digest they point to, and caps the names`() {
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "1.0", Platform("linux", "amd64"))
+            registry.tagImage("app", "2.0", Platform("linux", "arm64"))
+            val (type, bytes) = registry.manifest("app", "2.0").shouldNotBeNull()
+            registry.putManifest("app", "latest", type, bytes)
+            val repository = "${registry.authority}/app"
+            client().use { client ->
+                fun tags(result: JsonObject) = result.structured.getValue("tags").jsonArray.map { it.jsonPrimitive.content }
+
+                val regex = client.callTool(
+                    "list",
+                    args {
+                        put("target", repository)
+                        put("tagRegex", "^[0-9]")
+                    },
+                )
+                withClue(regex.text) { tags(regex) shouldContainExactlyInAnyOrder listOf("1.0", "2.0") }
+
+                val latest = client.callTool(
+                    "list",
+                    args {
+                        put("target", repository)
+                        put("digest", Digest.of(bytes).toString())
+                    },
+                )
+                withClue(latest.text) { tags(latest) shouldContainExactlyInAnyOrder listOf("2.0", "latest") }
+
+                val capped = client.callTool(
+                    "list",
+                    args {
+                        put("target", repository)
+                        put("maxResults", 1)
+                    },
+                )
+                tags(capped).size shouldBe 1
+                capped.structured.str("total") shouldBe "3"
+                capped.structured.str("truncated") shouldBe "2"
+
+                val badDigest = client.callTool(
+                    "list",
+                    args {
+                        put("target", repository)
+                        put("digest", "nope")
+                    },
+                )
+                badDigest.isError.shouldBeTrue()
+                val catalogFilter = client.callTool(
+                    "list",
+                    args {
+                        put("target", registry.authority)
+                        put("tagRegex", "x")
+                    },
+                )
+                catalogFilter.isError.shouldBeTrue()
             }
         }
     }
