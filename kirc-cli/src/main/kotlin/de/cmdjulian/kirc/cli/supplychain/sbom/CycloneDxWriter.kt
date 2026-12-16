@@ -15,8 +15,9 @@ import java.util.UUID
 /**
  * Renders [document] as a CycloneDX 1.6 JSON BOM: the image as `metadata.component` (a `container` named [document]'s
  * source), the OS as an `operating-system` component, every package as a `library` component with `bom-ref`, `group`,
- * `version`, `purl`, licenses (as names: they are not validated against the SPDX list) and its location as the
- * `kirc:location` property. [toolVersion] is the kirc version recorded in `metadata.tools`.
+ * `version`, `purl`, `cpe` (the first; further ones as `kirc:cpe` properties), `supplier`, licenses (as names: they are
+ * not validated against the SPDX list) and its location as the `kirc:location` property; a Java runtime is a
+ * `platform` component with its variant (`JDK`, `JRE`) as `kirc:variant`. [toolVersion] is the kirc version recorded in `metadata.tools`.
  */
 internal fun toCycloneDx(
     document: SbomDocument,
@@ -67,8 +68,9 @@ private fun JsonObjectBuilder.component(pkg: SbomPackage, refs: MutableMap<Strin
     val base = pkg.purl ?: "${pkg.type}:${pkg.namespace?.let { "$it/" }.orEmpty()}${pkg.name}@${pkg.version.orEmpty()}"
     // bom-refs must be unique; the same package found at two locations gets a counter
     val count = refs.merge(base, 1, Int::plus)!!
-    put("type", "library")
+    put("type", if (pkg.type == PackageTypes.JDK) "platform" else "library")
     put("bom-ref", if (count == 1) base else "$base#$count")
+    pkg.supplier?.let { supplier -> putJsonObject("supplier") { put("name", supplier) } }
     pkg.namespace?.let { put("group", it) }
     put("name", pkg.name)
     pkg.version?.let { put("version", it) }
@@ -77,14 +79,16 @@ private fun JsonObjectBuilder.component(pkg: SbomPackage, refs: MutableMap<Strin
             for (license in pkg.licenses) addJsonObject { putJsonObject("license") { put("name", license) } }
         }
     }
+    pkg.cpes.firstOrNull()?.let { put("cpe", it) }
     pkg.purl?.let { put("purl", it) }
     val properties = listOfNotNull(
         pkg.location?.let { "kirc:location" to it },
         pkg.arch?.let { "kirc:arch" to it },
         pkg.sourceName?.let { "kirc:sourceName" to it },
         pkg.sourceVersion?.let { "kirc:sourceVersion" to it },
+        pkg.variant?.let { "kirc:variant" to it },
         "kirc:type" to pkg.type,
-    )
+    ) + pkg.cpes.drop(1).map { "kirc:cpe" to it }
     putJsonArray("properties") {
         for ((name, value) in properties) {
             addJsonObject {
@@ -115,6 +119,9 @@ internal fun compactPackageJson(document: SbomDocument): JsonObject = buildJsonO
                 put("type", pkg.type)
                 pkg.purl?.let { put("purl", it) }
                 pkg.location?.let { put("location", it) }
+                pkg.supplier?.let { put("supplier", it) }
+                pkg.variant?.let { put("variant", it) }
+                if (pkg.cpes.isNotEmpty()) putJsonArray("cpes") { pkg.cpes.forEach { add(it) } }
             }
         }
     }

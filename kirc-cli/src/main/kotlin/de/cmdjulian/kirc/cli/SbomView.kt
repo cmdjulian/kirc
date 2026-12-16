@@ -64,7 +64,7 @@ private fun renderPackageReport(title: String, source: String, result: SbomResul
         view.table(
             columns,
             packages.map { pkg ->
-                listOf(pkg.type, clean(qualifiedName(pkg)), clean(pkg.version ?: "?"), clean(pkg.location.orEmpty())).take(columns.size)
+                listOf(pkg.type, clean(displayName(pkg)), clean(pkg.version ?: "?"), clean(pkg.location.orEmpty())).take(columns.size)
             },
         )
     }
@@ -77,6 +77,12 @@ private val PACKAGE_ORDER = compareBy<SbomPackage>({ it.type }, { it.namespace.o
 /** The package name with its namespace: `group:artifact` for Maven, `namespace/name` for the others. */
 private fun qualifiedName(pkg: SbomPackage): String =
     pkg.namespace?.let { "$it${if (pkg.type == PackageTypes.MAVEN) ':' else '/'}${pkg.name}" } ?: pkg.name
+
+/** The qualified name with who built it and its variant, if known: `openjdk (Eclipse Adoptium Temurin JRE)`. */
+private fun displayName(pkg: SbomPackage): String {
+    val details = listOfNotNull(pkg.supplier, pkg.variant).joinToString(" ")
+    return if (details.isEmpty()) qualifiedName(pkg) else "${qualifiedName(pkg)} ($details)"
+}
 
 /** `51 · golang 38 · apk 12 · npm 1`: the total, then the count per ecosystem, most first. */
 private fun packageCounts(packages: List<SbomPackage>): String {

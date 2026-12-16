@@ -6,6 +6,8 @@ import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
+import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
 import de.cmdjulian.kirc.cli.service.PackagesRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceRequest
@@ -14,6 +16,7 @@ import de.cmdjulian.kirc.cli.service.SbomRequest
 import de.cmdjulian.kirc.cli.service.SbomResult
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.ScanSources
 import de.cmdjulian.kirc.cli.service.VerifyRequest
 import de.cmdjulian.kirc.cli.service.imagePackages
 import de.cmdjulian.kirc.cli.service.imageProvenance
@@ -25,6 +28,7 @@ import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
 import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.service.verifyImageSignatures
+import de.cmdjulian.kirc.cli.supplychain.nvd.NvdCache
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
@@ -42,6 +46,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import java.nio.file.Path
 
 /** Default number of packages or paths `analyze_packages` and `analyze_files` return. */
 private const val DEFAULT_ANALYZE_ENTRIES = 200
@@ -61,9 +66,14 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
 /**
  * The tools that interpret an image's content: its layers (`analyze_packages`, `analyze_files`, `analyze_file`), attached SBOM (`artifact_sbom`), known
  * vulnerabilities (`scan`), build provenance (`artifact_provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
- * OSV API to scan with (`KIRC_OSV_URL`, default the public API); tests replace it.
+ * OSV API to scan with (`KIRC_OSV_URL`, default the public API), [nvdUrl] the NVD API (`KIRC_NVD_URL`), [nvdCacheDir] where
+ * NVD answers are cached (the user cache directory); tests replace them. `NVD_API_KEY` raises NVD's rate limit.
  */
-internal class SupplyChainTools(private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) }) {
+internal class SupplyChainTools(
+    private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) },
+    private val nvdUrl: () -> String? = { System.getenv(NVD_URL_ENV) },
+    private val nvdCacheDir: () -> Path? = { NvdCache.defaultDir() },
+) {
     /** The tools, in the order `tools/list` shows them. */
     fun tools(): List<KircTool> =
         listOf(analyzePackagesTool(), analyzeFilesTool(), analyzeFileTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
@@ -237,10 +247,11 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             description = """
                 The one call to answer 'does image X have known vulnerabilities' and 'is image X affected by CVE-Y':
                 takes the image's SBOM (the attached one, else the packages detected from the layers, see analyze_packages) and checks every package
-                against OSV (osv.dev). Without 'cve': the vulnerabilities, most severe first (capped by limit), with
-                severity, score, affected package and the fixed versions; filter with severity, fixable and package.
-                With 'cve' (a CVE, GHSA or distribution id): whether the image is affected, by which package and
-                version, and the fixed version. Needs network access to OSV.
+                against OSV (osv.dev); Java runtimes (JDK/JRE), which OSV does not track, against NVD by their CPE.
+                Without 'cve': the vulnerabilities, most severe first (capped by limit), with severity, score, affected
+                package, the fixed versions and the database each came from (source); filter with severity, fixable and
+                package. With 'cve' (a CVE, GHSA or distribution id): whether the image is affected, by which package and
+                version, and the fixed version. Needs network access to OSV and NVD.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
@@ -249,6 +260,12 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
                 boolean("fixable", "Only vulnerabilities with a fixed version")
                 string("package", "Only the packages with this name, e.g. openssl")
                 boolean("generate", "Scan an SBOM generated from the layers even if one is attached")
+                enum(
+                    "source",
+                    "The vulnerability databases: osv, nvd (packages with a CPE OSV does not cover, such as Java runtimes) or all",
+                    ScanSources.entries.map { it.id },
+                    default = ScanSources.ALL.id,
+                )
                 integer("limit", "Return at most this many vulnerabilities", minimum = 0, default = DEFAULT_SCAN_FINDINGS.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
@@ -267,6 +284,10 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             fixableOnly = args.boolean("fixable"),
             packageName = args.string("package"),
             osvUrl = osvUrl(),
+            sources = args.choice("source", ScanSources.entries.associateBy { it.id }) ?: ScanSources.ALL,
+            nvdUrl = nvdUrl(),
+            nvdApiKey = System.getenv(NVD_API_KEY_ENV),
+            nvdCacheDir = nvdCacheDir(),
         )
         val limit = args.int("limit") ?: DEFAULT_SCAN_FINDINGS
         when (val result = scanImage(request)) {
@@ -421,6 +442,7 @@ private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
         report.os?.let { put("os", it.label()) }
         put("counts", encode(SeverityCounts.serializer(), report.counts))
         put("scannedPackages", report.scannedPackages)
+        if (report.sources.isNotEmpty()) putJsonArray("sources") { report.sources.forEach { add(it) } }
         if (report.unscannedPackages > 0) {
             putJsonArray("unscanned") { report.unscanned.forEach { add("${it.count} packages: ${it.reason}") } }
         }
@@ -429,6 +451,7 @@ private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
                 addJsonObject {
                     put("id", finding.id)
                     put("severity", finding.severity.label)
+                    put("source", finding.source)
                     finding.score?.let { put("score", it) }
                     finding.aliases.firstOrNull { it.startsWith("CVE-") && it != finding.id }?.let { put("cve", it) }
                     finding.summary?.let { put("summary", it) }
@@ -463,6 +486,7 @@ private fun cveStructured(result: ScanResult.Cve): JsonObject {
                     put("name", candidate.pkg.name)
                     put("version", candidate.version)
                     put("ecosystem", candidate.queried.ecosystem)
+                    put("source", candidate.source)
                     put("affected", candidate.affected)
                     if (candidate.fixedVersions.isNotEmpty()) putJsonArray("fixedVersions") { candidate.fixedVersions.forEach { add(it) } }
                 }

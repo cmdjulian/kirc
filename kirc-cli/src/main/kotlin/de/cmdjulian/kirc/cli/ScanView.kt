@@ -14,6 +14,7 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
+import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
 
 /** The vulnerabilities of a full scan [result]: the counts per severity, then one table row per affected package. */
 internal fun renderScan(result: ScanResult.Full, view: ReportView = ReportView()): String {
@@ -24,6 +25,7 @@ internal fun renderScan(result: ScanResult.Full, view: ReportView = ReportView()
             "Image" to "${bold(clean(result.image))} ${gray("(${clean(result.platform)})")}",
             "SBOM" to sourceText(report.source),
             "OS" to report.os?.let { clean(it.prettyName ?: listOfNotNull(it.id, it.versionId).joinToString(" ")) }.orEmpty(),
+            "Sources" to report.sources.joinToString(" ${gray("·")} ") { sourceLabel(it) },
             "Scanned" to scannedText(report),
             "Found" to foundText(report),
         ),
@@ -86,7 +88,8 @@ internal fun renderCve(result: ScanResult.Cve, view: ReportView = ReportView()):
             ),
             report.candidates.map { candidate ->
                 listOf(
-                    if (candidate.affected) "✘ affected" else "✔ not affected",
+                    (if (candidate.affected) "✘ affected" else "✔ not affected") +
+                        if (candidate.source == VulnerabilitySources.OSV) "" else " (${sourceLabel(candidate.source)})",
                     clean(candidate.pkg.name),
                     clean(candidate.version),
                     clean(candidate.fixedVersions.joinToString(" / ").ifEmpty { "-" }),
@@ -114,7 +117,7 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
         finding to finding.packages.mapIndexed { i, pkg ->
             listOf(
                 if (i == 0) finding.severity.label.uppercase() else "",
-                if (i == 0) clean(finding.id) else "",
+                if (i == 0) clean(finding.id) + if (finding.source == VulnerabilitySources.NVD) " nvd" else "" else "",
                 if (i == 0) finding.score?.toString().orEmpty() else "",
                 clean(pkg.name),
                 clean(pkg.version),
@@ -145,7 +148,17 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
                 for (cells in packageRows) {
                     row {
                         cell(style(cells[0]))
-                        cell(if (cells[1].isEmpty()) "" else link(bold(cells[1]), osvUrl(finding.id)))
+                        cell(
+                            when {
+                                cells[1].isEmpty() -> ""
+
+                                finding.source == VulnerabilitySources.NVD -> "${link(bold(clean(finding.id)), nvdUrl(finding.id))} ${gray(
+                                    "nvd",
+                                )}"
+
+                                else -> link(bold(cells[1]), osvUrl(finding.id))
+                            },
+                        )
                         cell(cells[2])
                         cell(cells[3])
                         cell(cells[4])
@@ -169,6 +182,16 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
 /** The left and right padding of a table cell. */
 private const val TABLE_CELL_PADDING = 2
 
+/** The NVD page of a CVE id. */
+internal fun nvdUrl(id: String): String = "https://nvd.nist.gov/vuln/detail/${encodeId(id)}"
+
+/** The display name of a vulnerability database, see [VulnerabilitySources]. */
+private fun sourceLabel(source: String): String = when (source) {
+    VulnerabilitySources.OSV -> "OSV"
+    VulnerabilitySources.NVD -> "NVD"
+    else -> clean(source)
+}
+
 /** The OSV page of a vulnerability id; OSV knows CVE, GHSA and the distribution and ecosystem ids. */
 internal fun osvUrl(id: String): String = "https://osv.dev/vulnerability/${encodeId(id)}"
 
@@ -180,7 +203,7 @@ internal fun advisoryUrls(id: String, aliases: List<String>): List<String> {
     return buildList {
         add(osvUrl(id))
         ids.firstOrNull { it.startsWith("GHSA-") }?.let { add("https://github.com/advisories/${encodeId(it)}") }
-        ids.firstOrNull { it.startsWith("CVE-") }?.let { add("https://nvd.nist.gov/vuln/detail/${encodeId(it)}") }
+        ids.firstOrNull { it.startsWith("CVE-") }?.let { add(nvdUrl(it)) }
     }.distinct()
 }
 

@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli.supplychain.osv
 
 import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
@@ -113,7 +115,8 @@ internal data class PackageVulnerabilityReport(
     val skipped: List<SkippedPackage>,
 )
 
-/** The verdict of [OsvClient.checkCve] for one package of the SBOM. */
+/** The verdict of [OsvClient.checkCve] (or the NVD check) for one package of the SBOM. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 internal data class CveCandidate(
     @SerialName("package") val pkg: SbomPackage,
@@ -124,6 +127,8 @@ internal data class CveCandidate(
     val matchedIds: List<String> = emptyList(),
     /** The versions OSV lists as fixed for this package's ecosystem, when it lists any. */
     val fixedVersions: List<String> = emptyList(),
+    /** The database that decided, see [VulnerabilitySources]. */
+    @EncodeDefault val source: String = VulnerabilitySources.OSV,
 )
 
 /** The result of [OsvClient.checkCve]. */

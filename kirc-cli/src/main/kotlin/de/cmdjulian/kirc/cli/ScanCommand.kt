@@ -10,26 +10,33 @@ import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.types.choice
+import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
+import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.ScanSources
 import de.cmdjulian.kirc.cli.service.failingFindings
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
+import de.cmdjulian.kirc.cli.supplychain.nvd.NvdCache
 import de.cmdjulian.kirc.cli.supplychain.osv.CompactJson
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
+import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
 import de.cmdjulian.kirc.cli.supplychain.osv.toJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import java.nio.file.Path
 
 private const val SEVERITIES = "critical, high, medium, low"
 
-/** `kirc scan`: the known vulnerabilities of an image's packages, from OSV. */
+/** `kirc scan`: the known vulnerabilities of an image's packages, from OSV and (for Java runtimes) NVD. */
 internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
@@ -47,6 +54,10 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
         "--fail-on",
         help = "Exit with status 1 if a vulnerability at least this severe ($SEVERITIES) is found, for CI gates",
     ).convert { parseSeverity(it) }
+    private val source: ScanSources by option(
+        "--source",
+        help = "The vulnerability databases: osv, nvd (packages with a CPE OSV does not cover, such as Java runtimes) or all",
+    ).choice(ScanSources.entries.associateBy { it.id }).default(ScanSources.ALL, defaultForHelp = "all")
     private val generate: Boolean by option("--generate", help = "Scan an SBOM generated from the layers, not the attached one").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the report as JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain lines and a plain table instead of the rich view").flag()
@@ -55,9 +66,20 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
         hidden = true,
         help = "Base URL of the OSV API (default: \$$OSV_URL_ENV or https://api.osv.dev)",
     )
+    private val nvdUrl: String? by option(
+        "--nvd-url",
+        hidden = true,
+        help = "URL of the NVD CVE API (default: \$$NVD_URL_ENV or https://services.nvd.nist.gov/rest/json/cves/2.0)",
+    )
+    private val nvdCacheDir: Path? by option(
+        "--nvd-cache-dir",
+        hidden = true,
+        help = "Where NVD answers are cached for a day (default: \$XDG_CACHE_HOME/kirc/nvd or ~/.cache/kirc/nvd)",
+    ).convert { Path.of(it) }
     private val image: String by argument("IMAGE", help = "Image to scan")
 
-    override fun help(context: Context): String = "Scan an image for known vulnerabilities (OSV)."
+    override fun help(context: Context): String =
+        "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes, \$$NVD_API_KEY_ENV raises its rate limit)."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 
@@ -75,6 +97,10 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
             packageName = packageName,
             // clikt-core reads no environment variables, so the override is read here
             osvUrl = osvUrl ?: System.getenv(OSV_URL_ENV),
+            sources = source,
+            nvdUrl = nvdUrl ?: System.getenv(NVD_URL_ENV),
+            nvdApiKey = System.getenv(NVD_API_KEY_ENV),
+            nvdCacheDir = nvdCacheDir ?: NvdCache.defaultDir(),
         )
         val global = globalConfig()
         val json = jsonOutput || global.json
@@ -127,11 +153,12 @@ private fun printReport(image: String, report: ScanReport) {
                     pkg.name,
                     pkg.version,
                     pkg.fixedVersions.joinToString(" / ").ifEmpty { "-" },
+                    finding.source,
                     finding.summary.orEmpty().take(SUMMARY_WIDTH),
                 )
             }
         }
-        printTable(listOf("SEVERITY", "ID", "SCORE", "PACKAGE", "VERSION", "FIXED IN", "SUMMARY"), rows)
+        printTable(listOf("SEVERITY", "ID", "SCORE", "PACKAGE", "VERSION", "FIXED IN", "SOURCE", "SUMMARY"), rows)
     }
     for (group in report.unscanned) println("not scanned: ${group.count} packages: ${sanitizeForTerminal(group.reason)}")
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
@@ -145,7 +172,8 @@ private fun printCve(result: ScanResult.Cve) {
     for (candidate in report.candidates) {
         val verdict = if (candidate.affected) "affected" else "not affected"
         val fixed = if (candidate.fixedVersions.isEmpty()) "" else " (fixed in ${candidate.fixedVersions.joinToString(" / ")})"
-        println(sanitizeForTerminal("  ${candidate.pkg.name} ${candidate.version}: $verdict$fixed"))
+        val via = if (candidate.source == VulnerabilitySources.OSV) "" else " [${candidate.source}]"
+        println(sanitizeForTerminal("  ${candidate.pkg.name} ${candidate.version}: $verdict$fixed$via"))
     }
     for (skipped in report.unchecked) println(sanitizeForTerminal("  ${skipped.pkg.name}: not checked, ${skipped.reason}"))
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")

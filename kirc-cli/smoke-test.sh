@@ -404,6 +404,13 @@ expect "^apk libssl3" "$work/pkgs-plain.txt"
 "$kirc" analyze packages --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
 expect '"bomFormat"' "$work/pkgs-cdx.json"
 expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
+# the JDK copied in without an apk package is detected from its release file
+expect "^jdk openjdk 21.0.5  /usr/lib/jvm/java-21-openjdk$" "$work/pkgs-plain.txt"
+expect "openjdk" "$work/pkgs.txt"
+expect '"cpe": "cpe:2.3:a:oracle:openjdk:21.0.5:' "$work/pkgs-cdx.json"
+"$kirc" analyze packages --json "oci:$sc" openjdk > "$work/pkgs-jdk.json"
+expect '"type": "jdk"' "$work/pkgs-jdk.json"
+expect '"purl": "pkg:generic/openjdk@21.0.5"' "$work/pkgs-jdk.json"
 expect_code 1 "$kirc" artifact sbom "oci:$sc"
 "$kirc" artifact sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
 expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
@@ -423,15 +430,26 @@ expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
 grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
-step "scan against a fake OSV (KIRC_OSV_URL, offline)"
-# the public OSV API is not reachable from every CI runner and its answers change: a fake serves one known record
+step "scan against a fake OSV and NVD (KIRC_OSV_URL, KIRC_NVD_URL, offline)"
+# the public OSV and NVD APIs are not reachable from every CI runner and their answers change: a fake serves one known
+# OSV record (openssl) and one NVD CVE (the JDK)
 cat > "$work/fake-osv.py" <<'PY'
 import json, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 VULN = {"id": "SMOKE-2024-0001", "summary": "smoke test vulnerability", "aliases": ["CVE-2024-99999"],
         "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
         "affected": [{"package": {"ecosystem": "Alpine:v3.20", "name": "openssl"},
                       "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.3.2-r0"}]}]}]}
+NVD_CVE = {"cve": {"id": "CVE-2099-0001", "published": "2099-01-01T00:00:00.000", "vulnStatus": "Analyzed",
+           "descriptions": [{"lang": "en", "value": "smoke test JDK vulnerability"}],
+           "metrics": {"cvssMetricV31": [{"type": "Primary", "cvssData": {"version": "3.1", "baseScore": 5.3, "baseSeverity": "MEDIUM",
+                                                                         "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"}}]},
+           "configurations": [{"nodes": [{"operator": "OR", "negate": False, "cpeMatch": [
+               {"vulnerable": True, "criteria": "cpe:2.3:a:oracle:openjdk:*:*:*:*:*:*:*:*",
+                "versionStartIncluding": "21", "versionEndExcluding": "21.0.6"}]}]}]}}
+def nvd_page(items):
+    return {"resultsPerPage": len(items), "startIndex": 0, "totalResults": len(items), "vulnerabilities": items}
 class Handler(BaseHTTPRequestHandler):
     def answer(self, body, status=200):
         data = json.dumps(body).encode()
@@ -450,7 +468,12 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.answer({"message": "not found"}, 404)
     def do_GET(self):
-        if self.path in ("/v1/vulns/" + VULN["id"], "/v1/vulns/CVE-2024-99999"):
+        url = urlparse(self.path)
+        if url.path == "/nvd":
+            query = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            hit = query.get("virtualMatchString") == "cpe:2.3:a:oracle:openjdk" or query.get("cveId") == NVD_CVE["cve"]["id"]
+            self.answer(nvd_page([NVD_CVE] if hit else []))
+        elif self.path in ("/v1/vulns/" + VULN["id"], "/v1/vulns/CVE-2024-99999"):
             self.answer(VULN)
         else:
             self.answer({"code": 5, "message": "Bug not found."}, 404)
@@ -466,9 +489,23 @@ fake_osv_pid=$!
 for _ in $(seq 1 50); do [ -s "$work/fake-osv.port" ] && break; sleep 0.1; done
 [ -s "$work/fake-osv.port" ] || fail "fake OSV did not start"
 export KIRC_OSV_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")"
+export KIRC_NVD_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")/nvd"
+# NVD answers are cached for a day: keep the cache of this run out of the user's
+export XDG_CACHE_HOME="$work/cache"
 "$kirc" scan "oci:$sc" > "$work/scan.txt"
 expect "SMOKE-2024-0001" "$work/scan.txt"
 expect "3.3.2-r0" "$work/scan.txt"
+expect "CVE-2099-0001" "$work/scan.txt"
+expect "OSV · NVD" "$work/scan.txt"
+"$kirc" scan --plain --source nvd "oci:$sc" > "$work/scan-nvd.txt"
+expect "^medium  *CVE-2099-0001  *5.3  *openjdk  *21.0.5  *21.0.6  *nvd" "$work/scan-nvd.txt"
+grep -q "SMOKE-2024-0001" "$work/scan-nvd.txt" && fail "scan --source nvd asked OSV"
+"$kirc" scan --json --source osv "oci:$sc" > "$work/scan-osv.json"
+grep -q "CVE-2099-0001" "$work/scan-osv.json" && fail "scan --source osv asked NVD"
+expect '"source": "osv"' "$work/scan-osv.json"
+[ -n "$(ls "$work/cache/kirc/nvd")" ] || fail "scan did not cache the NVD answers"
+"$kirc" scan --plain --cve CVE-2099-0001 "$work/sc.tar" > "$work/scan-cve-nvd.txt"
+expect "CVE-2099-0001: affected: openjdk 21.0.5 (fixed in 21.0.6)" "$work/scan-cve-nvd.txt"
 expect_code 1 "$kirc" scan --fail-on high "oci:$sc"
 expect_code 0 "$kirc" scan --fail-on critical --package zlib "oci:$sc"
 "$kirc" scan --json --fixable --severity high "$R3/smoke/sc:1" > "$work/scan.json"
@@ -743,7 +780,7 @@ for id in 7 8 9 10 11 12; do
 done
 grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp analyze (files) found no config files"
 grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp analyze (file) did not base64-encode a binary file"
-grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":2' || fail "kirc mcp analyze (packages) did not count the packages"
+grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":3' || fail "kirc mcp analyze (packages) did not count the packages"
 grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
 grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
 grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"

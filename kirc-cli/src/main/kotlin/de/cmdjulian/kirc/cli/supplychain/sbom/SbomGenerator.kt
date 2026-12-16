@@ -10,7 +10,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 
-private enum class Source { OS_RELEASE, APK, DPKG, RPM_SQLITE, JAVA, NPM, PYTHON, GO }
+private enum class Source { OS_RELEASE, APK, DPKG, RPM_SQLITE, JAVA, JAVA_RELEASE, NPM, PYTHON, GO }
 
 private val APK_DATABASES = setOf("lib/apk/db/installed", "usr/lib/apk/db/installed")
 private val OS_RELEASE_FILES = listOf("etc/os-release", "usr/lib/os-release")
@@ -25,7 +25,8 @@ private val BIN_DIRS = listOf("bin/", "sbin/", "usr/bin/", "usr/sbin/", "usr/loc
  * files of interest, each within the caps of [limits]: the OS (`/etc/os-release`, `/usr/lib/os-release`), apk, dpkg
  * (`status` and distroless' `status.d`) and rpm (`rpmdb.sqlite`) databases, Java archives (nested ones included), npm
  * `package.json` files below `node_modules`, Python `dist-info`/`egg-info` metadata and the build information of Go
- * binaries. Databases it finds but cannot read (BerkeleyDB or ndb rpm databases, pre-1.18 Go binaries) and caps that
+ * binaries, and Java runtimes by their `release` files (see [JavaRuntimeCollector]; runtimes an OS package installed are
+ * left to that package). Databases it finds but cannot read (BerkeleyDB or ndb rpm databases, pre-1.18 Go binaries) and caps that
  * were hit are listed in [SbomDocument.notes]. Purls are built once the OS is known.
  */
 internal fun generateSbom(layers: List<LayerSource>, source: String, limits: SbomGenerationLimits = SbomGenerationLimits()): SbomDocument {
@@ -61,9 +62,11 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
     private var packagesCapped = false
     private var goUnsupported = 0
     private val javaNotes = ArrayList<String>()
+    private val javaRuntimes = JavaRuntimeCollector()
 
     fun wants(entry: FsEntry): Boolean {
         val path = entry.path
+        javaRuntimes.observe(entry)
         when {
             path in RPM_BERKELEY ->
                 notes +=
@@ -112,6 +115,7 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
             parentOf(path) == "var/lib/dpkg/status.d" && !name.endsWith(".md5sums") -> Source.DPKG
             path in RPM_SQLITE -> Source.RPM_SQLITE
             isJavaArchive(name) -> Source.JAVA
+            name == "release" && javaRuntimes.wants(entry) -> Source.JAVA_RELEASE
             name == "package.json" && NPM_PACKAGE_JSON.matches(path) -> Source.NPM
             path.endsWith(".dist-info/METADATA") || path.endsWith(".egg-info/PKG-INFO") || name.endsWith(".egg-info") -> Source.PYTHON
             entry.mode and 0b001_001_001 != 0 || BIN_DIRS.any { path.startsWith(it) } -> Source.GO
@@ -136,6 +140,8 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
                 Source.RPM_SQLITE -> add(readRpmDatabase(content, location))
 
                 Source.JAVA -> add(scanJavaArchive(content, location, javaNotes, limits.javaArchives))
+
+                Source.JAVA_RELEASE -> javaRuntimes.consume(entry, text(content))
 
                 Source.NPM -> parseNpmPackageJson(text(content), location)?.let { add(listOf(it)) }
 
@@ -175,6 +181,7 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
     fun document(source: String): SbomDocument {
         val os = OS_RELEASE_FILES.firstNotNullOfOrNull { osReleases[it] }
         notes += javaNotes
+        addAll(javaRuntimes.packages(packages, notes).map { it.copy(layerDigest = it.layerIndex?.let(layerDigests::get)) })
         if (npmCapped) notes += "more than ${limits.maxNpmPackages} npm package.json files, the rest was not read"
         if (packagesCapped) notes += "more than ${limits.maxPackages} packages, the rest was left out"
         if (goUnsupported > 0) notes += "$goUnsupported Go binaries built before Go 1.18 were found, their modules are not read"
@@ -187,7 +194,7 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
  * The purl of a generated [pkg], with the distribution of [os] for OS packages:
  * `pkg:apk/<id>/<name>@<version>?arch=..&distro=<id>-<versionId>`, `pkg:deb/<id>/..`, `pkg:rpm/<id>/<name>@<[epoch:]version-release>`,
  * `pkg:maven/<group>/<artifact>@<version>`, `pkg:npm/%40scope/name@<version>`, `pkg:pypi/<normalized>@<version>`,
- * `pkg:golang/<module>@<version>`.
+ * `pkg:golang/<module>@<version>`, `pkg:generic/openjdk@<version>` for a Java runtime.
  */
 internal fun purlOf(pkg: SbomPackage, os: OsRelease?): Purl? {
     val version = pkg.version
@@ -214,6 +221,9 @@ internal fun purlOf(pkg: SbomPackage, os: OsRelease?): Purl? {
         PackageTypes.PYPI -> Purl(pkg.type, null, normalizePythonName(pkg.name), version)
 
         PackageTypes.MAVEN -> Purl(pkg.type, pkg.namespace, pkg.name, version)
+
+        // no purl type for Java runtimes: generic, as syft and the purl spec's examples name them
+        PackageTypes.JDK -> Purl(PackageTypes.GENERIC, null, pkg.name, version)
 
         PackageTypes.GOLANG -> Purl(
             pkg.type,

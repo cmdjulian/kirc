@@ -19,6 +19,9 @@ internal object PackageTypes {
     const val NUGET = "nuget"
     const val COMPOSER = "composer"
 
+    /** A Java runtime (JDK or JRE) installed from a tarball or image, found by its `release` file. */
+    const val JDK = "jdk"
+
     /** A package without a purl type an SBOM named. */
     const val GENERIC = "generic"
 
@@ -49,6 +52,12 @@ internal data class SbomPackage(
     /** The index of the layer that wrote the file the package was found in (0 is the base layer), when generated. */
     val layerIndex: Int? = null,
     val layerDigest: String? = null,
+    /** Who built the package, when the SBOM says so, e.g. `Eclipse Adoptium Temurin` for a JDK. */
+    val supplier: String? = null,
+    /** The flavor of the package where one name covers several, e.g. `JDK` or `JRE` for a Java runtime. */
+    val variant: String? = null,
+    /** The CPE 2.3 names of the package (most specific first), for vulnerability databases keyed by CPE such as NVD. */
+    val cpes: List<String> = emptyList(),
 )
 
 /** The operating system of an image, from `/etc/os-release` (`ID`, `VERSION_ID`, `PRETTY_NAME`). */
