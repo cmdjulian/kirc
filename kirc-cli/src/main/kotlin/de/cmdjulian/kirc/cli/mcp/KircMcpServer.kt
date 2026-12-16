@@ -1,6 +1,5 @@
 package de.cmdjulian.kirc.cli.mcp
 
-import de.cmdjulian.kirc.cli.CliJson
 import de.cmdjulian.kirc.cli.CliVersion
 import de.cmdjulian.kirc.cli.service.OperationFailure
 import de.cmdjulian.kirc.cli.service.OperationProgress
@@ -67,7 +66,7 @@ internal suspend fun callTool(tool: KircTool, request: CallToolRequest, connecti
         } else {
             tool.run(args, OperationProgress.None)
         }
-        val text = outcome.summary + "\n" + CliJson.encodeToString(JsonObject.serializer(), outcome.structured)
+        val text = outcome.summary + "\n" + McpOutputJson.encodeToString(JsonObject.serializer(), outcome.structured)
         CallToolResult(content = listOf(TextContent(text)), structuredContent = outcome.structured)
     } catch (e: CancellationException) {
         throw e

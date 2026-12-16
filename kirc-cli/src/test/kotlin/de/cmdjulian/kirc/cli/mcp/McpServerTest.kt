@@ -104,8 +104,11 @@ class McpServerTest {
                 val image = "${registry.authority}/app:1"
                 val summary = client.callTool("inspect", args { put("image", image) })
                 withClue(summary.text) { summary.isError.shouldBeFalse() }
-                summary.structured.str("Architecture") shouldBe "amd64"
-                summary.structured.str("Digest") shouldStartWith "sha256:"
+                summary.structured.str("platform") shouldBe "linux/amd64"
+                summary.structured.str("digest") shouldStartWith "sha256:"
+                summary.structured.str("user") shouldBe "root"
+                summary.structured.containsKey("tags") shouldBe false
+                summary.text.lines().size shouldBe 2
 
                 val digest = client.callTool(
                     "inspect",
@@ -114,7 +117,7 @@ class McpServerTest {
                         put("mode", "digest")
                     },
                 )
-                digest.structured.str("digest") shouldBe summary.structured.str("Digest")
+                digest.structured.str("digest") shouldBe summary.structured.str("digest")
 
                 val raw = client.callTool(
                     "inspect",
@@ -152,7 +155,7 @@ class McpServerTest {
                         put("newTag", "2")
                     },
                 )
-                tagged.structured.str("digest") shouldBe summary.structured.str("Digest")
+                tagged.structured.str("digest") shouldBe summary.structured.str("digest")
                 registry.manifest("app", "2").shouldNotBeNull()
 
                 val layout = dir.resolve("layout")
@@ -331,6 +334,56 @@ class McpServerTest {
             failing.structured.str("passed") shouldBe "false"
             failing.structured.getValue("failures").jsonArray.size shouldBe 1
             failing.text shouldContain "FAIL"
+        }
+    }
+
+    @Test
+    fun `inspect reads an OCI layout without a registry in every mode`(@TempDir dir: Path) {
+        val layout = writeLayout(dir.resolve("layout"))
+        client().use { client ->
+            val summary = client.callTool("inspect", args { put("image", "oci:$layout") })
+            withClue(summary.text) { summary.isError.shouldBeFalse() }
+            summary.structured.str("digest") shouldStartWith "sha256:"
+            summary.structured.getValue("layers").jsonArray.size shouldBe 1
+            summary.structured.containsKey("history") shouldBe false
+
+            val withHistory = client.callTool(
+                "inspect",
+                args {
+                    put("image", "oci:$layout")
+                    put("history", true)
+                },
+            )
+            withHistory.isError.shouldBeFalse()
+
+            for (mode in listOf("digest", "raw", "config")) {
+                val result = client.callTool(
+                    "inspect",
+                    args {
+                        put("image", "oci:$layout")
+                        put("mode", mode)
+                    },
+                )
+                withClue("$mode: ${result.text}") { result.isError.shouldBeFalse() }
+            }
+
+            val referrers = client.callTool(
+                "inspect",
+                args {
+                    put("image", "oci:$layout")
+                    put("mode", "referrers")
+                },
+            )
+            referrers.isError.shouldBeTrue()
+        }
+    }
+
+    @Test
+    fun `list explains that Docker Hub has no catalog`() {
+        client().use { client ->
+            val result = client.callTool("list", args { put("target", "docker.io") })
+            result.isError.shouldBeTrue()
+            result.text shouldContain "catalog"
         }
     }
 

@@ -24,7 +24,14 @@ import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 
-internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
+internal data class PlatformRow(
+    val platform: String,
+    val digest: String,
+    val sizeBytes: Long,
+    val mediaType: String,
+    /** The kinds of a BuildKit attestation entry (sbom, provenance, ...), empty for images. */
+    val attestationKinds: List<String> = emptyList(),
+)
 
 internal data class LayerRow(val index: Int, val digest: String, val mediaType: String, val sizeBytes: Long)
 
@@ -66,6 +73,9 @@ internal data class InspectViewData(
     val user: String?,
     val exposedPorts: List<String>,
     val author: String? = null,
+    val volumes: List<String> = emptyList(),
+    val stopSignal: String? = null,
+    val healthcheck: List<String> = emptyList(),
     val attestations: List<AttestationBlob> = emptyList(),
     val isAttestationOnly: Boolean = false,
 )

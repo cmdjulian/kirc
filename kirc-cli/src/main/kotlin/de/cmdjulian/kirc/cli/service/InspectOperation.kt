@@ -63,6 +63,8 @@ internal data class InspectRequest(
     val platform: String? = null,
     val noTags: Boolean = false,
     val access: RegistryAccess = RegistryAccess(),
+    /** Leaves out the contents of attestations (an SBOM can be megabytes); their kinds are still listed. */
+    val light: Boolean = false,
 )
 
 /** What `inspect` found, one kind per [InspectMode]. */
@@ -96,7 +98,9 @@ internal suspend fun inspectImage(request: InspectRequest): InspectResult {
 
         is ImageLocation.Archive -> inspectArchive(target, request, selected)
 
-        else -> throw InvalidRequestException("inspect currently supports registry and archive targets")
+        is ImageLocation.OciDir, is ImageLocation.DockerDaemonLoc -> inspectLocal(target, request, selected)
+
+        else -> throw InvalidRequestException("inspect supports registry images, archives, oci: layouts and docker-daemon: images")
     }
 }
 
@@ -280,7 +284,8 @@ private class RegistryInspection(
             val kinds = attManifest?.layers?.map { layer ->
                 classifyAttestation(layer.annotations["in-toto.io/predicate-type"], layer.mediaType, attManifest.artifactType)
             }?.distinct().orEmpty()
-            if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
+            val label = if (kinds.isNotEmpty()) "BuildKit attestation (${kinds.joinToString(", ")})" else "BuildKit attestation"
+            return PlatformRow(platformLabel(desc), desc.digest.toString(), desc.size, label, kinds)
         } else {
             desc.mediaType
         }
@@ -293,7 +298,7 @@ private class RegistryInspection(
             val media = layer.mediaType
             val kind = classifyAttestation(pred, media, manifest.artifactType)
             val isJson = isJsonAttestationBlob(kind, layer.size, media, pred)
-            val jsonContent = if (isJson) fetchTextBlob(repo, layer.digest, layer.size) else null
+            val jsonContent = if (isJson && !request.light) fetchTextBlob(repo, layer.digest, layer.size) else null
             AttestationBlob(
                 kind = kind,
                 mediaType = media,
@@ -382,7 +387,7 @@ private suspend fun inspectArchive(target: ImageLocation.Archive, request: Inspe
 }
 
 /** A row of the manifest tree for index entry [desc] of an archive, which has no attestation kinds to look up. */
-private fun archivePlatformRow(desc: Descriptor): PlatformRow = PlatformRow(
+internal fun archivePlatformRow(desc: Descriptor): PlatformRow = PlatformRow(
     platformLabel(desc),
     desc.digest.toString(),
     desc.size,
@@ -400,7 +405,7 @@ private fun platformLabel(desc: Descriptor): String = if (isAttestationEntry(des
 }
 
 @Suppress("LongParameterList") // every field the inspect view shows
-private fun buildViewData(
+internal fun buildViewData(
     repository: String,
     reference: String,
     digest: String,
@@ -447,6 +452,9 @@ private fun buildViewData(
         user = container?.user,
         exposedPorts = container?.exposedPorts?.sorted().orEmpty(),
         author = config.author,
+        volumes = container?.volumes?.sorted().orEmpty(),
+        stopSignal = container?.stopSignal,
+        healthcheck = container?.healthcheck?.test.orEmpty(),
         attestations = attestations,
         isAttestationOnly = isAttestationOnly,
     )

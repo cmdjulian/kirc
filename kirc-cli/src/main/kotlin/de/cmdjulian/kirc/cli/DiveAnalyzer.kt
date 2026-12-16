@@ -689,7 +689,7 @@ private fun drainQuietly(input: InputStream) {
  * [selectedPlatform] is taken as it is, like a registry index entry: its config may name a less specific platform,
  * e.g. an arm/v6 image whose config has no variant (which normalizes to arm/v7).
  */
-private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
+internal suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
     if (selectedPlatform != null) {
         val root = source.root()
         val rootPlatform = root.platform

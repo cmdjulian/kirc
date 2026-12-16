@@ -54,13 +54,22 @@ internal suspend fun listTarget(request: LsRequest): LsResult {
     if (request.limit < 0) throw InvalidRequestException("--limit must not be negative")
     if (request.parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
     val clean = request.target.removePrefix("docker://").trimEnd('/')
-    val isRepository = '/' in clean
+    // like docker: a single name without a dot, a port or `localhost` is a Docker Hub repository (nginx), not a host
+    val isRepository = '/' in clean || !(clean.contains('.') || clean.contains(':') || clean == "localhost")
     val registry = if (isRepository) parseRepo(clean).registry else Registry(clean)
+    if (!isRepository && clean.lowercase() in DOCKER_HUB_HOSTS) {
+        throw OperationFailedException(
+            "Docker Hub does not offer the catalog API, so its repositories cannot be listed\n" +
+                "hint: list the tags of a repository instead, e.g. docker.io/library/nginx or nginx",
+        )
+    }
     return createClient(request.access, listOf(registry)).use { client ->
         val lister = Lister(client, request)
         if (isRepository) lister.tags(parseRepo(clean)) else lister.catalog(registry)
     }
 }
+
+private val DOCKER_HUB_HOSTS = setOf("docker.io", "index.docker.io", "registry-1.docker.io", "registry.hub.docker.com")
 
 private class Lister(private val client: SuspendingRegistryClient, private val request: LsRequest) {
     private val semaphore = Semaphore(request.parallelism)

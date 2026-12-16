@@ -1,14 +1,12 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.CatalogRow
-import de.cmdjulian.kirc.cli.CliJson
 import de.cmdjulian.kirc.cli.CopyOutput
 import de.cmdjulian.kirc.cli.DEFAULT_PARALLELISM
 import de.cmdjulian.kirc.cli.DeleteOutput
 import de.cmdjulian.kirc.cli.DiveJsonOutput
 import de.cmdjulian.kirc.cli.DiveLimits
 import de.cmdjulian.kirc.cli.IndexCreateOutput
-import de.cmdjulian.kirc.cli.InspectOutput
 import de.cmdjulian.kirc.cli.MutateOutput
 import de.cmdjulian.kirc.cli.ReferrersOutput
 import de.cmdjulian.kirc.cli.SyncOutput
@@ -122,33 +120,44 @@ internal class KircTools(
             name = "inspect",
             title = "Inspect an image",
             description = """
-                Inspects a container image without pulling its layers. The image is a registry reference (alpine:3.21,
-                ghcr.io/org/app:v1, ...@sha256:...) or a local image archive path (.tar, .tar.gz, .tar.zst). Modes:
-                'summary' (default) returns Skopeo-compatible metadata (digest, tags of the repository, architecture,
-                os, labels, env, layers); 'digest' only the manifest digest the reference points to (the index of a
-                multi-platform image); 'raw' the manifest JSON; 'config' the image configuration JSON; 'referrers' the
-                OCI 1.1 referrers (signatures, SBOMs, attestations). Without 'platform' the current platform is
-                selected from a multi-platform image.
+                Metadata of a container image from its manifest and config only, no layer download. Image: registry
+                reference (alpine:3.21, ghcr.io/org/app:v1, repo@sha256:...), archive path (.tar, .tar.gz, .tar.zst),
+                oci:<dir>[:tag] or docker-daemon:<name>. Mode 'summary' (default): platform and available platforms,
+                compressed size per layer and in total, user (root if unset), entrypoint, cmd, ports, env, labels,
+                base image, attestation kinds; history=true adds the build steps, tags=true the newest tags. 'digest':
+                the digest only. 'raw': manifest JSON. 'config': config JSON. 'referrers': OCI 1.1 referrers.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
-                string("image", "Registry reference or local archive path of the image", required = true)
-                enum("mode", "What to return", InspectMode.entries.filter { it != InspectMode.VIEW }.map { it.id }, "summary")
-                string("platform", "Platform os/arch[/variant] to select from a multi-platform image, e.g. linux/arm64")
-                boolean("noTags", "Do not list the repository's tags (faster for repositories with many tags)")
+                string("image", "Image reference, archive path, oci:<dir> or docker-daemon:<name>", required = true)
+                enum("mode", "What to return", INSPECT_MODES.keys.toList(), "summary")
+                string("platform", "os/arch[/variant] of a multi-platform image (default: this machine's), e.g. linux/arm64")
+                boolean("history", "summary: include the build steps (Dockerfile commands)")
+                boolean("tags", "summary: include up to 30 of the repository's newest tags")
                 registryOptions()
             },
             annotations = readOnlyAnnotations("Inspect an image"),
         ),
         readOnly = true,
     ) { args, _ ->
-        val mode = args.choice("mode", InspectMode.entries.filter { it != InspectMode.VIEW }.associateBy { it.id }) ?: InspectMode.SUMMARY
-        val request = InspectRequest(args.requiredString("image"), mode, args.string("platform"), args.boolean("noTags"), args.access())
+        val mode = args.choice("mode", INSPECT_MODES) ?: InspectMode.VIEW
+        val withTags = args.boolean("tags")
+        val request = InspectRequest(
+            image = args.requiredString("image"),
+            mode = mode,
+            platform = args.string("platform"),
+            noTags = !withTags,
+            access = args.access(),
+            light = true,
+        )
         when (val result = inspectImage(request)) {
-            is InspectResult.Summary -> ToolOutcome(
-                "${result.output.name}@${result.output.digest} (${result.output.os}/${result.output.architecture}, " +
-                    "${result.output.layers.size} layers)",
-                encode(InspectOutput.serializer(), result.output),
-            )
+            is InspectResult.View -> {
+                val summary = imageSummary(result.data, args.boolean("history"), withTags)
+                ToolOutcome(
+                    "${summary.reference}@${summary.digest} (${summary.platform}, ${summary.layers.size} layers, " +
+                        "${summary.compressedSizeBytes} bytes compressed, user ${summary.user})",
+                    summary.toJson(),
+                )
+            }
 
             is InspectResult.DigestOnly -> ToolOutcome(result.digest, buildJsonObject { put("digest", result.digest) })
 
@@ -161,7 +170,7 @@ internal class KircTools(
                 encode(ReferrersOutput.serializer(), result.output),
             )
 
-            is InspectResult.View -> error("the view mode is not offered")
+            is InspectResult.Summary -> error("the Skopeo summary is not offered")
         }
     }
 
@@ -200,8 +209,8 @@ internal class KircTools(
                 "${result.output.repositories.size} repositories in ${result.output.registry}",
                 buildJsonObject {
                     put("registry", result.output.registry)
-                    put("repositories", CliJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.repositories))
-                    result.rows?.let { put("details", CliJson.encodeToJsonElement(ListSerializer(CatalogRow.serializer()), it)) }
+                    put("repositories", McpOutputJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.repositories))
+                    result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(CatalogRow.serializer()), it)) }
                 },
             )
 
@@ -209,8 +218,8 @@ internal class KircTools(
                 "${result.output.tags.size} tags in ${result.output.repository}",
                 buildJsonObject {
                     put("repository", result.output.repository)
-                    put("tags", CliJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.tags))
-                    result.rows?.let { put("details", CliJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
+                    put("tags", McpOutputJson.encodeToJsonElement(ListSerializer(String.serializer()), result.output.tags))
+                    result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
                 },
             )
         }
@@ -508,7 +517,17 @@ private fun rawOutcome(what: String, text: String): ToolOutcome {
     return ToolOutcome("$what JSON (${text.length} bytes)", encode(RawJsonOutput.serializer(), RawJsonOutput(json = parsed)))
 }
 
-private fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject = CliJson.encodeToJsonElement(serializer, value) as JsonObject
+private fun <T> encode(serializer: KSerializer<T>, value: T): JsonObject =
+    McpOutputJson.encodeToJsonElement(serializer, value) as JsonObject
+
+/** The inspect modes the tool offers; 'summary' is the compact view, not the Skopeo-compatible one of `kirc inspect --json`. */
+private val INSPECT_MODES: Map<String, InspectMode> = linkedMapOf(
+    "summary" to InspectMode.VIEW,
+    "digest" to InspectMode.DIGEST,
+    "raw" to InspectMode.RAW,
+    "config" to InspectMode.CONFIG,
+    "referrers" to InspectMode.REFERRERS,
+)
 
 /** The registry options of a tool that talks to one registry: `insecure` and `authfile`. */
 private fun SchemaBuilder.registryOptions() {
