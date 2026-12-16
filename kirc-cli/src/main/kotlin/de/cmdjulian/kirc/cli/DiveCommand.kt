@@ -20,8 +20,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
 
-/** `kirc dive`; [progressRenderer] creates the download progress renderer of a registry image (replaceable in tests). */
-internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
+/** `kirc dive`; [progressView] creates the progress view, shown when `enabled` (replaceable in tests). */
+internal class DiveCommand(private val progressView: (enabled: Boolean) -> TerminalProgress = { TerminalProgress(enabled = it) }) :
     CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
@@ -95,7 +95,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         val _ = platform.selectedPlatform() // more than one platform fails before any request
 
         // use: a failed pull stops the spinner and shows the cursor before the error is printed
-        val analysis = progressRenderer(effectiveQuiet).use { renderer -> usageErrors { analyzeImage(request, renderer) } }
+        val analysis = progressView(progressEnabled(effectiveQuiet)).track { usageErrors { analyzeImage(request, it) } }
 
         if (effectiveJson) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))

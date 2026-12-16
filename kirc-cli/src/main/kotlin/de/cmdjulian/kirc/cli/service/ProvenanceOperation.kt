@@ -81,13 +81,16 @@ internal data class ProvenanceSummary(
 )
 
 /** Finds and summarizes the provenance of the image of [request]. */
-internal suspend fun imageProvenance(request: ProvenanceRequest): ProvenanceSummary {
+internal suspend fun imageProvenance(request: ProvenanceRequest, progress: OperationProgress = OperationProgress.None): ProvenanceSummary {
+    progress.step("Resolving ${request.image}")
     val summary = openImage(request.image, request.platform, request.access).use { image ->
+        progress.step("Looking for a provenance attestation")
         runInterruptibly { provenanceOf(image) }
     }
     if (!request.checkBase) return summary
     val bases = summary.materials.mapNotNull { material -> material.image?.let(ImageReference::parseOrNull) }
     if (bases.isEmpty()) return summary
+    progress.step(if (bases.size == 1) "Checking the base image" else "Checking ${bases.size} base images")
     return createClient(request.access, bases.map { it.registry }.distinct()).use { client ->
         runInterruptibly {
             summary.copy(materials = summary.materials.map { material -> checkBaseImage(client.blocking, material) })

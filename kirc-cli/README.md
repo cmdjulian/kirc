@@ -243,6 +243,10 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
   only that entry is replaced; BuildKit attestations of the replaced image are dropped.
+- **Progress**: on a terminal every command shows its steps on stderr as a checklist (`✔ Resolving alpine:3.21 (0.4s)`);
+  a step that moves layers (copy, sync, dive, diff, analyze, artifact pull/push) shows a bar per layer while it runs and
+  collapses to one line (`✔ Copying 6 layers · 12.2 MiB (2.1s)`). Nothing is shown without a terminal, with `-q`,
+  `--json` or a machine format such as `--format plain`. Reports are at most 120 columns wide.
 - **Output, automation & exit codes**: results on stdout, progress and warnings on stderr; `0` success, `1` error, `2` usage, `130` interrupted
   by `SIGINT`, `143` stopped by `SIGTERM` (with `--json` both write an `interrupted` error).
   - `--json` (global `kirc --json <cmd>` or per-command) emits structured JSON receipts on stdout and structured JSON error objects (`error`, `message`, `hint`, `exitCode`) on stderr.

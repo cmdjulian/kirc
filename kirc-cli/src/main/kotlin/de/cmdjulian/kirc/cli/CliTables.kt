@@ -180,7 +180,7 @@ internal object CliTables {
                 }
             }
         }
-        printSectionTitle("Image Details")
+        printSectionTitle("Image Details", first = true)
         printIndented(summary)
     }
 
@@ -212,7 +212,7 @@ internal object CliTables {
         if (!hasConfig) return
         printSectionTitle("Runtime Config")
         printIndented(
-            sectionTable {
+            sectionTable(expand = 1) {
                 column(0) {
                     width = ColumnWidth.Fixed(14)
                     whitespace = Whitespace.NOWRAP
@@ -285,7 +285,7 @@ internal object CliTables {
     fun renderCatalogTable(registryName: String, catalogRows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
         val registry = sanitizeForTerminal(registryName)
         val rows = catalogRows.map { it.sanitizedForTerminal() }
-        printSectionTitle("Repositories in $registry ($totalRepos)")
+        printSectionTitle("Repositories in $registry ($totalRepos)", first = true)
         val dash: (String) -> String = { if (it == "-") gray(it) else green(it) }
         val columns = if (wide) {
             listOf(
@@ -341,7 +341,7 @@ internal object CliTables {
     fun renderTagsTable(repoName: String, tagRows: List<TagRow>, wide: Boolean, totalTags: Int) {
         val repo = sanitizeForTerminal(repoName)
         val rows = tagRows.map { it.sanitizedForTerminal() }
-        printSectionTitle("Tags in $repo ($totalTags)")
+        printSectionTitle("Tags in $repo ($totalTags)", first = true)
         val columns = listOf(
             TableColumn("Tag", style = { cyan(it) }),
             TableColumn("Digest", whole = true, style = { gray(it) }),
@@ -367,7 +367,7 @@ internal object CliTables {
                 if (r.labels.isEmpty() && r.annotations.isEmpty() && r.env.isEmpty()) continue
                 printSectionTitle("Details for ${r.tag}")
                 printIndented(
-                    sectionTable {
+                    sectionTable(expand = 2) {
                         header {
                             row(bold("Section"), bold("Key"), bold("Value"))
                         }
@@ -467,7 +467,7 @@ internal object CliTables {
         val appStartIdx = detectAppBuildStartIndex(data.history)
 
         printIndented(
-            sectionTable {
+            sectionTable(expand = if (appStartIdx != null) 8 else 7) {
                 configureLayerHistoryColumns(appStartIdx != null)
                 body {
                     data.history.forEachIndexed { stepIdx, h ->
@@ -615,9 +615,12 @@ internal object CliTables {
         }
     }
 
-    private fun printSectionTitle(title: String) {
-        terminal.println()
-        terminal.println()
+    /** A section title after two blank lines; the [first] section of a report starts at the top, like [ReportView]. */
+    private fun printSectionTitle(title: String, first: Boolean = false) {
+        if (!first) {
+            terminal.println()
+            terminal.println()
+        }
         terminal.println(sectionTitleLine(title, terminal))
     }
 
@@ -633,7 +636,7 @@ internal object CliTables {
             return
         }
         printIndented(
-            sectionTable {
+            sectionTable(expand = 1) {
                 column(0) {
                     whitespace = Whitespace.NORMAL
                     overflowWrap = OverflowWrap.BREAK_WORD

@@ -74,7 +74,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             authfile = authfile,
             dryRun = dryRun,
         )
-        val receipt = ProgressRenderer(effectiveQuiet).use { renderer -> usageErrors { syncRepository(request, renderer) } }
+        val receipt = progressView(silent = effectiveQuiet, report = isJson || dryRun).track { usageErrors { syncRepository(request, it) } }
         if (isJson) {
             println(CliJson.encodeToString(SyncOutput.serializer(), receipt))
         } else if (receipt.dryRun) {

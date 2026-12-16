@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.cli.parseRef
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
@@ -19,6 +20,7 @@ import de.cmdjulian.kirc.model.Tag
 import kotlinx.serialization.Serializable
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
@@ -121,7 +123,7 @@ private fun registryReference(value: String, command: String): ImageReference = 
 private fun hasNoVersion(value: String): Boolean = '@' !in value && ':' !in value.substringAfterLast('/')
 
 /** Pushes the artifact of [request]; see [ArtifactPushRequest]. */
-internal suspend fun pushArtifact(request: ArtifactPushRequest): ArtifactPushOutput {
+internal suspend fun pushArtifact(request: ArtifactPushRequest, progress: OperationProgress = OperationProgress.None): ArtifactPushOutput {
     val target = registryReference(request.reference, "artifact push")
     if (target.digest !=
         null
@@ -166,16 +168,26 @@ internal suspend fun pushArtifact(request: ArtifactPushRequest): ArtifactPushOut
     return createClient(request.access, listOf(target.registry)).use { client ->
         val repository = target.repositoryRef
         val subject = subjectRef?.let {
+            progress.step("Resolving $it")
             if (platform != null) {
                 client.images().resolve(it, platform).descriptor.copy(platform = null, annotations = emptyMap())
             } else {
                 client.manifest(it).let { manifest -> Descriptor(manifest.mediaType, manifest.digest, manifest.size.toLong()) }
             }
         }
-        val layers = files.map { file ->
+        progress.transfer("Pushing")
+        val keys = files.map { it.title }
+        files.forEachIndexed { i, file ->
+            progress.layer(LayerProgress(ProgressEvent.Kind.QUEUED, keys[i], 0, plannedFiles[i].size, files.size))
+        }
+        val layers = files.mapIndexed { i, file ->
+            val size = plannedFiles[i].size
+            progress.layer(LayerProgress(ProgressEvent.Kind.STARTED, keys[i], 0, size, files.size))
             val pushed = client.pushBlob(repository, BlobSource.of(file.path))
+            progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, keys[i], size, size, files.size))
             Descriptor(file.mediaType, pushed.digest, pushed.size, annotations = mapOf(TITLE_ANNOTATION to file.title))
         }
+        progress.step("Pushing the manifest")
         val configDescriptor = if (config != null) {
             val pushed = client.pushBlob(repository, BlobSource.of(config.path))
             Descriptor(config.mediaType, pushed.digest, pushed.size)
@@ -266,19 +278,32 @@ private suspend fun removeFromReferrersTag(
 }
 
 /** Pulls the artifact of [request]: each file into the destination directory, or one tar to [stdout] for `-`. */
-internal suspend fun pullArtifact(request: ArtifactPullRequest, stdout: OutputStream): ArtifactPullOutput =
-    openArtifact(request.reference, request.access).use { artifact ->
+internal suspend fun pullArtifact(
+    request: ArtifactPullRequest,
+    stdout: OutputStream,
+    progress: OperationProgress = OperationProgress.None,
+): ArtifactPullOutput {
+    progress.step("Resolving ${request.reference}")
+    return openArtifact(request.reference, request.access).use { artifact ->
         val names = fileNames(artifact)
         val destination = request.destination ?: "."
+        val reading = ArtifactReads(artifact, progress)
+        progress.transfer("Pulling")
         val pulled = runInterruptibly {
             if (destination == "-") {
-                pullToTar(artifact, names, stdout)
+                pullToTar(reading, names, stdout)
             } else {
-                pullToDirectory(artifact, names, Path.of(destination), request.overwrite)
+                pullToDirectory(reading, names, Path.of(destination), request.overwrite)
             }
         }
         ArtifactPullOutput(artifact.name, artifact.descriptor.digest.toString(), destination, pulled)
     }
+}
+
+/** The files of [artifact], each read reported to [progress]. */
+private class ArtifactReads(val artifact: OpenedArtifact, private val progress: OperationProgress) {
+    fun open(layer: Descriptor): InputStream = reportingRead(artifact.openBlob(layer), layer, progress, artifact.manifest.layers.size)
+}
 
 /**
  * The name of each file of [artifact] when pulled: its title (a relative path without `..`), else its kind or short
@@ -313,7 +338,8 @@ private fun leavesDirectory(title: String, path: Path): Boolean =
     title.isBlank() || title.contains('\\') || title.any { it.isISOControl() } || path.isAbsolute ||
         path.startsWith("..") || path.toString().isEmpty() || path.toString() == "."
 
-private fun pullToDirectory(artifact: OpenedArtifact, names: List<String>, directory: Path, overwrite: Boolean): List<PulledFile> {
+private fun pullToDirectory(reading: ArtifactReads, names: List<String>, directory: Path, overwrite: Boolean): List<PulledFile> {
+    val artifact = reading.artifact
     val targets = names.map { directory.resolve(it) }
     if (!overwrite) {
         targets.firstOrNull { Files.exists(it) }?.let { throw InvalidRequestException("$it exists; pass --overwrite to replace it") }
@@ -323,7 +349,7 @@ private fun pullToDirectory(artifact: OpenedArtifact, names: List<String>, direc
         Files.createDirectories(target.toAbsolutePath().parent)
         val temporary = Files.createTempFile(target.toAbsolutePath().parent, ".kirc-pull-", ".part")
         try {
-            Files.newOutputStream(temporary).use { out -> copyVerified(artifact, layer, out) }
+            Files.newOutputStream(temporary).use { out -> copyVerified(reading, layer, out) }
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)
@@ -332,13 +358,14 @@ private fun pullToDirectory(artifact: OpenedArtifact, names: List<String>, direc
     }
 }
 
-private fun pullToTar(artifact: OpenedArtifact, names: List<String>, stdout: OutputStream): List<PulledFile> {
+private fun pullToTar(reading: ArtifactReads, names: List<String>, stdout: OutputStream): List<PulledFile> {
+    val artifact = reading.artifact
     val tar = TarArchiveOutputStream(NonClosing(stdout))
     tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
     tar.setBigNumberMode(TarArchiveOutputStream.BIGNUMBER_POSIX)
     val files = artifact.manifest.layers.mapIndexed { i, layer ->
         tar.putArchiveEntry(TarArchiveEntry(names[i]).apply { size = layer.size })
-        copyVerified(artifact, layer, NonClosing(tar))
+        copyVerified(reading, layer, NonClosing(tar))
         tar.closeArchiveEntry()
         PulledFile(names[i], null, layer.mediaType, layer.digest.toString(), layer.size)
     }
@@ -349,9 +376,9 @@ private fun pullToTar(artifact: OpenedArtifact, names: List<String>, stdout: Out
 }
 
 /** Copies blob [layer] to [out] and fails when its bytes do not match the layer's digest or size. */
-private fun copyVerified(artifact: OpenedArtifact, layer: Descriptor, out: OutputStream) {
+private fun copyVerified(reading: ArtifactReads, layer: Descriptor, out: OutputStream) {
     val digest = layer.digest.algorithm.newMessageDigest()
-    val written = artifact.openBlob(layer).use { input -> input.transferTo(DigestOutputStream(out, digest)) }
+    val written = reading.open(layer).use { input -> input.transferTo(DigestOutputStream(out, digest)) }
     out.flush()
     val actual = Digest.parse("${layer.digest.algorithm.value}:${digest.digest().toHexString()}")
     if (actual != layer.digest || written != layer.size) {
@@ -375,8 +402,9 @@ private class NonClosing(private val out: OutputStream) : OutputStream() {
  * is a BuildKit attestation: it is an entry of the image index, so removing it changes the image digest.
  */
 @Suppress("SwallowedException") // the message carries the cause
-internal suspend fun removeArtifact(request: ArtifactRmRequest): ArtifactRmOutput {
+internal suspend fun removeArtifact(request: ArtifactRmRequest, progress: OperationProgress = OperationProgress.None): ArtifactRmOutput {
     val reference = registryReference(request.reference, "artifact rm")
+    progress.step("Resolving ${request.reference}")
     val (descriptor, manifest) = openArtifact(request.reference, request.access).use { it.descriptor to it.manifest }
     val kind = artifactKind(manifest)
     if (manifest.subject == null && manifest.layers.any { it.annotations[PREDICATE_TYPE_ANNOTATION] != null }) {
@@ -394,6 +422,7 @@ internal suspend fun removeArtifact(request: ArtifactRmRequest): ArtifactRmOutpu
         dryRun = request.dryRun,
     )
     if (request.dryRun) return output
+    progress.step("Deleting ${descriptor.digest}")
     return createClient(request.access, listOf(reference.registry)).use { client ->
         val repository = reference.repositoryRef
         client.deleteManifest(repository.withDigest(descriptor.digest))

@@ -35,8 +35,11 @@ internal class TableColumn(
 /** The left and right padding of a table cell, which Mordant adds to a fixed column width. */
 private const val CELL_PADDING = 2
 
-/** What the indentation and the margin of a section take from the terminal width. */
-private const val CONTENT_MARGIN = 8
+/** The widest a report gets, also on a wider terminal: its rulers, tables and key-value blocks all end here. */
+internal const val MAX_REPORT_WIDTH = 120
+
+/** The indentation of a section's content under its ruler. */
+private const val CONTENT_INDENT = 2
 
 /** The narrowest content a section is rendered for, also on a tiny terminal. */
 private const val MIN_CONTENT_WIDTH = 40
@@ -44,19 +47,41 @@ private const val MIN_CONTENT_WIDTH = 40
 /** The width of the label column of [ReportView.keyValues]. */
 private const val LABEL_WIDTH = 12
 
-/** The content width of a section on [terminal]: its width without indentation and margin. */
-internal fun contentWidth(terminal: Terminal): Int = (terminal.size.width - CONTENT_MARGIN).coerceAtLeast(MIN_CONTENT_WIDTH)
+/**
+ * The width of a report on [terminal]: the terminal's, at most [MAX_REPORT_WIDTH] columns. Section rulers span it, and
+ * tables and key-value blocks fill it with their indentation, so every part of a report ends at the same column.
+ */
+internal fun reportWidth(terminal: Terminal): Int =
+    minOf(terminal.size.width, MAX_REPORT_WIDTH).coerceAtLeast(MIN_CONTENT_WIDTH + CONTENT_INDENT)
 
-/** A table with a rule under the header and no other borders, the style of all section tables. */
-internal fun sectionTable(init: TableBuilder.() -> Unit): Widget = table {
+/** The content width of a section on [terminal]: the [reportWidth] without the indentation. */
+internal fun contentWidth(terminal: Terminal): Int = reportWidth(terminal) - CONTENT_INDENT
+
+/**
+ * A table with a rule under the header and no other borders, the style of all section tables. Column [expand] (the
+ * last one) takes the width the others leave, so the table and the rule under its header fill the width it is
+ * rendered at, the [contentWidth] of a section, like the section's ruler; a table with fixed widths (see
+ * [fillWidth]) leaves it `null`.
+ */
+internal fun sectionTable(expand: Int? = null, init: TableBuilder.() -> Unit): Widget = table {
     borderType = BorderType.SQUARE
     tableBorders = Borders.NONE
     cellBorders = Borders.NONE
     borderStyle = gray
     init()
+    if (expand != null) column(expand) { width = ColumnWidth.Expand() }
     header {
         cellBorders = Borders.BOTTOM
     }
+}
+
+/**
+ * [widths] (cell padding excluded) with what they leave of [available] added to the last one, so a table of fixed
+ * column widths fills the section like its ruler.
+ */
+internal fun fillWidth(widths: List<Int>, available: Int): List<Int> {
+    val slack = available - widths.sum()
+    return if (slack <= 0 || widths.isEmpty()) widths else widths.dropLast(1) + (widths.last() + slack)
 }
 
 /**
@@ -72,12 +97,14 @@ internal fun fittedTable(
     rowStyle: (row: Int, column: Int, text: String) -> String = { _, _, text -> text },
 ): Widget {
     val natural = columns.mapIndexed { i, column -> maxOf(column.header.length, cells.maxOfOrNull { it[i].length } ?: 0) }
-    val widths = fitColumnWidths(
+    val available = width - CELL_PADDING * columns.size
+    val fitted = fitColumnWidths(
         natural,
         whole = columns.indices.filter { columns[it].whole }.toSet(),
         secondary = columns.indices.filter { columns[it].secondary }.toSet(),
-        available = width - CELL_PADDING * columns.size,
+        available = available,
     )
+    val widths = fillWidth(fitted, available)
     return sectionTable {
         columns.forEachIndexed { i, column ->
             column(i) {
@@ -100,9 +127,9 @@ internal fun fittedTable(
     }
 }
 
-/** The title line of a section: `══ Title ═════`, as wide as [terminal] allows. */
+/** The title line of a section: `══ Title ═════`, as wide as the [reportWidth] of [terminal]. */
 internal fun sectionTitleLine(title: String, terminal: Terminal): String {
-    val lineWidth = (terminal.size.width - 6).coerceAtLeast(MIN_CONTENT_WIDTH)
+    val lineWidth = reportWidth(terminal)
     val prefix = "══ "
     val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
     return "${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}"

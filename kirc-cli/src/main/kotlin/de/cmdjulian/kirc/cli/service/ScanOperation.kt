@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
-import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvClient
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvNotFoundException
@@ -64,7 +63,7 @@ internal fun osvBaseUrl(raw: String?): URI {
 
 /** Scans the image of [request]. */
 @Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
-internal suspend fun scanImage(request: ScanRequest, progress: StepProgress = StepProgress.None): ScanResult {
+internal suspend fun scanImage(request: ScanRequest, progress: OperationProgress = OperationProgress.None): ScanResult {
     val cve = request.cve?.trim()
     if (cve != null && cve.isEmpty()) throw InvalidRequestException("--cve must not be empty")
     if (cve != null && (request.minSeverity != Severity.UNKNOWN || request.fixableOnly)) {

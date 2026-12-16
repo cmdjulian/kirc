@@ -66,7 +66,7 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
         )
         val json = jsonOutput || globalConfig().json
         if (json && plain) throw UsageError("--json and --plain exclude each other")
-        val report = usageErrors { verifyImageSignatures(request) }
+        val report = progressView(silent = json || plain).track { usageErrors { verifyImageSignatures(request, it) } }
         when {
             json -> println(report.toJson())
             plain -> verifyLines(report).forEach { println(sanitizeForTerminal(it)) }

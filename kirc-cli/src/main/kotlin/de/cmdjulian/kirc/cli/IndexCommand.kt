@@ -48,7 +48,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             insecure = tls.insecure,
             dryRun = dryRun,
         )
-        val receipt = usageErrors { createIndex(request) }
+        val receipt = progressView(silent = isJson).track { usageErrors { createIndex(request, it) } }
         when {
             isJson -> println(CliJson.encodeToString(IndexCreateOutput.serializer(), receipt))
             receipt.dryRun -> println("DRY-RUN: would create index ${receipt.destination} from ${receipt.sources.joinToString(", ")}")

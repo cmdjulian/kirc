@@ -28,7 +28,7 @@ internal data class IndexCreateRequest(
 )
 
 /** Creates the index of [request] and returns its receipt (with the pushed digest unless a dry run). */
-internal suspend fun createIndex(request: IndexCreateRequest): IndexCreateOutput {
+internal suspend fun createIndex(request: IndexCreateRequest, progress: OperationProgress = OperationProgress.None): IndexCreateOutput {
     if (request.sources.isEmpty()) throw InvalidRequestException("index create needs at least one source")
     val dest = parseRef(request.destination.removePrefix("docker://"))
     val sources = request.sources.map { parseRef(it.removePrefix("docker://")) }
@@ -46,7 +46,7 @@ internal suspend fun createIndex(request: IndexCreateRequest): IndexCreateOutput
     val sourceCredentials = credentials.source(sources.map { it.registry }, dest.registry)
     return registryClient(sourceCredentials, request.insecure, registries).use { srcClient ->
         registryClient(credentials.destination(dest.registry), request.insecure, registries).use { destClient ->
-            val (digest, count) = IndexBuilder(srcClient, destClient, dest).build(sources, wanted)
+            val (digest, count) = IndexBuilder(srcClient, destClient, dest, progress).build(sources, wanted)
             IndexCreateOutput(
                 destination = dest.toString(),
                 sources = sources.map { it.toString() },
@@ -62,6 +62,7 @@ private class IndexBuilder(
     private val srcClient: SuspendingRegistryClient,
     private val destClient: SuspendingRegistryClient,
     private val dest: ImageReference,
+    private val progress: OperationProgress,
 ) {
     /** Copies the selected manifests of [sources] next to [dest] and pushes the index: its digest and entry count. */
     suspend fun build(sources: List<ImageReference>, wanted: List<Platform>): Pair<Digest, Int> {
@@ -70,19 +71,24 @@ private class IndexBuilder(
         // an entry two sources share (an attestation of two tags of one image) is added once
         val added = HashSet<Digest>()
         for (src in sources) {
+            progress.step("Resolving $src")
             for (entry in sourceEntries(src, wanted)) {
                 if (!claimPlatform(origins, entry, src) || !added.add(entry.digest)) continue
                 if (src.repositoryRef != dest.repositoryRef) {
-                    srcClient.images().copy(
+                    progress.transfer("Copying", entry.platform?.toString() ?: src.toString(), finalizing = "writing manifest...")
+                    val result = srcClient.images().copy(
                         src.withDigest(entry.digest),
                         dest.repositoryRef.withDigest(entry.digest),
                         destinationClient = destClient,
+                        progress = progress::onEvent,
                     )
+                    progress.finish("copied", result)
                 }
                 descriptors += entry
             }
         }
         if (descriptors.isEmpty()) throw InvalidRequestException("no source has a manifest for the selected platforms")
+        progress.step("Pushing the index to $dest")
         val indexBytes = ImageIndex(MediaTypes.OCI_INDEX, descriptors).encode()
         val pushed = destClient.putManifest(dest, indexBytes, MediaTypes.OCI_INDEX)
         return pushed.digest to descriptors.size

@@ -100,8 +100,8 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName, layer)
-        val spinner = StepSpinner(enabled = !json && format != "cyclonedx" && !globalConfig().quiet && isStderrTerminal())
-        val result = spinner.track { usageErrors { imagePackages(request, it) } }
+        val silent = json || (format ?: "table") != "table"
+        val result = progressView(silent = silent).track { usageErrors { imagePackages(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {
             format == "cyclonedx" -> println(CliJson.encodeToString(JsonObject.serializer(), toCycloneDx(document, CliVersion.VERSION)))
@@ -162,7 +162,7 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
             sort = if (sort == "size") FsSort.SIZE else FsSort.NAME,
             depth = depth,
         )
-        val output = usageErrors { listImageFiles(request) }
+        val output = progressView(silent = json || format == "plain").track { usageErrors { listImageFiles(request, it) } }
         when {
             json -> println(CliJson.encodeToString(FsLsOutput.serializer(), output))
 
@@ -204,7 +204,7 @@ private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
         val json = jsonOutput || globalConfig().json
         val _ = platform.selectedPlatform()
         val request = FsCatRequest(image, path, layer, maxBytes, platform.platforms.singleOrNull(), registryAccess(auth, tls))
-        val result = usageErrors { readImageFile(request) }
+        val result = progressView(silent = json).track { usageErrors { readImageFile(request, it) } }
         if (result.truncated) {
             throw CliExecutionError("${result.path} has ${result.size} bytes, more than --max-bytes $maxBytes")
         }

@@ -76,7 +76,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             registryAccess(auth, tls),
             uncompressedSize = uncompressedSize,
         )
-        when (val result = usageErrors { inspectImage(request) }) {
+        val progress = progressView(silent = mode != InspectMode.VIEW || plain)
+        when (val result = progress.track { usageErrors { inspectImage(request, it) } }) {
             is InspectResult.Summary -> println(CliJson.encodeToString(InspectOutput.serializer(), result.output))
             is InspectResult.DigestOnly -> println(result.digest)
             is InspectResult.RawManifest -> println(result.json)

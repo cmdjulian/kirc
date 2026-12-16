@@ -83,17 +83,23 @@ internal sealed interface InspectResult {
     data class View(val data: InspectViewData) : InspectResult
 }
 
-/** Inspects the image of [request]. */
-internal suspend fun inspectImage(request: InspectRequest): InspectResult {
+/** Inspects the image of [request], reporting its steps to [progress]. */
+internal suspend fun inspectImage(request: InspectRequest, progress: OperationProgress = OperationProgress.None): InspectResult {
     val selected = request.platform?.let(::parsePlatform)
     return when (val target = parseImageLocation(request.image)) {
         is ImageLocation.RegistryRefLoc -> createClient(request.access, listOf(target.reference.registry)).use { client ->
-            RegistryInspection(client, request, selected).inspect(target.reference)
+            RegistryInspection(client, request, selected, progress).inspect(target.reference)
         }
 
-        is ImageLocation.Archive -> inspectArchive(target, request, selected)
+        is ImageLocation.Archive -> {
+            progress.step("Reading ${request.image}")
+            inspectArchive(target, request, selected)
+        }
 
-        is ImageLocation.OciDir, is ImageLocation.DockerDaemonLoc -> inspectLocal(target, request, selected)
+        is ImageLocation.OciDir, is ImageLocation.DockerDaemonLoc -> {
+            progress.step("Reading ${request.image}")
+            inspectLocal(target, request, selected)
+        }
 
         else -> throw InvalidRequestException("inspect supports registry images, archives, oci: layouts and docker-daemon: images")
     }
@@ -103,10 +109,12 @@ private class RegistryInspection(
     private val client: SuspendingRegistryClient,
     private val request: InspectRequest,
     private val selected: Platform?,
+    private val progress: OperationProgress,
 ) {
     private val mode = request.mode
 
     suspend fun inspect(reference: ImageReference): InspectResult {
+        progress.step("Resolving ${request.image}")
         // the manifest the reference points to: an index, an image manifest, or an artifact that is no image
         val directManifest = runCatchingUnlessCancelled { client.manifest(reference) }.getOrNull()
         (directManifest?.parsed as? ImageManifest)?.let { manifest ->
@@ -122,6 +130,7 @@ private class RegistryInspection(
         val tags = if (request.noTags) {
             emptyList()
         } else {
+            progress.step("Listing the tags of ${reference.repositoryRef}")
             runCatchingUnlessCancelled { sortTagsNewestFirst(client.tags(reference.repositoryRef)) }.getOrDefault(emptyList())
         }
         val manifest = resolved.manifest.parsed as ImageManifest
@@ -136,6 +145,7 @@ private class RegistryInspection(
             )
             return InspectResult.Summary(output)
         }
+        progress.step("Looking for attestations")
         val topLevel = directManifest ?: runCatchingUnlessCancelled { client.manifest(reference) }.getOrNull()
         val index = topLevel?.parsed as? ImageIndex
         val platformRows = index?.manifests.orEmpty().map { desc -> platformRow(reference, desc) }
@@ -157,6 +167,7 @@ private class RegistryInspection(
             platform = resolved.platform,
         )
         if (!request.uncompressedSize) return InspectResult.View(view)
+        progress.step("Measuring the uncompressed sizes")
         val repository = reference.repositoryRef
         return InspectResult.View(
             view.withUncompressedSizes(manifest.layers) { layer, offset, length ->

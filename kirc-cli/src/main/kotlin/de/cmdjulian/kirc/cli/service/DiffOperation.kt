@@ -12,7 +12,6 @@ import de.cmdjulian.kirc.cli.FileDiff
 import de.cmdjulian.kirc.cli.FileVersion
 import de.cmdjulian.kirc.cli.ImageDiff
 import de.cmdjulian.kirc.cli.ImageLocation
-import de.cmdjulian.kirc.cli.ProgressRenderer
 import de.cmdjulian.kirc.cli.SizeDiff
 import de.cmdjulian.kirc.cli.TarFileEntry
 import de.cmdjulian.kirc.cli.buildFileDiffTree
@@ -200,7 +199,9 @@ internal suspend fun diffImages(request: DiffRequest, progress: OperationProgres
     @Suppress("SwallowedException")
     return try {
         DiffSession(request, selected).use { session ->
+            progress.step("Resolving ${request.imageA}")
             val a = session.open(request.imageA)
+            progress.step("Resolving ${request.imageB}")
             val b = session.open(request.imageB)
             compareImages(a, b, request.types, options, request.files)
         }
@@ -229,12 +230,14 @@ internal suspend fun compareImages(
     // the files first: registry blobs they download are kept for the packages (see DiffSession)
     val fileTree = if (DiffType.FILES in types && !identical) readFileTree(a, b, options, sizes) else null
     val packages = if (DiffType.PACKAGES in types && !identical) {
+        options.progress.transfer("Detecting packages in")
         val documents = listOf(a, b).map { async { packagesOf(it, options, sizes) } }.awaitAll()
         diffPackages(documents[0], documents[1])
     } else {
         null
     }
     val files = fileTree?.let { summarizeFiles(it) }
+    options.progress.step("Comparing the images")
     val report = DiffReport(
         imageA = diffImageInfo(a.name, a.manifestDescriptor.digest.toString(), a.manifest, a.config, a.manifestDescriptor),
         imageB = diffImageInfo(b.name, b.manifestDescriptor.digest.toString(), b.manifest, b.config, b.manifestDescriptor),
@@ -261,19 +264,19 @@ private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions,
         }
     }
     val gate = Semaphore(options.parallelism)
+    options.progress.transfer("Reading")
     owners.map { (digest, owner) ->
         async {
             gate.withPermit {
                 val (side, layer) = owner
                 cache[digest] = runInterruptibly {
-                    side.blobs.open(layer).use { input ->
+                    reportingRead(side.blobs.open(layer), layer, options.progress, owners.size).use { input ->
                         // counted decompressed; readLayerTar finds a plain tar then
                         val tar = sizes.counting(layer.digest, decompressLayerStream(Unclosable(input)))
                         tar.use { readLayerTar(it, options.limits, hashContent = true) }
                             .also { input.transferTo(OutputStream.nullOutputStream()) }
                     }
                 }
-                options.progress.message("read layer ${digest.hex.take(SHORT_HEX)} (${ProgressRenderer.formatBytes(layer.size)})")
             }
         }
     }.awaitAll()
@@ -283,19 +286,22 @@ private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions,
 
 /** The packages detected in the layers of [side]; the uncompressed size of each layer read to its end goes to [sizes]. */
 private suspend fun packagesOf(side: DiffSide, options: DiffOptions, sizes: LayerTarSizes) =
-    runInterruptibly { generateSbom(layerSources(side, sizes), side.name) }
-        .also { options.progress.message("detected ${it.packages.size} packages in ${side.name}") }
+    runInterruptibly { generateSbom(layerSources(side, sizes, options.progress), side.name) }
 
 /**
  * The layers of [side] as decompressed tar streams; a foreign layer, which cannot be fetched, as an empty tar. With
- * [sizes], the uncompressed bytes of each layer read to its end are counted into it.
+ * [sizes], the uncompressed bytes of each layer read to its end are counted into it; the reads are reported to [progress].
  */
-private fun layerSources(side: DiffSide, sizes: LayerTarSizes? = null): List<LayerSource> = side.manifest.layers.map { layer ->
+private fun layerSources(
+    side: DiffSide,
+    sizes: LayerTarSizes? = null,
+    progress: OperationProgress = OperationProgress.None,
+): List<LayerSource> = side.manifest.layers.map { layer ->
     LayerSource(layer.digest.toString()) {
         if (MediaTypes.isNonDistributable(layer.mediaType)) {
             ByteArrayInputStream(ByteArray(EMPTY_TAR_BYTES))
         } else {
-            val tar = decompressLayerStream(side.blobs.open(layer))
+            val tar = decompressLayerStream(reportingRead(side.blobs.open(layer), layer, progress))
             sizes?.counting(layer.digest, tar) ?: tar
         }
     }

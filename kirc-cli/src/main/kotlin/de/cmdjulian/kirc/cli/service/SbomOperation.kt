@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
-import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.imagefs.ImageFsLimitException
 import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerSource
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
@@ -49,7 +48,7 @@ internal class SbomResult(
  *
  * @throws OperationFailedException if no readable SBOM with packages is attached, naming the skipped ones
  */
-internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = StepProgress.None): SbomResult {
+internal suspend fun imageSbom(request: SbomRequest, progress: OperationProgress = OperationProgress.None): SbomResult {
     val packageName = packageFilter(request.packageName)
     progress.step("Resolving ${displayLocation(request.image)}")
     return openImage(request.image, request.platform, request.access).use { image ->
@@ -61,12 +60,12 @@ internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = St
 }
 
 /** The packages detected from the layers of the image of [request], as an SBOM document. */
-internal suspend fun imagePackages(request: PackagesRequest, progress: StepProgress = StepProgress.None): SbomResult {
+internal suspend fun imagePackages(request: PackagesRequest, progress: OperationProgress = OperationProgress.None): SbomResult {
     val packageName = packageFilter(request.packageName)
     progress.step("Resolving ${displayLocation(request.image)}")
     return openImage(request.image, request.platform, request.access).use { image ->
         val index = request.layer?.let { selectLayer(image.layers, it) }
-        val layers = index?.let { listOf(image.layers[it]) } ?: image.layers
+        val layers = image.layers(progress).let { all -> index?.let { listOf(all[it]) } ?: all }
         val reason = index?.let { "detected from layer ${it + 1}" } ?: "detected from the layers"
         val (document, source) = runInterruptibly { generatedSbom(image, reason, emptyList(), progress, layers) }
         SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
@@ -92,7 +91,11 @@ internal fun noAttachedSbomMessage(image: String, notes: List<String>): String =
  * [generate]) one generated from the layers. Attached SBOMs that cannot be read or list no packages are named in the
  * document's notes.
  */
-internal fun sbomOf(image: OpenedImage, generate: Boolean, progress: StepProgress = StepProgress.None): Pair<SbomDocument, ScanSource> {
+internal fun sbomOf(
+    image: OpenedImage,
+    generate: Boolean,
+    progress: OperationProgress = OperationProgress.None,
+): Pair<SbomDocument, ScanSource> {
     val notes = ArrayList<String>()
     if (!generate) attachedSbom(image, notes, progress)?.let { return it }
     return generatedSbom(image, if (generate) "generated on request" else "no attached SBOM found", notes, progress)
@@ -103,7 +106,7 @@ internal fun sbomOf(image: OpenedImage, generate: Boolean, progress: StepProgres
  * that cannot be read or list no packages are added to [notes].
  */
 @Suppress("SwallowedException") // the note carries the message; the user needs no stack trace
-private fun attachedSbom(image: OpenedImage, notes: MutableList<String>, progress: StepProgress): Pair<SbomDocument, ScanSource>? {
+private fun attachedSbom(image: OpenedImage, notes: MutableList<String>, progress: OperationProgress): Pair<SbomDocument, ScanSource>? {
     progress.step("Looking for an attached SBOM")
     for (found in findAttestations(image, AttestationKind.SBOM, notes)) {
         val document = try {
@@ -128,10 +131,10 @@ private fun generatedSbom(
     image: OpenedImage,
     reason: String,
     notes: List<String>,
-    progress: StepProgress,
-    layers: List<LayerSource> = image.layers,
+    progress: OperationProgress,
+    layers: List<LayerSource> = image.layers(progress),
 ): Pair<SbomDocument, ScanSource> {
-    progress.step(if (layers.size == 1) "Detecting packages in 1 layer" else "Detecting packages in ${layers.size} layers")
+    progress.transfer("Detecting packages in")
     val document = try {
         generateSbom(layers, image.name)
     } catch (e: ImageFsLimitException) {

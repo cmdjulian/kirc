@@ -176,22 +176,32 @@ internal fun selectLayer(layers: List<LayerSource>, raw: String): Int {
 }
 
 /** Lists the paths of the image of [request]. */
-internal suspend fun listImageFiles(request: FsLsRequest): FsLsOutput {
+internal suspend fun listImageFiles(request: FsLsRequest, progress: OperationProgress = OperationProgress.None): FsLsOutput {
     if (request.limit < 0) throw InvalidRequestException("limit must not be negative (0 lists all paths)")
     val limit = if (request.limit == 0) Int.MAX_VALUE else request.limit
     if (request.depth < 0) throw InvalidRequestException("depth must not be negative (0 lists all levels)")
     val glob = request.glob?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
+    progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
         val layerIndex = request.layer?.let { selectLayer(image.layers, it) }
+        progress.transfer("Reading")
         runInterruptibly {
-            limitErrors { listFiles(image, glob, layerIndex, limit, request.sort, request.depth) }
+            limitErrors { listFiles(image, image.layers(progress), glob, layerIndex, limit, request.sort, request.depth) }
         }
     }
 }
 
 @Suppress("LongParameterList") // the listing's options, one parameter each
-private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit: Int, sort: FsSort, depth: Int): FsLsOutput {
-    val layers = layerIndex?.let { listOf(image.layers[it]) } ?: image.layers
+private fun listFiles(
+    image: OpenedImage,
+    allLayers: List<LayerSource>,
+    glob: String,
+    layerIndex: Int?,
+    limit: Int,
+    sort: FsSort,
+    depth: Int,
+): FsLsOutput {
+    val layers = layerIndex?.let { listOf(allLayers[it]) } ?: allLayers
     val directory = if (hasWildcard(glob)) null else directoryOf(layers, glob, layerIndex != null)
     if (directory != null) return listTree(image, glob, layers, layerIndex, directory, limit, sort, depth)
     // the largest paths need all matches; the walk's entry budget bounds them
@@ -299,13 +309,16 @@ private fun FoundFile.toOutput(layerIndex: Int?): FsEntryOutput =
     FsEntryOutput(path, type, size, mode, linkTarget, (layerIndex ?: this.layerIndex) + 1, layerDigest, uid, gid)
 
 /** Reads the file of [request]. */
-internal suspend fun readImageFile(request: FsCatRequest): FsCatResult {
+internal suspend fun readImageFile(request: FsCatRequest, progress: OperationProgress = OperationProgress.None): FsCatResult {
     if (request.maxBytes < 0) throw InvalidRequestException("maxBytes must not be negative")
     if (request.path.isBlank()) throw InvalidRequestException("the path must not be empty")
+    progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
         val layerIndex = request.layer?.let { selectLayer(image.layers, it) }
+        progress.transfer("Reading")
         runInterruptibly {
-            val result = limitErrors { readFile(image.layers, request.path, request.maxBytes, layerIndex?.let(LayerSelector::Index)) }
+            val result =
+                limitErrors { readFile(image.layers(progress), request.path, request.maxBytes, layerIndex?.let(LayerSelector::Index)) }
             catResult(image, result)
         }
     }

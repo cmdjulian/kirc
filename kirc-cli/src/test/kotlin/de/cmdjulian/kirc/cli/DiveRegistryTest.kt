@@ -38,8 +38,8 @@ class DiveRegistryTest {
             registry.putManifest(REPO, MediaTypes.OCI_MANIFEST, manifest, tag = "1")
 
             val progress = ByteArrayOutputStream()
-            val dive = DiveCommand { quiet ->
-                ProgressRenderer(quiet, console = true, out = PrintStream(progress, true, Charsets.UTF_8), spinnerIntervalMs = 10L)
+            val dive = DiveCommand { _ ->
+                TerminalProgress(enabled = true, out = PrintStream(progress, true, Charsets.UTF_8), frameMillis = 10L)
             }
             shouldThrow<NotFoundException> { dive.parse(listOf("--ci", "--insecure", "${registry.authority}/$REPO:1")) }
 
@@ -74,7 +74,7 @@ class DiveRegistryTest {
             ).encode()
             registry.putManifest(REPO, MediaTypes.OCI_INDEX, index, tag = "1")
 
-            val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+            val dive = DiveCommand { TerminalProgress(enabled = false) }
             dive.parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v6", "${registry.authority}/$REPO:1"))
         }
     }
@@ -88,7 +88,7 @@ class DiveRegistryTest {
             val prev = System.out
             try {
                 System.setOut(PrintStream(out, true, Charsets.UTF_8))
-                DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+                DiveCommand { TerminalProgress(enabled = false) }
                     .parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v7", "${registry.authority}/$REPO:1"))
             } finally {
                 System.setOut(prev)
@@ -102,7 +102,7 @@ class DiveRegistryTest {
     fun `interactive dive with stdout not a terminal fails before the image is pulled`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             // no image is stored: a pull would fail with 404, so only an up-front terminal check gets the usage error
-            val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+            val dive = DiveCommand { TerminalProgress(enabled = false) }
             val e = shouldThrow<CliExecutionError> { dive.parse(listOf("-q", "--insecure", "${registry.authority}/$REPO:1")) }
 
             e.message!! shouldContain "needs a terminal"
@@ -137,7 +137,7 @@ class DiveRegistryTest {
             val stdout = System.out
             System.setOut(PrintStream(out, true, Charsets.UTF_8))
             try {
-                val dive = DiveCommand { quiet -> ProgressRenderer(quiet, console = false) }
+                val dive = DiveCommand { TerminalProgress(enabled = false) }
                 dive.parse(listOf("--ci", "-q", "--insecure", "${registry.authority}/$REPO:1"))
             } finally {
                 System.setOut(stdout)

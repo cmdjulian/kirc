@@ -42,6 +42,8 @@ no_jdk_warnings() {
   fi
 }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+# progress is shown on a terminal only: a redirected stderr stays empty
+no_progress() { [ ! -s "$1" ] || { cat "$1" >&2; fail "expected no progress on a redirected stderr in $1"; }; }
 code() { local c=0; "$@" > /dev/null 2>&1 || c=$?; echo "$c"; }
 expect_code() { local expected=$1; shift; local c; c=$(code "$@"); [ "$c" = "$expected" ] || fail "expected exit code $expected, got $c: $*"; }
 
@@ -93,8 +95,10 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
   "$manifest" "$(stat -c %s "$work/manifest.json")" > "$layout/index.json"
 
 step "copy oci -> registry (default-to-registry convention)"
-"$kirc" copy "oci:$layout" "$R2/smoke/app:1" 2> "$work/copy-push.txt"
-expect "1 manifests, 2 blobs" "$work/copy-push.txt"
+"$kirc" copy --json "oci:$layout" "$R2/smoke/app:1" > "$work/copy-push.json" 2> "$work/copy-push.txt"
+no_progress "$work/copy-push.txt"
+expect '"manifests": 1' "$work/copy-push.json"
+expect '"blobs": 2' "$work/copy-push.json"
 
 step "ls, tag, and inspect (--digest, --raw, --config, table)"
 "$kirc" ls --plain "$R2/smoke/app" > "$work/ls-tags.txt"
@@ -200,6 +204,8 @@ step "inspect (table, --json, --raw, --config)"
 if command -v script > /dev/null; then
   script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
   expect "Image Details" "$work/inspect-tty.txt"
+  # on a terminal the steps are shown on stderr, finished as a checklist
+  expect "Resolving $R2/smoke/app:1 .*([0-9.]*s)" "$work/inspect-tty.txt"
 fi
 "$kirc" inspect "$R2/smoke/app:1" > "$work/inspect-table.txt"
 expect "Image Details" "$work/inspect-table.txt"
@@ -235,36 +241,41 @@ expect "\"image\": \"$R3/smoke/latest:latest\"" "$work/pkgs-latest.json"
 
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
+if command -v script > /dev/null; then
+  # on a terminal the layers get bars that collapse into one line when done
+  script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
+  expect "Copying 1 layer · .*([0-9.]*s)" "$work/pull-tty.txt"
+fi
 
 step "dive (--ci, --json, registry & oci layout)"
 "$kirc" dive --ci --quiet "$R2/smoke/app:1" > "$work/dive-ci.txt"
 expect "Image Efficiency:" "$work/dive-ci.txt"
 "$kirc" dive --json "oci:$work/pulled" > "$work/dive.json"
 expect '"efficiencyPercent":' "$work/dive.json"
-expect "1 manifests, 2 blobs" "$work/pull.txt"
+no_progress "$work/pull.txt"
 [ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
 
 step "copy local-to-local (oci -> dir -> archive -> oci)"
 "$kirc" copy "oci:$work/pulled" "dir:$work/dir-out" 2> "$work/local-dir.txt"
-expect "1 manifests, 2 blobs" "$work/local-dir.txt"
+no_progress "$work/local-dir.txt"
 [ -f "$work/dir-out/manifest.json" ] && [ -f "$work/dir-out/$layer" ] || fail "dir transport missing files"
 "$kirc" copy "dir:$work/dir-out" --format oci "$work/local.tar.gz" 2> "$work/local-arc.txt"
-expect "1 manifests, 2 blobs" "$work/local-arc.txt"
+no_progress "$work/local-arc.txt"
 "$kirc" copy "$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
-expect "1 manifests, 2 blobs" "$work/local-oci.txt"
+no_progress "$work/local-oci.txt"
 [ "$(sha "$work/local-oci/blobs/sha256/$layer")" = "$layer" ] || fail "local-to-local layer differs"
 
 step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect archive"
 for archive in image.tar image.tar.gz image.tar.zst; do
   "$kirc" copy "$R3/smoke/app:copied" "$work/$archive" 2> "$work/export.txt"
-  expect "1 manifests, 2 blobs" "$work/export.txt"
+  no_progress "$work/export.txt"
   no_jdk_warnings "copy $archive export" "$work/export.txt"
   "$kirc" inspect --json "$work/$archive" > "$work/inspect-arc.json" 2> "$work/inspect-arc.err"
   expect '"Architecture": "amd64"' "$work/inspect-arc.json"
   no_jdk_warnings "inspect $archive" "$work/inspect-arc.err"
   name=$(echo "$archive" | tr . -)
   "$kirc" copy "$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
-  expect "1 manifests, 2 blobs" "$work/import.txt"
+  no_progress "$work/import.txt"
   no_jdk_warnings "copy $archive import" "$work/import.txt"
   "$kirc" copy -q --verify-diff-ids "$work/$archive" "$R2/smoke/verified:$name"
 done
@@ -300,8 +311,8 @@ expect '"1"' "$work/basic-tags.json"
 
 step "pipe archives via stdout/stdin (-)"
 "$kirc" copy "$R3/smoke/app:copied" - 2> "$work/pipe-out.txt" | "$kirc" copy - "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
-expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
-expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
+no_progress "$work/pipe-out.txt"
+no_progress "$work/pipe-in.txt"
 "$kirc" copy "$R3/smoke/app:copied" --format oci - 2> /dev/null | "$kirc" inspect --json - > "$work/pipe-inspect.json"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
 
@@ -615,16 +626,16 @@ done
 [ "$dind_ready" = "true" ] || fail "dind daemon did not become ready on port $dind_port"
 # loaded under a name other than the source's: the daemon must tag it with the destination name
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:smoke/renamed:1" 2> "$work/dind-push.txt"
-expect "1 manifests, 2 blobs" "$work/dind-push.txt"
+no_progress "$work/dind-push.txt"
 DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/renamed:1" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
-expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
+no_progress "$work/dind-pull.txt"
 "$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
 expect '"Architecture": "amd64"' "$work/dind-inspect.json"
 # an archive is loaded under the destination name too, not under the name stored in it
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$work/image.tar" "docker-daemon:smoke/from-archive:1" 2> "$work/dind-archive.txt"
-expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
+no_progress "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
-expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
+no_progress "$work/dind-archive-pull.txt"
 # the image filesystem of a daemon image, read through a spool of the one layer it needs
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze file "docker-daemon:smoke/renamed:1" /hello.txt > "$work/dind-fs.txt"
 expect "hello from the kirc smoke test" "$work/dind-fs.txt"

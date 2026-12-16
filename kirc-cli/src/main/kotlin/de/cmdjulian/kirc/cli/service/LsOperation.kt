@@ -22,6 +22,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** The default number of tags or repositories whose metadata `ls` fetches. */
 internal const val DEFAULT_LS_LIMIT = 20
@@ -55,7 +56,7 @@ internal sealed interface LsResult {
 }
 
 /** Lists the target of [request]. */
-internal suspend fun listTarget(request: LsRequest): LsResult {
+internal suspend fun listTarget(request: LsRequest, progress: OperationProgress = OperationProgress.None): LsResult {
     if (request.limit < 0) throw InvalidRequestException("--limit must not be negative")
     if (request.parallelism < 1) throw InvalidRequestException("--parallelism must be at least 1")
     val clean = request.target.removePrefix("docker://").trimEnd('/')
@@ -76,7 +77,7 @@ internal suspend fun listTarget(request: LsRequest): LsResult {
         Digest.parseOrNull(it) ?: throw InvalidRequestException("invalid --digest '$it', expected e.g. sha256:<64 hex digits>")
     }
     return createClient(request.access, listOf(registry)).use { client ->
-        val lister = Lister(client, request, pattern, digest)
+        val lister = Lister(client, request, pattern, digest, progress)
         if (isRepository) lister.tags(parseRepo(clean)) else lister.catalog(registry)
     }
 }
@@ -88,30 +89,41 @@ private class Lister(
     private val request: LsRequest,
     private val pattern: Regex?,
     private val digest: Digest?,
+    private val progress: OperationProgress,
 ) {
     private val semaphore = Semaphore(request.parallelism)
 
+    /** Runs [row] for each of [items] in parallel, the finished ones counted on the step [text]. */
+    private suspend fun <T, R> rows(text: String, items: List<T>, row: suspend (Int, T) -> R): List<R> {
+        if (items.isEmpty()) return emptyList()
+        progress.step(text)
+        val done = AtomicInteger()
+        return coroutineScope {
+            items.mapIndexed { idx, item ->
+                async { semaphore.withPermit { row(idx, item) }.also { progress.advance(done.incrementAndGet(), items.size) } }
+            }.awaitAll()
+        }
+    }
+
     suspend fun catalog(registry: Registry): LsResult.Catalog {
+        progress.step("Listing the repositories of $registry")
         val repos = client.catalog(registry)
         val output = CatalogOutput(registry.value, repos)
         if (!request.details) return LsResult.Catalog(output, null)
         val selected = if (request.all) repos else repos.take(request.limit)
-        val rows = coroutineScope {
-            selected.mapIndexed { idx, repoName ->
-                async { semaphore.withPermit { catalogRow(registry, idx, repoName) } }
-            }.awaitAll()
+        val rows = rows("Reading ${countOf(selected.size, "repository", "repositories")}", selected) { idx, repoName ->
+            catalogRow(registry, idx, repoName)
         }
         return LsResult.Catalog(output, rows)
     }
 
     suspend fun tags(repo: RepositoryRef): LsResult.Tags {
+        progress.step("Listing the tags of $repo")
         val tags = pointingTo(repo, sortTagsNewestFirst(client.tags(repo)).filter { pattern?.containsMatchIn(it) ?: true })
         val output = ListTagsOutput(repo.toString(), tags)
         if (!request.details) return LsResult.Tags(output, null)
         val selected = if (request.all) tags else tags.take(request.limit)
-        val rows = coroutineScope {
-            selected.map { tagName -> async { semaphore.withPermit { tagRow(repo, tagName) } } }.awaitAll()
-        }
+        val rows = rows("Reading ${countOf(selected.size, "tag", "tags")}", selected) { _, tagName -> tagRow(repo, tagName) }
         return LsResult.Tags(output, rows)
     }
 
@@ -177,3 +189,5 @@ private class Lister(
         TagRow(tagName, "(error)", "-", null, null, "", emptyMap(), emptyMap(), emptyList())
     }
 }
+
+private fun countOf(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"
