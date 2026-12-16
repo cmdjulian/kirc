@@ -49,6 +49,7 @@ internal suspend fun syncRepository(request: SyncRequest, progress: OperationPro
     val srcRepo = parseRepo(request.source.removePrefix("docker://"))
     return createClient(request.srcAccess, listOf(srcRepo.registry), request.authfile, request.parallelism).use { srcClient ->
         val tagPattern = tagPattern(request.tagRegex)
+        progress.step("Listing the tags of $srcRepo")
         val allTags = srcClient.tags(srcRepo)
         val tags = if (tagPattern != null) allTags.filter { tagPattern.containsMatchIn(it) } else allTags
         val sync = Sync(request, transport, srcClient, srcRepo, filter, progress)
@@ -95,6 +96,7 @@ private class Sync(
                 tags.map { tagName ->
                     val srcRef = srcRepo.withTag(Tag(tagName))
                     val destRef = destRepo.withTag(Tag(tagName))
+                    progress.transfer("Syncing", tagName, finalizing = "writing manifest...")
                     val result = srcClient.images().copy(
                         srcRef,
                         destRef,
@@ -120,6 +122,7 @@ private class Sync(
         SyncTransport.OCI -> tags.map { tagName ->
             val srcRef = srcRepo.withTag(Tag(tagName))
             val targetDir = ociDestination(tagName)
+            progress.transfer("Syncing", tagName, finalizing = "writing layout...")
             val result = srcClient.images().pull(
                 srcRef,
                 targetDir,

@@ -180,16 +180,23 @@ internal class CopyOperation(
         private val filter = prepared.filter
         private val archiveFormat = prepared.archiveFormat
         private val parallelism = request.parallelism
+        private val finalizingLabel = prepared.finalizingLabel
 
         suspend fun run(): CopyOutput = when {
-            src is ImageLocation.RegistryRefLoc -> copyFromRegistry(src)
+            src is ImageLocation.RegistryRefLoc -> transferring { copyFromRegistry(src) }
 
-            dest is ImageLocation.RegistryRefLoc -> pushToRegistry(dest)
+            dest is ImageLocation.RegistryRefLoc -> transferring { pushToRegistry(dest) }
 
             src is ImageLocation.Archive && dest is ImageLocation.DockerDaemonLoc ->
-                unchangedLoad(src, dest)?.let { loadArchiveToDaemon(src, it) } ?: copyLocal()
+                unchangedLoad(src, dest)?.let { loadArchiveToDaemon(src, it) } ?: transferring { copyLocal() }
 
-            else -> copyLocal()
+            else -> transferring { copyLocal() }
+        }
+
+        /** Runs [block] as the transfer step of the copy. */
+        private inline fun <T> transferring(block: () -> T): T {
+            progress.transfer("Copying", finalizing = finalizingLabel)
+            return block()
         }
 
         suspend fun plan(): CopyOutput {
@@ -340,8 +347,8 @@ internal class CopyOperation(
          * for this machine; the bytes sent are the file's.
          */
         private suspend fun loadArchiveToDaemon(src: ImageLocation.Archive, counts: UnchangedLoad): CopyOutput {
+            progress.step("Loading ${src.path} into the Docker daemon")
             connectDaemon().use { daemon -> Files.newInputStream(src.path).use { input -> daemon.load(input) } }
-            progress.message("Loaded ${src.path} into Docker daemon")
             return CopyOutput(
                 source = request.source,
                 destination = request.destination,

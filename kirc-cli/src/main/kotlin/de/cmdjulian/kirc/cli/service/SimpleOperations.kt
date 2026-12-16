@@ -24,7 +24,7 @@ internal data class TagRequest(
 )
 
 /** Tags the image of [request]: the destination names the new tag, the receipt carries the pushed digest. */
-internal suspend fun tagImage(request: TagRequest): TagOutput {
+internal suspend fun tagImage(request: TagRequest, progress: OperationProgress = OperationProgress.None): TagOutput {
     val src = parseRef(request.image.removePrefix("docker://"))
 
     @Suppress("SwallowedException")
@@ -36,6 +36,7 @@ internal suspend fun tagImage(request: TagRequest): TagOutput {
     // without the source digest: the destination names the new tag, its digest is reported once after the push
     val dest = ImageReference(src.registry, src.repository, newTag)
     if (request.dryRun) return TagOutput(src.toString(), dest.toString(), dryRun = true)
+    progress.step("Tagging $src as ${newTag.value}")
     return createClient(request.access, listOf(src.registry)).use { client ->
         val pushed = client.putManifest(dest, client.manifest(src))
         TagOutput(src.toString(), dest.toString(), pushed.digest.toString(), dryRun = false)
@@ -52,6 +53,7 @@ internal data class DeleteRequest(val target: String, val access: RegistryAccess
 internal suspend fun deleteImage(
     request: DeleteRequest,
     connectDaemon: () -> SuspendingDockerDaemon = { SuspendingDockerDaemon.connect() },
+    progress: OperationProgress = OperationProgress.None,
 ): DeleteOutput {
     val target = parseImageLocation(request.target)
     val (transport, targetName) = when (target) {
@@ -60,6 +62,7 @@ internal suspend fun deleteImage(
         else -> throw InvalidRequestException("delete only supports registry or docker-daemon: targets")
     }
     if (request.dryRun) return DeleteOutput(target = targetName, transport = transport, deleted = false, dryRun = true)
+    progress.step("Deleting $targetName")
     when (target) {
         is ImageLocation.RegistryRefLoc -> createClient(request.access, listOf(target.reference.registry)).use { client ->
             client.images().deleteManifest(target.reference)

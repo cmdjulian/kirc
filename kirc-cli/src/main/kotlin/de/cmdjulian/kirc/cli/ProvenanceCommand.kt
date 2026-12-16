@@ -32,8 +32,9 @@ internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance
     override suspend fun run() {
         val _ = platform.selectedPlatform()
         val request = ProvenanceRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), checkBase = !noCheckBase)
-        val summary = usageErrors { imageProvenance(request) }
-        if (jsonOutput || globalConfig().json) {
+        val json = jsonOutput || globalConfig().json
+        val summary = progressView(silent = json).track { usageErrors { imageProvenance(request, it) } }
+        if (json) {
             // compact: the fields a provenance does not record are left out, not printed as null
             val json = CompactJson.encodeToJsonElement(ProvenanceSummary.serializer(), summary)
             println(CliJson.encodeToString(JsonElement.serializer(), json))

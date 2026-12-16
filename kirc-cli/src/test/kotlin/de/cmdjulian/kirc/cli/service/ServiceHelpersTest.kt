@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.image.ProgressEvent
+import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.nulls.shouldBeNull
@@ -121,6 +123,11 @@ class ServiceHelpersTest {
 
     @Test
     fun `the silent progress ignores everything`() {
-        OperationProgress.None.message("nothing")
+        OperationProgress.None.step("nothing")
+        OperationProgress.None.advance(1, 2)
+        OperationProgress.None.transfer("Copying")
+        OperationProgress.None.layer(LayerProgress(ProgressEvent.Kind.STARTED, "aaaaaaaaaaaa", 0, 1))
+        LayerProgress.isConfig(MediaTypes.OCI_CONFIG) shouldBe true
+        LayerProgress.isConfig(MediaTypes.OCI_LAYER_TAR_GZIP) shouldBe false
     }
 }

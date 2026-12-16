@@ -88,6 +88,8 @@ internal fun diveFailures(analysis: DiveAnalysis, thresholds: DiveThresholds): L
     }
 }
 
+private const val ANALYZING = "Analyzing the layers"
+
 private class DiveLoader(private val request: DiveRequest) {
     private val limits = DiveLimits(request.maxEntries, request.maxPathLength)
     private val name = request.image
@@ -95,6 +97,7 @@ private class DiveLoader(private val request: DiveRequest) {
 
     suspend fun load(selected: Platform?, progress: OperationProgress): DiveAnalysis = when (val target = parseImageLocation(name)) {
         is ImageLocation.RegistryRefLoc -> withDiveTempDirectory { tempDir ->
+            progress.step("Resolving $name")
             createClient(request.access, listOf(target.reference.registry), maxParallel = parallelism).use { client ->
                 val resolved = if (selected != null) {
                     client.images().resolve(target.reference, selected)
@@ -110,6 +113,7 @@ private class DiveLoader(private val request: DiveRequest) {
                 // pull only the resolved platform's manifest (not the whole index), so the layout holds exactly the
                 // image resolve() chose and no other platform's layers are downloaded
                 val digestRef = target.reference.repositoryRef.withDigest(resolved.manifestDigest)
+                progress.transfer("Pulling", finalizing = "writing layout...")
                 val result = client.images().pull(
                     digestRef,
                     tempDir,
@@ -121,19 +125,31 @@ private class DiveLoader(private val request: DiveRequest) {
             }
             // resolve() already matched the platform (against the index entry, or the config of a single manifest);
             // checking the config again would reject e.g. an arm/v6 entry whose config has no variant
+            progress.step(ANALYZING)
             analyzeOciLayout(name, tempDir, null, null, parallelism, limits)
         }
 
-        is ImageLocation.OciDir -> analyzeOciLayout(name, target.path, target.selector, selected, parallelism, limits)
+        is ImageLocation.OciDir -> {
+            progress.step(ANALYZING)
+            analyzeOciLayout(name, target.path, target.selector, selected, parallelism, limits)
+        }
 
-        is ImageLocation.DirLoc -> analyzeDirLayout(name, target.path, selected, parallelism, limits)
+        is ImageLocation.DirLoc -> {
+            progress.step(ANALYZING)
+            analyzeDirLayout(name, target.path, selected, parallelism, limits)
+        }
 
-        is ImageLocation.Archive -> loadArchive(target.path, target.tag, selected)
+        is ImageLocation.Archive -> {
+            progress.step(ANALYZING)
+            loadArchive(target.path, target.tag, selected)
+        }
 
         is ImageLocation.DockerDaemonLoc -> {
+            progress.step("Exporting $name from the Docker daemon")
             val source = openInterruptibly("kirc-dive-daemon-") {
                 DockerDaemon.connect().use { daemon -> daemon.source(target.reference) }
             }
+            progress.step(ANALYZING)
             analyzeOwnedImageSource(name, source, target.reference, selected, parallelism, limits)
         }
     }

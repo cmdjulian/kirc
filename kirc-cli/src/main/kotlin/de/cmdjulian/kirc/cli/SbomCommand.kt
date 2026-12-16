@@ -51,8 +51,7 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName)
-        val spinner = StepSpinner(enabled = !json && format != "cyclonedx" && !globalConfig().quiet && isStderrTerminal())
-        val result = spinner.track { usageErrors { imageSbom(request, it) } }
+        val result = progressView(silent = json || format != "table").track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {
             format == "cyclonedx" -> println(CliJson.encodeToString(JsonObject.serializer(), toCycloneDx(document, CliVersion.VERSION)))

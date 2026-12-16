@@ -86,7 +86,7 @@ internal fun trustedRoot(file: Path?): TrustedRoot {
 }
 
 /** Verifies the image of [request]. */
-internal suspend fun verifyImageSignatures(request: VerifyRequest): VerifyReport {
+internal suspend fun verifyImageSignatures(request: VerifyRequest, progress: OperationProgress = OperationProgress.None): VerifyReport {
     val policy = verificationPolicy(request)
     val root = trustedRoot(request.trustedRootFile)
     val selected = request.platform?.let(::parsePlatform)
@@ -95,6 +95,7 @@ internal suspend fun verifyImageSignatures(request: VerifyRequest): VerifyReport
         "verify needs a registry image: signatures and attestations live in the registry, next to the image " +
             "(an archive, oci: layout or the Docker daemon has none)",
     )
+    progress.step("Resolving ${request.image}")
     return createClient(request.access, listOf(reference.registry)).use { client ->
         val named = reference.digest
         val digest: Digest = when {
@@ -102,6 +103,7 @@ internal suspend fun verifyImageSignatures(request: VerifyRequest): VerifyReport
             named != null -> named
             else -> client.headManifest(reference)?.digest ?: client.manifest(reference).digest
         }
+        progress.step("Verifying the signatures and attestations")
         val report = runInterruptibly { verifyImage(client.blocking, reference.repositoryRef, digest, policy, root) }
         val tag = reference.tag
         if (tag == null) report else report.copy(reference = "${reference.repositoryRef}:${tag.value}")

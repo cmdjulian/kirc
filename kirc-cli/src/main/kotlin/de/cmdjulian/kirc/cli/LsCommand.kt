@@ -65,7 +65,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
             tagRegex = tagRegex,
             digest = digest,
         )
-        when (val result = usageErrors { listTarget(request) }) {
+        when (val result = progressView(silent = effectiveJson || plain).track { usageErrors { listTarget(request, it) } }) {
             is LsResult.Catalog -> when {
                 effectiveJson -> println(CliJson.encodeToString(CatalogOutput.serializer(), result.output))
                 plain -> result.output.repositories.forEach { println(sanitizeForTerminal(it)) }

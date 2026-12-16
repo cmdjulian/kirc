@@ -190,7 +190,7 @@ class DiffCommandTest {
             }
             val progress = ByteArrayOutputStream()
             val command = DiffCommand(
-                progressRenderer = { quiet -> ProgressRenderer(quiet, console = false, out = PrintStream(progress, true, Charsets.UTF_8)) },
+                progressView = { enabled -> TerminalProgress(enabled, out = PrintStream(progress, true, Charsets.UTF_8)) },
             )
             val out = captureStdout {
                 command.parse(listOf("--json", "-t", "all", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"))
@@ -203,8 +203,8 @@ class DiffCommandTest {
 
             val plain =
                 DiffCommand(
-                    progressRenderer = { quiet ->
-                        ProgressRenderer(quiet, console = false, out = PrintStream(progress, true, Charsets.UTF_8))
+                    progressView = { _ ->
+                        TerminalProgress(enabled = true, out = PrintStream(progress, true, Charsets.UTF_8), frameMillis = 0L)
                     },
                 )
             val text = captureStdout {
@@ -213,6 +213,10 @@ class DiffCommandTest {
                 )
             }
             text shouldContain "══ Files"
+            val steps = progress.toString(Charsets.UTF_8)
+            steps shouldContain "Resolving ${registry.authority}/$REPO:b"
+            steps shouldContain Regex("Reading \\d+ layers? · ")
+            steps shouldContain "Comparing the images"
             val estimate = captureStdout {
                 DiffCommand().parse(
                     listOf("-q", "-t", "size", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"),
@@ -225,7 +229,6 @@ class DiffCommandTest {
                 )
             }
             fileDiff shouldContain "--- A"
-            progress.toString(Charsets.UTF_8) shouldContain "read layer"
         }
     }
 

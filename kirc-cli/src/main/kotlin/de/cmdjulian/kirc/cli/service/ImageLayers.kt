@@ -62,8 +62,13 @@ internal class OpenedImage(
     val configBytes: ByteArray = ByteArray(0),
 ) : AutoCloseable {
     /** The layers, base first; each [LayerSource.open] starts a new decompressed read of the blob. */
-    val layers: List<LayerSource> = manifest.layers.map { layer ->
-        LayerSource(layer.digest.toString()) { decompressLayerStream(content.openBlob(layer)) }
+    val layers: List<LayerSource> = layers(OperationProgress.None)
+
+    /** Like [layers], each read reported to [progress] as a layer of its running transfer. */
+    fun layers(progress: OperationProgress): List<LayerSource> = manifest.layers.map { layer ->
+        LayerSource(layer.digest.toString()) {
+            decompressLayerStream(reportingRead(content.openBlob(layer), layer, progress))
+        }
     }
 
     /** The image index [root] is, `null` for a single-platform image. */

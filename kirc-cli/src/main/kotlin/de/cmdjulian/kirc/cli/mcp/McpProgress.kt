@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.ProgressRenderer
+import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.image.TransferResult
@@ -25,22 +26,22 @@ internal class McpProgress(private val token: ProgressToken) : OperationProgress
     private var transfers = 0
     private val lock = Any()
 
-    override fun onEvent(event: ProgressEvent) {
-        val status = when (event.kind) {
-            ProgressEvent.Kind.COMPLETED -> "done (${ProgressRenderer.formatBytes(event.total)})"
+    override fun layer(update: LayerProgress) {
+        val status = when (update.kind) {
+            ProgressEvent.Kind.COMPLETED -> "done (${ProgressRenderer.formatBytes(update.total)})"
             ProgressEvent.Kind.EXISTED -> "exists"
             ProgressEvent.Kind.MOUNTED -> "mounted"
             else -> return
         }
         // enqueued under the lock: transfer threads report at once, and progress must reach the client in order
         synchronized(lock) {
-            if (transfers == 0 && event.totalBlobs != null) totalBlobs = event.totalBlobs
+            if (transfers == 0 && update.totalBlobs != null) totalBlobs = update.totalBlobs
             finished++
             val params = ProgressNotificationParams(
                 token,
                 finished.toDouble(),
                 totalBlobs?.toDouble()?.takeIf { it >= finished },
-                "${event.descriptor.digest.hex.take(12)}: $status",
+                "${update.key}: $status",
             )
             queue.trySend(params)
         }
@@ -50,7 +51,8 @@ internal class McpProgress(private val token: ProgressToken) : OperationProgress
         message(ProgressRenderer.formatSummary(result.manifests.size, result.blobs.size, result.transferredBytes, action))
     }
 
-    override fun message(text: String) {
+    /** Sends [text] as the end of a transfer. */
+    fun message(text: String) {
         synchronized(lock) {
             transfers++
             // a second transfer (sync) has its own blob count, so no total is reported after the first one

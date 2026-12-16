@@ -167,7 +167,12 @@ internal suspend fun openArtifact(reference: String, access: RegistryAccess): Op
 }
 
 /** Summarizes the artifact of [request]: kind, files, config fields and annotations; reads the config only. */
-internal suspend fun showArtifact(request: ArtifactShowRequest): ArtifactShowOutput = openArtifact(request.reference, request.access).use {
+internal suspend fun showArtifact(request: ArtifactShowRequest, progress: OperationProgress = OperationProgress.None): ArtifactShowOutput {
+    progress.step("Resolving ${request.reference}")
+    return openArtifact(request.reference, request.access).use { artifact -> runInterruptibly { showOf(request, artifact, progress) } }
+}
+
+private fun showOf(request: ArtifactShowRequest, it: OpenedArtifact, progress: OperationProgress): ArtifactShowOutput {
     val manifest = it.manifest
     val layerKinds =
         it.files.mapNotNull { file ->
@@ -175,7 +180,8 @@ internal suspend fun showArtifact(request: ArtifactShowRequest): ArtifactShowOut
         }
             .distinct()
     val kind = if (layerKinds.size > 1) ArtifactKind.ATTESTATION else artifactKind(manifest)
-    ArtifactShowOutput(
+    progress.step("Reading the config")
+    return ArtifactShowOutput(
         reference = request.reference,
         digest = it.descriptor.digest.toString(),
         mediaType = it.descriptor.mediaType,
@@ -185,20 +191,28 @@ internal suspend fun showArtifact(request: ArtifactShowRequest): ArtifactShowOut
         configMediaType = manifest.config.mediaType,
         size = manifest.layers.sumOf { layer -> layer.size },
         files = it.files,
-        config = runInterruptibly { configFields(it, manifest.config) },
+        config = configFields(it, manifest.config),
         annotations = manifest.annotations,
         subject = manifest.subject?.digest?.toString(),
     )
 }
 
 /** Streams the file of [request] to [out]; returns which file it was. */
-internal suspend fun catArtifact(request: ArtifactCatRequest, out: OutputStream): ArtifactFile =
-    openArtifact(request.reference, request.access).use { artifact ->
+internal suspend fun catArtifact(
+    request: ArtifactCatRequest,
+    out: OutputStream,
+    progress: OperationProgress = OperationProgress.None,
+): ArtifactFile {
+    progress.step("Resolving ${request.reference}")
+    return openArtifact(request.reference, request.access).use { artifact ->
         val index = selectFile(artifact, request.file)
-        runInterruptibly { artifact.openBlob(artifact.manifest.layers[index]).use { it.transferTo(out) } }
+        val layer = artifact.manifest.layers[index]
+        progress.transfer("Reading")
+        runInterruptibly { reportingRead(artifact.openBlob(layer), layer, progress, 1).use { it.transferTo(out) } }
         out.flush()
         artifact.files[index]
     }
+}
 
 /** Reads the file of [request], at most [maxBytes] bytes. */
 internal suspend fun readArtifactFile(request: ArtifactCatRequest, maxBytes: Int): ArtifactFileContent {
@@ -278,8 +292,10 @@ private fun Descriptor.toFile(): ArtifactFile =
  * the OCI referrers and cosign `.sig`/`.att` tags of the platform manifest and the index (registry images), and a
  * BuildKit inline cache in the config. Lookups that fail are skipped with a note.
  */
-internal suspend fun listArtifacts(request: ArtifactListRequest): ArtifactListOutput =
-    openImage(request.image, request.platform, request.access).use { image ->
+internal suspend fun listArtifacts(request: ArtifactListRequest, progress: OperationProgress = OperationProgress.None): ArtifactListOutput {
+    progress.step("Resolving ${request.image}")
+    return openImage(request.image, request.platform, request.access).use { image ->
+        progress.step("Looking for artifacts")
         val notes = ArrayList<String>()
         val entries = runInterruptibly {
             buildKitEntries(image, notes) + registryEntries(image, notes) + listOfNotNull(inlineCacheEntry(image))
@@ -293,6 +309,7 @@ internal suspend fun listArtifacts(request: ArtifactListRequest): ArtifactListOu
             notes = notes,
         )
     }
+}
 
 private fun buildKitEntries(image: OpenedImage, notes: MutableList<String>): List<ArtifactEntry> {
     val selected = image.manifestDescriptor.digest.toString()

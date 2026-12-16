@@ -82,7 +82,7 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             insecure = tls.insecure,
             dryRun = dryRun,
         )
-        val result = usageErrors { MutateOperation(layerPreparer).mutate(request) }
+        val result = progressView(silent = isJson).track { usageErrors { MutateOperation(layerPreparer).mutate(request, it) } }
         if (isJson) println(CliJson.encodeToString(MutateOutput.serializer(), result.output)) else println(result.summary)
     }
 }

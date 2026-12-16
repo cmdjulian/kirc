@@ -19,10 +19,10 @@ import de.cmdjulian.kirc.cli.service.diffImages
 
 /**
  * `kirc diff`: compares two images in the types asked for (by default sizes, config and packages) and prints a report,
- * plus the unified diff of each file `-t file=PATH` names; `--json` prints the [DiffReport]. [progressRenderer] creates the progress
- * renderer of the layer reads (replaceable in tests).
+ * plus the unified diff of each file `-t file=PATH` names; `--json` prints the [DiffReport]. [progressView] creates the
+ * progress view, shown when `enabled` (replaceable in tests).
  */
-internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
+internal class DiffCommand(private val progressView: (enabled: Boolean) -> TerminalProgress = { TerminalProgress(enabled = it) }) :
     CoreSuspendingCliktCommand(name = "diff") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
@@ -80,7 +80,7 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         usageErrors { request.validate() }
         val _ = platform.selectedPlatform() // more than one platform fails before any request
         val effectiveQuiet = quiet || global.quiet || effectiveJson
-        val diff = progressRenderer(effectiveQuiet).use { renderer -> usageErrors { diffImages(request, renderer) } }
+        val diff = progressView(progressEnabled(effectiveQuiet)).track { usageErrors { diffImages(request, it) } }
         val report = diff.report.let { report -> report.copy(files = report.files?.sortedBy(sort)) }
         if (effectiveJson) {
             println(CliJson.encodeToString(DiffReport.serializer(), report))

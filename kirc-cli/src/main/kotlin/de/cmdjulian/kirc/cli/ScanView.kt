@@ -124,7 +124,8 @@ private fun findingsTable(report: ScanReport, width: Int): Widget {
     }
     val all = rows.flatMap { it.second }
     val natural = headers.indices.map { i -> maxOf(headers[i].length, all.maxOfOrNull { it[i].length } ?: 0) }
-    val widths = fitColumnWidths(natural, whole, emptySet(), width - TABLE_CELL_PADDING * headers.size)
+    val available = width - TABLE_CELL_PADDING * headers.size
+    val widths = fillWidth(fitColumnWidths(natural, whole, emptySet(), available), available)
     return sectionTable {
         headers.indices.forEach { i ->
             column(i) {

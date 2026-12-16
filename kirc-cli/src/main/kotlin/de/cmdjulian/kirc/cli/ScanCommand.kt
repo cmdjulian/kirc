@@ -79,8 +79,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
         val global = globalConfig()
         val json = jsonOutput || global.json
         if (json && plain) throw UsageError("--json and --plain exclude each other")
-        val spinner = StepSpinner(enabled = !json && !global.quiet && isStderrTerminal())
-        when (val result = spinner.track { usageErrors { scanImage(request, it) } }) {
+        when (val result = progressView(silent = json || plain).track { usageErrors { scanImage(request, it) } }) {
             is ScanResult.Cve -> when {
                 json -> println(CliJson.encodeToString(JsonObject.serializer(), cveJson(result)))
                 plain -> printCve(result)

@@ -21,7 +21,8 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
 
     override suspend fun run() {
         val isJson = json || globalConfig().json
-        val receipt = usageErrors { tagImage(TagRequest(imageRaw, newTagRaw, registryAccess(auth, tls), dryRun)) }
+        val request = TagRequest(imageRaw, newTagRaw, registryAccess(auth, tls), dryRun)
+        val receipt = progressView(silent = isJson).track { usageErrors { tagImage(request, it) } }
         when {
             isJson -> println(CliJson.encodeToString(TagOutput.serializer(), receipt))
             receipt.dryRun -> println("DRY-RUN: would tag ${receipt.source} as ${receipt.destination}")

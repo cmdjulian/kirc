@@ -121,9 +121,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             }
             return
         }
-        val receipt = ProgressRenderer(effectiveQuiet, finalizingLabel = prepared.finalizingLabel).use { renderer ->
-            usageErrors { operation.run(prepared, renderer) }
-        }
+        val receipt = progressView(silent = effectiveQuiet, report = isJson).track { usageErrors { operation.run(prepared, it) } }
         if (isJson) {
             println(CliJson.encodeToString(CopyOutput.serializer(), receipt))
         }

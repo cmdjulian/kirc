@@ -66,8 +66,8 @@ internal data class MutateResult(val output: MutateOutput, val summary: String)
 
 /** Mutates images; [layerPreparer] prepares an appended layer file, see [prepareAppendedLayer]; tests replace it. */
 internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLayer = ::prepareAppendedLayer) {
-    /** Mutates the image of [request]. */
-    suspend fun mutate(request: MutateRequest): MutateResult {
+    /** Mutates the image of [request], reporting its steps to [progress]. */
+    suspend fun mutate(request: MutateRequest, progress: OperationProgress = OperationProgress.None): MutateResult {
         val src = parseRef(request.image.removePrefix("docker://"))
         val dest = request.tag?.let { parseRef(it.removePrefix("docker://")) } ?: src
         val selected = request.platform?.let(::parsePlatform)
@@ -87,7 +87,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         val credentials = SourceDestinationAuth(request.auth, request.srcAuth, request.destAuth)
         return registryClient(credentials.source(listOf(src.registry), dest.registry), request.insecure, registries).use { srcClient ->
             registryClient(credentials.destination(dest.registry), request.insecure, registries).use { client ->
-                Mutation(request, srcClient, client, src, dest).run(selected, parsedLabels, parsedAnnotations)
+                Mutation(request, srcClient, client, src, dest, progress).run(selected, parsedLabels, parsedAnnotations)
             }
         }
     }
@@ -103,11 +103,13 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         private val client: SuspendingRegistryClient,
         private val src: ImageReference,
         private val dest: ImageReference,
+        private val progress: OperationProgress,
     ) {
         private var indexSummary: IndexEditSummary = IndexEditSummary()
 
         suspend fun run(selected: Platform?, parsedLabels: Map<String, String>, parsedAnnotations: Map<String, String>): MutateResult {
             if (request.changesIndexOnly()) return runOnIndex()
+            progress.step("Resolving $src")
             val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
             if (resolved.index == null && request.changesIndex()) throw indexRequired()
             copyToDestination(resolved.digest)
@@ -121,6 +123,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             val layers = manifest.layers.toMutableList()
 
             for (layerPath in request.appendLayers) {
+                progress.step("Appending the layer $layerPath")
                 val prepared = prepareInterruptibly(layerPath)
                 try {
                     diffIds += prepared.diffId
@@ -142,6 +145,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 diffIds = diffIds.takeIf { request.appendLayers.isNotEmpty() },
                 stripInlineCache = request.stripInlineCache,
             )
+            progress.step("Pushing the mutated image to $dest")
             val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(edit.apply(resolved.config.text())))
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
@@ -157,15 +161,24 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
 
         private suspend fun copyToDestination(digest: Digest) {
             if (src.repositoryRef != dest.repositoryRef) {
-                srcClient.images().copy(src.withDigest(digest), dest.repositoryRef.withDigest(digest), destinationClient = client)
+                progress.transfer("Copying", finalizing = "writing manifest...")
+                val result = srcClient.images().copy(
+                    src.withDigest(digest),
+                    dest.repositoryRef.withDigest(digest),
+                    destinationClient = client,
+                    progress = progress::onEvent,
+                )
+                progress.finish("copied", result)
             }
         }
 
         /** Only index changes: the platform images stay as they are, the index loses entries. */
         private suspend fun runOnIndex(): MutateResult {
+            progress.step("Resolving $src")
             val root = srcClient.manifest(src)
             val index = root.parsed as? ImageIndex ?: throw indexRequired()
             copyToDestination(root.digest)
+            progress.step("Pushing the edited index to $dest")
             val newIndex = editIndex(index)
             val bytes = newIndex.encode()
             val target = pushTarget(dest, bytes)

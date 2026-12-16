@@ -59,7 +59,8 @@ internal data class ArtifactCacheOutput(
 )
 
 /** Reads the cache of [request]; an image without an inline cache or another artifact fails with a hint. */
-internal suspend fun readCache(request: ArtifactCacheRequest): ArtifactCacheOutput {
+internal suspend fun readCache(request: ArtifactCacheRequest, progress: OperationProgress = OperationProgress.None): ArtifactCacheOutput {
+    progress.step("Reading the cache of ${request.reference}")
     // the Docker daemon holds images only; skip the cache probe there, it would export the image twice
     val daemon = parseImageLocation(request.reference) is ImageLocation.DockerDaemonLoc
     val registryCache = if (daemon) {
