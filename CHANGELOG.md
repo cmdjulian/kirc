@@ -8,6 +8,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `kirc analyze packages` (and so `diff` packages, `scan` of a generated SBOM and the MCP tools) detects Java runtimes
+  copied into an image (Temurin's `/opt/java/openjdk`, Corretto, Zulu, Liberica, Microsoft, SapMachine, Red Hat,
+  Oracle, GraalVM, distroless `/usr/lib/jvm/...`) from their `release` file: a package of type `jdk` named `openjdk`
+  with the runtime version (`21.0.4+7`), the vendor, JDK or JRE (`IMAGE_TYPE`, else `bin/javac`), the location, the
+  purl `pkg:generic/openjdk@21.0.4%2B7` and the CPEs NVD files Java vulnerabilities under (`oracle:openjdk` and
+  `oracle:jdk`/`oracle:jre`, plus `redhat:build_of_openjdk` and `amazon:corretto` for those builds). Runtimes an
+  apk, dpkg or rpm package installed are not reported twice; a runtime without a `release` file is named in a note.
+  CycloneDX output carries the runtime as a `platform` component with `cpe` and `supplier`; `--json` lists the CPEs.
+  Attached SBOMs name runtimes by CPE or as `openjdk`/`jdk`/`jre`, which `scan` reads the same way
+- `kirc scan` asks the NVD CVE API 2.0 about the packages with a CPE that OSV does not track (Java runtimes): one
+  query per CPE product, the CVEs' CPE match ranges evaluated against the package version (Java versions compare as
+  feature.interim.update.patch, the build ignored; an exact Oracle version is the last affected release of its feature
+  release), severity and score from CVSS v3.1, v4.0 or v2, the fixed version from the range's end. `--source
+  osv|nvd|all` (default all) picks the databases; findings carry their `source` in `--json`, the MCP tool and the
+  tables, severity counts, `--severity`, `--fixable`, `--package` and `--fail-on` cover both, and `--cve` finds
+  NVD-only CVEs. `NVD_API_KEY` raises NVD's rate limit (5 requests per 30 seconds without it); kirc keeps below it,
+  backs off on HTTP 403/429/503 and then leaves a note instead of failing the scan. NVD answers are cached for 24 hours
+  under `$XDG_CACHE_HOME/kirc/nvd` (`~/.cache/kirc/nvd`); `KIRC_NVD_URL` points at another endpoint. The MCP `scan`
+  tool takes `source` and returns it per finding
 - `kirc skill install` installs the kirc agent skill (`SKILL.md`, built into the binary and stamped with its version)
   for the coding agents it detects: Claude Code, OpenAI Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and the
   shared `.agents/skills`. It asks which agents, user or project scope, and whether to symlink each agent to one shared

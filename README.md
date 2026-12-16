@@ -60,7 +60,7 @@ kirc analyze file alpine:3.21 /etc/os-release           # one file, read top-dow
 kirc artifact list ghcr.io/org/app:1.0                   # what is attached: attestations, referrers, signatures, cache
 kirc artifact cache ghcr.io/org/app:buildcache           # a BuildKit cache: records, layers, size (also inline caches)
 kirc artifact sbom alpine:3.21                           # the SBOM attached to the image (BuildKit, referrers, cosign)
-kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV; --cve CVE-2024-... for one
+kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV (+ NVD for JDKs); --cve for one
 kirc artifact provenance ghcr.io/org/app:1.0             # SLSA provenance: builder, source, base images and if current
 kirc verify ghcr.io/org/app:1.0                          # cosign signatures, keyless (Fulcio/Rekor) or --key
 ```
@@ -95,7 +95,7 @@ kirc verify ghcr.io/org/app:1.0                          # cosign signatures, ke
 | **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
 | **`oras`** | OCI 1.1 artifacts and referrers (`kirc artifact push|pull|list|show|cat|rm`), shown in `kirc inspect` with SBOM/provenance summaries |
 | **`container-diff`** | `kirc diff` (size, metadata, history, layers, packages and file changes of two images, or the unified diff of one file; a report or `--json`) and `kirc analyze` (the packages and files of one image) |
-| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV) and `kirc artifact provenance` (SLSA) |
+| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java archives and runtimes, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV, and NVD for Java runtimes) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
 Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
