@@ -22,6 +22,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A tiny in-memory plain-HTTP registry on [host]: manifests, blobs and chunked uploads, enough for `kirc mutate`,
@@ -39,6 +40,10 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
     private val manifests = ConcurrentHashMap<String, Pair<String, ByteArray>>()
     private val blobs = ConcurrentHashMap<String, ByteArray>()
     private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
+    private val blobGets = AtomicInteger()
+
+    /** How many blob downloads (GET) the registry served. */
+    val blobReads: Int get() = blobGets.get()
 
     /** Every `Authorization` header received, in order. */
     val authorizations: MutableList<String> = CopyOnWriteArrayList()
@@ -92,6 +97,12 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
 
     fun blob(repository: String, digest: Digest): ByteArray? = blobs["$repository/$digest"]
 
+    /** Stores blob [bytes] in [repository] and returns its descriptor of [mediaType] with [annotations]. */
+    fun putBlob(repository: String, mediaType: String, bytes: ByteArray, annotations: Map<String, String> = emptyMap()): Descriptor {
+        blobs["$repository/${Digest.of(bytes)}"] = bytes
+        return Descriptor(mediaType, Digest.of(bytes), bytes.size.toLong(), annotations = annotations)
+    }
+
     fun putManifest(repository: String, reference: String, mediaType: String, bytes: ByteArray) {
         manifests["$repository/${Digest.of(bytes)}"] = mediaType to bytes
         manifests["$repository/$reference"] = mediaType to bytes
@@ -130,6 +141,23 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
         val query = exchange.requestURI.rawQuery.orEmpty().split('&').filter { '=' in it }
             .associate { it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), Charsets.UTF_8) }
         when {
+            path == "/v2/_catalog" -> {
+                val repositories = manifests.keys.map { it.substringBeforeLast('/') }.distinct().sorted()
+                val body = repositories.joinToString(",", """{"repositories":[""", "]}") { "\"$it\"" }
+                exchange.send(200, body.encodeToByteArray(), mapOf("Content-Type" to "application/json"))
+            }
+
+            path.endsWith("/tags/list") -> {
+                val repository = path.substring(4, path.length - "/tags/list".length)
+                val tags = manifests.keys.filter { it.substringBeforeLast('/') == repository }
+                    .map { it.substringAfterLast('/') }
+                    .filterNot { it.startsWith("sha256:") }
+                    .sorted()
+                if (tags.isEmpty()) return exchange.send(404)
+                val body = tags.joinToString(",", """{"name":"$repository","tags":[""", "]}") { "\"$it\"" }
+                exchange.send(200, body.encodeToByteArray(), mapOf("Content-Type" to "application/json"))
+            }
+
             "/manifests/" in path -> {
                 val repository = path.substring(4, path.indexOf("/manifests/"))
                 val reference = path.substringAfter("/manifests/")
@@ -137,6 +165,12 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
                     val bytes = exchange.requestBody.readAllBytes()
                     putManifest(repository, reference, exchange.requestHeaders.getFirst("Content-Type"), bytes)
                     return exchange.send(201, headers = mapOf("Docker-Content-Digest" to Digest.of(bytes).toString()))
+                }
+                if (method == "DELETE") {
+                    val (_, bytes) = manifest(repository, reference) ?: return exchange.send(404)
+                    val digest = Digest.of(bytes)
+                    manifests.entries.removeIf { (key, value) -> key.startsWith("$repository/") && Digest.of(value.second) == digest }
+                    return exchange.send(202)
                 }
                 val (mediaType, bytes) = manifest(repository, reference) ?: return exchange.send(404)
                 val headers = mapOf("Content-Type" to mediaType, "Docker-Content-Digest" to Digest.of(bytes).toString())
@@ -165,6 +199,7 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
             }
 
             "/blobs/" in path -> {
+                if (method == "GET") blobGets.incrementAndGet()
                 val repository = path.substring(4, path.indexOf("/blobs/"))
                 val bytes = blobs["$repository/${path.substringAfter("/blobs/")}"] ?: return exchange.send(404)
                 exchange.send(200, bytes.takeIf { method != "HEAD" }, mapOf("Content-Type" to "application/octet-stream"), bytes.size)

@@ -68,6 +68,33 @@ internal sealed interface DiveKey {
     data class Text(val text: String) : DiveKey
 }
 
+/**
+ * A screen of the interactive explorer (`dive`, `diff`): it draws whole frames and handles keys, while [DiveTui] owns
+ * the terminal, the raw mode and the key loop.
+ */
+internal interface TuiView {
+    /** The frame for a terminal of [width] x [height], cursor positioning included. */
+    fun render(width: Int, height: Int, terminal: Terminal): String
+
+    /** Handles [key] on a terminal of [width] x [height]; `false` quits. */
+    fun handleKey(key: DiveKey, width: Int, height: Int): Boolean
+}
+
+/** The dive explorer of [state] as a [TuiView]. */
+internal class DiveView(val state: DiveState) : TuiView {
+    override fun render(width: Int, height: Int, terminal: Terminal): String {
+        val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
+        state.layerScroll = adjustScroll(state.selectedLayerIndex, state.layerScroll, layersPageSize, state.analysis.layers.size)
+        state.fileScroll = adjustScroll(state.selectedFileIndex, state.fileScroll, filesPageSize, state.visibleRows().size)
+        return renderFrame(state, width, height, terminal)
+    }
+
+    override fun handleKey(key: DiveKey, width: Int, height: Int): Boolean {
+        val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
+        return state.handleKey(key, filesPageSize, layersPageSize)
+    }
+}
+
 internal data class VisibleTreeRow(val node: TreeNode, val treePrefix: String, val isExpanded: Boolean)
 
 internal class DiveState(val analysis: DiveAnalysis) {
@@ -423,7 +450,7 @@ internal class DiveState(val analysis: DiveAnalysis) {
     }
 }
 
-private fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int, totalItems: Int = Int.MAX_VALUE): Int {
+internal fun adjustScroll(selected: Int, currentScroll: Int, pageSize: Int, totalItems: Int = Int.MAX_VALUE): Int {
     val size = pageSize.coerceAtLeast(1)
     val maxScroll = (totalItems - size).coerceAtLeast(0)
     val clamped = currentScroll.coerceIn(0, maxScroll)
@@ -766,15 +793,21 @@ internal object DiveTui {
      * Keys come from stdin through Mordant's raw mode ([MordantKeySource]); only when stdin is not the terminal (an
      * archive piped in) does it fall back to `stty` on `/dev/tty` ([SttyKeySource]).
      */
-    suspend fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
-        requireStdoutTerminal(stdoutIsTerminal)
+    suspend fun run(analysis: DiveAnalysis, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) =
+        runView(DiveView(DiveState(analysis)), "dive", "--ci or --json", stdoutIsTerminal)
+
+    /**
+     * Runs [view] until the user quits, like [run] does for dive. [command] and [alternatives] name the command and its
+     * non-interactive options in the error when there is no terminal.
+     */
+    suspend fun runView(view: TuiView, command: String, alternatives: String, stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+        requireStdoutTerminal(stdoutIsTerminal, command, alternatives)
         val terminal = Terminal()
-        val state = DiveState(analysis)
         val out = System.out
 
         val keys = openKeySource(terminal)
             ?: throw CliExecutionError(
-                "interactive 'kirc dive' needs a terminal on stdin, or 'stty' when stdin is redirected (use --ci or --json)",
+                "interactive 'kirc $command' needs a terminal on stdin, or 'stty' when stdin is redirected (use $alternatives)",
                 statusCode = 2,
             )
         val screen = DiveScreen(out, keys)
@@ -783,7 +816,7 @@ internal object DiveTui {
 
         try {
             screen.enter()
-            explore(state, keys, screen, terminal)
+            explore(view, keys, screen, terminal)
         } finally {
             val _ = runCatching { Runtime.getRuntime().removeShutdownHook(restoreHook) }
             screen.restore()
@@ -830,7 +863,11 @@ internal object DiveTui {
      * was restored by a shutdown. A cancel of the command (Ctrl+C, SIGTERM, see [cancelOnShutdown]) ends it at the
      * next poll with a `CancellationException`, so the process does not wait out the shutdown grace period.
      */
-    internal suspend fun explore(state: DiveState, keys: KeySource, screen: DiveScreen, terminal: Terminal) {
+    internal suspend fun explore(state: DiveState, keys: KeySource, screen: DiveScreen, terminal: Terminal) =
+        explore(DiveView(state), keys, screen, terminal)
+
+    /** Renders [view] on [screen] and handles the keys from [keys], see the overload for a [DiveState]. */
+    internal suspend fun explore(view: TuiView, keys: KeySource, screen: DiveScreen, terminal: Terminal) {
         var lastWidth = -1
         var lastHeight = -1
         var needsRender = true
@@ -845,24 +882,10 @@ internal object DiveTui {
                 needsRender = true
             }
 
-            val (layersPageSize, filesPageSize) = computePageSizes(width, height, state.analysis.layers.size)
             if (needsRender) {
-                state.layerScroll = adjustScroll(
-                    state.selectedLayerIndex,
-                    state.layerScroll,
-                    layersPageSize,
-                    state.analysis.layers.size,
-                )
-                state.fileScroll = adjustScroll(
-                    state.selectedFileIndex,
-                    state.fileScroll,
-                    filesPageSize,
-                    state.visibleRows().size,
-                )
-
                 val frame = buildString {
                     if (resized) append("\u001B[2J")
-                    append(renderFrame(state, width, height, terminal))
+                    append(view.render(width, height, terminal))
                 }
                 screen.draw(frame)
                 needsRender = false
@@ -874,7 +897,7 @@ internal object DiveTui {
                 Polled.Eof -> break
 
                 is Polled.Key -> {
-                    if (!state.handleKey(polled.key, filesPageSize, layersPageSize)) break
+                    if (!view.handleKey(polled.key, width, height)) break
                     needsRender = true
                 }
             }
@@ -895,10 +918,14 @@ internal object DiveTui {
      * Throws a [CliExecutionError] (exit code 2) unless [stdoutIsTerminal]: the explorer draws its frames on stdout.
      * `kirc dive` checks this before it loads the image, so `kirc dive img > out.txt` fails at once.
      */
-    fun requireStdoutTerminal(stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal) {
+    fun requireStdoutTerminal(
+        stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal,
+        command: String = "dive",
+        alternatives: String = "--ci or --json",
+    ) {
         if (!stdoutIsTerminal()) {
             throw CliExecutionError(
-                "interactive 'kirc dive' needs a terminal, but stdout is not a terminal (use --ci or --json when redirecting output)",
+                "interactive 'kirc $command' needs a terminal, but stdout is not a terminal (use $alternatives when redirecting output)",
                 statusCode = 2,
             )
         }
@@ -939,7 +966,7 @@ internal object DiveTui {
     private const val FALLBACK_HEIGHT = 24
 }
 
-private const val STACKED_LAYOUT_THRESHOLD = 110
+internal const val STACKED_LAYOUT_THRESHOLD = 110
 
 private fun computePageSizes(width: Int, height: Int, layerCount: Int = Int.MAX_VALUE): Pair<Int, Int> {
     val w = width.coerceAtLeast(50)
@@ -1170,6 +1197,13 @@ private fun buildLayerDetailsLines(state: DiveState, width: Int, terminal: Termi
     val list = ArrayList<String>()
     list += kvLine("Digest:", layer.digest, width, terminal)
     list += kvLine("Size:", "${ProgressRenderer.formatBytes(layer.sizeBytes)} (${layer.sizeBytes} bytes)", width, terminal)
+    list +=
+        kvLine(
+            "Compressed:",
+            "${ProgressRenderer.formatBytes(layer.compressedSizeBytes)} (${layer.compressedSizeBytes} bytes)",
+            width,
+            terminal,
+        )
     list += kvLine(
         "Changes:",
         "+${layer.addedCount} added, ~${layer.modifiedCount} modified, -${layer.removedCount} removed",
@@ -1504,6 +1538,11 @@ private fun renderHelpPopup(width: Int, height: Int, terminal: Terminal): String
         "d" to "Toggle full Details (narrow mode)",
         "?  |  q / Ctrl+C" to "Toggle help  |  Quit",
     )
+    return renderKeyPopup(entries, width, height, terminal)
+}
+
+/** A centered box listing the key bindings [entries] (keys, description), drawn over a frame of [width] x [height]. */
+internal fun renderKeyPopup(entries: List<Pair<String, String>>, width: Int, height: Int, terminal: Terminal): String {
     val boxWidth = (entries.maxOf { it.first.length + it.second.length + 7 }).coerceAtMost(width - 4).coerceAtLeast(36)
     val boxHeight = (entries.size + 4).coerceAtMost(height - 2)
     val startCol = ((width - boxWidth) / 2 + 1).coerceAtLeast(1)
@@ -1549,7 +1588,7 @@ private fun renderHelpPopup(width: Int, height: Int, terminal: Terminal): String
     return sb.toString()
 }
 
-private fun paneTitle(title: String, active: Boolean, width: Int, terminal: Terminal): String {
+internal fun paneTitle(title: String, active: Boolean, width: Int, terminal: Terminal): String {
     val dot = if (active) "● " else "  "
     val label = "$dot$title "
     val truncated = if (label.length >= width - 2) label.take((width - 2).coerceAtLeast(0)) else label
@@ -1558,7 +1597,7 @@ private fun paneTitle(title: String, active: Boolean, width: Int, terminal: Term
     return if (active) style(cyan + bold, bar, terminal) else style(gray, bar, terminal)
 }
 
-private fun kvLine(key: String, value: String, width: Int, terminal: Terminal): String {
+internal fun kvLine(key: String, value: String, width: Int, terminal: Terminal): String {
     val k = "$key "
     val vWidth = (width - k.length).coerceAtLeast(1)
     val v = truncatePlain(value, vWidth)
@@ -1566,10 +1605,10 @@ private fun kvLine(key: String, value: String, width: Int, terminal: Terminal): 
     return "${style(gray, k, terminal)}$v${" ".repeat(pad)}"
 }
 
-private fun style(terminal: Terminal, text: String, textStyle: (String) -> String): String =
+internal fun style(terminal: Terminal, text: String, textStyle: (String) -> String): String =
     if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
 
-private fun style(textStyle: TextStyle, text: String, terminal: Terminal): String =
+internal fun style(textStyle: TextStyle, text: String, terminal: Terminal): String =
     if (terminal.terminalInfo.ansiLevel == AnsiLevel.NONE) text else textStyle(text)
 
 private fun commandText(layer: AnalyzedLayer): String = sanitizeForTerminal(layer.command, whitespaceAsSpace = true)
@@ -1577,18 +1616,18 @@ private fun commandText(layer: AnalyzedLayer): String = sanitizeForTerminal(laye
 private fun platformText(analysis: DiveAnalysis): String =
     sanitizeForTerminal(platformText(analysis.os, analysis.architecture, analysis.variant))
 
-private fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
+internal fun padTruncate(text: String, width: Int): String = if (text.length >= width) text.take(width) else text.padEnd(width)
 
-private fun padAnsi(styledText: String, visibleLen: Int, width: Int): String =
+internal fun padAnsi(styledText: String, visibleLen: Int, width: Int): String =
     if (visibleLen >= width) styledText else styledText + " ".repeat(width - visibleLen)
 
-private fun truncatePlain(text: String, maxWidth: Int): String {
+internal fun truncatePlain(text: String, maxWidth: Int): String {
     if (maxWidth <= 0) return ""
     if (text.length <= maxWidth) return text
     return if (maxWidth <= 1) text.take(maxWidth) else text.take(maxWidth - 1) + "…"
 }
 
-private fun wrapText(text: String, width: Int): List<String> {
+internal fun wrapText(text: String, width: Int): List<String> {
     if (width <= 0) return listOf(text)
     if (text.length <= width) return listOf(text)
     val result = ArrayList<String>()

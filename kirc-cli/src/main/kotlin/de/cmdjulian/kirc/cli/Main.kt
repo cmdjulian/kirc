@@ -3,17 +3,14 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.UsageError
-import de.cmdjulian.kirc.DeniedException
-import de.cmdjulian.kirc.KircException
-import de.cmdjulian.kirc.NotFoundException
-import de.cmdjulian.kirc.UnauthorizedException
+import de.cmdjulian.kirc.cli.service.INTERRUPTED_STATUS
+import de.cmdjulian.kirc.cli.service.OperationFailure
+import de.cmdjulian.kirc.cli.service.describeFailure
+import de.cmdjulian.kirc.cli.service.splitMessageAndHint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import java.io.IOException
 import java.io.PrintStream
-import java.nio.file.AccessDeniedException
-import java.nio.file.NoSuchFileException
 import java.util.Properties
 import kotlin.system.exitProcess
 
@@ -52,34 +49,9 @@ internal suspend fun runCli(args: Array<String>, errOut: PrintStream = System.er
         0
     } catch (e: CliktError) {
         handleCliktError(cli, errOut, jsonMode(), e)
-    } catch (e: UnauthorizedException) {
-        val hint = if (e.message?.contains("registry-1.docker.io") == true) {
-            "authentication required or repository does not exist on docker.io " +
-                "(run 'kirc login', or include the registry host e.g. registry.example.com/repo:tag)"
-        } else {
-            "authentication required or credentials rejected (run 'kirc login <registry>')"
-        }
-        reportExecutionError(cli, errOut, jsonMode(), "unauthorized", e.message ?: "unauthorized", hint, 1)
-    } catch (e: DeniedException) {
-        val hint = "access denied (check repository permissions or run 'kirc login <registry>')"
-        reportExecutionError(cli, errOut, jsonMode(), "denied", e.message ?: "access denied", hint, 1)
-    } catch (e: NotFoundException) {
-        val hint = "image, tag, or manifest does not exist (verify the repository and tag name)"
-        reportExecutionError(cli, errOut, jsonMode(), "not_found", e.message ?: "not found", hint, 1)
-    } catch (e: KircException) {
-        reportExecutionError(cli, errOut, jsonMode(), "registry_error", e.message ?: "registry error", null, 1)
-    } catch (e: NoSuchFileException) {
-        val target = e.file ?: e.message ?: "unknown path"
-        reportExecutionError(cli, errOut, jsonMode(), "file_not_found", "file or directory not found: $target", null, 1)
-    } catch (e: AccessDeniedException) {
-        val target = e.file ?: e.message ?: "unknown path"
-        reportExecutionError(cli, errOut, jsonMode(), "permission_denied", "permission denied: $target", null, 1)
-    } catch (e: IOException) {
-        reportExecutionError(cli, errOut, jsonMode(), "io_error", "I/O error: ${e.message}", null, 1)
-    } catch (e: IllegalArgumentException) {
-        reportExecutionError(cli, errOut, jsonMode(), "usage_error", e.message ?: "invalid argument", null, 2)
-    } catch (_: InterruptedException) {
-        reportExecutionError(cli, errOut, jsonMode(), "interrupted", "interrupted", null, INTERRUPTED_STATUS)
+    } catch (e: Exception) {
+        val failure = describeFailure(e) ?: throw e
+        reportExecutionError(cli, errOut, jsonMode(), failure)
     }
 }
 
@@ -89,9 +61,6 @@ internal fun reportInterrupted(args: Array<String>, errOut: PrintStream) {
         emitJsonError(errOut, CliErrorOutput("interrupted", "interrupted by a shutdown signal", null, INTERRUPTED_STATUS))
     }
 }
-
-/** The exit status reported for an interruption: 128 + SIGINT. A SIGTERM exits the process with 143 instead. */
-private const val INTERRUPTED_STATUS = 130
 
 private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, e: CliktError): Int {
     val code = if (e is UsageError) 2 else e.statusCode
@@ -109,24 +78,17 @@ private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolea
     return code
 }
 
-@Suppress("LongParameterList") // the error's parts and where and how to report it
-private fun reportExecutionError(
-    cli: KircCli,
-    errOut: PrintStream,
-    jsonMode: Boolean,
-    errorType: String,
-    message: String,
-    hint: String?,
-    statusCode: Int,
-): Int {
+/** Reports [failure] as the `--json` error receipt or, without `--json`, as `kirc: <message>` (and its hint). */
+private fun reportExecutionError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, failure: OperationFailure): Int {
     if (jsonMode) {
-        emitJsonError(errOut, CliErrorOutput(errorType, message, hint, statusCode))
+        emitJsonError(errOut, CliErrorOutput(failure.error, failure.message, failure.hint, failure.exitCode))
     } else {
+        val (message, hint) = failure.message to failure.hint
         // messages carry registry, archive and layout text: escape control characters before they reach the terminal
         val text = sanitizeForTerminal(if (hint != null) "$message\nhint: $hint" else message, keepTabs = true, keepNewlines = true)
-        cli.echoFormattedHelp(CliExecutionError(text, statusCode = statusCode))
+        cli.echoFormattedHelp(CliExecutionError(text, statusCode = failure.exitCode))
     }
-    return statusCode
+    return failure.exitCode
 }
 
 private fun emitJsonError(errOut: PrintStream, output: CliErrorOutput) {
@@ -139,16 +101,6 @@ private fun formatUsageError(cli: KircCli, e: UsageError): String {
     val errorMarker = "\nError: "
     val idx = formatted.indexOf(errorMarker)
     return if (idx >= 0) formatted.substring(idx + errorMarker.length).trim() else formatted.trim()
-}
-
-private fun splitMessageAndHint(raw: String): Pair<String, String?> {
-    val marker = "\nhint: "
-    val idx = raw.indexOf(marker)
-    return if (idx >= 0) {
-        raw.substring(0, idx) to raw.substring(idx + marker.length)
-    } else {
-        raw to null
-    }
 }
 
 /** The options of [KircCli] itself; none takes a value, so the first other argument is the subcommand. */
@@ -176,6 +128,8 @@ internal fun isJsonRequested(args: Array<String>, globalConfig: GlobalCliConfig)
 internal fun applySystemPropertyDefaults(properties: Properties) {
     mapOf(
         "org.slf4j.simpleLogger.defaultLogLevel" to "warn",
+        // kotlin-logging prints "kotlin-logging: initializing..." to stdout on first use; stdout is for results only
+        "kotlin-logging.logStartupMessage" to "false",
         "org.slf4j.simpleLogger.showThreadName" to "false",
         "jdk.httpclient.bufsize" to "65536",
     ).forEach { [key, value] -> if (properties.getProperty(key) == null) properties.setProperty(key, value) }

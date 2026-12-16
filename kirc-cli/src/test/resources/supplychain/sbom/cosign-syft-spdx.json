@@ -1,0 +1,173 @@
+{
+ "spdxVersion": "SPDX-2.3",
+ "dataLicense": "CC0-1.0",
+ "SPDXID": "SPDXRef-DOCUMENT",
+ "name": "cosign-linux-amd64",
+ "documentNamespace": "https://anchore.com/syft/file/cosign-linux-amd64-2bcdbdfe-cfca-4a70-ad15-dd7fff05c5ba",
+ "creationInfo": {
+  "licenseListVersion": "3.29",
+  "creators": [
+   "Organization: Anchore, Inc",
+   "Tool: syft-1.57.1"
+  ],
+  "created": "2026-11-25T21:51:13Z"
+ },
+ "packages": [
+  {
+   "name": "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go",
+   "SPDXID": "SPDXRef-Package-go-module-buf.build-gen-go-bufbuild-protovalidate-protocolbuffers-go-c684f422b36813e0",
+   "versionInfo": "v1.36.11-20260709200747-435963d16310.1",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "7d787c0ac74da6346bf11e6f15daad2313edfcb9e8d8820995839d6412199f4c"
+    }
+   ],
+   "sourceInfo": "acquired package info from go module information: /cosign-linux-amd64",
+   "licenseConcluded": "Apache-2.0",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:gen:go\\/bufbuild\\/protovalidate\\/protocolbuffers\\/go:v1.36.11-20260709200747-435963d16310.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:golang/buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go@v1.36.11-20260709200747-435963d16310.1"
+    }
+   ]
+  },
+  {
+   "name": "cloud.google.com/go/auth",
+   "SPDXID": "SPDXRef-Package-go-module-cloud.google.com-go-auth-669ccce3e5c7255b",
+   "versionInfo": "v0.24.1",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "35399dda225be03b0621abf42a2a8531823cf2732c840db09c53016ad466a02b"
+    }
+   ],
+   "sourceInfo": "acquired package info from go module information: /cosign-linux-amd64",
+   "licenseConcluded": "Apache-2.0",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:go:auth:v0.24.1:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:golang/cloud.google.com/go/auth@v0.24.1"
+    }
+   ]
+  },
+  {
+   "name": "cloud.google.com/go/auth/oauth2adapt",
+   "SPDXID": "SPDXRef-Package-go-module-cloud.google.com-go-auth-oauth2adapt-37244c76fe1fda12",
+   "versionInfo": "v0.3.0",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "158f28499a4262850dbfa43154e0ee323433e089523957a242d674f2f2cfcfcf"
+    }
+   ],
+   "sourceInfo": "acquired package info from go module information: /cosign-linux-amd64",
+   "licenseConcluded": "Apache-2.0",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:go:auth\\/oauth2adapt:v0.3.0:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:golang/cloud.google.com/go/auth/oauth2adapt@v0.3.0"
+    }
+   ]
+  },
+  {
+   "name": "github.com/sigstore/cosign/v3",
+   "SPDXID": "SPDXRef-Package-go-module-github.com-sigstore-cosign-v3-4229f5353669eb2a",
+   "versionInfo": "v3.1.6",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "checksums": [
+    {
+     "algorithm": "SHA256",
+     "checksumValue": "f118857dfe89188caca2449c93aa59a3bbaeba262860f66adf509109504e5037"
+    }
+   ],
+   "sourceInfo": "acquired package info from go module information: /cosign-linux-amd64",
+   "licenseConcluded": "Apache-2.0",
+   "licenseDeclared": "NOASSERTION",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:sigstore:cosign\\/v3:v3.1.6:*:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:golang/github.com/sigstore/cosign/v3@v3.1.6"
+    }
+   ]
+  },
+  {
+   "name": "stdlib",
+   "SPDXID": "SPDXRef-Package-go-module-stdlib-e0d0e007e31d2e00",
+   "versionInfo": "go1.27.3",
+   "supplier": "NOASSERTION",
+   "downloadLocation": "NOASSERTION",
+   "filesAnalyzed": false,
+   "sourceInfo": "acquired package info from go module information: /cosign-linux-amd64",
+   "licenseConcluded": "NOASSERTION",
+   "licenseDeclared": "BSD-3-Clause",
+   "copyrightText": "NOASSERTION",
+   "externalRefs": [
+    {
+     "referenceCategory": "SECURITY",
+     "referenceType": "cpe23Type",
+     "referenceLocator": "cpe:2.3:a:golang:go:1.27.3:-:*:*:*:*:*:*"
+    },
+    {
+     "referenceCategory": "PACKAGE-MANAGER",
+     "referenceType": "purl",
+     "referenceLocator": "pkg:golang/stdlib@1.27.3"
+    }
+   ]
+  }
+ ],
+ "relationships": [
+  {
+   "spdxElementId": "SPDXRef-Package-go-module-github.com-spf13-cast-019ca10c4d619346",
+   "relatedSpdxElement": "SPDXRef-Package-go-module-github.com-sigstore-cosign-v3-4229f5353669eb2a",
+   "relationshipType": "DEPENDENCY_OF"
+  },
+  {
+   "spdxElementId": "SPDXRef-Package-go-module-github.com-aws-aws-sdk-go-v2-02ca7c640e144ad4",
+   "relatedSpdxElement": "SPDXRef-Package-go-module-github.com-sigstore-cosign-v3-4229f5353669eb2a",
+   "relationshipType": "DEPENDENCY_OF"
+  }
+ ]
+}

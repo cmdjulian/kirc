@@ -23,7 +23,7 @@ kirc dive postgres:17
 - **One core, four ways to call it:** blocking Kotlin/Java (virtual threads), Kotlin DSL (`kirc-kotlin`), Kotlin coroutines (`kirc-coroutines`), and Project Reactor (`kirc-reactor`).
 - **Built for humans & AI agents:** interactive TUI (`kirc dive`) and rich tables for humans; global `--json` receipts and structured errors, `--dry-run`, `--no-input`, `--quiet`, and an agent skill (`kirc skill install`) for LLMs and CI pipelines.
 - **Bounded memory:** blobs stream through fixed 64 KiB buffers and are never buffered in memory — proven with multi-GiB images on a 48 MiB heap.
-- **GraalVM native-image ready:** zero reflection or reachability metadata needed.
+- **GraalVM native-image ready:** the library modules need zero reflection or reachability metadata.
 - **Small footprint:** JDK `HttpClient`, `kotlinx-serialization`, `commons-compress`, `aircompressor` (pure Java zstd), and `kotlin-logging` over SLF4J.
 
 > Coming from kirc 1.x? See the [migration guide](docs/migration-v1-to-v2.md). For architecture details, see [docs/v2-plan.md](docs/v2-plan.md).
@@ -46,13 +46,23 @@ Full documentation: **[kirc-cli/README.md](kirc-cli/README.md)**.
 
 ```shell
 kirc dive alpine:3.21                                    # interactive layer explorer; --ci fails builds on wasted space
-kirc inspect alpine:3.21                                 # manifest tree, layer waterfall, labels, SBOMs and attestations
+kirc inspect alpine:3.21                                 # manifest tree, layer waterfall, labels, attestation kinds
 kirc ls ghcr.io/org/app --wide                           # tags with sizes, platforms and digests
 kirc copy alpine:3.21 registry.example.com/alpine:3.21   # registry ↔ registry, OCI layout, archive, Docker daemon
 kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress stays on stderr
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core registry.example.com/app:1.0
-kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
+kirc artifact push --subject registry.example.com/app:1.0 registry.example.com/app sbom.json:application/spdx+json
+kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files (a tree, --depth), -t file=PATH
+kirc analyze packages alpine:3.21 openssl               # packages detected from the layers
+kirc analyze files alpine:3.21 /etc                     # files in the layers as a tree (--depth N, --sort size, --layer N)
+kirc analyze file alpine:3.21 /etc/os-release           # one file, read top-down; stops downloading once found
+kirc artifact list ghcr.io/org/app:1.0                   # what is attached: attestations, referrers, signatures, cache
+kirc artifact cache ghcr.io/org/app:buildcache           # a BuildKit cache: records, layers, size (also inline caches)
+kirc artifact sbom alpine:3.21                           # the SBOM attached to the image (BuildKit, referrers, cosign)
+kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV (+ NVD for JDKs); --cve for one
+kirc artifact provenance ghcr.io/org/app:1.0             # SLSA provenance: builder, source, base images and if current
+kirc verify ghcr.io/org/app:1.0                          # cosign signatures, keyless (Fulcio/Rekor) or --key
 ```
 
 <details>
@@ -83,10 +93,12 @@ kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.ex
 | **`skopeo`** | `copy` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:`; `sync` (registry to registry or OCI layouts), `inspect` (registry images and archives), `delete` (registry and Docker daemon), and `login`/`logout`; with Skopeo-compatible `--json` |
 | **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform indexes |
 | **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
-| **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
+| **`oras`** | OCI 1.1 artifacts and referrers (`kirc artifact push|pull|list|show|cat|rm`), shown in `kirc inspect` with SBOM/provenance summaries |
+| **`container-diff`** | `kirc diff` (size, metadata, history, layers, packages and file changes of two images, or the unified diff of one file; a report or `--json`) and `kirc analyze` (the packages and files of one image) |
+| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java archives and runtimes, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV, and NVD for Java runtimes) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`blobs` in the platform cache directory: `~/.cache/kirc`, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows, or `$XDG_CACHE_HOME/kirc`; 10 GiB by default, `KIRC_CACHE_MAX`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc cache ls|prune` manage it, `--no-cache` skips it. The cache is the CLI's disk store behind the library's `BlobCache` extension point (`RegistryClient.builder().blobCache(...)`), which any application can implement.
 
 ### Built for AI Agents & CI Automation
 
@@ -95,6 +107,38 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 - **`--dry-run`** previews mutating or destructive commands (`copy`, `sync`, `tag`, `mutate`, `index create`, `delete`) without touching any registry.
 - **`--no-input`** and **`-q` / `--quiet`** prevent interactive prompts and suppress progress bars, with clean exit codes (`0` ok, `1` error, `2` usage, `130` on `SIGINT`, `143` on `SIGTERM`).
 - **Agent skill**: `kirc skill install` detects your coding agents (Claude Code, Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, `.agents/skills`) and installs the [kirc skill](.agents/skills/kirc/SKILL.md) of this kirc version for them, for your user or one project, as one shared copy with symlinks or as copies. Non-interactive: `kirc skill install --all-detected --yes` (or `--agent claude --scope project --mode copy`); `kirc skill uninstall` removes it again.
+- **MCP server**: `kirc mcp` serves the same operations as tools over the Model Context Protocol, see below.
+
+### Use with AI Agents (MCP)
+
+`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_cache`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`, `artifact_push`, `artifact_rm`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `analyze` with a `file` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
+
+- **`--read-only`** exposes only the tools that never change anything.
+- **Credentials** come from the Docker config and credential helpers, as for every other command (`kirc login` first). There are no login tools, and tools never take passwords.
+- **stdout carries only the protocol**. Logs go to stderr. Archives cannot be read from stdin or written to stdout (`-`) while serving.
+
+```shell
+claude mcp add kirc -- kirc mcp                     # Claude Code
+claude mcp add kirc-ro -- kirc mcp --read-only      # Claude Code, read-only tools only
+```
+
+Claude Desktop (`claude_desktop_config.json`), Cursor (`~/.cursor/mcp.json`) and other clients that use `mcpServers`:
+
+```json
+{
+  "mcpServers": {
+    "kirc": { "command": "kirc", "args": ["mcp"] }
+  }
+}
+```
+
+OpenAI Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.kirc]
+command = "kirc"
+args = ["mcp"]
+```
 
 ### Install
 
@@ -384,6 +428,18 @@ Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans 
 
 For 1:1 OCI Distribution API calls (`ping`, `catalog`, `tags`, `headManifest`, `manifest`, `putManifest`, `deleteManifest`, `blob`, `blobRange`, `mountBlob`, `pushBlob`, `referrers`), call methods directly on `RegistryClient`.
 
+### Blob Cache (`BlobCache`)
+
+kirc keeps no state, but a client can read every blob (layers and configs, never manifests) through a cache the application provides:
+
+```kotlin
+val client = RegistryClient.builder().blobCache(myCache).build() // Kotlin DSL: RegistryClient { blobCache = myCache }
+```
+
+`BlobCache.open(repository, descriptor)` returns the cached content or `null`; `writer(repository, descriptor)` returns a `BlobCache.Writer` that receives a download as it streams in (or `null` to store nothing, e.g. for a read-only cache). Every read of the client goes through it: `blob`, `blobRange`, the configs read while resolving a platform, and the blobs of `pull`, `export`, `copy` (referrers included) and Docker daemon loads. kirc still verifies: a cached blob is checked against its digest like a download (a mismatch fails the read and calls `invalidate`; a config read while resolving a platform is downloaded again instead), and a writer is committed only after the whole blob matched its digest, aborted otherwise, always on the reading thread. Nothing the cache throws fails a read; a closed client and an interrupted thread stop cached reads like downloads.
+
+A hit skips the registry, including its checks that the blob exists in that repository and that the credentials may read it. A cache shared by several users or tenants should therefore key its entries by the repository it is given (or at least the registry). `ProgressEvent.isCached` marks blobs served by the cache. The `kirc` CLI's disk cache (`kirc cache ls`) is such an implementation: a single user's, keyed by digest alone.
+
 ### Image Archives (`ImageArchive`)
 
 ```kotlin
@@ -405,7 +461,7 @@ client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compress
 ## GraalVM, Resource Usage & Error Handling
 
 ### GraalVM Native Image
-kirc requires **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`.
+The kirc library modules require **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`. Only the CLI ships metadata, for the `Companion` serializer lookups of the MCP Kotlin SDK behind `kirc mcp`; the build generates it from the SDK jars (`mcpSerializerMetadata`), so an SDK update cannot miss a class.
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.

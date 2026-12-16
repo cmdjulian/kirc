@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import javax.inject.Inject
 
 // The kirc CLI (Skopeo + crane-style registry tool) on kirc and kirc-coroutines (published API only), compiled with
@@ -61,6 +62,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.commons.compress)
     implementation(libs.aircompressor)
+    implementation(libs.mcp.kotlin.sdk.server)
     // the SLF4J provider for kirc's logging (warnings to stderr, see configureLogging in Main.kt)
     runtimeOnly(libs.slf4j.simple)
 }
@@ -116,6 +118,57 @@ val skillFile = rootProject.layout.projectDirectory.file(".agents/skills/kirc/SK
 tasks.named<ProcessResources>("processResources") {
     from(skillFile) { into("de/cmdjulian/kirc/cli/skill") }
 }
+
+// The MCP Kotlin SDK serializes some protocol types through KClass.serializerOrNull(), a reflective lookup of the
+// type's `Companion.serializer()` that native-image cannot see. Instead of a hand-kept list, this task generates the
+// reachability metadata from the SDK jars: every `X$Companion` class whose bytecode declares a
+// `serializer(): KSerializer` method gets its `Companion` field and that method registered. A new or renamed type in an
+// SDK update is picked up by the next build.
+@CacheableTask
+abstract class McpSerializerMetadata : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val sdkJars: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val descriptor = "()Lkotlinx/serialization/KSerializer;".encodeToByteArray()
+        val types = sortedSetOf<String>()
+        sdkJars.files.filter { it.name.endsWith(".jar") }.forEach { jar ->
+            ZipFile(jar).use { zip ->
+                zip.entries().asSequence()
+                    .filter { it.name.startsWith("io/modelcontextprotocol/") && it.name.endsWith("\$Companion.class") }
+                    .filter { entry -> zip.getInputStream(entry).use { it.readBytes() }.containsBytes(descriptor) }
+                    .forEach { types += it.name.removeSuffix("\$Companion.class").replace('/', '.') }
+            }
+        }
+        check(types.isNotEmpty()) { "no serializable types found in the MCP SDK jars ${sdkJars.files}" }
+        val entries = types.joinToString(",\n") { type ->
+            "    {\"type\": \"$type\", \"fields\": [{\"name\": \"Companion\"}]},\n" +
+                "    {\"type\": \"$type\$Companion\", \"methods\": [{\"name\": \"serializer\", \"parameterTypes\": []}]}"
+        }
+        val file = outputDir.file("META-INF/native-image/de.cmdjulian/kirc-cli-mcp/reachability-metadata.json").get().asFile
+        file.parentFile.mkdirs()
+        file.writeText("{\n  \"reflection\": [\n$entries\n  ]\n}\n")
+    }
+
+    private fun ByteArray.containsBytes(needle: ByteArray): Boolean = (0..size - needle.size).any { start -> needle.indices.all { this[start + it] == needle[it] } }
+}
+
+val mcpSerializerMetadata = tasks.register<McpSerializerMetadata>("mcpSerializerMetadata") {
+    sdkJars.from(
+        configurations.runtimeClasspath.map { classpath ->
+            classpath.incoming.artifactView {
+                componentFilter { it is ModuleComponentIdentifier && it.group == "io.modelcontextprotocol" }
+            }.files
+        },
+    )
+    outputDir = layout.buildDirectory.dir("generated/mcp-native-metadata")
+}
+sourceSets.main { resources.srcDir(mcpSerializerMetadata.flatMap { it.outputDir }) }
 
 val gitDescribe = providers.exec {
     commandLine("git", "describe", "--tags", "--always")
@@ -239,4 +292,6 @@ tasks.test {
     inputs.file(skillFile).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("skillFile")
     systemProperty("kirc.skillFile", skillFile.asFile.relativeTo(projectDir).path)
     systemProperty("kirc.skillLink", rootProject.file("docs/SKILL.md").relativeTo(projectDir).path)
+    // commands read registry blobs through the blob cache (and scans the NVD cache): never the user's ~/.cache
+    environment("XDG_CACHE_HOME", layout.buildDirectory.dir("test-cache").get().asFile.absolutePath)
 }

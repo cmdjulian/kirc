@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.image
 
+import de.cmdjulian.kirc.client.isFromCache
 import de.cmdjulian.kirc.model.Descriptor
 import java.io.FilterInputStream
 import java.io.InputStream
@@ -19,27 +20,36 @@ internal class BlobProgress(
     @Volatile
     private var reported = 0L
 
+    /** Whether the stream last tracked was served by the client's blob cache. */
+    @Volatile
+    private var cached = false
+
     /** Reports that this blob is queued for transfer. */
     fun queued() = listener.onProgress(ProgressEvent(ProgressEvent.Kind.QUEUED, descriptor, 0, totalBlobs))
 
     /**
      * Wraps [input], which starts at byte [offset] of the blob: its first read sends [ProgressEvent.Kind.STARTED],
-     * then reads send [ProgressEvent.Kind.PROGRESS].
+     * then reads send [ProgressEvent.Kind.PROGRESS]. A stream of the blob cache marks the events as cached.
      */
-    fun track(input: InputStream, offset: Long = 0): InputStream = Tracking(input, offset)
+    fun track(input: InputStream, offset: Long = 0): InputStream {
+        cached = input.isFromCache()
+        return Tracking(input, offset)
+    }
 
-    fun finished(kind: ProgressEvent.Kind) =
-        listener.onProgress(ProgressEvent(kind, descriptor, if (kind == ProgressEvent.Kind.COMPLETED) descriptor.size else 0, totalBlobs))
+    fun finished(kind: ProgressEvent.Kind) {
+        val completed = kind == ProgressEvent.Kind.COMPLETED
+        listener.onProgress(ProgressEvent(kind, descriptor, if (completed) descriptor.size else 0, totalBlobs, completed && cached))
+    }
 
     private fun advanced(position: Long) {
         if (!started) {
             started = true
-            listener.onProgress(ProgressEvent(ProgressEvent.Kind.STARTED, descriptor, 0, totalBlobs))
+            listener.onProgress(ProgressEvent(ProgressEvent.Kind.STARTED, descriptor, 0, totalBlobs, cached))
         }
         val last = reported
         if (position >= last + ProgressEvent.PROGRESS_STEP || (position >= descriptor.size && position > last)) {
             reported = position
-            listener.onProgress(ProgressEvent(ProgressEvent.Kind.PROGRESS, descriptor, position, totalBlobs))
+            listener.onProgress(ProgressEvent(ProgressEvent.Kind.PROGRESS, descriptor, position, totalBlobs, cached))
         }
     }
 

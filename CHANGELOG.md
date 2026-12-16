@@ -8,17 +8,178 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `BlobCache`, an extension point of the core client for caching blob contents: `RegistryClient.Builder.blobCache`
+  (and `blobCache = …` in the Kotlin DSL) sets one, and every blob the client reads goes through it: `blob`,
+  `blobRange`, the configs read while resolving a platform, and the blobs of pulls, exports, copies (referrers
+  included) and Docker daemon loads from a registry. A hit (`open`) is read instead of downloaded and verified like a
+  download, a mismatch fails that read and is reported to `invalidate`; a download is handed to a `BlobCache.Writer` as
+  it streams in and committed only after the whole blob matched its digest (aborted on a partial read, a mismatch, an
+  error or a cancellation; a `null` writer stores nothing). Nothing the cache throws fails a read, manifests are never
+  cached, and kirc ships no implementation. Every method gets the repository the blob is read from
+  (`open(repository, descriptor)`, `writer(repository, descriptor)`, `invalidate(repository, descriptor)`): a hit
+  skips the registry's existence and authorization checks, so a cache shared by several users or tenants keys its
+  entries by repository. A closed client throws `IllegalStateException` for cached blobs too, and a cached read stops
+  with `InterruptedException` when its thread is interrupted; a writer is committed or aborted on the reading thread,
+  never on a thread that closes the stream. A corrupt cached config read while resolving a platform is invalidated
+  and downloaded again; a streamed read fails. `ProgressEvent.isCached` marks the events of a blob served by the
+  cache. New `RegistryClient.blob(repository, descriptor)` and `blob(repository, descriptor, listener)` open a blob
+  bounded by the descriptor's size (the listener variant reports its read like a transfer does), and
+  `blobRange(repository, descriptor, offset, length)` reads a range of a blob whose size is known (a cached content of
+  another size is a miss)
+- A local blob cache for the CLI: the layers and configs kirc reads from registries are kept in
+  `blobs` of the platform cache directory (`$XDG_CACHE_HOME/kirc` when set, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there instead of downloaded again, by `analyze`,
+  `diff`, `dive`, `scan`, `inspect`, `ls`, `verify`, `artifact sbom`/`provenance`/`list`/`show`/`cache`/`cat`/`pull`,
+  the MCP tools, `copy`/`sync` from a registry (referrers included) and the sources of `mutate` and `index create`;
+  configs read while resolving a platform too. It is the disk store
+  behind the library's `BlobCache`: a blob is written
+  to a temporary file while it streams, checked against its SHA-256 and moved into place atomically, so a partial
+  read or a mismatch never lands in the cache and several kirc processes can share it; manifests always come from the
+  registry and local sources are never cached. `copy` and `sync` always read the cache and add to it for a local
+  destination (archive, `oci:`, `dir:`, `docker-daemon:`), registry to registry only with `--cache`; `mutate` and
+  `index create` only read it. The cache keeps
+  at most 10 GiB, the least recently used blobs evicted first (its size is scanned once per process and kept as a
+  running total, so adding a blob costs no directory scan until the cache is full); `KIRC_CACHE_MAX` sets another
+  limit (`500M`, `20G`, `0` adds nothing; `diff` then keeps the layers it reads twice in its own temporary directory,
+  so no layer is downloaded twice). `--no-cache` on every layer-reading command (and `copy`/`sync`/`mutate`/`index create`) neither reads nor adds blobs. New
+  `kirc cache ls` (blobs, size, limit, path) and `kirc cache prune [--all]` (`--json` receipts). A layer read from
+  the cache shows `✔ cached` in the progress bars, and the finished line counts them:
+  `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`. Cache I/O errors never fail a command
+- A registry-less export (`ImageOperations.export` of an `ImageSource`, and `DockerDaemon.load` of one) honours an
+  explicit `TransferOption.parallelism`, prefetching further blobs like a registry export; without it blobs are still
+  read one at a time
+- `kirc analyze packages` (and so `diff` packages, `scan` of a generated SBOM and the MCP tools) detects Java runtimes
+  copied into an image (Temurin's `/opt/java/openjdk`, Corretto, Zulu, Liberica, Microsoft, SapMachine, Red Hat,
+  Oracle, GraalVM, distroless `/usr/lib/jvm/...`) from their `release` file: a package of type `jdk` named `openjdk`
+  with the runtime version (`21.0.4+7`), the vendor, JDK or JRE (`IMAGE_TYPE`, else `bin/javac`), the location, the
+  purl `pkg:generic/openjdk@21.0.4%2B7` and the CPEs NVD files Java vulnerabilities under (`oracle:openjdk` and
+  `oracle:jdk`/`oracle:jre`, plus `redhat:build_of_openjdk` and `amazon:corretto` for those builds). Runtimes an
+  apk, dpkg or rpm package installed are not reported twice; a runtime without a `release` file is named in a note.
+  CycloneDX output carries the runtime as a `platform` component with `cpe` and `supplier`; `--json` lists the CPEs.
+  Attached SBOMs name runtimes by CPE or as `openjdk`/`jdk`/`jre`, which `scan` reads the same way
+- `kirc scan` asks the NVD CVE API 2.0 about the packages with a CPE that OSV does not track (Java runtimes): one
+  query per CPE product, the CVEs' CPE match ranges evaluated against the package version (Java versions compare as
+  feature.interim.update.patch, the build ignored; an exact Oracle version is the last affected release of its feature
+  release), severity and score from CVSS v3.1, v4.0 or v2, the fixed version from the range's end. `--source
+  osv|nvd|all` (default all) picks the databases; findings carry their `source` in `--json`, the MCP tool and the
+  tables, severity counts, `--severity`, `--fixable`, `--package` and `--fail-on` cover both, and `--cve` finds
+  NVD-only CVEs. `NVD_API_KEY` raises NVD's rate limit (5 requests per 30 seconds without it); kirc keeps below it,
+  backs off on HTTP 403/429/503 and then leaves a note instead of failing the scan. NVD answers are cached for 24 hours
+  in `nvd` of the same platform cache directory as the blob cache; `KIRC_NVD_URL` points at another endpoint. The MCP `scan`
+  tool takes `source` and returns it per finding
 - `kirc skill install` installs the kirc agent skill (`SKILL.md`, built into the binary and stamped with its version)
   for the coding agents it detects: Claude Code, OpenAI Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and the
   shared `.agents/skills`. It asks which agents, user or project scope, and whether to symlink each agent to one shared
-  copy in `.agents/skills/kirc` or copy the skill per agent, then shows the plan and asks for confirmation. Without a
+  copy in `.agents/skills/kirc` or copy the skill per agent, in keyboard menus (arrow keys or j/k, space to toggle an
+  agent, `a` for all or none, enter; typed answers where the terminal has no raw mode), then shows the plan and asks
+  for confirmation. Without a
   terminal it takes `--agent <id>` / `--all-detected`, `--scope user|project`, `--mode symlink|copy`, `--yes`,
   `--dry-run` and `--json`. Running it again updates the kirc skill and never touches other skills.
   `kirc skill uninstall` removes the kirc skill entries (never other skills or other files), `kirc skill show`
   prints the skill
 - `.agents/skills/kirc/SKILL.md` is the one copy of the agent skill; `docs/SKILL.md` is a symlink to it
+- `kirc mcp` serves the CLI operations as Model Context Protocol tools over stdio (official MCP Kotlin SDK, works in
+  the native binary): `inspect`, `list`, `dive`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`,
+  `index_create`, with JSON Schemas, read-only/destructive annotations, structured results equal to the `--json`
+  receipts, progress notifications, cancellation and structured error results. `--read-only` exposes only the
+  read-only tools. Credentials come from the Docker config and credential helpers; there are no login tools. stdout
+  carries only JSON-RPC, logs go to stderr. The tools answer compactly: `inspect` returns a summary (platforms,
+  compressed sizes, user, entrypoint, env, labels, base image, attestation kinds; history, tags and size estimates on
+  request), `list` caps the names it returns, `dive` shortens commands and returns the largest wasted paths, and
+  `copy` dry runs report the manifests, blobs and bytes they would move without downloading a blob
+- `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff, as a static report colored with `+`/`−`/`~`
+  markers and tables fitted to the terminal width, or `--json`. `-t/--type` picks `size`, `metadata` (config),
+  `history`, `layers` (shared, only in A or B), `packages` (always detected from the layers) and `files` (added,
+  removed, modified, with size changes), or `all`, one per value and repeatable; the default is size, metadata and
+  packages. `-t file=PATH` (repeatable, combinable with the other types) adds the unified diff of one file. The file
+  changes are drawn as a tree like `analyze files` (`├──`/`└──`, size or `old → new` and delta, `uid:gid`,
+  directories with the totals of their changes): `--sort name|size` orders siblings, `--depth N` caps the levels (the
+  deeper changes summed into the directory at the cap, default all) and `--limit` caps the rows (default 30, 0 = all);
+  `--json` keeps the flat list (directories added or removed as a whole rolled up), each entry with its `owner`. The
+  uncompressed size is the sum of the layer tars: exact when the diff reads the layers anyway (`packages`, `files`),
+  else estimated from a few bytes of each layer blob, a failed range request tried once more; a layer whose size
+  cannot be told is left out and named (`~6.1 MiB (1 layer of A unknown: range request failed)`, JSON
+  `unknownLayersA`/`unknownLayersB`/`unknownReason`). Size, metadata, history and layers read only manifests and
+  configs; packages and files download each layer once, also when both images share it. Also an MCP tool (`diff`),
+  which leaves files out unless asked (`path` narrows them, `depth` caps them)
+- `kirc analyze packages|files|file` shows what is actually in an image's layers (MCP `analyze_packages`,
+  `analyze_files`, `analyze_file`), from registries, layouts, archives and the Docker daemon; each subcommand takes only
+  its own options. `packages IMAGE [NAME]` detects the installed packages (apk, dpkg, rpm sqlite, Java archives, npm,
+  Python, Go build info) with live progress on a terminal, never reading an attached SBOM; NAME filters, `--layer`
+  detects what one layer installed, `--format table` (default) shows counts per ecosystem and a package table,
+  `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. `files IMAGE [PATH]` lists a
+  directory (default /) as a tree with mode, uid:gid and sizes (a directory's size is the total below it), `--depth N`
+  levels deep, or the paths matching a glob, in a table or as plain lines; `--layer N|digest` lists what one layer
+  adds, `--sort name|size` orders them, `--limit` caps them (0 = all, the default). `file IMAGE PATH` prints one file
+  byte for byte, or with `--json` its mode, size, layer and content. Layers are read from the top and only as far as
+  needed, a registry download stops once the file is found; symlinks (also in parent directories) are followed and
+  whiteouts respected
+- `kirc scan` reports the known vulnerabilities of an image's packages (its attached SBOM, else the packages detected
+  from the layers; `--generate` forces the layers) from OSV (severity counts, findings with fixed
+  versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). On a terminal it shows its steps
+  live (resolving, finding or generating the SBOM, querying OSV, fetching details), then a table colored by severity
+  with each finding's summary under it and the ids linked to OSV; `--cve` links the advisories (OSV, GitHub, NVD);
+  `--plain` prints plain lines. MCP `scan`
+- `kirc artifact` reads what is attached to an image and any other OCI artifact, without pulling it:
+  `artifact list IMAGE` lists BuildKit attestations, OCI referrers (also through the `sha256-<digest>` tag scheme of
+  registries without the referrers API), cosign `.sig`/`.att` tags and a BuildKit inline cache, each with its kind,
+  type, place, size and reference; `artifact show REFERENCE` names an artifact's kind (SBOM, provenance, signature,
+  BuildKit cache, Helm chart, Docker Compose project, Docker model, WebAssembly module or generic), its files, config
+  fields, annotations and subject; `artifact cat REFERENCE [FILE]` prints one file (by title, position or digest
+  prefix), `artifact pull REFERENCE [DEST]` writes its files into a directory (`-`: a tar on stdout; digests verified,
+  titles that leave the directory refused, `--overwrite`), `artifact push REFERENCE FILE[:TYPE]...` pushes files as one
+  artifact (`--artifact-type`, `--config`, `--annotation`; `--subject IMAGE [--platform]` attaches it as an OCI 1.1
+  referrer and keeps the `sha256-<digest>` tag of registries without the referrers API up to date) and
+  `artifact rm REFERENCE` deletes one and its referrers tag entry (images and BuildKit attestations are refused).
+  `artifact cache REFERENCE` shows a BuildKit cache, a registry cache (`--cache-to type=registry`, as an index or a
+  manifest) or the inline cache in an image's config (`--cache-to type=inline`): records, layers with size and creation
+  time, total size and the bytes an inline cache adds to the config. `artifact sbom IMAGE [NAME]` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit
+  attestation, an OCI referrer or a verified cosign attestation; `--format table|plain|cyclonedx`) and fails with a
+  pointer to `kirc analyze packages` without one; `artifact provenance IMAGE` shows the SLSA provenance (v0.2 and v1):
+  builder, source repository and commit, build args, base images and whether their tags still point to the same
+  digest. MCP `artifact_list`, `artifact_show`, `artifact_cat` (text or base64, capped by `maxBytes`), `artifact_cache`,
+  `artifact_sbom`,
+  `artifact_provenance`, and the write tools `artifact_push` and `artifact_rm`
+- `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
+  against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
+  and shows who signed (the tag and digest verified, verdict, signer, issuer, repository, commit and run of a GitHub workflow, and the exact flags
+  to pin it); `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]` pin the signer, `--plain`
+  prints one line per signature. It exits 1 unless verified. MCP `verify`
+- `-j/--parallelism` is the same option on every command that downloads blobs concurrently: `copy`, `sync`, `ls`,
+  `diff` and `dive` (which had only `--parallelism`)
+- `kirc inspect --uncompressed-size` estimates each layer's unpacked size from a few bytes of it (the gzip ISIZE
+  trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
+  stay unknown
+- `kirc inspect` reads OCI layouts (`oci:`) and the Docker daemon (`docker-daemon:`), not only registries and archives
+- `kirc mutate` removes what it can set and what changes the image digest: `--remove-label`, `--remove-env`,
+  `--remove-annotation`, `--strip-inline-cache` (the BuildKit inline cache in the config), `--strip-attestations`
+  (the BuildKit attestations of every platform of an index; `=sbom` or `=provenance` keeps the other kind) and
+  `--remove-platform` (a platform image and its attestations). The receipt names `strippedAttestations` and
+  `removedPlatforms`; MCP `mutate` takes `removeLabels`, `removeEnv`, `removeAnnotations`, `stripInlineCache`,
+  `stripAttestations` and `removePlatforms`. Like the other image changes, the config and annotation removals change
+  one platform of an index (this machine's or `--platform`) and drop that platform's BuildKit attestations, which
+  describe the image before the change
+- `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
+  names the version tags of `latest`
 
 ### Changed
+
+- Views, one-line summaries, `--json` receipts and MCP results name the `latest` tag when a registry or
+  `docker-daemon:` reference had no tag: `kirc artifact sbom cmdjulian/mopy` shows `cmdjulian/mopy:latest`, and
+  `analyze`, `artifact`, `scan`, `diff`, `dive` and `copy` do the same. A digest stays a digest (`repo@sha256:…`);
+  `oci:` layouts and archives, which have no default tag, are shown as given
+- **Breaking:** `kirc sbom` and `kirc provenance` moved to `kirc artifact sbom` and `kirc artifact provenance`;
+  `artifact sbom` takes the package filter as an argument (`kirc artifact sbom IMAGE openssl`) instead of `--package`.
+  The MCP tools are now `artifact_sbom` (filter `name`) and `artifact_provenance`
+- **Breaking:** `kirc mutate --attach` and `--artifact-type` (and the MCP `mutate` tool's `attach`) are removed:
+  `mutate` only changes the image. Attach a file with `kirc artifact push --subject IMAGE REPOSITORY FILE[:TYPE]`
+  (MCP `artifact_push`); the receipt fields `attachedDigest` and `subjectDigest` are gone from `mutate --json`
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc artifact sbom` / `kirc artifact provenance`, signatures to `kirc verify`, other artifacts to
+  `kirc artifact show` with their kind and type. Before, it printed the attestation's JSON. An image's index still
+  lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
 
 - **Breaking:** Pushing an image archive no longer checks each compressed layer against the diff ID in its config
   by default, matching skopeo. That check decompressed every layer, one after another, before the upload started,
@@ -66,6 +227,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc ls` shows the kind of a tag that is no image (`helm` for a Helm chart, `sbom`, `artifact`, ...) in the
+  Platforms column instead of an empty `/`
+- `kirc artifact pull` names the files of a Helm chart pushed with `helm push` (no title annotations) as Helm does:
+  `<name>-<version>.tgz` and `<name>-<version>.tgz.prov` from the chart's config, so `helm install ./podinfo-6.7.1.tgz`
+  works; a name or version that is no safe file name falls back to the digest name
+- `kirc mutate` keeps the config fields it does not change: it used to rewrite the config through its model and drop
+  every field the model does not know, such as BuildKit's build info and inline cache or vendor extensions
+- Images whose index entry names the config media type as `artifactType` (Chainguard's `cgr.dev` images) resolve as
+  images; they used to be skipped as artifacts ("available: none")
+- `kirc dive` reports layer sizes uncompressed, like dive (the files each layer adds), and the compressed blob sizes
+  separately (`compressedSizeBytes`); it used to mix compressed layer sizes with an uncompressed total
+- `kirc ls nginx` lists the tags of Docker Hub's `library/nginx`; a single name used to be taken as a registry host.
+  Listing Docker Hub's repositories explains that it has no catalog API instead of failing with a raw 400
+- A `kirc copy` that fails or is cancelled removes the OCI layout or `dir:` it created instead of leaving it half written
+- `kirc --help` lists the commands alphabetically
 - `kirc copy`, `inspect` and `dive` recognise `app.tar.zstd` and `app.tzst` as zstd archives; they used to be parsed as
   Docker Hub references (`library/app.tar.zstd`) and failed with 401
 - `kirc copy` accepts the documented `docker-archive:` and `oci-archive:` transports (including `-`) as `archive:`
@@ -77,8 +253,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   current platform
 - `kirc inspect --referrers --platform <p>` lists the referrers of that platform's manifest; it used to ignore
   `--platform` and always list those of the index
-- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc mutate
-  --attach`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
+- `kirc inspect` (rich and `--plain`) shows SBOMs and attestations attached as OCI 1.1 referrers (`kirc artifact
+  push --subject`) to the image or the selected platform manifest, as the README says; it used to show only BuildKit
   attestations
 - `kirc inspect` of a multi-platform archive reports the index like for the registry image: `--digest`, `--json`
   `Digest` and the view's digest are the index digest, `--raw` prints the index, and the view shows `Kind:

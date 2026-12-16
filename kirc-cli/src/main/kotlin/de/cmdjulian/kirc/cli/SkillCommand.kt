@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
+import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.cli.skill.DetectedAgent
 import de.cmdjulian.kirc.cli.skill.EmbeddedSkill
 import de.cmdjulian.kirc.cli.skill.SkillAction
@@ -50,9 +51,7 @@ internal class SkillCommand(
         )
     }
 
-    override fun help(context: Context): String =
-        "Install the kirc agent skill (SKILL.md) for coding agents such as Claude Code, Codex, Cursor, Gemini CLI, " +
-            "GitHub Copilot and OpenCode."
+    override fun help(context: Context): String = "Install the kirc agent skill for coding agents."
 
     override suspend fun run() = Unit
 }
@@ -67,10 +66,23 @@ internal interface SkillIo {
 
     fun out(text: String) = println(text)
 
+    /**
+     * Lets the user pick one or ([multiple]) several of [options] with the keyboard, [initial] preselected, and returns
+     * the chosen indices; `null` when the terminal cannot switch to raw mode, then the caller asks with [prompt].
+     * Cancelling (Esc, Ctrl+C) throws, nothing is changed.
+     */
+    fun select(title: String, options: List<SelectOption>, initial: Set<Int>, multiple: Boolean): Set<Int>? = null
+
     object Default : SkillIo {
         override fun interactive(): Boolean = System.console()?.isTerminal == true
 
         override fun prompt(text: String): String? = System.console()?.readLine("%s", text)
+
+        override fun select(title: String, options: List<SelectOption>, initial: Set<Int>, multiple: Boolean): Set<Int>? {
+            if (!interactive()) return null
+            val chosen = runSelectMenuOnTerminal(Terminal(), title, SelectMenu(options, initial, multiple), System.out) ?: return null
+            return chosen.ifEmpty { throw CliExecutionError("aborted, nothing was changed") }
+        }
     }
 }
 
@@ -160,6 +172,11 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
     private fun promptAgents(env: SkillEnvironment, detected: List<DetectedAgent>, scope: SkillScope): List<SkillAgent> {
         val root = if (scope == SkillScope.USER) env.home else env.projectRoot()
         val defaults = detected.filter { it.detected }.map { it.agent }.ifEmpty { listOf(SkillAgents.SHARED) }
+        val options = detected.map { SelectOption(it.agent.displayName, displayPath(it.agent.skillsDir(env, scope, root), env)) }
+        val initial = detected.indices.filterTo(mutableSetOf()) { detected[it].agent in defaults }
+        io.select("Install for which agents?", options, initial, multiple = true)?.let { chosen ->
+            return chosen.map { detected[it].agent }
+        }
         io.out("Agents:")
         detected.forEachIndexed { index, entry ->
             val mark = if (entry.agent in defaults) "x" else " "
@@ -172,7 +189,15 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
         }
     }
 
-    private fun promptScope(): SkillScope = ask("Install for all projects (user) or this project (project)? [user]: ") { answer ->
+    private fun promptScope(): SkillScope {
+        val options = listOf(SelectOption("user", "all projects"), SelectOption("project", "this project"))
+        io.select("Install where?", options, setOf(0), multiple = false)?.let {
+            return listOf(SkillScope.USER, SkillScope.PROJECT)[it.single()]
+        }
+        return askScope()
+    }
+
+    private fun askScope(): SkillScope = ask("Install for all projects (user) or this project (project)? [user]: ") { answer ->
         when (answer.lowercase()) {
             "", "u", "user" -> SkillScope.USER
             "p", "project" -> SkillScope.PROJECT
@@ -182,6 +207,12 @@ private class SkillInstallCommand(private val env: () -> SkillEnvironment, priva
 
     private fun promptMode(env: SkillEnvironment): SkillMode {
         val default = defaultMode(env)
+        val modes = listOf(SkillMode.SYMLINK, SkillMode.COPY)
+        val options = listOf(
+            SelectOption("symlink", "one shared copy in .agents/skills, linked from each agent"),
+            SelectOption("copy", "a copy of the skill per agent"),
+        )
+        io.select("Install how?", options, setOf(modes.indexOf(default)), multiple = false)?.let { return modes[it.single()] }
         return ask("Symlink each agent to one shared copy (symlink), or copy the skill per agent (copy)? [${default.id}]: ") { answer ->
             when (answer.lowercase()) {
                 "" -> default

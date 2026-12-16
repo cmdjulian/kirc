@@ -34,8 +34,8 @@ internal class RegistryReader(private val client: RegistryClient, private val re
     override fun config(descriptor: Descriptor): ConfigResponse {
         descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
         checkConfigSize(descriptor)
-        val bytes =
-            client.blob(repository, descriptor.digest, descriptor.size) { it.readNBytes(ManifestResponse.MAX_SIZE + 1) }
+        // held in memory, so a corrupt cached config is downloaded again instead of failing the resolve
+        val bytes = client.blobBytes(repository, descriptor, ManifestResponse.MAX_SIZE + 1)
         return ConfigResponse(bytes, descriptor.digest)
     }
 }

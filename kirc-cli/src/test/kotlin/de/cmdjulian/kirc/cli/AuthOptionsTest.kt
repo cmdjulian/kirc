@@ -2,9 +2,10 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.command.parse
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.SourceDestinationAuth
 import de.cmdjulian.kirc.model.Registry
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
@@ -44,7 +45,7 @@ class AuthOptionsTest {
     @Test
     fun `unprefixed credentials go to the destination only, sources on it share them`(@TempDir dir: Path) {
         val command = parse(dir, "--creds", "me:SECRET")
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         auth.destination(target).credentials(other) shouldBe Credentials.Anonymous
         auth.source(listOf(other, target), target).credentials(other) shouldBe Credentials.Anonymous
@@ -54,7 +55,7 @@ class AuthOptionsTest {
     @Test
     fun `--dest-creds wins over --creds for the destination`(@TempDir dir: Path) {
         val command = parse(dir, "--creds", "me:SECRET", "--dest-creds", "ci:TOKEN")
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         auth.destination(target).credentials(target) shouldBe Credentials.basic("ci", "TOKEN")
     }
@@ -62,7 +63,7 @@ class AuthOptionsTest {
     @Test
     fun `--src-creds are bound to the single source registry`(@TempDir dir: Path) {
         val command = parse(dir, "--src-creds", "reader:READ")
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         val provider = auth.source(listOf(other), target)
         provider.credentials(other) shouldBe Credentials.basic("reader", "READ")
@@ -72,16 +73,16 @@ class AuthOptionsTest {
     @Test
     fun `--src-creds for sources on several registries are refused`(@TempDir dir: Path) {
         val command = parse(dir, "--src-creds", "reader:READ")
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
-        shouldThrow<UsageError> { auth.source(listOf(other, target), target) }
+        shouldThrow<InvalidRequestException> { auth.source(listOf(other, target), target) }
     }
 
     @Test
     fun `--dest-authfile wins over --authfile for the destination`(@TempDir dir: Path) {
         val rw = authfile(dir, "rw.json", "writer:WRITE")
         val command = parse(dir, "--dest-authfile", rw.toString())
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         auth.destination(target).credentials(target) shouldBe Credentials.basic("writer", "WRITE")
     }
@@ -90,7 +91,7 @@ class AuthOptionsTest {
     fun `--src-authfile applies to a source on the destination registry`(@TempDir dir: Path) {
         val src = authfile(dir, "src.json", "reader:READ")
         val command = parse(dir, "--src-authfile", src.toString())
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         auth.source(listOf(target), target).credentials(target) shouldBe Credentials.basic("reader", "READ")
     }
@@ -99,7 +100,7 @@ class AuthOptionsTest {
     fun `without --src options a source on the destination registry shares the --dest-authfile credentials`(@TempDir dir: Path) {
         val rw = authfile(dir, "rw.json", "writer:WRITE")
         val command = parse(dir, "--dest-authfile", rw.toString())
-        val auth = SourceDestinationAuth(command.auth, command.srcAuth, command.destAuth)
+        val auth = SourceDestinationAuth(command.auth.settings(), command.srcAuth.settings(), command.destAuth.settings())
 
         auth.source(listOf(target), target).credentials(target) shouldBe Credentials.basic("writer", "WRITE")
     }

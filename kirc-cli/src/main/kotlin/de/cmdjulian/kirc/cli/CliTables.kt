@@ -18,24 +18,32 @@ import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
-import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.Serializable
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
 
-internal data class PlatformRow(val platform: String, val digest: String, val sizeBytes: Long, val mediaType: String)
+internal data class PlatformRow(
+    val platform: String,
+    val digest: String,
+    val sizeBytes: Long,
+    val mediaType: String,
+    /** The kinds of a BuildKit attestation entry (sbom, provenance, ...), empty for images. */
+    val attestationKinds: List<String> = emptyList(),
+)
 
-internal data class LayerRow(val index: Int, val digest: String, val mediaType: String, val sizeBytes: Long)
+/** A layer of the inspect view; [uncompressedSizeBytes] is only estimated on request (see `estimateUncompressedSize`). */
+internal data class LayerRow(
+    val index: Int,
+    val digest: String,
+    val mediaType: String,
+    val sizeBytes: Long,
+    val uncompressedSizeBytes: Long? = null,
+)
 
 internal data class HistoryRow(val index: Int, val created: String, val emptyLayer: Boolean, val command: String)
 
-internal data class AttestationBlob(
-    val kind: String,
-    val mediaType: String,
-    val predicateType: String?,
-    val digest: String,
-    val jsonContent: String?,
-)
+internal data class AttestationBlob(val kind: String, val mediaType: String, val predicateType: String?, val digest: String)
 
 internal data class InspectViewData(
     val repository: String,
@@ -65,10 +73,17 @@ internal data class InspectViewData(
     val user: String?,
     val exposedPorts: List<String>,
     val author: String? = null,
+    val volumes: List<String> = emptyList(),
+    val stopSignal: String? = null,
+    val healthcheck: List<String> = emptyList(),
     val attestations: List<AttestationBlob> = emptyList(),
-    val isAttestationOnly: Boolean = false,
-)
+) {
+    /** The estimated uncompressed size of all layers, `null` unless every layer's size is known. */
+    val uncompressedSizeBytes: Long?
+        get() = layers.map { it.uncompressedSizeBytes }.takeIf { it.isNotEmpty() && null !in it }?.sumOf { it ?: 0L }
+}
 
+@Serializable
 internal data class CatalogRow(
     val index: Int,
     val repository: String,
@@ -80,6 +95,7 @@ internal data class CatalogRow(
     val latestCreated: String = "",
 )
 
+@Serializable
 internal data class TagRow(
     val tag: String,
     val digest: String,
@@ -93,8 +109,7 @@ internal data class TagRow(
 )
 
 internal object CliTables {
-    // a pipe or CI log has no size to detect; like other tools, follow COLUMNS there instead of Mordant's 79
-    private val terminal = Terminal(nonInteractiveWidth = columnsWidth(System::getenv))
+    private val terminal get() = stdoutTerminal
 
     /**
      * Rich rendering for `inspect`. Every registry-supplied string is passed through [sanitizeForTerminal] first:
@@ -104,20 +119,18 @@ internal object CliTables {
         val data = view.sanitizedForTerminal()
         renderInspectSummary(data)
 
-        if (!data.isAttestationOnly) {
-            renderManifestTree(data)
-            renderRuntimeConfig(data)
-            renderLayersAndHistory(data)
+        renderManifestTree(data)
+        renderRuntimeConfig(data)
+        renderLayersAndHistory(data)
 
-            renderKeyValueTable("Labels (${data.labels.size})", data.labels)
-            renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
+        renderKeyValueTable("Labels (${data.labels.size})", data.labels)
+        renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
 
-            val envPairs = data.env.associate { entry ->
-                val eq = entry.indexOf('=')
-                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
-            }
-            renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        val envPairs = data.env.associate { entry ->
+            val eq = entry.indexOf('=')
+            if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
         }
+        renderKeyValueTable("Environment (${data.env.size})", envPairs)
         renderAttestations(data.attestations)
         terminal.println()
     }
@@ -157,10 +170,9 @@ internal object CliTables {
                 if (data.created.isNotEmpty()) {
                     row(gray("Created"), data.created)
                 }
-                row(
-                    gray("Size"),
-                    "${green(ProgressRenderer.formatBytes(data.totalSizeBytes))} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)",
-                )
+                val uncompressed = data.uncompressedSizeBytes?.let { " · ~${ProgressRenderer.formatBytes(it)} uncompressed" }.orEmpty()
+                val compressed = ProgressRenderer.formatBytes(data.totalSizeBytes)
+                row(gray("Size"), "${green(compressed)} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)$uncompressed")
                 if (data.repoTags.isNotEmpty()) {
                     val shown = data.repoTags.take(15).joinToString(", ")
                     val suffix = if (data.repoTags.size > 15) " ${gray("(+${data.repoTags.size - 15} more)")}" else ""
@@ -168,7 +180,7 @@ internal object CliTables {
                 }
             }
         }
-        printSectionTitle("Image Details")
+        printSectionTitle("Image Details", first = true)
         printIndented(summary)
     }
 
@@ -200,7 +212,7 @@ internal object CliTables {
         if (!hasConfig) return
         printSectionTitle("Runtime Config")
         printIndented(
-            sectionTable {
+            sectionTable(expand = 1) {
                 column(0) {
                     width = ColumnWidth.Fixed(14)
                     whitespace = Whitespace.NOWRAP
@@ -252,25 +264,20 @@ internal object CliTables {
         if (maintainer.isNotEmpty()) emit("Maintainer: $maintainer")
         emit("Created: ${data.created}")
         emit("Size: ${data.totalSizeBytes}")
+        data.uncompressedSizeBytes?.let { emit("UncompressedSize: $it") }
         emit("Layers: ${data.layers.size}")
-        if (!data.isAttestationOnly) {
-            for (layer in data.layers) {
-                emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}")
-            }
-            for (h in data.history) {
-                emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
-            }
-            for ((k, v) in data.labels) emit("Label: $k=$v")
-            for ((k, v) in data.annotations) emit("Annotation: $k=$v")
-            for (e in data.env) emit("Env: $e")
+        for (layer in data.layers) {
+            val uncompressed = layer.uncompressedSizeBytes?.let { " uncompressed=$it" }.orEmpty()
+            emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}$uncompressed")
         }
+        for (h in data.history) {
+            emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
+        }
+        for ((k, v) in data.labels) emit("Label: $k=$v")
+        for ((k, v) in data.annotations) emit("Annotation: $k=$v")
+        for (e in data.env) emit("Env: $e")
         for (att in data.attestations) {
             emit("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
-            if (att.jsonContent != null) {
-                println(sanitizeForTerminal(att.jsonContent, keepTabs = true, keepNewlines = true))
-            } else if (att.kind == "cache") {
-                emit("(BuildKit cache data — non-JSON blob)")
-            }
         }
     }
 
@@ -278,7 +285,7 @@ internal object CliTables {
     fun renderCatalogTable(registryName: String, catalogRows: List<CatalogRow>, wide: Boolean, totalRepos: Int) {
         val registry = sanitizeForTerminal(registryName)
         val rows = catalogRows.map { it.sanitizedForTerminal() }
-        printSectionTitle("Repositories in $registry ($totalRepos)")
+        printSectionTitle("Repositories in $registry ($totalRepos)", first = true)
         val dash: (String) -> String = { if (it == "-") gray(it) else green(it) }
         val columns = if (wide) {
             listOf(
@@ -334,7 +341,7 @@ internal object CliTables {
     fun renderTagsTable(repoName: String, tagRows: List<TagRow>, wide: Boolean, totalTags: Int) {
         val repo = sanitizeForTerminal(repoName)
         val rows = tagRows.map { it.sanitizedForTerminal() }
-        printSectionTitle("Tags in $repo ($totalTags)")
+        printSectionTitle("Tags in $repo ($totalTags)", first = true)
         val columns = listOf(
             TableColumn("Tag", style = { cyan(it) }),
             TableColumn("Digest", whole = true, style = { gray(it) }),
@@ -360,7 +367,7 @@ internal object CliTables {
                 if (r.labels.isEmpty() && r.annotations.isEmpty() && r.env.isEmpty()) continue
                 printSectionTitle("Details for ${r.tag}")
                 printIndented(
-                    sectionTable {
+                    sectionTable(expand = 2) {
                         header {
                             row(bold("Section"), bold("Key"), bold("Value"))
                         }
@@ -397,9 +404,12 @@ internal object CliTables {
                 val isSelected = idx == selectedIdx
                 val marker = if (isSelected) green("▸ ") else "  "
                 val badge = if (isSelected) "  ${green("[inspecting]")}" else ""
-                val media = if (p.mediaType.isNotEmpty()) " · ${p.mediaType}" else ""
+                val attestation = attestationLabel(p, data.platforms)
+                // an attestation's kinds are shown as tags in front, not again in the media type
+                val mediaType = if (attestation != null) "BuildKit attestation" else p.mediaType
+                val media = if (mediaType.isNotEmpty()) " · $mediaType" else ""
                 terminal.println(
-                    "  ${gray(branch)} $marker${bold(p.platform)} " +
+                    "  ${gray(branch)} $marker${attestation ?: bold(p.platform)} " +
                         "${gray("(manifest ${p.digest} · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
@@ -416,6 +426,26 @@ internal object CliTables {
             terminal.println("  ${gray("├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
             terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
+    }
+
+    /**
+     * The tree label of a BuildKit attestation entry: the platform image it belongs to and its kinds as colored tags
+     * (`attestation → linux/amd64  [sbom] [provenance]`); null for an image entry.
+     */
+    private fun attestationLabel(row: PlatformRow, all: List<PlatformRow>): String? {
+        if (!row.platform.startsWith("attestation")) return null
+        val subject = row.platform.substringAfter("(", "").substringBefore(")")
+        val target = all.firstOrNull { subject.isNotEmpty() && it.digest.removePrefix("sha256:").startsWith(subject) }?.platform
+        val tags = row.attestationKinds.ifEmpty { listOf("attestation") }.joinToString(" ") { kind ->
+            val style = when (kind) {
+                "sbom" -> magenta
+                "provenance" -> blue
+                "cache" -> yellow
+                else -> gray
+            }
+            style("[$kind]")
+        }
+        return "${bold("attestation")}${target?.let { " → $it" } ?: subject.takeIf { it.isNotEmpty() }?.let { " → $it" }.orEmpty()}  $tags"
     }
 
     private fun renderLayersAndHistory(data: InspectViewData) {
@@ -437,7 +467,7 @@ internal object CliTables {
         val appStartIdx = detectAppBuildStartIndex(data.history)
 
         printIndented(
-            sectionTable {
+            sectionTable(expand = if (appStartIdx != null) 8 else 7) {
                 configureLayerHistoryColumns(appStartIdx != null)
                 body {
                     data.history.forEachIndexed { stepIdx, h ->
@@ -585,62 +615,19 @@ internal object CliTables {
         }
     }
 
-    private fun printSectionTitle(title: String) {
-        terminal.println()
-        terminal.println()
-        val lineWidth = (terminal.size.width - 6).coerceAtLeast(40)
-        val prefix = "══ "
-        val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
-        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
-    }
-
-    /**
-     * A [sectionTable] of [cells] (plain text, one list per row) whose columns fit the terminal: the [TableColumn.whole]
-     * columns keep their full width, the others share the rest (see [fitColumnWidths]) and wrap, inside a word if needed.
-     * Nothing is cut off or dropped, also not at the 80 columns of a pipe.
-     */
-    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget {
-        val natural = columns.mapIndexed { i, column -> maxOf(column.header.length, cells.maxOfOrNull { it[i].length } ?: 0) }
-        val widths = fitColumnWidths(
-            natural,
-            whole = columns.indices.filter { columns[it].whole }.toSet(),
-            secondary = columns.indices.filter { columns[it].secondary }.toSet(),
-            available = contentWidth() - CELL_PADDING * columns.size,
-        )
-        return sectionTable {
-            columns.forEachIndexed { i, column ->
-                column(i) {
-                    // fixed, each with its own priority: Mordant splits the width of a priority among its columns by
-                    // float shares, which can move a character from one fixed column to another
-                    width = ColumnWidth(priority = columns.size - i, width = widths[i])
-                    if (column.whole) {
-                        whitespace = Whitespace.NOWRAP
-                    } else {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                }
-            }
-            header { rowFrom(columns.map { bold(it.header) }) }
-            body {
-                for (row in cells) rowFrom(row.mapIndexed { i, text -> columns[i].style(text) })
-            }
-            if (caption != null) captionBottom(yellow(caption))
+    /** A section title after two blank lines; the [first] section of a report starts at the top, like [ReportView]. */
+    private fun printSectionTitle(title: String, first: Boolean = false) {
+        if (!first) {
+            terminal.println()
+            terminal.println()
         }
+        terminal.println(sectionTitleLine(title, terminal))
     }
 
-    private fun contentWidth(): Int = (terminal.size.width - 8).coerceAtLeast(40)
+    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget =
+        fittedTable(columns, cells, caption, contentWidth())
 
-    private fun sectionTable(init: TableBuilder.() -> Unit) = table {
-        borderType = BorderType.SQUARE
-        tableBorders = Borders.NONE
-        cellBorders = Borders.NONE
-        borderStyle = gray
-        init()
-        header {
-            cellBorders = Borders.BOTTOM
-        }
-    }
+    private fun contentWidth(): Int = contentWidth(terminal)
 
     private fun renderKeyValueTable(title: String, entries: Map<String, String>) {
         printSectionTitle(title)
@@ -649,7 +636,7 @@ internal object CliTables {
             return
         }
         printIndented(
-            sectionTable {
+            sectionTable(expand = 1) {
                 column(0) {
                     whitespace = Whitespace.NORMAL
                     overflowWrap = OverflowWrap.BREAK_WORD
@@ -670,25 +657,14 @@ internal object CliTables {
         )
     }
 
+    /** The referrers of the image, one line each tagged with its kind; `kirc artifact` and `kirc verify` read them. */
     private fun renderAttestations(attestations: List<AttestationBlob>) {
         if (attestations.isEmpty()) return
-        printSectionTitle("Attestations & SBOM (${attestations.size})")
-        attestations.forEachIndexed { idx, att ->
-            if (idx > 0) terminal.println()
+        printSectionTitle("Attestations (${attestations.size})")
+        val kindWidth = attestations.maxOf { it.kind.length }
+        for (att in attestations) {
             val pred = att.predicateType?.let { " · $it" }.orEmpty()
-            terminal.println("  ${bold(cyan(att.kind))} ${gray("(${att.digest} · ${att.mediaType}$pred)")}")
-            when {
-                att.jsonContent != null -> {
-                    val formatted = formatJsonForDisplay(att.jsonContent)
-                    for (line in formatted.lineSequence()) {
-                        terminal.println("    ${sanitizeForTerminal(line, keepTabs = true)}")
-                    }
-                }
-
-                att.kind == "cache" -> terminal.println("    ${gray("(BuildKit cache data — non-JSON blob)")}")
-
-                else -> terminal.println("    ${gray("(non-JSON attestation payload)")}")
-            }
+            terminal.println("  ${bold(cyan(att.kind.padEnd(kindWidth)))}  ${att.digest} ${gray("${att.mediaType}$pred")}")
         }
     }
 }
@@ -699,20 +675,6 @@ internal fun platformText(os: String, architecture: String, variant: String?): S
 
 /** The width the `COLUMNS` environment variable of [env] sets, `null` if it is unset or not a positive number. */
 internal fun columnsWidth(env: (String) -> String?): Int? = env("COLUMNS")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
-
-/**
- * A column of a [CliTables] table: its [header], the [style] of its cells, and how it gets its width: a [whole] column
- * keeps its full width, a [secondary] one (a list such as sample tags) gets what the other columns leave.
- */
-private class TableColumn(
-    val header: String,
-    val whole: Boolean = false,
-    val secondary: Boolean = false,
-    val style: (String) -> String = { it },
-)
-
-/** The left and right padding of a table cell, which Mordant adds to a fixed column width. */
-private const val CELL_PADDING = 2
 
 /** The narrowest a column that is not kept whole gets, even when the others take all of the width. */
 private const val MIN_SHARED_COLUMN_WIDTH = 6
@@ -847,11 +809,6 @@ internal fun sanitizeForTerminal(
         }
     }
 }
-
-private fun formatJsonForDisplay(raw: String): String = runCatching {
-    val element = CliJson.parseToJsonElement(raw)
-    CliJson.encodeToString(JsonElement.serializer(), element)
-}.getOrDefault(raw)
 
 private val SEMVER_REGEX = Regex("""^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
 

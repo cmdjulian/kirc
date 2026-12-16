@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.context
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.KircVersion
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.cli.service.ArtifactPushOutput
 import de.cmdjulian.kirc.docker.DockerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -175,10 +176,8 @@ class AgentReadinessTest {
         mut.source shouldBe "ghcr.io/org/app:1"
         mut.dryRun.shouldBeTrue()
         shouldThrow<UsageError> { MutateCommand().parse(listOf("--dry-run", "-l", "broken", "ghcr.io/org/app:1")) }
-        val attachOut = captureStdout {
-            MutateCommand().parse(listOf("--dry-run", "--json", "--attach", sbom.toString(), "ghcr.io/org/app:1"))
-        }
-        CliJson.decodeFromString(MutateOutput.serializer(), attachOut).dryRun.shouldBeTrue()
+        val attachOut = runKirc("artifact", "push", "--dry-run", "--json", "--subject", "ghcr.io/org/app:1", "ghcr.io/org/app", "$sbom").out
+        CliJson.decodeFromString(ArtifactPushOutput.serializer(), attachOut).dryRun.shouldBeTrue()
 
         val idxOut = captureStdout {
             IndexCommand().parse(

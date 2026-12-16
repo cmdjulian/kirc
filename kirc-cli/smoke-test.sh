@@ -10,8 +10,10 @@ state=${3:?state dir missing}
 work=$state/work
 
 dind_cid=""
+fake_osv_pid=""
 cleanup() {
   [ -n "$dind_cid" ] && docker rm -f "$dind_cid" > /dev/null 2>&1 || true
+  [ -n "$fake_osv_pid" ] && kill "$fake_osv_pid" > /dev/null 2>&1 || true
   bash "$registries" down "$state"
 }
 KIRC_IT_REQUIRED=true bash "$registries" up "$state"
@@ -28,6 +30,9 @@ export DOCKER_CONFIG=$work/docker-anonymous
 mkdir -p "$DOCKER_CONFIG"
 echo '{}' > "$DOCKER_CONFIG/config.json"
 unset DOCKER_AUTH_CONFIG
+# the blob cache (and the NVD answers) of this run stay out of the user's ~/.cache
+export XDG_CACHE_HOME=$work/cache
+unset KIRC_CACHE_MAX
 
 step() { echo; echo "==> $*"; }
 fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }
@@ -40,6 +45,8 @@ no_jdk_warnings() {
   fi
 }
 sha() { sha256sum "$1" | cut -d' ' -f1; }
+# progress is shown on a terminal only: a redirected stderr stays empty
+no_progress() { [ ! -s "$1" ] || { cat "$1" >&2; fail "expected no progress on a redirected stderr in $1"; }; }
 code() { local c=0; "$@" > /dev/null 2>&1 || c=$?; echo "$c"; }
 expect_code() { local expected=$1; shift; local c; c=$(code "$@"); [ "$c" = "$expected" ] || fail "expected exit code $expected, got $c: $*"; }
 
@@ -56,6 +63,8 @@ expect "login" "$work/help.txt"
 expect "logout" "$work/help.txt"
 expect "sync" "$work/help.txt"
 expect "completion" "$work/help.txt"
+for command in analyze artifact scan verify; do expect "^  $command " "$work/help.txt"; done
+grep -q "^  fs " "$work/help.txt" && fail "kirc --help still lists fs"
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
@@ -89,8 +98,10 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
   "$manifest" "$(stat -c %s "$work/manifest.json")" > "$layout/index.json"
 
 step "copy oci -> registry (default-to-registry convention)"
-"$kirc" copy "oci:$layout" "$R2/smoke/app:1" 2> "$work/copy-push.txt"
-expect "1 manifests, 2 blobs" "$work/copy-push.txt"
+"$kirc" copy --json "oci:$layout" "$R2/smoke/app:1" > "$work/copy-push.json" 2> "$work/copy-push.txt"
+no_progress "$work/copy-push.txt"
+expect '"manifests": 1' "$work/copy-push.json"
+expect '"blobs": 2' "$work/copy-push.json"
 
 step "ls, tag, and inspect (--digest, --raw, --config, table)"
 "$kirc" ls --plain "$R2/smoke/app" > "$work/ls-tags.txt"
@@ -109,7 +120,7 @@ expect "^v2$" "$work/ls-tags2.txt"
 expect "linux/amd64" "$work/ls-table.txt"
 "$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
 
-step "mutate (label, env, and attach referrer on registry:3) and index create"
+step "mutate (label, env), artifact push --subject (referrers on registry:3) and index create"
 "$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" --json > "$work/mutate.json"
 expect '"digest": "sha256:' "$work/mutate.json"
 "$kirc" mutate --dry-run --json --label a=b "$R2/smoke/app:1" > "$work/mutate-dry.json"
@@ -118,9 +129,26 @@ expect '"dryRun": true' "$work/mutate-dry.json"
 expect '"org.example":"yes"' "$work/mutated-cfg.json"
 expect '"FOO=bar"' "$work/mutated-cfg.json"
 echo "sbom-data" > "$work/sbom.json"
-"$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/sbom.json" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
 expect "application/spdx+json" "$work/referrers.json"
+# inspect shows images only: an attached SBOM or signature is rejected with a pointer to its command
+sbom_referrer=$(grep -o '"digest": *"sha256:[0-9a-f]*"' "$work/referrers.json" | head -n 1 | grep -o 'sha256:[0-9a-f]*')
+[ -n "$sbom_referrer" ] || fail "no referrer digest in inspect --referrers"
+expect_code 1 "$kirc" inspect "$R3/smoke/app@$sbom_referrer"
+"$kirc" inspect "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom.err" > /dev/null || true
+expect "not an image: this is an attestation (sbom)" "$work/inspect-sbom.err"
+expect "hint: kirc artifact sbom $R3/smoke/app@sha256:" "$work/inspect-sbom.err"
+"$kirc" inspect --json "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom-json.err" > /dev/null || true
+expect '"hint": "kirc artifact sbom ' "$work/inspect-sbom-json.err"
+echo '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' > "$work/bundle.json"
+"$kirc" artifact push --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/bundle.json" > /dev/null
+"$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers-bundle.json"
+bundle_referrer=$(grep -B 3 -A 3 'sigstore.bundle' "$work/referrers-bundle.json" | grep -o '"digest": *"sha256:[0-9a-f]*"' | head -n 1 | grep -o 'sha256:[0-9a-f]*')
+[ -n "$bundle_referrer" ] || fail "no Sigstore bundle referrer in inspect --referrers"
+expect_code 1 "$kirc" inspect --raw "$R3/smoke/app@$bundle_referrer"
+"$kirc" inspect "$R3/smoke/app@$bundle_referrer" 2> "$work/inspect-bundle.err" > /dev/null || true
+expect "hint: kirc verify" "$work/inspect-bundle.err"
 # an arm64 variant of the same layer, so the index gets two platforms
 arm_layout=$work/layout-arm64
 mkdir -p "$arm_layout/blobs/sha256"
@@ -143,11 +171,44 @@ expect '"manifestsCount": 2' "$work/index.json"
 expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
+"$kirc" mutate --json --remove-platform linux/arm64 -t "$R2/smoke/app:idx-amd64" "$R2/smoke/app:idx" > "$work/remove-platform.json"
+expect '"linux/arm64"' "$work/remove-platform.json"
+"$kirc" inspect --raw "$R2/smoke/app:idx-amd64" > "$work/idx-amd64.json"
+grep -q '"arm64"' "$work/idx-amd64.json" && fail "mutate --remove-platform kept the arm64 image"
+expect_code 2 "$kirc" mutate --strip-attestations "$R2/smoke/app:1"
+"$kirc" mutate --remove-label org.example --remove-env FOO -t "$R3/smoke/app:unlabelled" "$R3/smoke/app:mutated" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:unlabelled" > "$work/unlabelled-cfg.json"
+grep -q 'org.example' "$work/unlabelled-cfg.json" && fail "mutate --remove-label kept the label"
+grep -q 'FOO=bar' "$work/unlabelled-cfg.json" && fail "mutate --remove-env kept the variable"
+
+step "diff (report, -t file=PATH, --json, registry & oci layout)"
+"$kirc" diff --quiet "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff.txt"
+expect "══ Size" "$work/diff.txt"
+expect "══ Metadata  [0-9]* changed" "$work/diff.txt"
+expect "labels.org.example" "$work/diff.txt"
+expect "env.FOO" "$work/diff.txt"
+expect "══ Packages" "$work/diff.txt"
+"$kirc" diff --quiet -t layers -t history -t files --sort size "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-layers.txt"
+expect "══ Layers  1 shared" "$work/diff-layers.txt"
+expect "══ Files  +0 −0 ~0" "$work/diff-layers.txt"
+"$kirc" diff --quiet -t size -t file=/hello.txt "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-file.txt"
+expect "══ Size" "$work/diff-file.txt"
+expect "══ File /hello.txt" "$work/diff-file.txt"
+expect "^--- A " "$work/diff-file.txt"
+expect "identical content" "$work/diff-file.txt"
+expect_code 2 "$kirc" diff -t size,files "$R2/smoke/app:1" "$R3/smoke/app:mutated"
+"$kirc" diff --json --type metadata --type files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
+expect '"identical": false' "$work/diff.json"
+expect '"files": {' "$work/diff.json"
+"$kirc" diff --json -t all "$R2/smoke/app:1" "oci:$layout" > "$work/diff-same.json"
+expect '"identical": true' "$work/diff-same.json"
 
 step "inspect (table, --json, --raw, --config)"
 if command -v script > /dev/null; then
   script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
   expect "Image Details" "$work/inspect-tty.txt"
+  # on a terminal the steps are shown on stderr, finished as a checklist
+  expect "Resolving $R2/smoke/app:1 .*([0-9.]*s)" "$work/inspect-tty.txt"
 fi
 "$kirc" inspect "$R2/smoke/app:1" > "$work/inspect-table.txt"
 expect "Image Details" "$work/inspect-table.txt"
@@ -175,38 +236,50 @@ expect '"dryRun": true' "$work/copy-dry.json"
 expect '"action": "transferred"' "$work/copy-receipt.json"
 [ ! -s "$work/copy.txt" ] || fail "expected -q to suppress stderr progress"
 
+step "a reference without a tag is shown with the latest tag it defaulted to"
+"$kirc" -q copy --json "$R3/smoke/app:copied" "$R3/smoke/latest" > "$work/copy-latest.json"
+expect "\"destination\": \"$R3/smoke/latest:latest\"" "$work/copy-latest.json"
+"$kirc" analyze packages --json "$R3/smoke/latest" > "$work/pkgs-latest.json"
+expect "\"image\": \"$R3/smoke/latest:latest\"" "$work/pkgs-latest.json"
+
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
+if command -v script > /dev/null; then
+  # on a terminal the layers get bars that collapse into one line when done; the copy above cached the layer
+  script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
+  expect "Copying 1 layer · .*(1 cached, [0-9.]*s)" "$work/pull-tty.txt"
+  expect "✔ cached" "$work/pull-tty.txt"
+fi
 
 step "dive (--ci, --json, registry & oci layout)"
 "$kirc" dive --ci --quiet "$R2/smoke/app:1" > "$work/dive-ci.txt"
 expect "Image Efficiency:" "$work/dive-ci.txt"
 "$kirc" dive --json "oci:$work/pulled" > "$work/dive.json"
 expect '"efficiencyPercent":' "$work/dive.json"
-expect "1 manifests, 2 blobs" "$work/pull.txt"
+no_progress "$work/pull.txt"
 [ "$(sha "$work/pulled/blobs/sha256/$layer")" = "$layer" ] || fail "pulled layer differs"
 
 step "copy local-to-local (oci -> dir -> archive -> oci)"
 "$kirc" copy "oci:$work/pulled" "dir:$work/dir-out" 2> "$work/local-dir.txt"
-expect "1 manifests, 2 blobs" "$work/local-dir.txt"
+no_progress "$work/local-dir.txt"
 [ -f "$work/dir-out/manifest.json" ] && [ -f "$work/dir-out/$layer" ] || fail "dir transport missing files"
 "$kirc" copy "dir:$work/dir-out" --format oci "$work/local.tar.gz" 2> "$work/local-arc.txt"
-expect "1 manifests, 2 blobs" "$work/local-arc.txt"
+no_progress "$work/local-arc.txt"
 "$kirc" copy "$work/local.tar.gz" "oci:$work/local-oci" 2> "$work/local-oci.txt"
-expect "1 manifests, 2 blobs" "$work/local-oci.txt"
+no_progress "$work/local-oci.txt"
 [ "$(sha "$work/local-oci/blobs/sha256/$layer")" = "$layer" ] || fail "local-to-local layer differs"
 
 step "copy registry -> archives (tar, tar.gz, tar.zst) -> registry & inspect archive"
 for archive in image.tar image.tar.gz image.tar.zst; do
   "$kirc" copy "$R3/smoke/app:copied" "$work/$archive" 2> "$work/export.txt"
-  expect "1 manifests, 2 blobs" "$work/export.txt"
+  no_progress "$work/export.txt"
   no_jdk_warnings "copy $archive export" "$work/export.txt"
   "$kirc" inspect --json "$work/$archive" > "$work/inspect-arc.json" 2> "$work/inspect-arc.err"
   expect '"Architecture": "amd64"' "$work/inspect-arc.json"
   no_jdk_warnings "inspect $archive" "$work/inspect-arc.err"
   name=$(echo "$archive" | tr . -)
   "$kirc" copy "$work/$archive" "$R2/smoke/imported:$name" 2> "$work/import.txt"
-  expect "1 manifests, 2 blobs" "$work/import.txt"
+  no_progress "$work/import.txt"
   no_jdk_warnings "copy $archive import" "$work/import.txt"
   "$kirc" copy -q --verify-diff-ids "$work/$archive" "$R2/smoke/verified:$name"
 done
@@ -242,10 +315,415 @@ expect '"1"' "$work/basic-tags.json"
 
 step "pipe archives via stdout/stdin (-)"
 "$kirc" copy "$R3/smoke/app:copied" - 2> "$work/pipe-out.txt" | "$kirc" copy - "$R2/smoke/piped:1" 2> "$work/pipe-in.txt"
-expect "1 manifests, 2 blobs" "$work/pipe-out.txt"
-expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
+no_progress "$work/pipe-out.txt"
+no_progress "$work/pipe-in.txt"
 "$kirc" copy "$R3/smoke/app:copied" --format oci - 2> /dev/null | "$kirc" inspect --json - > "$work/pipe-inspect.json"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
+
+step "supply chain: build a two-layer Alpine-like OCI layout"
+sc=$work/sc-layout
+mkdir -p "$sc/blobs/sha256" "$work/sc1/etc/nginx/conf.d" "$work/sc1/lib/apk/db" "$work/sc1/usr/lib/jvm/java-21-openjdk" "$work/sc2/etc" "$work/sc2/usr/lib/jvm" "$work/sc2/app"
+printf 'NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.20.3\nPRETTY_NAME="Alpine Linux v3.20"\n' > "$work/sc1/etc/os-release"
+printf 'root:x:0:0:root:/root:/bin/sh\napp:x:1000:1000::/home/app:/bin/sh\n' > "$work/sc1/etc/passwd"
+echo "hunter2" > "$work/sc1/etc/secret"
+echo "events {}" > "$work/sc1/etc/nginx/nginx.conf"
+echo "server {}" > "$work/sc1/etc/nginx/conf.d/default.conf"
+printf 'P:libssl3\nV:3.3.1-r0\nA:x86_64\no:openssl\n\nP:zlib\nV:1.3.1-r1\nA:x86_64\no:zlib\n' > "$work/sc1/lib/apk/db/installed"
+printf 'JAVA_VERSION="21.0.5"\n' > "$work/sc1/usr/lib/jvm/java-21-openjdk/release"
+ln -s java-21-openjdk "$work/sc2/usr/lib/jvm/default-jvm"
+: > "$work/sc2/etc/.wh.secret"
+printf 'BIN\000\001\002' > "$work/sc2/app/data.bin"
+# sc_blob <file>: stores the file in the layout and prints its digest
+sc_blob() { local d; d=$(sha "$1"); cp "$1" "$sc/blobs/sha256/$d"; echo "$d"; }
+sc_layers="" sc_diffs=""
+for n in 1 2; do
+  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/sc$n" -cf "$work/sc$n.tar" .
+  gzip -n -c "$work/sc$n.tar" > "$work/sc$n.tar.gz"
+  sc_diffs="$sc_diffs${sc_diffs:+,}\"sha256:$(sha "$work/sc$n.tar")\""
+  sc_layers="$sc_layers${sc_layers:+,}{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+gzip\",\"digest\":\"sha256:$(sc_blob "$work/sc$n.tar.gz")\",\"size\":$(stat -c %s "$work/sc$n.tar.gz")}"
+done
+printf '{"architecture":"amd64","os":"linux","config":{"User":"app"},"rootfs":{"type":"layers","diff_ids":[%s]}}' "$sc_diffs" > "$work/sc-config.json"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[%s]}' \
+  "$(sc_blob "$work/sc-config.json")" "$(stat -c %s "$work/sc-config.json")" "$sc_layers" > "$work/sc-manifest.json"
+echo '{"imageLayoutVersion":"1.0.0"}' > "$sc/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"1"}}]}' \
+  "$(sc_blob "$work/sc-manifest.json")" "$(stat -c %s "$work/sc-manifest.json")" > "$sc/index.json"
+"$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
+"$kirc" copy -q "oci:$sc" "$work/sc.tar"
+
+step "diff -t files as a tree (--depth, --sort size)"
+"$kirc" diff --quiet -t size -t files --sort size "$R2/smoke/app:1" "oci:$sc" > "$work/diff-tree.txt"
+expect "══ Files  +[0-9]* −1 ~0" "$work/diff-tree.txt"
+expect "^  − .*── hello.txt " "$work/diff-tree.txt"
+expect "^  + .*── etc/ .* 0:0" "$work/diff-tree.txt"
+expect "^  + │   .*── nginx/" "$work/diff-tree.txt"
+expect "^  + │       .*── conf.d/" "$work/diff-tree.txt"
+expect "^  uncompressed  *[0-9.]* [KMGi]*B  *→" "$work/diff-tree.txt"
+"$kirc" diff --quiet -t files --depth 1 "$R2/smoke/app:1" "oci:$sc" > "$work/diff-depth.txt"
+expect "^  + .*── etc/ .* [0-9]* entries$" "$work/diff-depth.txt"
+grep -q "nginx/" "$work/diff-depth.txt" && fail "diff --depth 1 drew /etc/nginx"
+"$kirc" diff --json -t files "$R2/smoke/app:1" "oci:$sc" > "$work/diff-tree.json"
+expect '"path": "/etc/"' "$work/diff-tree.json"
+grep -q '"path": "/etc/nginx/' "$work/diff-tree.json" && fail "diff --json listed the paths inside an added directory"
+expect '"owner": "0:0"' "$work/diff-tree.json"
+
+step "analyze files and file (OCI layout, registry, archive)"
+"$kirc" analyze files --depth 1 --format plain "oci:$sc" > "$work/fs-root.txt"
+expect " /etc$" "$work/fs-root.txt"
+expect " /usr$" "$work/fs-root.txt"
+grep -q " /etc/passwd$" "$work/fs-root.txt" && fail "analyze --depth 1 expanded /etc"
+"$kirc" analyze files "oci:$sc" /etc > "$work/fs-tree.txt"
+expect "Owner" "$work/fs-tree.txt"
+expect "└──" "$work/fs-tree.txt"
+"$kirc" analyze files "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
+expect "/etc/nginx/nginx.conf" "$work/fs-conf.txt"
+expect "/etc/nginx/conf.d/default.conf" "$work/fs-conf.txt"
+expect "Mode" "$work/fs-conf.txt"
+"$kirc" analyze files --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
+expect '"/app/data.bin"' "$work/fs-top.json"
+"$kirc" analyze files --format plain --sort size --limit 1 "oci:$sc" '/**' > "$work/fs-largest.txt" 2> /dev/null
+expect " /etc/os-release$" "$work/fs-largest.txt"
+"$kirc" analyze file "$R3/smoke/sc:1" /etc/passwd > "$work/fs-passwd.txt"
+expect "^app:x:1000:1000:" "$work/fs-passwd.txt"
+"$kirc" analyze file "$work/sc.tar" /usr/lib/jvm/default-jvm/release | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze file through a symlinked directory"
+"$kirc" analyze file "oci:$sc" /app/data.bin | cmp -s - "$work/sc2/app/data.bin" || fail "analyze file changed binary bytes"
+"$kirc" analyze file --layer 1 "oci:$sc" /etc/secret | grep -q hunter2 || fail "analyze file --layer 1"
+expect_code 1 "$kirc" analyze file "oci:$sc" /etc/secret
+"$kirc" analyze file "oci:$sc" /etc/secret 2> "$work/fs-deleted.txt" || true
+expect "deleted in layer 2" "$work/fs-deleted.txt"
+"$kirc" analyze file "oci:$sc" /etc 2> "$work/fs-dir.txt" || true
+expect "kirc analyze files oci:$sc /etc" "$work/fs-dir.txt"
+"$kirc" analyze file --json "oci:$sc" /etc/passwd > "$work/fs-passwd.json"
+expect '"encoding": "text"' "$work/fs-passwd.json"
+expect_code 2 "$kirc" analyze file --depth 1 "oci:$sc" /etc/passwd
+expect_code 2 "$kirc" analyze files --format cyclonedx "oci:$sc"
+expect_code 2 "$kirc" fs ls "oci:$sc"
+
+step "analyze packages (from the layers) and artifact sbom (attached only: OCI referrer)"
+"$kirc" analyze packages "oci:$sc" > "$work/pkgs.txt"
+expect "detected from 2 layers" "$work/pkgs.txt"
+expect "libssl3" "$work/pkgs.txt"
+"$kirc" analyze packages --format plain "oci:$sc" > "$work/pkgs-plain.txt"
+expect "^apk libssl3" "$work/pkgs-plain.txt"
+"$kirc" analyze packages --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
+expect '"bomFormat"' "$work/pkgs-cdx.json"
+expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
+# the JDK copied in without an apk package is detected from its release file
+expect "^jdk openjdk 21.0.5  /usr/lib/jvm/java-21-openjdk$" "$work/pkgs-plain.txt"
+expect "openjdk" "$work/pkgs.txt"
+expect '"cpe": "cpe:2.3:a:oracle:openjdk:21.0.5:' "$work/pkgs-cdx.json"
+"$kirc" analyze packages --json "oci:$sc" openjdk > "$work/pkgs-jdk.json"
+expect '"type": "jdk"' "$work/pkgs-jdk.json"
+expect '"purl": "pkg:generic/openjdk@21.0.5"' "$work/pkgs-jdk.json"
+expect_code 1 "$kirc" artifact sbom "oci:$sc"
+"$kirc" artifact sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
+expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
+expect "hint: kirc analyze packages oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
+expect_code 2 "$kirc" artifact sbom --generate "oci:$sc"
+printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
+"$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-spdx.json:application/spdx+json" > /dev/null
+"$kirc" artifact sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
+expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
+expect '"source": "referrer sha256:' "$work/sbom-ref.json"
+expect 'smoke-lib' "$work/sbom-ref.json"
+"$kirc" artifact sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
+expect "attached" "$work/sbom-ref.txt"
+"$kirc" artifact sbom --format plain "$R3/smoke/sc:1" smoke > "$work/sbom-pkg.txt"
+expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
+"$kirc" analyze packages --format plain "$R3/smoke/sc:1" zlib > "$work/pkgs-zlib.txt"
+expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
+grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
+
+step "blob cache: ls, analyze twice (from the cache), --no-cache, prune, KIRC_CACHE_MAX, copy write policy, mutate and index create"
+cache_blobs() { "$kirc" cache ls --json | sed -n 's/.*"blobs": \([0-9]*\).*/\1/p'; }
+"$kirc" cache prune --all --json > "$work/cache-prune-all.json"
+expect '"blobs": 0' "$work/cache-prune-all.json"
+expect '"all": true' "$work/cache-prune-all.json"
+"$kirc" cache ls > "$work/cache-ls.txt"
+expect "^Path: *$work/cache/kirc/blobs$" "$work/cache-ls.txt"
+expect "^Blobs: *0$" "$work/cache-ls.txt"
+expect "^Limit: *10.0 GiB$" "$work/cache-ls.txt"
+"$kirc" analyze files --format plain --no-cache "$R3/smoke/sc:1" /etc > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "analyze --no-cache added blobs to the cache"
+"$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > "$work/cache-first.txt"
+expect " /etc/passwd$" "$work/cache-first.txt"
+# the config and both layers
+[ "$(cache_blobs)" = 3 ] || fail "analyze did not cache the config and both layers: $(cache_blobs)"
+if command -v script > /dev/null; then
+  # the second read is served from the cache: on a terminal the layers show as cached
+  script -q -e -c "\"$kirc\" analyze files \"$R3/smoke/sc:1\" /etc" /dev/null > "$work/cache-tty.txt"
+  expect "Reading 2 layers · .*(2 cached, [0-9.]*s)" "$work/cache-tty.txt"
+else
+  "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /dev/null
+fi
+[ "$(cache_blobs)" = 3 ] || fail "the second analyze changed the cache"
+KIRC_CACHE_MAX=1K "$kirc" cache ls --json > "$work/cache-ls-limit.json"
+expect '"limit": 1024' "$work/cache-ls-limit.json"
+expect_code 2 env KIRC_CACHE_MAX=lots "$kirc" cache ls
+KIRC_CACHE_MAX=1 "$kirc" cache prune > "$work/cache-prune.txt"
+expect "^Removed 3 blobs" "$work/cache-prune.txt"
+[ "$(cache_blobs)" = 0 ] || fail "prune left blobs over the limit"
+KIRC_CACHE_MAX=0 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "KIRC_CACHE_MAX=0 added blobs"
+"$kirc" copy -q "$R3/smoke/sc:1" "$R2/smoke/sc-uncached:1"
+[ "$(cache_blobs)" = 0 ] || fail "a registry to registry copy added blobs without --cache"
+"$kirc" copy -q --cache "$R3/smoke/sc:1" "$R2/smoke/sc-cached:1"
+[ "$(cache_blobs)" = 3 ] || fail "copy --cache did not add the blobs"
+"$kirc" cache prune --all > /dev/null
+"$kirc" copy -q "$R3/smoke/sc:1" "$work/cache-sc.tar"
+[ "$(cache_blobs)" = 3 ] || fail "a copy to an archive did not add the blobs"
+"$kirc" analyze files --format plain "$work/cache-sc.tar" /etc | grep -q " /etc/passwd$" || fail "archive copied from the cache"
+"$kirc" copy -q --no-cache "$R3/smoke/sc:1" "oci:$work/cache-nocache"
+# mutate and index create read their sources through the cache, but add nothing (registry to registry)
+"$kirc" mutate --label cached=yes -t "$R2/smoke/sc-mutated:1" "$R3/smoke/sc:1" > /dev/null
+"$kirc" index create --no-cache "$R2/smoke/sc-index:1" "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 3 ] || fail "mutate or index create changed the cache: $(cache_blobs)"
+expect_code 2 "$kirc" copy --cache --no-cache "$R3/smoke/sc:1" "oci:$work/cache-both"
+# inspect and ls read the config through the cache too; --no-cache leaves it alone
+"$kirc" cache prune --all > /dev/null
+"$kirc" inspect --no-cache "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "inspect --no-cache added the config"
+"$kirc" inspect "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 1 ] || fail "inspect did not cache the config: $(cache_blobs)"
+"$kirc" ls --no-cache "$R3/smoke/sc" > /dev/null
+
+step "scan against a fake OSV and NVD (KIRC_OSV_URL, KIRC_NVD_URL, offline)"
+# the public OSV and NVD APIs are not reachable from every CI runner and their answers change: a fake serves one known
+# OSV record (openssl) and one NVD CVE (the JDK)
+cat > "$work/fake-osv.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+VULN = {"id": "SMOKE-2024-0001", "summary": "smoke test vulnerability", "aliases": ["CVE-2024-99999"],
+        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+        "affected": [{"package": {"ecosystem": "Alpine:v3.20", "name": "openssl"},
+                      "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.3.2-r0"}]}]}]}
+NVD_CVE = {"cve": {"id": "CVE-2099-0001", "published": "2099-01-01T00:00:00.000", "vulnStatus": "Analyzed",
+           "descriptions": [{"lang": "en", "value": "smoke test JDK vulnerability"}],
+           "metrics": {"cvssMetricV31": [{"type": "Primary", "cvssData": {"version": "3.1", "baseScore": 5.3, "baseSeverity": "MEDIUM",
+                                                                         "vectorString": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:L/I:N/A:N"}}]},
+           "configurations": [{"nodes": [{"operator": "OR", "negate": False, "cpeMatch": [
+               {"vulnerable": True, "criteria": "cpe:2.3:a:oracle:openjdk:*:*:*:*:*:*:*:*",
+                "versionStartIncluding": "21", "versionEndExcluding": "21.0.6"}]}]}]}}
+def nvd_page(items):
+    return {"resultsPerPage": len(items), "startIndex": 0, "totalResults": len(items), "vulnerabilities": items}
+class Handler(BaseHTTPRequestHandler):
+    def answer(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        hit = lambda q: q.get("package", {}).get("name") == "openssl"
+        if self.path == "/v1/querybatch":
+            self.answer({"results": [{"vulns": [{"id": VULN["id"]}]} if hit(q) else {} for q in request["queries"]]})
+        elif self.path == "/v1/query":
+            self.answer({"vulns": [VULN]} if hit(request) else {})
+        else:
+            self.answer({"message": "not found"}, 404)
+    def do_GET(self):
+        url = urlparse(self.path)
+        if url.path == "/nvd":
+            query = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+            hit = query.get("virtualMatchString") == "cpe:2.3:a:oracle:openjdk" or query.get("cveId") == NVD_CVE["cve"]["id"]
+            self.answer(nvd_page([NVD_CVE] if hit else []))
+        elif self.path in ("/v1/vulns/" + VULN["id"], "/v1/vulns/CVE-2024-99999"):
+            self.answer(VULN)
+        else:
+            self.answer({"code": 5, "message": "Bug not found."}, 404)
+    def log_message(self, *args):
+        pass
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[1], "w") as port:
+    port.write(str(server.server_port))
+server.serve_forever()
+PY
+python3 -I "$work/fake-osv.py" "$work/fake-osv.port" &
+fake_osv_pid=$!
+for _ in $(seq 1 50); do [ -s "$work/fake-osv.port" ] && break; sleep 0.1; done
+[ -s "$work/fake-osv.port" ] || fail "fake OSV did not start"
+export KIRC_OSV_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")"
+export KIRC_NVD_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")/nvd"
+"$kirc" scan "oci:$sc" > "$work/scan.txt"
+expect "SMOKE-2024-0001" "$work/scan.txt"
+expect "3.3.2-r0" "$work/scan.txt"
+expect "CVE-2099-0001" "$work/scan.txt"
+expect "OSV · NVD" "$work/scan.txt"
+"$kirc" scan --plain --source nvd "oci:$sc" > "$work/scan-nvd.txt"
+expect "^medium  *CVE-2099-0001  *5.3  *openjdk  *21.0.5  *21.0.6  *nvd" "$work/scan-nvd.txt"
+grep -q "SMOKE-2024-0001" "$work/scan-nvd.txt" && fail "scan --source nvd asked OSV"
+"$kirc" scan --json --source osv "oci:$sc" > "$work/scan-osv.json"
+grep -q "CVE-2099-0001" "$work/scan-osv.json" && fail "scan --source osv asked NVD"
+expect '"source": "osv"' "$work/scan-osv.json"
+[ -n "$(ls "$work/cache/kirc/nvd")" ] || fail "scan did not cache the NVD answers"
+"$kirc" scan --plain --cve CVE-2099-0001 "$work/sc.tar" > "$work/scan-cve-nvd.txt"
+expect "CVE-2099-0001: affected: openjdk 21.0.5 (fixed in 21.0.6)" "$work/scan-cve-nvd.txt"
+expect_code 1 "$kirc" scan --fail-on high "oci:$sc"
+expect_code 0 "$kirc" scan --fail-on critical --package zlib "oci:$sc"
+"$kirc" scan --json --fixable --severity high "$R3/smoke/sc:1" > "$work/scan.json"
+expect '"findings"' "$work/scan.json"
+"$kirc" scan --cve SMOKE-2024-0001 "$work/sc.tar" > "$work/scan-cve.txt"
+expect "Affected" "$work/scan-cve.txt"
+"$kirc" scan --plain --cve SMOKE-2024-0001 "$work/sc.tar" > "$work/scan-cve-plain.txt"
+expect "SMOKE-2024-0001: affected: libssl3 3.3.1-r0" "$work/scan-cve-plain.txt"
+
+step "artifact provenance (SLSA v0.2 referrer, base image check)"
+printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[],"predicate":{"builder":{"id":"https://example.com/smoke-builder"},"buildType":"https://mobyproject.org/buildkit@v1","invocation":{"configSource":{"uri":"https://github.com/example/smoke.git#refs/heads/main","digest":{"sha1":"0123456789abcdef0123456789abcdef01234567"},"entryPoint":"Dockerfile"},"parameters":{"frontend":"dockerfile.v0","args":{"build-arg:SMOKE":"1"}}},"materials":[{"uri":"pkg:docker/%s/smoke/app@1?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' \
+  "$R2" "$manifest" > "$work/sc-provenance.json"
+"$kirc" artifact push --artifact-type application/vnd.in-toto.provenance+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-provenance.json" > /dev/null
+"$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
+expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
+expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
+expect "SMOKE=1" "$work/provenance.txt"
+expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
+"$kirc" artifact provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
+expect '"origin": "referrer"' "$work/provenance.json"
+expect_code 1 "$kirc" artifact provenance "oci:$sc"
+
+step "artifact list|show|cat|pull|push|rm (referrers of a registry image, images refused)"
+"$kirc" artifact list "$R3/smoke/sc:1" > "$work/artifacts.txt"
+expect "Attached (2)" "$work/artifacts.txt"
+expect "referrer" "$work/artifacts.txt"
+"$kirc" artifact list --json "$R3/smoke/sc:1" > "$work/artifacts.json"
+expect '"kind": "sbom"' "$work/artifacts.json"
+expect '"kind": "provenance"' "$work/artifacts.json"
+sc_sbom=$(tr -d '\n ' < "$work/artifacts.json" | grep -o '"kind":"sbom"[^}]*"reference":"[^"]*"' | grep -o '"reference":"[^"]*"' | cut -d'"' -f4)
+[ -n "$sc_sbom" ] || fail "no sbom reference in artifact list --json"
+"$kirc" artifact show "$sc_sbom" > "$work/artifact-show.txt"
+expect "SBOM" "$work/artifact-show.txt"
+expect "application/spdx+json" "$work/artifact-show.txt"
+"$kirc" artifact show --json "$sc_sbom" > "$work/artifact-show.json"
+expect '"artifactType": "application/spdx+json"' "$work/artifact-show.json"
+"$kirc" artifact cat "$sc_sbom" > "$work/artifact-cat.json"
+cmp -s "$work/sc-spdx.json" "$work/artifact-cat.json" || fail "kirc artifact cat did not print the attached SBOM"
+expect_code 1 "$kirc" artifact show "$R3/smoke/sc:1"
+"$kirc" artifact show "$R3/smoke/sc:1" 2> "$work/artifact-image.err" > /dev/null || true
+expect "hint: kirc inspect" "$work/artifact-image.err"
+mkdir -p "$work/bundle-in"
+echo "replicas: 2" > "$work/bundle-in/values.yaml"
+echo "# demo" > "$work/bundle-in/README.md"
+"$kirc" artifact push --dry-run "$R3/smoke/bundle:1" "$work/bundle-in/values.yaml" > "$work/push-dry.txt"
+expect "DRY-RUN: would push values.yaml" "$work/push-dry.txt"
+"$kirc" artifact push --json --artifact-type application/vnd.example.bundle --annotation org.example=smoke \
+  "$R3/smoke/bundle:1" "$work/bundle-in/values.yaml:application/yaml" "$work/bundle-in/README.md" > "$work/push.json"
+expect '"digest": "sha256:' "$work/push.json"
+"$kirc" artifact show "$R3/smoke/bundle:1" > "$work/bundle-show.txt"
+expect "values.yaml" "$work/bundle-show.txt"
+expect "org.example" "$work/bundle-show.txt"
+"$kirc" artifact pull "$R3/smoke/bundle:1" "$work/bundle-out" > /dev/null
+cmp -s "$work/bundle-in/values.yaml" "$work/bundle-out/values.yaml" || fail "kirc artifact pull wrote another values.yaml"
+cmp -s "$work/bundle-in/README.md" "$work/bundle-out/README.md" || fail "kirc artifact pull wrote another README.md"
+expect_code 2 "$kirc" artifact pull "$R3/smoke/bundle:1" "$work/bundle-out"
+"$kirc" artifact pull --overwrite --json "$R3/smoke/bundle:1" "$work/bundle-out" > "$work/pull.json"
+expect '"name": "README.md"' "$work/pull.json"
+"$kirc" artifact pull "$R3/smoke/bundle:1" - > "$work/bundle.tar"
+tar -tf "$work/bundle.tar" > "$work/bundle-tar.txt"
+expect "^values.yaml$" "$work/bundle-tar.txt"
+expect "^README.md$" "$work/bundle-tar.txt"
+"$kirc" artifact rm --dry-run "$R3/smoke/bundle:1" > "$work/rm-dry.txt"
+expect "DRY-RUN: would delete artifact" "$work/rm-dry.txt"
+"$kirc" artifact rm --json "$R3/smoke/bundle:1" > "$work/rm.json"
+expect '"deleted": true' "$work/rm.json"
+expect_code 1 "$kirc" artifact show "$R3/smoke/bundle:1"
+expect_code 1 "$kirc" artifact rm "$R3/smoke/sc:1"
+
+step "a Helm chart as helm push stores it (no titles): artifact pull names it <name>-<version>.tgz, ls shows its kind"
+helm="$work/helm"
+mkdir -p "$helm/blobs/sha256" "$work/helm-chart/podinfo"
+echo "name: podinfo" > "$work/helm-chart/podinfo/Chart.yaml"
+tar -czf "$work/podinfo.tgz" -C "$work/helm-chart" podinfo
+printf '{"name":"podinfo","version":"6.7.1","apiVersion":"v2"}' > "$work/helm-config.json"
+cp "$work/podinfo.tgz" "$helm/blobs/sha256/$(sha "$work/podinfo.tgz")"
+cp "$work/helm-config.json" "$helm/blobs/sha256/$(sha "$work/helm-config.json")"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.cncf.helm.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.cncf.helm.chart.content.v1.tar+gzip","digest":"sha256:%s","size":%d}]}' \
+  "$(sha "$work/helm-config.json")" "$(stat -c %s "$work/helm-config.json")" "$(sha "$work/podinfo.tgz")" "$(stat -c %s "$work/podinfo.tgz")" > "$work/helm-manifest.json"
+cp "$work/helm-manifest.json" "$helm/blobs/sha256/$(sha "$work/helm-manifest.json")"
+printf '{"imageLayoutVersion":"1.0.0"}' > "$helm/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"6.7.1"}}]}' \
+  "$(sha "$work/helm-manifest.json")" "$(stat -c %s "$work/helm-manifest.json")" > "$helm/index.json"
+"$kirc" copy "oci:$helm:6.7.1" "$R3/smoke/podinfo:6.7.1" > /dev/null
+"$kirc" artifact show "$R3/smoke/podinfo:6.7.1" > "$work/helm-show.txt"
+expect "Helm chart" "$work/helm-show.txt"
+"$kirc" artifact pull "$R3/smoke/podinfo:6.7.1" "$work/helm-out" > /dev/null
+cmp -s "$work/podinfo.tgz" "$work/helm-out/podinfo-6.7.1.tgz" || fail "kirc artifact pull did not write podinfo-6.7.1.tgz"
+"$kirc" ls "$R3/smoke/podinfo" > "$work/helm-ls.txt"
+expect "helm" "$work/helm-ls.txt"
+
+step "artifact cache (inline and registry BuildKit cache) and mutate --strip-inline-cache"
+cached="$work/cached"
+mkdir -p "$cached/blobs/sha256"
+cp "$sc"/blobs/sha256/* "$cached/blobs/sha256/"
+sc_first_layer=$(printf '%s' "$sc_layers" | grep -o 'sha256:[0-9a-f]*' | head -n 1)
+printf '{"layers":[{"blob":"%s","parent":-1}],"records":[{"digest":"sha256:%s","results":[{"layer":0,"createdAt":"2026-12-01T10:00:00Z"}]}]}' \
+  "$sc_first_layer" "$(printf 'step' | sha256sum | cut -d' ' -f1)" > "$work/cache-config.json"
+sed 's/}$/,"moby.buildkit.cache.v0":"'"$(base64 -w0 < "$work/cache-config.json")"'"}/' "$work/sc-config.json" > "$work/cached-config.json"
+cp "$work/cached-config.json" "$cached/blobs/sha256/$(sha "$work/cached-config.json")"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[%s]}' \
+  "$(sha "$work/cached-config.json")" "$(stat -c %s "$work/cached-config.json")" "$sc_layers" > "$work/cached-manifest.json"
+cp "$work/cached-manifest.json" "$cached/blobs/sha256/$(sha "$work/cached-manifest.json")"
+cp "$sc/oci-layout" "$cached/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d}]}' \
+  "$(sha "$work/cached-manifest.json")" "$(stat -c %s "$work/cached-manifest.json")" > "$cached/index.json"
+"$kirc" artifact cache "oci:$cached" > "$work/cache-inline.txt"
+expect "BuildKit inline cache" "$work/cache-inline.txt"
+expect "1 build steps" "$work/cache-inline.txt"
+"$kirc" copy -q "oci:$cached" "$R3/smoke/cached:1"
+"$kirc" artifact cache --json "$R3/smoke/cached:1" > "$work/cache-inline.json"
+expect '"kind": "inline"' "$work/cache-inline.json"
+expect '"inImage": true' "$work/cache-inline.json"
+"$kirc" artifact list "$R3/smoke/cached:1" > "$work/cached-list.txt"
+expect "BuildKit inline cache" "$work/cached-list.txt"
+"$kirc" mutate --strip-inline-cache "$R3/smoke/cached:1" > /dev/null
+expect_code 1 "$kirc" artifact cache "$R3/smoke/cached:1"
+"$kirc" inspect --config "$R3/smoke/cached:1" > "$work/cached-stripped.json"
+grep -q 'moby.buildkit.cache.v0' "$work/cached-stripped.json" && fail "mutate --strip-inline-cache left the inline cache"
+expect '"User":"app"' "$work/cached-stripped.json"
+"$kirc" artifact push --config "$work/cache-config.json:application/vnd.buildkit.cacheconfig.v0" \
+  "$R3/smoke/cached:buildcache" "$work/sc1.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip" > /dev/null
+"$kirc" artifact cache "$R3/smoke/cached:buildcache" > "$work/cache-registry.txt"
+expect "BuildKit registry cache" "$work/cache-registry.txt"
+expect "2026-12-01 10:00:00" "$work/cache-registry.txt"
+
+step "BuildKit attestations: artifact list, artifact rm refused, mutate --strip-attestations"
+attested="$work/attested"
+mkdir -p "$attested/blobs/sha256"
+cp "$sc"/blobs/sha256/* "$attested/blobs/sha256/"
+cp "$work/sc-spdx.json" "$attested/blobs/sha256/$(sha "$work/sc-spdx.json")"
+echo '{}' > "$work/att-config.json"
+cp "$work/att-config.json" "$attested/blobs/sha256/$(sha "$work/att-config.json")"
+sc_manifest=$(sha "$work/sc-manifest.json")
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.in-toto+json","digest":"sha256:%s","size":%d,"annotations":{"in-toto.io/predicate-type":"https://spdx.dev/Document"}}]}' \
+  "$(sha "$work/att-config.json")" "$(stat -c %s "$work/att-config.json")" "$(sha "$work/sc-spdx.json")" "$(stat -c %s "$work/sc-spdx.json")" > "$work/att-manifest.json"
+att_manifest=$(sha "$work/att-manifest.json")
+cp "$work/att-manifest.json" "$attested/blobs/sha256/$att_manifest"
+cp "$sc/oci-layout" "$attested/oci-layout"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"platform":{"os":"linux","architecture":"amd64"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"platform":{"os":"unknown","architecture":"unknown"},"annotations":{"vnd.docker.reference.type":"attestation-manifest","vnd.docker.reference.digest":"sha256:%s"}}]}' \
+  "$sc_manifest" "$(stat -c %s "$work/sc-manifest.json")" "$att_manifest" "$(stat -c %s "$work/att-manifest.json")" "$sc_manifest" > "$work/att-index.json"
+att_index=$(sha "$work/att-index.json")
+cp "$work/att-index.json" "$attested/blobs/sha256/$att_index"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"sha256:%s","size":%d}]}' \
+  "$att_index" "$(stat -c %s "$work/att-index.json")" > "$attested/index.json"
+"$kirc" copy -q --all "oci:$attested" "$R3/smoke/attested:1"
+"$kirc" artifact list --platform linux/amd64 "$R3/smoke/attested:1" > "$work/attested-list.txt"
+expect "BuildKit index" "$work/attested-list.txt"
+expect_code 1 "$kirc" artifact rm "$R3/smoke/attested@sha256:$att_manifest"
+"$kirc" artifact rm "$R3/smoke/attested@sha256:$att_manifest" 2> "$work/attested-rm.err" > /dev/null || true
+expect "hint: kirc mutate --strip-attestations" "$work/attested-rm.err"
+"$kirc" mutate --strip-attestations=sbom "$R3/smoke/attested:1" > "$work/strip.txt"
+expect "1 attestation manifest stripped" "$work/strip.txt"
+"$kirc" artifact list --platform linux/amd64 "$R3/smoke/attested:1" > "$work/stripped-list.txt"
+expect "nothing attached" "$work/stripped-list.txt"
+
+step "verify (unsigned registry image, local images refused)"
+expect_code 1 "$kirc" verify "$R3/smoke/sc:1"
+"$kirc" verify "$R3/smoke/sc:1" > "$work/verify.txt" || true
+expect "Not signed" "$work/verify.txt"
+"$kirc" verify --plain "$R3/smoke/sc:1" > "$work/verify-plain.txt" || true
+expect "^unsigned" "$work/verify-plain.txt"
+expect_code 2 "$kirc" verify "oci:$sc"
 
 step "docker-daemon via dind (tcp:// and http://)"
 # pinned by digest like every test container; Renovate updates it (customManagers in .github/renovate.json)
@@ -262,16 +740,19 @@ done
 [ "$dind_ready" = "true" ] || fail "dind daemon did not become ready on port $dind_port"
 # loaded under a name other than the source's: the daemon must tag it with the destination name
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$R3/smoke/app:copied" "docker-daemon:smoke/renamed:1" 2> "$work/dind-push.txt"
-expect "1 manifests, 2 blobs" "$work/dind-push.txt"
+no_progress "$work/dind-push.txt"
 DOCKER_HOST="http://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/renamed:1" "$R2/smoke/from-dind:1" 2> "$work/dind-pull.txt"
-expect "1 manifests, 2 blobs" "$work/dind-pull.txt"
+no_progress "$work/dind-pull.txt"
 "$kirc" inspect --json "$R2/smoke/from-dind:1" > "$work/dind-inspect.json"
 expect '"Architecture": "amd64"' "$work/dind-inspect.json"
 # an archive is loaded under the destination name too, not under the name stored in it
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$work/image.tar" "docker-daemon:smoke/from-archive:1" 2> "$work/dind-archive.txt"
-expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
+no_progress "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
-expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
+no_progress "$work/dind-archive-pull.txt"
+# the image filesystem of a daemon image, read through a spool of the one layer it needs
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze file "docker-daemon:smoke/renamed:1" /hello.txt > "$work/dind-fs.txt"
+expect "hello from the kirc smoke test" "$work/dind-fs.txt"
 
 step "completion"
 "$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
@@ -303,6 +784,99 @@ skill --no-input skill uninstall --json > "$work/skill-uninstall.json"
 expect '"action": "remove"' "$work/skill-uninstall.json"
 [ -e "$skill_home/.claude/skills/kirc" ] && fail "skill uninstall left ~/.claude/skills/kirc"
 [ -e "$skill_home/.agents/skills/kirc" ] && fail "skill uninstall left ~/.agents/skills/kirc"
+
+step "mcp (stdio JSON-RPC round trip, --read-only)"
+expect "mcp" "$work/help.txt"
+# waits until the server answered request $2 in $1, so stdin stays open until then: EOF ends the session
+mcp_wait() {
+  local _
+  for _ in $(seq 1 600); do grep -q "\"id\":$2[,}]" "$1" 2> /dev/null && return 0; sleep 0.1; done
+  cat "$1" "$1.err" >&2
+  fail "no MCP response to request $2 in $1"
+}
+# mcp_session <out> <tools/call params, one per line, ids 3, 4, ...> <kirc mcp options...>:
+# initialize, initialized, tools/list and the calls
+mcp_session() {
+  local out=$1 calls=$2; shift 2
+  : > "$out"
+  {
+    echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+    mcp_wait "$out" 1
+    echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    echo '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    local id=2 call
+    while IFS= read -r call; do
+      [ -n "$call" ] || continue
+      id=$((id + 1))
+      echo '{"jsonrpc":"2.0","id":'"$id"',"method":"tools/call","params":'"$call"'}'
+    done <<< "$calls"
+    # calls may run concurrently: wait for every answer, closing stdin earlier would cancel the rest
+    local each
+    for each in $(seq 2 "$id"); do mcp_wait "$out" "$each"; done
+  } | "$kirc" mcp "$@" > "$out" 2> "$out.err"
+  # stdout is the protocol channel: every line is a JSON-RPC message, nothing else
+  if grep -qvE '^\{.*"jsonrpc":"2\.0".*\}$' "$out"; then
+    grep -vE '^\{.*"jsonrpc":"2\.0".*\}$' "$out" >&2
+    fail "kirc mcp wrote a line to stdout that is not JSON-RPC"
+  fi
+  no_jdk_warnings "kirc mcp" "$out.err"
+}
+# a read-only call, a transfer with progress notifications, and a failing call (error result)
+mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
+  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
+  '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
+  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
+  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages","file=/hello.txt"]}}' \
+  '{"name":"analyze_files","arguments":{"image":"'"$R3"'/smoke/sc:1","path":"/etc/**/*.conf"}}' \
+  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
+  '{"name":"analyze_packages","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
+  '{"name":"artifact_provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_sbom","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}')"
+expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
+expect '"name":"copy"' "$work/mcp.jsonl"
+expect '"name":"delete"' "$work/mcp.jsonl"
+expect '"name":"artifact_push"' "$work/mcp.jsonl"
+expect '"name":"artifact_rm"' "$work/mcp.jsonl"
+expect '"readOnlyHint":true' "$work/mcp.jsonl"
+expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
+grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
+grep '"notifications/progress"' "$work/mcp.jsonl" | grep -q '"progressToken":"smoke"' || fail "kirc mcp sent no progress notifications"
+grep '"id":4[,}]' "$work/mcp.jsonl" | grep -q '"action":"pulled"' || fail "kirc mcp copy did not pull the image"
+[ -f "$work/mcp-layout/index.json" ] || fail "kirc mcp copy wrote no OCI layout"
+grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp inspect of a missing tag did not fail"
+grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
+grep '"id":6[,}]' "$work/mcp.jsonl" | grep -q '"field":"env.FOO"' || fail "kirc mcp diff did not report the env change"
+grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
+for id in 7 8 9 10 11 12; do
+  grep "\"id\":$id[,}]" "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp supply-chain call $id returned an error result"
+done
+grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp analyze (files) found no config files"
+grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp analyze (file) did not base64-encode a binary file"
+grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":3' || fail "kirc mcp analyze (packages) did not count the packages"
+grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
+grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
+grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
+grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
+grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
+grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
+grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
+grep '"id":16[,}]' "$work/mcp.jsonl" | grep -q '"kind":"registry"' || fail "kirc mcp artifact_cache did not read the registry cache"
+mcp_session "$work/mcp-ro.jsonl" "" --read-only
+expect '"name":"inspect"' "$work/mcp-ro.jsonl"
+expect '"name":"dive"' "$work/mcp-ro.jsonl"
+expect '"name":"diff"' "$work/mcp-ro.jsonl"
+for tool in analyze_packages analyze_files analyze_file artifact_list artifact_show artifact_cat artifact_cache artifact_sbom scan artifact_provenance verify; do
+  expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
+done
+grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"
+for destructive in copy sync tag delete mutate index_create artifact_push artifact_rm; do
+  grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
+done
 
 echo
 echo "smoke test passed: $kirc"

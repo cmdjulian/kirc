@@ -11,6 +11,12 @@ import java.nio.charset.StandardCharsets
 
 class CliHelpTest {
     @Test
+    fun `kirc --help lists the commands alphabetically`() {
+        val names = KircCli().registeredSubcommands().map { it.commandName }
+        names shouldBe names.sorted()
+    }
+
+    @Test
     fun `the tables in the command help render as tables, not as raw Markdown`(): Unit = runBlocking {
         for (command in listOf("inspect", "dive", "copy")) {
             val help = help(command)
@@ -20,6 +26,7 @@ class CliHelpTest {
             help shouldNotContain "|---"
             help shouldNotContain "| Prefix / Syntax |"
         }
+        help("diff") shouldNotContain "|---"
         help("delete") shouldNotContain "|---"
         help("sync") shouldNotContain "|---"
         help("ls") shouldNotContain "|---"

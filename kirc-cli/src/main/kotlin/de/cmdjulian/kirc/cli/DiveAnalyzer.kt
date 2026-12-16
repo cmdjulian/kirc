@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
+import de.cmdjulian.kirc.cli.service.OperationFailedException
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.Compression
@@ -35,9 +36,11 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -60,6 +63,10 @@ internal data class TarFileEntry(
     val gid: Long,
     val isSymlink: Boolean = false,
     val linkName: String? = null,
+    /** The modification time in seconds since the epoch (0 if the tar entry has none). */
+    val mtime: Long = 0L,
+    /** The SHA-256 of a regular file's content, only when the layer was read with content hashes (diff). */
+    val contentDigest: String? = null,
 )
 
 /** Node in a layer's filesystem tree snapshot. */
@@ -113,6 +120,7 @@ internal class TreeNode(
 internal data class LayerInput(
     val index: Int,
     val digest: String,
+    /** The size of the layer blob (compressed). */
     val sizeBytes: Long,
     val command: String,
     val entries: List<TarFileEntry>,
@@ -127,7 +135,10 @@ internal class AnalyzedLayer(
     val index: Int,
     val digest: String,
     val shortId: String,
+    /** The uncompressed size of the files this layer adds or replaces, as dive shows it. */
     val sizeBytes: Long,
+    /** The size of the layer blob in the registry: what a pull of this layer transfers. */
+    val compressedSizeBytes: Long,
     val command: String,
     val addedCount: Int,
     val modifiedCount: Int,
@@ -166,8 +177,12 @@ internal data class DiveJsonOutput(
     val digest: String,
     val architecture: String,
     val os: String,
+    /** The uncompressed size of the final filesystem. */
     val totalSizeBytes: Long,
+    /** The uncompressed size of all files in all layers, including those replaced or deleted later. */
     val totalLayerBytes: Long,
+    /** The size of all layer blobs: what pulling the image transfers. */
+    val compressedSizeBytes: Long,
     val wastedBytes: Long,
     val efficiencyPercent: Double,
     val layers: List<DiveLayerSummary>,
@@ -179,7 +194,10 @@ internal data class DiveJsonOutput(
 internal data class DiveLayerSummary(
     val index: Int,
     val digest: String,
+    /** The uncompressed size of the files this layer adds or replaces. */
     val sizeBytes: Long,
+    /** The size of the layer blob. */
+    val compressedSizeBytes: Long,
     val command: String,
     val added: Int,
     val modified: Int,
@@ -193,6 +211,7 @@ internal fun DiveAnalysis.toJsonOutput(): DiveJsonOutput = DiveJsonOutput(
     os = os,
     totalSizeBytes = totalSizeBytes,
     totalLayerBytes = totalLayerBytes,
+    compressedSizeBytes = layers.sumOf { it.compressedSizeBytes },
     wastedBytes = wastedBytes,
     efficiencyPercent = efficiencyPercent,
     layers = layers.map {
@@ -200,6 +219,7 @@ internal fun DiveAnalysis.toJsonOutput(): DiveJsonOutput = DiveJsonOutput(
             index = it.index,
             digest = it.digest,
             sizeBytes = it.sizeBytes,
+            compressedSizeBytes = it.compressedSizeBytes,
             command = it.command,
             added = it.addedCount,
             modified = it.modifiedCount,
@@ -292,6 +312,7 @@ internal fun readTarEntries(
     input: InputStream,
     limits: DiveLimits = DiveLimits(),
     maxEntries: Long = limits.maxEntries,
+    hashContent: Boolean = false,
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     var skipped = 0
@@ -333,6 +354,8 @@ internal fun readTarEntries(
                 gid = entry.longGroupId,
                 isSymlink = isSymlink,
                 linkName = linkName,
+                mtime = entry.lastModifiedTime?.to(TimeUnit.SECONDS) ?: 0L,
+                contentDigest = if (hashContent && entry.isFile && !entry.isLink) sha256Hex(tar) else null,
             )
         }
     }
@@ -351,7 +374,7 @@ internal fun readTarEntries(
  * path would be rejected by the [DiveLimits] anyway), a PAX header (`x`, `X`, `g`) larger than [MAX_PAX_HEADER], and
  * more than [MAX_METADATA_HEADERS] of them in one layer. Each header record is checked when it is read.
  */
-private class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
+internal class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
     private var metadataBytes = 0L
 
     override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
@@ -513,7 +536,7 @@ internal suspend fun analyzeDirLayout(
 }
 
 /**
- * Throws a [CliExecutionError] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
+ * Throws a [OperationFailedException] unless [manifest] is a container image: an image config and tar layers (plain, gzip or
  * zstd, also foreign ones). An artifact such as a signature or an attestation (an empty or custom config, JSON layers)
  * would otherwise be analysed as an empty image with 100% efficiency, which passes a `--ci` gate.
  */
@@ -522,11 +545,11 @@ internal fun requireContainerImage(imageName: String, manifest: ImageManifest) {
     val nonTarLayer = manifest.layers.firstOrNull { !isTarLayer(it.mediaType) }
     if (configType != MediaTypes.OCI_CONFIG && configType != MediaTypes.DOCKER_CONFIG) {
         val type = manifest.artifactType ?: configType
-        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+        throw OperationFailedException("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
     }
     if (nonTarLayer != null) {
         val type = manifest.artifactType ?: nonTarLayer.mediaType
-        throw CliExecutionError("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
+        throw OperationFailedException("${sanitizeForTerminal(imageName)} is an artifact ($type), not a container image")
     }
 }
 
@@ -623,7 +646,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 
     fun buildAnalysis(imageName: String, manifestDesc: Descriptor, manifest: ImageManifest): DiveAnalysis {
         val configBytes = configs[manifest.config.digest]
-            ?: throw CliExecutionError("Missing config blob ${manifest.config.digest}")
+            ?: throw OperationFailedException("Missing config blob ${manifest.config.digest}")
         val config = ImageConfig.parse(configBytes)
         val nonEmptyCommands = config.history.filter { !it.emptyLayer }.map { it.createdBy?.trim().orEmpty() }
         val layerInputs = manifest.layers.mapIndexed { index, layerDesc ->
@@ -648,7 +671,7 @@ private class DiveImageSink(private val configDigest: Digest, private val layerD
 }
 
 /** The command shown for layer [index]: from the config history, or a note for a foreign layer, which is never downloaded. */
-private fun layerCommand(layer: Descriptor, nonEmptyCommands: List<String>, index: Int): String = when {
+internal fun layerCommand(layer: Descriptor, nonEmptyCommands: List<String>, index: Int): String = when {
     MediaTypes.isNonDistributable(layer.mediaType) -> FOREIGN_LAYER_COMMAND
     else -> nonEmptyCommands.getOrNull(index) ?: "(layer $index)"
 }
@@ -675,7 +698,7 @@ private fun drainQuietly(input: InputStream) {
  * [selectedPlatform] is taken as it is, like a registry index entry: its config may name a less specific platform,
  * e.g. an arm/v6 image whose config has no variant (which normalizes to arm/v7).
  */
-private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
+internal suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform?): Pair<PlatformFilter, Descriptor> {
     if (selectedPlatform != null) {
         val root = source.root()
         val rootPlatform = root.platform
@@ -688,7 +711,7 @@ private suspend fun resolveImage(source: ImageSource, selectedPlatform: Platform
     return try {
         PlatformFilter.current() to resolveWith(source, PlatformFilter.current())
     } catch (e: PlatformNotFoundException) {
-        val first = e.available.firstOrNull() ?: throw CliExecutionError("No image manifest found in image index")
+        val first = e.available.firstOrNull() ?: throw OperationFailedException("No image manifest found in image index")
         val filter = PlatformFilter.single(first)
         filter to resolveWith(source, filter)
     }
@@ -704,7 +727,7 @@ private suspend fun resolveWith(source: ImageSource, filter: PlatformFilter): De
         platforms = filter,
         parallelism = 1,
     )
-    return sink.root ?: throw CliExecutionError("No image manifest found")
+    return sink.root ?: throw OperationFailedException("No image manifest found")
 }
 
 /** Claims to hold every blob, so a copy into it only resolves the image graph and reads no blob; remembers its root. */
@@ -786,10 +809,7 @@ private fun variantOf(config: ImageConfig, manifestDesc: Descriptor): String? = 
 @Suppress("TooGenericExceptionCaught") // any failure, also an interrupt, aborts the stream and is rethrown
 private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): List<TarFileEntry> {
     val entries = try {
-        val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
-            override fun close() = Unit
-        }
-        decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+        readLayerTar(raw, limits)
     } catch (e: Throwable) {
         raw.abort()
         throw e
@@ -797,6 +817,52 @@ private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): Lis
     // reads the rest of the layer and verifies it
     raw.close()
     return entries
+}
+
+/**
+ * The entries of the layer tar [raw] (plain, gzip or zstd), charged against [limits]. [raw] is left open (the caller
+ * closes and verifies it); the rest of the decompressed stream after the end-of-archive marker is not read.
+ */
+internal fun readLayerTar(raw: InputStream, limits: DiveLimits, hashContent: Boolean = false): List<TarFileEntry> {
+    val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
+        override fun close() = Unit
+    }
+    return decompressLayerStream(unclosable).use { readTarEntries(it, limits, hashContent = hashContent) }
+}
+
+/** The SHA-256 (hex) of the rest of the current tar entry's content in [input]. */
+private fun sha256Hex(input: InputStream): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(HASH_BUFFER_SIZE)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+    }
+    return digest.digest().toHexString()
+}
+
+private const val HASH_BUFFER_SIZE = 64 * 1024
+
+/**
+ * The final filesystem of an image whose layers hold [layers] (base first): every path that exists after all layers
+ * were applied with their whiteouts and opaque directories, sorted by path. The directory holding a whiteout exists
+ * (as on an overlay filesystem), also when the layer does not list it and nothing else is left in it.
+ */
+internal fun finalFilesystem(layers: List<List<TarFileEntry>>): TreeMap<String, TarFileEntry> {
+    val files = TreeMap<String, TarFileEntry>()
+    for ((index, entries) in layers.withIndex()) {
+        applyLayer(LayerInput(index, "", 0L, "", entries), files, stats = null)
+        for (entry in entries) {
+            if (!entry.name.startsWith(".wh.")) continue
+            var parent = entry.path.substringBeforeLast('/', "")
+            while (parent.isNotEmpty() && parent !in files) {
+                files[parent] = TarFileEntry(parent, parent.substringAfterLast('/'), isDir = true, 0L, 0b111_101_101, 0L, 0L)
+                parent = parent.substringBeforeLast('/', "")
+            }
+        }
+    }
+    return files
 }
 
 /** Accumulates wasted-space statistics while layers are applied in order. */
@@ -1089,7 +1155,8 @@ internal fun buildDiveAnalysis(
             index = layer.index,
             digest = layer.digest,
             shortId = layer.digest.removePrefix("sha256:").take(12),
-            sizeBytes = layer.sizeBytes,
+            sizeBytes = layer.entries.filter { !it.isDir && !it.isSymlink }.sumOf { it.size },
+            compressedSizeBytes = layer.sizeBytes,
             command = layer.command,
             addedCount = changes.count { it == ChangeType.ADDED },
             modifiedCount = changes.count { it == ChangeType.MODIFIED },

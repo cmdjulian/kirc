@@ -101,8 +101,10 @@ internal data class MutateOutput(
     val digest: String? = null,
     val platform: String? = null,
     val platformDigest: String? = null,
-    val attachedDigest: String? = null,
-    val subjectDigest: String? = null,
+    /** The BuildKit attestation manifests `--strip-attestations` removed or rewrote. */
+    val strippedAttestations: Int? = null,
+    /** The platforms `--remove-platform` removed. */
+    val removedPlatforms: List<String> = emptyList(),
     val dryRun: Boolean = false,
 )
 

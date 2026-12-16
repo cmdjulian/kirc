@@ -45,6 +45,7 @@ class DslCoverageTest {
             "responseTimeout(Duration)" to "timeouts { response = … }",
             "maxParallelTransfers(int)" to "transfers { maxParallel = … }",
             "chunkSize(Long)" to "transfers { chunkSize = … }",
+            "blobCache(BlobCache)" to "blobCache = …",
             "build()" to "RegistryClient { … }",
         )
     }

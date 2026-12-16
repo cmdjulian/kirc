@@ -35,6 +35,16 @@ class SkillCommandTest {
         val prompts = mutableListOf<String>()
         val output = StringBuilder()
 
+        /** The menu answers (option labels) in order; none: no menu, the prompts are typed. */
+        val selections = ArrayDeque<Set<String>>()
+        val menus = mutableListOf<Pair<String, Set<String>>>()
+
+        override fun select(title: String, options: List<SelectOption>, initial: Set<Int>, multiple: Boolean): Set<Int>? {
+            val answer = selections.removeFirstOrNull() ?: return null
+            menus += title to initial.map { options[it].label }.toSet()
+            return options.indices.filterTo(mutableSetOf()) { options[it].label in answer }
+        }
+
         override fun interactive(): Boolean = interactive
 
         override fun prompt(text: String): String? {
@@ -138,6 +148,25 @@ class SkillCommandTest {
         }
 
         error.message.orEmpty() shouldContain "no coding agent detected"
+    }
+
+    @Test
+    fun `on a terminal the agents, scope and mode are picked from menus`(): Unit = runBlocking {
+        val io = FakeIo(interactive = true, "")
+        io.selections += setOf("project")
+        io.selections += setOf("Claude Code", "OpenAI Codex")
+        io.selections += setOf("copy")
+
+        skill(io, "install")
+
+        io.menus.map { it.first } shouldBe listOf("Install where?", "Install for which agents?", "Install how?")
+        io.menus[1].second shouldBe setOf("Claude Code", "Cursor")
+        io.menus[2].second shouldBe setOf("symlink")
+        io.prompts shouldBe listOf("Proceed? [Y/n]: ")
+        val work = dir.resolve("work")
+        Files.isRegularFile(work.resolve(".claude/skills/kirc/SKILL.md")).shouldBeTrue()
+        Files.isRegularFile(work.resolve(".agents/skills/kirc/SKILL.md")).shouldBeTrue()
+        Files.exists(work.resolve(".cursor")).shouldBeFalse()
     }
 
     @Test

@@ -3,3 +3,6 @@
 
 # Fixtures are byte-exact registry content, their digests must not change.
 kirc/src/test/resources/fixtures/** -text
+# Sigstore trust root and signature fixtures: byte-exact, their digests and signatures must not change.
+kirc-cli/src/main/resources/sigstore/** -text
+kirc-cli/src/test/resources/sigstore/** -text

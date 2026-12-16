@@ -75,6 +75,9 @@ internal class MockRegistry : AutoCloseable {
     /** The bytes of blob [digest] in [repo], or null. */
     fun blob(repo: String, digest: Digest): ByteArray? = blobs["$repo/$digest"]
 
+    /** How often each blob (by digest) was downloaded with a `GET`. */
+    val blobDownloads: MutableMap<String, Int> = ConcurrentHashMap()
+
     /** Stores [bytes] as blob in [repo] and returns its digest. */
     fun putBlob(repo: String, bytes: ByteArray): Digest = Digest.of(bytes).also { blobs["$repo/$it"] = bytes }
 
@@ -221,6 +224,7 @@ internal class MockRegistry : AutoCloseable {
     private fun handleBlob(ex: HttpExchange, rest: String) {
         val (repo, digest) = rest.split("/blobs/", limit = 2)
         val bytes = blobs["$repo/$digest"] ?: return ex.sendResponseHeaders(404, -1)
+        if (ex.requestMethod == "GET") blobDownloads.merge(digest, 1, Int::plus)
         ex.responseHeaders.add("Content-Type", "application/octet-stream")
         if (ex.requestMethod == "HEAD") {
             ex.responseHeaders.add("Content-Length", bytes.size.toString())

@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.OperationFailedException
 import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -22,7 +23,7 @@ class DiveArtifactTest {
     fun `an artifact with an empty config is refused`() {
         writeLayout(MediaTypes.OCI_EMPTY, "{}", "application/vnd.example+json", """{"hello":"world"}""")
 
-        val e = shouldThrow<CliExecutionError> { runBlocking { analyzeOciLayout("oci:$dir", dir, null, null, 1) } }
+        val e = shouldThrow<OperationFailedException> { runBlocking { analyzeOciLayout("oci:$dir", dir, null, null, 1) } }
 
         e.message!! shouldContain "not a container image"
         e.message!! shouldContain MediaTypes.OCI_EMPTY
@@ -35,12 +36,12 @@ class DiveArtifactTest {
         val signature = "application/vnd.dev.cosign.simplesigning.v1+json"
         writeLayout(MediaTypes.OCI_CONFIG, config, signature, """{"critical":{}}""")
 
-        val fromLayout = shouldThrow<CliExecutionError> { runBlocking { analyzeOciLayout("oci:$dir", dir, null, null, 1) } }
+        val fromLayout = shouldThrow<OperationFailedException> { runBlocking { analyzeOciLayout("oci:$dir", dir, null, null, 1) } }
         fromLayout.message!! shouldContain "not a container image"
         fromLayout.message!! shouldContain signature
 
         // archives and the docker daemon go through an image source
-        val fromSource = shouldThrow<CliExecutionError> {
+        val fromSource = shouldThrow<OperationFailedException> {
             runBlocking { analyzeImageSource("oci:$dir", ImageSource.ociLayout(dir), null, null, 1) }
         }
         fromSource.message!! shouldContain "not a container image"

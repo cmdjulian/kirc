@@ -29,7 +29,7 @@ import reactor.core.publisher.Mono
  * was opened).
  *
  * Exclusions, documented on the facades: the methods returning a raw `InputStream` (`RegistryClient.blob(repository,
- * digest)` and `blobRange`) and static factories of the client (`builder`, `create`; the facade wraps a built client).
+ * digest)`, the `blob(repository, descriptor)` overloads and `blobRange`) and static factories of the client (`builder`, `create`; the facade wraps a built client).
  * The `metadata` overloads of `ImageArchive.ArchiveImage` have their twins in `ReactiveImageArchive.metadata(image,
  * …)`.
  *
@@ -45,8 +45,11 @@ class FacadeParityTest {
             plain = setOf("getMaxParallelTransfers", "images", "close"),
             excluded = setOf(
                 "blob(RepositoryRef, Digest)",
+                "blob(RepositoryRef, Descriptor)",
+                "blob(RepositoryRef, Descriptor, ProgressListener)",
                 "blobRange(RepositoryRef, Digest, long)",
                 "blobRange(RepositoryRef, Digest, long, Long)",
+                "blobRange(RepositoryRef, Descriptor, long, Long)",
             ),
         )
     }

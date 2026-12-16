@@ -33,10 +33,15 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
                 if (trailingNewline) out.println(message) else out.print(message)
             }
         }
-        subcommands(
+        // sorted by name, so `kirc --help` lists the commands alphabetically however they are added here
+        val commands = listOf(
+            CacheCommand(),
             CopyCommand(),
             DeleteCommand(),
+            DiffCommand(),
             DiveCommand(),
+            AnalyzeCommand(),
+            ArtifactCommand(),
             InspectCommand(),
             LsCommand(),
             TagCommand(),
@@ -46,10 +51,14 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             LogoutCommand(),
             SyncCommand(),
             SkillCommand(),
+            ScanCommand(),
+            VerifyCommand(),
             UpdateCommand(),
             VersionCommand(),
+            McpCommand(),
             SuspendingCompletionCommand(name = "completion"),
         )
+        subcommands(commands.sortedBy { it.commandName })
     }
 
     override fun aliases(): Map<String, List<String>> = mapOf(
@@ -62,10 +71,13 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     override fun helpEpilog(context: Context): String = """
         ```
         Examples:
-          kirc dive postgres:17                   Explore layers & wasted space interactively
-          kirc inspect alpine:3.21                Manifest tree, layer waterfall & attestations
-          kirc ls library/alpine --wide           Tags, platforms, sizes & metadata
-          kirc copy nginx:1.27 nginx.tar.gz       Export image to compressed archive
+          kirc inspect alpine:3.21                 manifest, config, layers
+          kirc analyze packages alpine:3.21        packages in the layers
+          kirc analyze files alpine:3.21 /etc      files in the layers
+          kirc diff alpine:3.20 alpine:3.21        what changed
+          kirc scan nginx:1.27                     known vulnerabilities
+          kirc verify ghcr.io/org/app:1.0          who signed it
+          kirc copy nginx:1.27 nginx.tar.gz        export to an archive
         ```
     """.trimIndent()
 

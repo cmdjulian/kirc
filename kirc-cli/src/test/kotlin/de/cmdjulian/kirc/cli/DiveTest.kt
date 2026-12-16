@@ -139,6 +139,14 @@ class DiveTest {
         l1.tree.children["var"]?.children?.get("a.txt")?.change shouldBe ChangeType.REMOVED
         l1.tree.children["var"]?.children?.get("b.txt")?.change shouldBe ChangeType.ADDED
         l1.tree.size shouldBe 200L
+
+        // a layer's size is the uncompressed size of its files, as dive shows it; the blob size is separate
+        analysis.layers.map { it.sizeBytes } shouldBe listOf(450L, 200L)
+        analysis.layers.map { it.compressedSizeBytes } shouldBe listOf(100L, 200L)
+        analysis.layers.sumOf { it.sizeBytes } shouldBe analysis.totalLayerBytes
+        val json = analysis.toJsonOutput()
+        json.compressedSizeBytes shouldBe 300L
+        json.layers.map { it.sizeBytes to it.compressedSizeBytes } shouldBe listOf(450L to 100L, 200L to 200L)
     }
 
     @Test

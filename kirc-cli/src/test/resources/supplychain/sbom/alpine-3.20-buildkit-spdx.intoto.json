@@ -1,0 +1,184 @@
+{
+ "_type": "https://in-toto.io/Statement/v0.1",
+ "predicateType": "https://spdx.dev/Document",
+ "subject": [
+  {
+   "name": "pkg:docker/alpine@3.20.10?platform=linux%2Famd64",
+   "digest": {
+    "sha256": "c64c687cbea9300178b30c95835354e34c4e4febc4badfe27102879de0483b5e"
+   }
+  }
+ ],
+ "predicate": {
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "sbom",
+  "documentNamespace": "https://docker.com/docker-scout/fs/sbom-d946c75a-c0f1-48fb-a72c-3abd23706258",
+  "creationInfo": {
+   "creators": [
+    "Organization: Docker, Inc",
+    "Tool: docker-scout-1.18.1",
+    "Tool: buildkit-0.16.0-tianon"
+   ],
+   "created": "2026-04-16T23:53:27Z"
+  },
+  "packages": [
+   {
+    "name": "sbom",
+    "SPDXID": "SPDXRef-DocumentRoot",
+    "supplier": "NOASSERTION",
+    "downloadLocation": "NOASSERTION",
+    "filesAnalyzed": false,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "NOASSERTION",
+    "primaryPackagePurpose": "FILE"
+   },
+   {
+    "name": "alpine-baselayout-data",
+    "SPDXID": "SPDXRef-Package-8b5e9f4e012429784d6ca6976770901d",
+    "versionInfo": "3.6.5-r0",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://git.alpinelinux.org/cgit/aports/tree/main/alpine-baselayout",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "GPL-2.0-only",
+    "description": "Alpine base dir structure and init scripts",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/alpine-baselayout-data@3.6.5-r0?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "alpine-baselayout",
+    "SPDXID": "SPDXRef-Package-ad079e1cc30ea57a786ae79c313e1028",
+    "versionInfo": "3.6.5-r0",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://git.alpinelinux.org/cgit/aports/tree/main/alpine-baselayout",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "GPL-2.0-only",
+    "description": "Alpine base dir structure and init scripts",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/alpine-baselayout@3.6.5-r0?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "alpine-keys",
+    "SPDXID": "SPDXRef-Package-7eb1f3faf10466c5e7577d973590f559",
+    "versionInfo": "2.4-r1",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://alpinelinux.org",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "MIT",
+    "description": "Public keys for Alpine Linux packages",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/alpine-keys@2.4-r1?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "apk-tools",
+    "SPDXID": "SPDXRef-Package-26c6b4fbd196fa8f7899245316e500dd",
+    "versionInfo": "2.14.4-r1",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://gitlab.alpinelinux.org/alpine/apk-tools",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "GPL-2.0-only",
+    "description": "Alpine Package Keeper - package manager for alpine",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/apk-tools@2.14.4-r1?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "busybox-binsh",
+    "SPDXID": "SPDXRef-Package-aba502922634393000dce815aa6349da",
+    "versionInfo": "1.36.1-r31",
+    "supplier": "Person: S\u00f6ren Tempel \\u003csoeren+alpine@soeren-tempel.net\\u003e",
+    "originator": "Person: S\u00f6ren Tempel \\u003csoeren+alpine@soeren-tempel.net\\u003e",
+    "downloadLocation": "https://busybox.net/",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "GPL-2.0-only",
+    "description": "busybox ash /bin/sh",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/busybox-binsh@1.36.1-r31?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "libssl3",
+    "SPDXID": "SPDXRef-Package-dba05a55a651868ea6c9cdf8af06b4bb",
+    "versionInfo": "3.3.7-r0",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://www.openssl.org/",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "Apache-2.0",
+    "description": "SSL shared libraries",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/libssl3@3.3.7-r0?os_name=alpine&os_version=3.20"
+     }
+    ]
+   },
+   {
+    "name": "openssl",
+    "SPDXID": "SPDXRef-Package-d52204e3386e551f948a9b8a0fdbd129",
+    "versionInfo": "3.3.7-r0",
+    "supplier": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "originator": "Person: Natanael Copa \\u003cncopa@alpinelinux.org\\u003e",
+    "downloadLocation": "https://www.openssl.org/",
+    "filesAnalyzed": true,
+    "licenseConcluded": "NOASSERTION",
+    "licenseDeclared": "Apache-2.0",
+    "description": "Crypto library from openssl",
+    "externalRefs": [
+     {
+      "referenceCategory": "PACKAGE-MANAGER",
+      "referenceType": "purl",
+      "referenceLocator": "pkg:apk/alpine/openssl@3.3.7-r0?os_name=alpine&os_version=3.20"
+     }
+    ]
+   }
+  ],
+  "relationships": [
+   {
+    "spdxElementId": "SPDXRef-DOCUMENT",
+    "relatedSpdxElement": "SPDXRef-DocumentRoot",
+    "relationshipType": "DESCRIBES"
+   },
+   {
+    "spdxElementId": "SPDXRef-Package-8b5e9f4e012429784d6ca6976770901d",
+    "relatedSpdxElement": "SPDXRef-File-816a3ef77b62ade41c3f936c958aa555",
+    "relationshipType": "CONTAINS"
+   }
+  ]
+ }
+}

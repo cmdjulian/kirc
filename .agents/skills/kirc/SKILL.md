@@ -14,7 +14,7 @@ Always prefer non-interactive, machine-readable flags:
 - `--json` (global `kirc --json <cmd>` or per-subcommand `kirc <cmd> --json`): emits structured JSON on `stdout` and structured JSON error objects on `stderr`. Suppresses progress output.
 - `-q` / `--quiet` (global `kirc -q <cmd>` or per-subcommand): suppresses progress bars and informational output.
 - `--no-input` (global `kirc --no-input <cmd>`): fails fast instead of blocking on interactive prompts (e.g. `login` password/username, `dive` TUI).
-- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `skill install`, `skill uninstall`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
+- `--dry-run` (on `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `artifact push`, `artifact rm`, `skill install`, `skill uninstall`): validates inputs and prints what would happen without modifying registries or files. Combines cleanly with `--json`.
 
 ## Exit Codes
 
@@ -43,14 +43,15 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 | Command | Purpose | Key `--json` Fields |
 |---|---|---|
-| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible) | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
+| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible); images only, an attestation or signature digest exits 1 with a hint to `artifact sbom`, `artifact provenance`, `artifact show` or `verify` | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
 | `kirc inspect <image> --referrers` | OCI 1.1 referrers (signatures, SBOMs, attached artifacts) | `subject`, `referrers[]` |
 | `kirc ls <registry\|repo> --json` | Catalog repositories or list tags | `Registry`/`Repositories[]` or `Repository`/`Tags[]` |
 | `kirc dive <image> --json` | Layer tree & efficiency analysis | `efficiencyPercent`, `wastedBytes`, `layers[]` |
 | `kirc copy <src> <dest> --json` | Copy between any two transports | `source`, `destination`, `action`, `manifests`, `blobs`, `transferredBytes`, `dryRun` |
 | `kirc sync <src> <dest> --json` | Mirror repository tags (`--tag-regex`) | `source`, `destination`, `dryRun`, `tags[]` |
 | `kirc tag <image> <new-tag> --json` | Add tag without re-uploading blobs | `source`, `destination`, `digest`, `dryRun` |
-| `kirc mutate <image> ... --json` | Mutate labels/env/layers or `--attach` | `source`, `destination`, `digest`, `platform`, `attachedDigest`, `dryRun` |
+| `kirc mutate <image> ... --json` | Mutate labels/env/annotations/entrypoint/cmd/layers; remove with `--remove-label/-env/-annotation`, `--strip-inline-cache`, `--strip-attestations[=sbom\|provenance]`, `--remove-platform` (new image digest) | `source`, `destination`, `digest`, `platform`, `strippedAttestations`, `removedPlatforms`, `dryRun` |
+| `kirc artifact push <repo[:tag]> <file[:type]>... --json` / `kirc artifact pull <ref> [dir\|-]` / `kirc artifact rm <ref>` | Push files as an artifact (`--subject <image>` attaches it, `--artifact-type`, `--annotation`) / download its files (a Helm chart as `<name>-<version>.tgz`) / delete one | `digest`, `subject`, `files[]`, `referrersTag` |
 | `kirc index create <dest> <src...> --json` | Build multi-platform OCI index | `destination`, `sources[]`, `digest`, `manifestsCount`, `dryRun` |
 | `kirc delete <image> --json` | Delete from registry or `docker-daemon:` | `target`, `transport`, `deleted`, `dryRun` |
 | `kirc login <registry> --json` | Authenticate (`--username`, `--password-stdin`) | `registry`, `username`, `authenticated`, `method` |
@@ -59,8 +60,26 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
 | `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
 | `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
+| `kirc diff <a> <b> --json` | Compare two images (`-t size|metadata|history|layers|packages|files|all`, repeatable, default size, metadata, packages; `-t file=<path>` adds a unified diff of one file; files print as a tree, `--sort name\|size`, `--depth N`, `--limit N`, 0 = all) | one field per type: `size` (`unknownLayersA/B` > 0: a partial sum), `metadata[]`, `history`, `layers`, `packages`, `files` (flat `entries[]`) |
+| `kirc analyze packages <image> [name] --json` | Packages detected from the layers, Java runtimes (type `jdk`, with vendor and CPEs) included, never an attached SBOM (`--layer N`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc analyze files <image> [dir or glob] --json` / `kirc analyze file <image> <path>` | List files, a directory as a tree (`--depth N`, `--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed, `--json` for mode, size, layer); reads layers top-down and stops early | entries with `path`, `mode`, `uid`, `gid`, `size`, `linkTarget`, `layer` |
+| `kirc artifact list <image> --json` | What is attached: BuildKit attestations, referrers, cosign tags, inline cache (manifests only) | `entries[]` with `kind`, `type`, `origin`, `reference`, `digest`, `size` |
+| `kirc artifact show <ref> --json` / `kirc artifact cat <ref> [file]` | One artifact: kind, files, config, annotations, subject / print one file (title, position or digest prefix) | `kind`, `artifactType`, `files[]`, `config`, `annotations` |
+| `kirc artifact cache <ref> --json` | A BuildKit registry cache or an image's inline cache: records, layers, size | `kind`, `records`, `layers[]`, `size`, `configBytes` |
+| `kirc artifact sbom <image> [name] --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc scan <image> --json` | Known vulnerabilities via OSV, Java runtimes (JDK/JRE) via NVD (`--source osv\|nvd\|all`, `--cve`, `--severity`, `--fixable`, `--fail-on`; `NVD_API_KEY` raises NVD's rate limit of 5 requests per 30 s) | `counts`, `findings[]` (with `source`), `sources`, `scannedPackages`, `unscannedPackages` |
+| `kirc artifact provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
+| `kirc verify <image> --json` | cosign signatures: keyless or `--key`, pin with `--certificate-identity` + `--certificate-oidc-issuer`; exit 1 if not verified | `status`, `verified`, `identityPinned`, `summary`, `signatures[]` |
+| `kirc cache ls --json` / `kirc cache prune [--all] --json` | The local blob cache (layers and configs read from registries, `blobs` in `~/.cache/kirc`, `~/Library/Caches/kirc` (macOS) or `%LOCALAPPDATA%\kirc\cache` (Windows), `$XDG_CACHE_HOME/kirc` when set; 10 GiB unless `KIRC_CACHE_MAX`, e.g. `20G`) / evict least recently used blobs down to the limit (`--all`: everything) | `path`, `blobs`, `bytes`, `limit` / `removed`, `freedBytes`, `blobs`, `bytes` |
+| `kirc mcp [--read-only]` | Serve these operations as MCP tools over stdio (see below) | JSON-RPC on stdout, logs on stderr |
+
+## MCP Server
+
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_cache`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`, `artifact_push`, `artifact_rm` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
+
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze packages <image> <name>`, files `analyze files <image> <dir>`, one file `analyze file <image> <path>`; users: `inspect` user + `analyze file <image> /etc/passwd`), what is attached `artifact list` (then `artifact show`/`cat`), the declared SBOM `artifact sbom`, vulnerabilities `scan` (`--cve`), build origin `artifact provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space. Layers read once are kept in the blob cache, so a second `analyze`, `diff`, `scan`, `dive` or `copy` of the same image downloads only its manifests (the MCP tools use the cache too); `--no-cache` skips it, `copy`/`sync` add to it for local destinations (registry to registry only with `--cache`), `mutate` and `index create` only read it.
 
 ```shell
 # Non-interactive login from env/stdin
@@ -78,7 +97,7 @@ kirc sync --dry-run --json --tag-regex '^v2\.' ghcr.io/org/app mirror.example.co
 kirc --no-input copy --json alpine:3.21 oci:./alpine-layout
 
 # Attach SBOM as OCI 1.1 referrer
-kirc mutate --json --attach sbom.json --artifact-type application/spdx+json ghcr.io/org/app:1.0
+kirc artifact push --json --subject ghcr.io/org/app:1.0 ghcr.io/org/app sbom.json:application/spdx+json
 
 # Check image efficiency in CI/automation
 kirc dive --json alpine:3.21

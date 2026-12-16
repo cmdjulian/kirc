@@ -1,0 +1,64 @@
+{
+  "_type": "https://in-toto.io/Statement/v0.1",
+  "predicateType": "https://slsa.dev/provenance/v0.2",
+  "subject": [
+    {
+      "name": "pkg:docker/{{REGISTRY}}/app@1.0?platform=linux%2Famd64",
+      "digest": { "sha256": "{{SUBJECT}}" }
+    }
+  ],
+  "predicate": {
+    "builder": { "id": "https://github.com/example/app/actions/runs/7311894420/attempts/1" },
+    "buildType": "https://mobyproject.org/buildkit@v1",
+    "materials": [
+      {
+        "uri": "pkg:docker/docker/dockerfile@1.7",
+        "digest": { "sha256": "a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e" }
+      },
+      {
+        "uri": "pkg:docker/{{REGISTRY}}/base@3.20?platform=linux%2Famd64",
+        "digest": { "sha256": "{{BASE_DIGEST}}" }
+      },
+      {
+        "uri": "pkg:docker/{{REGISTRY}}/builder@1?platform=linux%2Famd64",
+        "digest": { "sha256": "{{OLD_DIGEST}}" }
+      }
+    ],
+    "invocation": {
+      "configSource": {
+        "uri": "https://github.com/example/app.git#refs/heads/main",
+        "digest": { "sha1": "4a3a1c6c2b3d5e9f0a1b2c3d4e5f60718293a4b5" },
+        "entryPoint": "build/Dockerfile"
+      },
+      "parameters": {
+        "frontend": "gateway.v0",
+        "args": {
+          "build-arg:VERSION": "1.0.0",
+          "build-arg:GOFLAGS": "-trimpath",
+          "cmdline": "docker/dockerfile:1.7",
+          "label:org.opencontainers.image.source": "https://github.com/example/app",
+          "source": "docker/dockerfile:1.7",
+          "target": "runtime"
+        },
+        "locals": [ { "name": "context" }, { "name": "dockerfile" } ]
+      },
+      "environment": { "platform": "linux/amd64" }
+    },
+    "buildConfig": { "llbDefinition": [] },
+    "metadata": {
+      "buildInvocationID": "y1pv8fr1j3e0u6a6vsbpptqhc",
+      "buildStartedOn": "2026-11-30T09:12:01.123456789Z",
+      "buildFinishedOn": "2026-11-30T09:14:44.987654321Z",
+      "completeness": { "parameters": true, "environment": true, "materials": false },
+      "reproducible": false,
+      "https://mobyproject.org/buildkit@v1#metadata": {
+        "vcs": {
+          "localdir:context": ".",
+          "localdir:dockerfile": "build",
+          "revision": "4a3a1c6c2b3d5e9f0a1b2c3d4e5f60718293a4b5",
+          "source": "https://github.com/example/app"
+        }
+      }
+    }
+  }
+}

@@ -25,6 +25,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
+import de.cmdjulian.kirc.model.isArtifactType
 import io.airlift.compress.v3.MalformedInputException
 import java.io.BufferedInputStream
 import java.io.FilterInputStream
@@ -389,7 +390,7 @@ public class ImageArchive private constructor(
 
                 entry.isAttestation || entry.platform?.let(::isUnknown) == true -> attestations += entry
 
-                MediaTypes.isImageManifest(entry.mediaType) && entry.artifactType == null -> {
+                MediaTypes.isImageManifest(entry.mediaType) && !isArtifactType(entry.artifactType) -> {
                     val image = resolver.manifest(entry).parsed as? ImageManifest ?: continue
                     val platform = entry.platform ?: resolver.config(image.config).parsed.platform
                     if (isUnknown(platform)) attestations += entry else images += entry.copy(platform = platform)
