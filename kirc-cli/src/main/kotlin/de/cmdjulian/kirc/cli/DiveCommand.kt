@@ -25,6 +25,7 @@ internal class DiveCommand(private val progressView: (enabled: Boolean) -> Termi
     CoreSuspendingCliktCommand(name = "dive") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("dive")
     private val ci: Boolean by option("--ci", help = "Run in non-interactive CI mode and print efficiency summary").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output layer and efficiency analysis as JSON").flag()
@@ -80,7 +81,7 @@ internal class DiveCommand(private val progressView: (enabled: Boolean) -> Termi
             parallelism = parallelism,
             maxEntries = maxEntries,
             maxPathLength = maxPathLength,
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
         )
         // the order of the checks before the service layer: parallelism, --ci with --json, then the limits
         usageErrors { request.validateParallelism() }

@@ -56,8 +56,11 @@ internal data class AuthSettings(
             "noCreds=$noCreds, authfile=$authfile)"
 }
 
-/** How an operation reaches one side (source or destination) of a registry: its credentials and `--insecure`. */
-internal data class RegistryAccess(val auth: AuthSettings = AuthSettings(), val insecure: Boolean = false)
+/**
+ * How an operation reaches one side (source or destination) of a registry: its credentials, `--insecure` and the
+ * [cache] the blobs of registry images are read through (`null`: none, as with `--no-cache`).
+ */
+internal data class RegistryAccess(val auth: AuthSettings = AuthSettings(), val insecure: Boolean = false, val cache: CacheUse? = null)
 
 /**
  * Creates the client for [registries]; with [access] insecure they may be reached over plain HTTP, see [registryClient].

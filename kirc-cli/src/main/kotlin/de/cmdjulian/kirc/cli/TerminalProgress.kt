@@ -31,7 +31,8 @@ private const val CLEAR_TO_END_OF_SCREEN = "${ESC}J"
  * The one live view of a command on stderr: its steps as a checklist, finished steps as `✔ Resolving app:1 (1.2s)`
  * lines, the running one with a spinner, its counter and the time so far. A [transfer] step shows a Docker-like bar
  * per layer (see [ProgressRenderer]) nested under its line while it runs and collapses to one line when done, e.g.
- * `✔ Copying 6 layers · 12.2 MiB (2.1s)`.
+ * `✔ Copying 6 layers · 12.2 MiB (2.1s)`, or `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)` when layers came from
+ * the blob cache.
  *
  * [enabled] false (stderr no terminal, `--quiet`, `--json`, a machine format) shows nothing at all. [close] finishes
  * the last step and, with [blankLineAfter] and steps shown, leaves one blank line before the report that follows; call
@@ -205,7 +206,11 @@ internal class TerminalProgress(
         val text = step.transfer?.doneText() ?: step.text
         // the mark is one column wide but longer with its colour; an unknown width (Int.MAX_VALUE) must not overflow
         val line = ProgressRenderer.clip("$mark $text", maxColumns().let { if (it == Int.MAX_VALUE) it else it + mark.length - 1 })
-        out.print("$SYNC_START${moveToTop()}$line ${gray("(${elapsed(step)})")}$CLEAR_TO_END_OF_LINE\n$CLEAR_TO_END_OF_SCREEN$SYNC_END")
+        // layers read from the blob cache are named with the time: `(4 cached, 0.3s)`
+        val cached = step.transfer?.bars?.cachedLayers()?.takeIf { it > 0 }?.let { "$it cached, " }.orEmpty()
+        out.print(
+            "$SYNC_START${moveToTop()}$line ${gray("($cached${elapsed(step)})")}$CLEAR_TO_END_OF_LINE\n$CLEAR_TO_END_OF_SCREEN$SYNC_END",
+        )
         out.flush()
         drawnLines = 0
         shownSteps++

@@ -78,6 +78,7 @@ internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
 private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packages") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("analyze")
     private val layer: String? by option("--layer", help = "$LAYER_HELP; only what that layer installed")
     private val format: String? by option(
@@ -99,7 +100,7 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
         val json = jsonOutput || globalConfig().json
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
-        val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName, layer)
+        val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName, layer)
         val silent = json || (format ?: "table") != "table"
         val result = progressView(silent = silent).track { usageErrors { imagePackages(request, it) } }
         val document = filteredDocument(result.document, result.search)
@@ -122,6 +123,7 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
 private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("analyze")
     private val layer: String? by option("--layer", help = "$LAYER_HELP; what that layer adds")
     private val depth: Int by option("--depth", metavar = "N", help = "Expand directories N levels deep, 0 for all")
@@ -158,7 +160,7 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
             layer = layer,
             limit = limit,
             platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
             sort = if (sort == "size") FsSort.SIZE else FsSort.NAME,
             depth = depth,
         )
@@ -183,6 +185,7 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
 private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("analyze")
     private val layer: String? by option("--layer", help = "$LAYER_HELP; the file as that layer wrote it")
     private val maxBytes: Int by option("--max-bytes", help = "Fail for files larger than this (read into memory)")
@@ -203,7 +206,7 @@ private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
         val _ = platform.selectedPlatform()
-        val request = FsCatRequest(image, path, layer, maxBytes, platform.platforms.singleOrNull(), registryAccess(auth, tls))
+        val request = FsCatRequest(image, path, layer, maxBytes, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
         val result = progressView(silent = json).track { usageErrors { readImageFile(request, it) } }
         if (result.truncated) {
             throw CliExecutionError("${result.path} has ${result.size} bytes, more than --max-bytes $maxBytes")

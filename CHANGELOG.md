@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- A local blob cache for the CLI: the layers and configs kirc reads from registries are kept in
+  `$XDG_CACHE_HOME/kirc/blobs` (`~/.cache/kirc/blobs`) and read from there instead of downloaded again, by `analyze`,
+  `diff`, `dive`, `scan`, `artifact cat`/`pull`, the MCP tools, and `copy`/`sync` from a registry. A blob is written
+  to a temporary file while it streams, checked against its SHA-256 and moved into place atomically, so a partial
+  read or a mismatch never lands in the cache and several kirc processes can share it; manifests always come from the
+  registry and local sources are never cached. `copy` and `sync` always read the cache and add to it for a local
+  destination (archive, `oci:`, `dir:`, `docker-daemon:`), registry to registry only with `--cache`. The cache keeps
+  at most 10 GiB, the least recently used blobs evicted first; `KIRC_CACHE_MAX` sets another limit (`500M`, `20G`,
+  `0` adds nothing). `--no-cache` on every layer-reading command (and `copy`/`sync`) neither reads nor adds blobs. New
+  `kirc cache ls` (blobs, size, limit, path) and `kirc cache prune [--all]` (`--json` receipts). A layer read from
+  the cache shows `✔ cached` in the progress bars, and the finished line counts them:
+  `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`. Cache I/O errors never fail a command
+- A registry-less export (`ImageOperations.export` of an `ImageSource`, and `DockerDaemon.load` of one) honours an
+  explicit `TransferOption.parallelism`, prefetching further blobs like a registry export; without it blobs are still
+  read one at a time
 - `kirc analyze packages` (and so `diff` packages, `scan` of a generated SBOM and the MCP tools) detects Java runtimes
   copied into an image (Temurin's `/opt/java/openjdk`, Corretto, Zulu, Liberica, Microsoft, SapMachine, Red Hat,
   Oracle, GraalVM, distroless `/usr/lib/jvm/...`) from their `release` file: a package of type `jdk` named `openjdk`

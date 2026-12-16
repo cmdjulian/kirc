@@ -98,7 +98,7 @@ kirc verify ghcr.io/org/app:1.0                          # cosign signatures, ke
 | **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java archives and runtimes, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV, and NVD for Java runtimes) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`~/.cache/kirc/blobs`, 10 GiB by default, `KIRC_CACHE_MAX`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc cache ls|prune` manage it, `--no-cache` skips it.
 
 ### Built for AI Agents & CI Automation
 

@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.cli.SyncOutput
 import de.cmdjulian.kirc.cli.SyncTagEntry
 import de.cmdjulian.kirc.cli.parseRepo
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
+import de.cmdjulian.kirc.image.ImageSink
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.model.Tag
@@ -23,6 +24,8 @@ internal enum class SyncTransport(val id: String) {
  * Mirrors all tags of the repository [source] (those matching [tagRegex] if given) to [destination]. [transport]
  * (default: [SyncTransport.OCI] for an `oci:` destination, [SyncTransport.DOCKER] otherwise) must agree with the
  * destination's prefix. [platforms] and [all] select the platforms, [includeReferrers] also copies OCI 1.1 referrers.
+ * Blobs are read through [cache] like a copy does (`null`: `--no-cache`): added to it for an OCI destination, for a
+ * registry only with [cacheRegistryCopy]; [includeReferrers] bypasses it.
  */
 internal data class SyncRequest(
     val source: String,
@@ -37,6 +40,8 @@ internal data class SyncRequest(
     val destAccess: RegistryAccess = RegistryAccess(),
     val authfile: Path? = null,
     val dryRun: Boolean = false,
+    val cache: BlobCache? = null,
+    val cacheRegistryCopy: Boolean = false,
 )
 
 /** Syncs the repository of [request], reporting each transfer to [progress]. */
@@ -80,6 +85,11 @@ private class Sync(
     private val filter: PlatformFilter,
     private val progress: OperationProgress,
 ) {
+    /** How the blobs of the source are read through the blob cache, see [SyncRequest]; `null` for none. */
+    private val cache: CacheUse? = request.cache?.takeUnless { request.includeReferrers }?.let { cache ->
+        CacheUse(cache, write = transport == SyncTransport.OCI || request.cacheRegistryCopy)
+    }
+
     /** The entry of [tag] in a dry run: where it would be synced to, as the real sync reports it. */
     fun planned(tag: String): SyncTagEntry {
         val destination = when (transport) {
@@ -97,7 +107,9 @@ private class Sync(
                     val srcRef = srcRepo.withTag(Tag(tagName))
                     val destRef = destRepo.withTag(Tag(tagName))
                     progress.transfer("Syncing", tagName, finalizing = "writing manifest...")
-                    val result = srcClient.images().copy(
+                    val result = cache?.let {
+                        CachedRegistryTransfer(srcClient, srcRef, it, progress).push(destClient, destRef, filter, request.parallelism)
+                    } ?: srcClient.images().copy(
                         srcRef,
                         destRef,
                         platforms = filter,
@@ -123,7 +135,9 @@ private class Sync(
             val srcRef = srcRepo.withTag(Tag(tagName))
             val targetDir = ociDestination(tagName)
             progress.transfer("Syncing", tagName, finalizing = "writing layout...")
-            val result = srcClient.images().pull(
+            val result = cache?.let {
+                CachedRegistryTransfer(srcClient, srcRef, it, progress).pull(ImageSink.ociLayout(targetDir), filter, request.parallelism)
+            } ?: srcClient.images().pull(
                 srcRef,
                 targetDir,
                 platforms = filter,

@@ -36,6 +36,18 @@ class ProgressRendererTest {
     }
 
     @Test
+    fun `a blob read from the blob cache shows as cached and is counted`() {
+        val bars = ProgressRenderer()
+        bars.update(LayerProgress(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024, 1024, cached = true)) shouldBe true
+        bars.event(ProgressEvent.Kind.COMPLETED, "bbbbbbbbbbbb", 2048, 2048)
+        bars.update(LayerProgress(ProgressEvent.Kind.COMPLETED, "cccccccccccc", 10, 10, isLayer = false, cached = true))
+
+        bars.rows(10) shouldContainExactly listOf("  aaaaaaaaaaaa: ✔ cached", "  bbbbbbbbbbbb: Done", "  cccccccccccc: ✔ cached")
+        bars.cachedLayers() shouldBe 1
+        bars.layerCount() shouldBe 2
+    }
+
+    @Test
     fun `a finished blob or the last queued one is worth drawing at once, progress is not`() {
         val bars = ProgressRenderer()
         bars.event(ProgressEvent.Kind.QUEUED, "aaaaaaaaaaaa", 0, 10, totalBlobs = 2) shouldBe false

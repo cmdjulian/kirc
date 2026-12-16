@@ -40,13 +40,30 @@ class ImageLayersTest {
             val reference = pushLayout(registry, writeAlpineLayout(dir.resolve("app")), "lazy/app", "1")
 
             val before = registry.blobReads
-            runKirc("analyze", "file", "--insecure", reference, "/app/data.bin").stdout shouldBe BINARY_CONTENT
+            runKirc("analyze", "file", "--insecure", "--no-cache", reference, "/app/data.bin").stdout shouldBe BINARY_CONTENT
             // the config and the top layer: the base layer is never fetched
             registry.blobReads - before shouldBe 2
 
             val again = registry.blobReads
-            runKirc("analyze", "file", "--insecure", reference, "/etc/passwd").out shouldBe PASSWD
+            runKirc("analyze", "file", "--insecure", "--no-cache", reference, "/etc/passwd").out shouldBe PASSWD
             registry.blobReads - again shouldBe 3
+        }
+    }
+
+    @Test
+    fun `a registry image read twice is read from the blob cache the second time`() {
+        MiniRegistry().use { registry ->
+            val reference = pushLayout(registry, writeAlpineLayout(dir.resolve("app")), "cached/app", "1")
+            val cache = dir.resolve("cache").toString()
+
+            runKirc("analyze", "files", "--insecure", "--cache-dir", cache, "--format", "plain", reference).out shouldContain "/etc/passwd"
+            val before = registry.blobReads
+            runKirc("analyze", "file", "--insecure", "--cache-dir", cache, reference, "/etc/passwd").out shouldBe PASSWD
+            runKirc("analyze", "packages", "--insecure", "--cache-dir", cache, "--format", "plain", reference).out shouldContain "libssl3"
+
+            // the config and both layers come from the cache
+            registry.blobReads - before shouldBe 0
+            BlobCache(dir.resolve("cache")).stats().count shouldBe 3
         }
     }
 

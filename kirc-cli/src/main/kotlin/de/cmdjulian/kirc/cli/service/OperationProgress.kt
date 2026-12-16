@@ -41,7 +41,8 @@ internal interface OperationProgress {
 /**
  * The progress of one blob of a transfer, like a [ProgressEvent] (which only the library creates): [key] names it
  * (the short digest), [bytes] of [total] are done, [totalBlobs] is the number of blobs of the transfer when known.
- * [isLayer] is false for a config blob, which a finished transfer does not count as a layer.
+ * [isLayer] is false for a config blob, which a finished transfer does not count as a layer. [cached] is true for a
+ * blob read from the blob cache instead of downloaded.
  */
 internal data class LayerProgress(
     val kind: ProgressEvent.Kind,
@@ -50,6 +51,7 @@ internal data class LayerProgress(
     val total: Long,
     val totalBlobs: Int? = null,
     val isLayer: Boolean = true,
+    val cached: Boolean = false,
 ) {
     companion object {
         /** The length of a blob's [key]: the first hex digits of its digest, like Docker shows a layer. */

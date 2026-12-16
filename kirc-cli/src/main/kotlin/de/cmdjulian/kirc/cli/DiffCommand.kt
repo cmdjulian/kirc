@@ -26,6 +26,7 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
     CoreSuspendingCliktCommand(name = "diff") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("diff", default = "current platform, else the first")
     private val types: List<String> by option(
         "-t",
@@ -82,7 +83,7 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
             parallelism = parallelism,
             maxEntries = maxEntries,
             maxPathLength = maxPathLength,
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
         )
         usageErrors { request.validate() }
         val _ = platform.selectedPlatform() // more than one platform fails before any request

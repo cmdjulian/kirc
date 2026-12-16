@@ -30,6 +30,9 @@ export DOCKER_CONFIG=$work/docker-anonymous
 mkdir -p "$DOCKER_CONFIG"
 echo '{}' > "$DOCKER_CONFIG/config.json"
 unset DOCKER_AUTH_CONFIG
+# the blob cache (and the NVD answers) of this run stay out of the user's ~/.cache
+export XDG_CACHE_HOME=$work/cache
+unset KIRC_CACHE_MAX
 
 step() { echo; echo "==> $*"; }
 fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }
@@ -242,9 +245,10 @@ expect "\"image\": \"$R3/smoke/latest:latest\"" "$work/pkgs-latest.json"
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
 if command -v script > /dev/null; then
-  # on a terminal the layers get bars that collapse into one line when done
+  # on a terminal the layers get bars that collapse into one line when done; the copy above cached the layer
   script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
-  expect "Copying 1 layer · .*([0-9.]*s)" "$work/pull-tty.txt"
+  expect "Copying 1 layer · .*(1 cached, [0-9.]*s)" "$work/pull-tty.txt"
+  expect "✔ cached" "$work/pull-tty.txt"
 fi
 
 step "dive (--ci, --json, registry & oci layout)"
@@ -430,6 +434,48 @@ expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
 grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
+step "blob cache: ls, analyze twice (from the cache), --no-cache, prune, KIRC_CACHE_MAX, copy write policy"
+cache_blobs() { "$kirc" cache ls --json | sed -n 's/.*"blobs": \([0-9]*\).*/\1/p'; }
+"$kirc" cache prune --all --json > "$work/cache-prune-all.json"
+expect '"blobs": 0' "$work/cache-prune-all.json"
+expect '"all": true' "$work/cache-prune-all.json"
+"$kirc" cache ls > "$work/cache-ls.txt"
+expect "^Path: *$work/cache/kirc/blobs$" "$work/cache-ls.txt"
+expect "^Blobs: *0$" "$work/cache-ls.txt"
+expect "^Limit: *10.0 GiB$" "$work/cache-ls.txt"
+"$kirc" analyze files --format plain --no-cache "$R3/smoke/sc:1" /etc > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "analyze --no-cache added blobs to the cache"
+"$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > "$work/cache-first.txt"
+expect " /etc/passwd$" "$work/cache-first.txt"
+# the config and both layers
+[ "$(cache_blobs)" = 3 ] || fail "analyze did not cache the config and both layers: $(cache_blobs)"
+if command -v script > /dev/null; then
+  # the second read is served from the cache: on a terminal the layers show as cached
+  script -q -e -c "\"$kirc\" analyze files \"$R3/smoke/sc:1\" /etc" /dev/null > "$work/cache-tty.txt"
+  expect "Reading 2 layers · .*(2 cached, [0-9.]*s)" "$work/cache-tty.txt"
+else
+  "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /dev/null
+fi
+[ "$(cache_blobs)" = 3 ] || fail "the second analyze changed the cache"
+KIRC_CACHE_MAX=1K "$kirc" cache ls --json > "$work/cache-ls-limit.json"
+expect '"limit": 1024' "$work/cache-ls-limit.json"
+expect_code 2 env KIRC_CACHE_MAX=lots "$kirc" cache ls
+KIRC_CACHE_MAX=1 "$kirc" cache prune > "$work/cache-prune.txt"
+expect "^Removed 3 blobs" "$work/cache-prune.txt"
+[ "$(cache_blobs)" = 0 ] || fail "prune left blobs over the limit"
+KIRC_CACHE_MAX=0 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "KIRC_CACHE_MAX=0 added blobs"
+"$kirc" copy -q "$R3/smoke/sc:1" "$R2/smoke/sc-uncached:1"
+[ "$(cache_blobs)" = 0 ] || fail "a registry to registry copy added blobs without --cache"
+"$kirc" copy -q --cache "$R3/smoke/sc:1" "$R2/smoke/sc-cached:1"
+[ "$(cache_blobs)" = 3 ] || fail "copy --cache did not add the blobs"
+"$kirc" cache prune --all > /dev/null
+"$kirc" copy -q "$R3/smoke/sc:1" "$work/cache-sc.tar"
+[ "$(cache_blobs)" = 3 ] || fail "a copy to an archive did not add the blobs"
+"$kirc" analyze files --format plain "$work/cache-sc.tar" /etc | grep -q " /etc/passwd$" || fail "archive copied from the cache"
+"$kirc" copy -q --no-cache "$R3/smoke/sc:1" "oci:$work/cache-nocache"
+expect_code 2 "$kirc" copy --cache --no-cache "$R3/smoke/sc:1" "oci:$work/cache-both"
+
 step "scan against a fake OSV and NVD (KIRC_OSV_URL, KIRC_NVD_URL, offline)"
 # the public OSV and NVD APIs are not reachable from every CI runner and their answers change: a fake serves one known
 # OSV record (openssl) and one NVD CVE (the JDK)
@@ -490,8 +536,6 @@ for _ in $(seq 1 50); do [ -s "$work/fake-osv.port" ] && break; sleep 0.1; done
 [ -s "$work/fake-osv.port" ] || fail "fake OSV did not start"
 export KIRC_OSV_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")"
 export KIRC_NVD_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")/nvd"
-# NVD answers are cached for a day: keep the cache of this run out of the user's
-export XDG_CACHE_HOME="$work/cache"
 "$kirc" scan "oci:$sc" > "$work/scan.txt"
 expect "SMOKE-2024-0001" "$work/scan.txt"
 expect "3.3.2-r0" "$work/scan.txt"

@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
@@ -20,6 +21,11 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val destAuth by AuthOptions("dest-")
     private val srcTls by TlsOptions("src-")
     private val destTls by TlsOptions("dest-")
+    private val cache by CacheOptions()
+    private val cacheRegistryCopy: Boolean by option(
+        "--cache",
+        help = "Also add the blobs of a registry to registry sync to the blob cache (a local destination always does)",
+    ).flag()
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
 
@@ -58,6 +64,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     """.trimMargin()
 
     override suspend fun run() {
+        if (cacheRegistryCopy && cache.noCache) throw UsageError("--cache and --no-cache exclude each other")
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
         val request = SyncRequest(
@@ -72,6 +79,8 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             srcAccess = registryAccess(srcAuth, srcTls),
             destAccess = registryAccess(destAuth, destTls),
             authfile = authfile,
+            cache = cache.cache(),
+            cacheRegistryCopy = cacheRegistryCopy,
             dryRun = dryRun,
         )
         val receipt = progressView(silent = effectiveQuiet, report = isJson || dryRun).track { usageErrors { syncRepository(request, it) } }

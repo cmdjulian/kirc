@@ -8,21 +8,25 @@ import java.io.InputStream
 /**
  * [input], the blob of [layer], reporting what is read of it to [progress] as one layer of the running transfer:
  * started at the first byte, advanced every [ProgressEvent.PROGRESS_STEP] bytes, done at its end or when closed (a
- * walk that stops early). [totalLayers] is the number of layers the transfer reads, when known.
+ * walk that stops early). [totalLayers] is the number of layers the transfer reads, when known. A [CachedBlobStream]
+ * is reported as cached.
  */
 internal fun reportingRead(input: InputStream, layer: Descriptor, progress: OperationProgress, totalLayers: Int? = null): InputStream =
     if (progress === OperationProgress.None) {
         input
     } else {
-        ReportingInputStream(input, layer.digest.hex.take(LayerProgress.KEY_LENGTH), layer.size, totalLayers, progress)
+        val key = layer.digest.hex.take(LayerProgress.KEY_LENGTH)
+        ReportingInputStream(input, key, layer.size, totalLayers, progress, cached = input is CachedBlobStream)
     }
 
+@Suppress("LongParameterList") // the layer's key, size and cache state, and where it reports to
 private class ReportingInputStream(
     input: InputStream,
     private val key: String,
     private val total: Long,
     private val totalLayers: Int?,
     private val progress: OperationProgress,
+    private val cached: Boolean,
 ) : FilterInputStream(input) {
     private var bytes = 0L
     private var reported = 0L
@@ -60,8 +64,9 @@ private class ReportingInputStream(
         if (done) return
         done = true
         if (!started) report(ProgressEvent.Kind.STARTED)
-        progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, key, total, total, totalLayers))
+        progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, key, total, total, totalLayers, cached = cached))
     }
 
-    private fun report(kind: ProgressEvent.Kind) = progress.layer(LayerProgress(kind, key, minOf(bytes, total), total, totalLayers))
+    private fun report(kind: ProgressEvent.Kind) =
+        progress.layer(LayerProgress(kind, key, minOf(bytes, total), total, totalLayers, cached = cached))
 }
