@@ -43,25 +43,27 @@ class DiffCommandTest {
     }
 
     @Test
-    fun `without a terminal the plain report lists every section like container-diff`(): Unit = runBlocking {
-        val (code, out) = kirc("diff", imageA, imageB)
+    fun `without a terminal the report lists every section like container-diff`(): Unit = runBlocking {
+        val (code, raw) = kirc("diff", imageA, imageB)
         code shouldBe 0
-        out shouldContain "Image A: $imageA (linux/amd64, 2 layers"
-        out shouldContain "-----Metadata-----"
+        // table cells wrap at the 80 columns of a pipe; compare the text with the wrapping undone
+        val out = raw.replace(Regex("\\s+"), " ")
+        out shouldContain "══ Images"
+        out shouldContain "linux/amd64 2"
+        out shouldContain "══ Metadata ("
         out shouldContain "env.OLD"
         out shouldContain "(none)"
-        out shouldContain "-----Layers-----"
-        out shouldContain "Shared layers: 1"
-        out shouldContain "Layers only in A:"
+        out shouldContain "══ Layers (−1 +1, 1 shared)"
+        out shouldContain "Shared 1 layers"
         out shouldContain "COPY app"
-        out shouldContain "-----History-----"
+        out shouldContain "══ History ("
         out shouldContain "+ USER app"
-        out shouldContain "-----Files-----"
-        out shouldContain "These entries have been added to B:"
+        out shouldContain "══ Files"
+        out shouldContain "══ Added to B ("
         out shouldContain "/app/data/ (2 entries)"
-        out shouldContain "These entries have been deleted from A:"
+        out shouldContain "══ Removed from A ("
         out shouldContain "/usr/share/doc/ (2 entries)"
-        out shouldContain "These entries have been changed between A and B:"
+        out shouldContain "══ Changed ("
         out shouldContain "mode -rw-r--r-- → -rw-------"
         out shouldContain "link tool → other"
         out shouldContain "1 with a new mtime only"
@@ -71,9 +73,9 @@ class DiffCommandTest {
     fun `--type narrows the comparison and an unknown type is a usage error`(): Unit = runBlocking {
         val (code, out) = kirc("diff", "--plain", "-t", "metadata,history", imageA, imageB)
         code shouldBe 0
-        out shouldContain "-----Metadata-----"
-        out shouldNotContain "-----Layers-----"
-        out shouldNotContain "-----Files-----"
+        out shouldContain "══ Metadata ("
+        out shouldNotContain "══ Layers"
+        out shouldNotContain "══ Files"
 
         kirc("diff", "--type", "packages", imageA, imageB).first shouldBe 2
         kirc("diff", "--plain", "--json", imageA, imageB).first shouldBe 2
@@ -106,7 +108,7 @@ class DiffCommandTest {
 
         explored = null
         val plain = DiffCommand(interactiveTerminal = { true }, explore = { explored = it })
-        captureStdout { plain.parse(listOf("--ci", "-q", imageA, imageB)) } shouldContain "-----Files-----"
+        captureStdout { plain.parse(listOf("--ci", "-q", imageA, imageB)) } shouldContain "══ Files"
         explored.shouldBeNull()
         shouldThrow<UsageError> { DiffCommand().parse(listOf("--ci", "--json", imageA, imageB)) }
     }

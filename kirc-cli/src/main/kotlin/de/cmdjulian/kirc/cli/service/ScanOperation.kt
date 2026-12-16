@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.runInterruptibly
+import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvClient
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvNotFoundException
@@ -62,7 +63,7 @@ internal fun osvBaseUrl(raw: String?): URI {
 
 /** Scans the image of [request]. */
 @Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
-internal suspend fun scanImage(request: ScanRequest): ScanResult {
+internal suspend fun scanImage(request: ScanRequest, progress: StepProgress = StepProgress.None): ScanResult {
     val cve = request.cve?.trim()
     if (cve != null && cve.isEmpty()) throw InvalidRequestException("--cve must not be empty")
     if (cve != null && (request.minSeverity != Severity.UNKNOWN || request.fixableOnly)) {
@@ -71,12 +72,14 @@ internal suspend fun scanImage(request: ScanRequest): ScanResult {
     val packageName = request.packageName?.trim()
     if (packageName != null && packageName.isEmpty()) throw InvalidRequestException("--package must not be empty")
     val baseUrl = osvBaseUrl(request.osvUrl)
+    progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
         runInterruptibly {
-            val (document, source) = sbomOf(image, request.generate)
+            val (document, source) = sbomOf(image, request.generate, progress)
             OsvClient(baseUrl).use { client ->
                 if (cve != null) {
                     val packages = packageName?.let { name -> document.packages.filter { it.isNamed(name) } } ?: document.packages
+                    progress.step("Checking $cve against ${packages.size} packages")
                     val report = try {
                         client.checkCve(cve, packages, document.os)
                     } catch (e: OsvNotFoundException) {
@@ -85,7 +88,7 @@ internal suspend fun scanImage(request: ScanRequest): ScanResult {
                     ScanResult.Cve(image.name, image.platform, report, source)
                 } else {
                     val options = ScanOptions(request.minSeverity, request.fixableOnly, packageName)
-                    val report = scanVulnerabilities(client, document.packages, document.os, source, options)
+                    val report = scanVulnerabilities(client, document.packages, document.os, source, options, progress = progress)
                     ScanResult.Full(image.name, image.platform, report.copy(notes = document.notes + report.notes))
                 }
             }

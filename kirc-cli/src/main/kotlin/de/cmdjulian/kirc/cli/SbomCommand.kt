@@ -34,6 +34,7 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
     )
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as compact JSON").flag()
+    private val plain: Boolean by option("--plain", help = "Output one line per package (type, name, version, location)").flag()
     private val format: String? by option("--format", help = "Output a full SBOM document instead of the package list").choice("cyclonedx")
     private val image: String by argument("IMAGE", help = "Image to list the packages of")
 
@@ -45,15 +46,18 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        if (json && format != null) throw UsageError("--json and --format exclude each other")
+        if (listOf(json, plain, format != null).count { it } > 1) throw UsageError("--json, --plain and --format exclude each other")
         val _ = platform.selectedPlatform()
         val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), generate, packageName)
-        val result = usageErrors { imageSbom(request) }
+        val spinner = StepSpinner(enabled = !json && format == null && !globalConfig().quiet && isStderrTerminal())
+        val result = spinner.track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {
             format != null -> println(CliJson.encodeToString(JsonObject.serializer(), toCycloneDx(document, CliVersion.VERSION)))
 
             json -> println(CliJson.encodeToString(JsonObject.serializer(), sbomJson(result)))
+
+            !plain -> print(renderSbom(result, document))
 
             else -> {
                 println("source: ${sanitizeForTerminal(describe(result.source))}")

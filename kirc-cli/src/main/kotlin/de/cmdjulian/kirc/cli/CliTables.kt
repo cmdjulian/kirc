@@ -117,8 +117,7 @@ internal data class TagRow(
 )
 
 internal object CliTables {
-    // a pipe or CI log has no size to detect; like other tools, follow COLUMNS there instead of Mordant's 79
-    private val terminal = Terminal(nonInteractiveWidth = columnsWidth(System::getenv))
+    private val terminal get() = stdoutTerminal
 
     /**
      * Rich rendering for `inspect`. Every registry-supplied string is passed through [sanitizeForTerminal] first:
@@ -613,59 +612,13 @@ internal object CliTables {
     private fun printSectionTitle(title: String) {
         terminal.println()
         terminal.println()
-        val lineWidth = (terminal.size.width - 6).coerceAtLeast(40)
-        val prefix = "══ "
-        val suffixLen = (lineWidth - prefix.length - title.length - 1).coerceAtLeast(4)
-        terminal.println("${gray(prefix)}${bold(cyan(title))} ${gray("═".repeat(suffixLen))}")
+        terminal.println(sectionTitleLine(title, terminal))
     }
 
-    /**
-     * A [sectionTable] of [cells] (plain text, one list per row) whose columns fit the terminal: the [TableColumn.whole]
-     * columns keep their full width, the others share the rest (see [fitColumnWidths]) and wrap, inside a word if needed.
-     * Nothing is cut off or dropped, also not at the 80 columns of a pipe.
-     */
-    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget {
-        val natural = columns.mapIndexed { i, column -> maxOf(column.header.length, cells.maxOfOrNull { it[i].length } ?: 0) }
-        val widths = fitColumnWidths(
-            natural,
-            whole = columns.indices.filter { columns[it].whole }.toSet(),
-            secondary = columns.indices.filter { columns[it].secondary }.toSet(),
-            available = contentWidth() - CELL_PADDING * columns.size,
-        )
-        return sectionTable {
-            columns.forEachIndexed { i, column ->
-                column(i) {
-                    // fixed, each with its own priority: Mordant splits the width of a priority among its columns by
-                    // float shares, which can move a character from one fixed column to another
-                    width = ColumnWidth(priority = columns.size - i, width = widths[i])
-                    if (column.whole) {
-                        whitespace = Whitespace.NOWRAP
-                    } else {
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                }
-            }
-            header { rowFrom(columns.map { bold(it.header) }) }
-            body {
-                for (row in cells) rowFrom(row.mapIndexed { i, text -> columns[i].style(text) })
-            }
-            if (caption != null) captionBottom(yellow(caption))
-        }
-    }
+    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget =
+        fittedTable(columns, cells, caption, contentWidth())
 
-    private fun contentWidth(): Int = (terminal.size.width - 8).coerceAtLeast(40)
-
-    private fun sectionTable(init: TableBuilder.() -> Unit) = table {
-        borderType = BorderType.SQUARE
-        tableBorders = Borders.NONE
-        cellBorders = Borders.NONE
-        borderStyle = gray
-        init()
-        header {
-            cellBorders = Borders.BOTTOM
-        }
-    }
+    private fun contentWidth(): Int = contentWidth(terminal)
 
     private fun renderKeyValueTable(title: String, entries: Map<String, String>) {
         printSectionTitle(title)
@@ -724,20 +677,6 @@ internal fun platformText(os: String, architecture: String, variant: String?): S
 
 /** The width the `COLUMNS` environment variable of [env] sets, `null` if it is unset or not a positive number. */
 internal fun columnsWidth(env: (String) -> String?): Int? = env("COLUMNS")?.trim()?.toIntOrNull()?.takeIf { it > 0 }
-
-/**
- * A column of a [CliTables] table: its [header], the [style] of its cells, and how it gets its width: a [whole] column
- * keeps its full width, a [secondary] one (a list such as sample tags) gets what the other columns leave.
- */
-private class TableColumn(
-    val header: String,
-    val whole: Boolean = false,
-    val secondary: Boolean = false,
-    val style: (String) -> String = { it },
-)
-
-/** The left and right padding of a table cell, which Mordant adds to a fixed column width. */
-private const val CELL_PADDING = 2
 
 /** The narrowest a column that is not kept whole gets, even when the others take all of the width. */
 private const val MIN_SHARED_COLUMN_WIDTH = 6

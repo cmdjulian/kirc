@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.runInterruptibly
+import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.imagefs.ImageFsLimitException
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.sbom.PackageSearchResult
@@ -33,11 +34,12 @@ internal class SbomResult(
 )
 
 /** Finds or generates the SBOM of the image of [request]. */
-internal suspend fun imageSbom(request: SbomRequest): SbomResult {
+internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = StepProgress.None): SbomResult {
     val packageName = request.packageName?.trim()
     if (packageName != null && packageName.isEmpty()) throw InvalidRequestException("--package must not be empty")
+    progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
-        val (document, source) = runInterruptibly { sbomOf(image, request.generate) }
+        val (document, source) = runInterruptibly { sbomOf(image, request.generate, progress) }
         SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
     }
 }
@@ -48,9 +50,10 @@ internal suspend fun imageSbom(request: SbomRequest): SbomResult {
  * document's notes.
  */
 @Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
-internal fun sbomOf(image: OpenedImage, generate: Boolean): Pair<SbomDocument, ScanSource> {
+internal fun sbomOf(image: OpenedImage, generate: Boolean, progress: StepProgress = StepProgress.None): Pair<SbomDocument, ScanSource> {
     val notes = ArrayList<String>()
     if (!generate) {
+        progress.step("Looking for an attached SBOM")
         for (found in findAttestations(image, AttestationKind.SBOM, notes)) {
             val document = try {
                 parseSbom(unwrapBundle(found.document), found.description)
@@ -66,6 +69,7 @@ internal fun sbomOf(image: OpenedImage, generate: Boolean): Pair<SbomDocument, S
             return document.copy(notes = notes + document.notes) to ScanSource.attached("${found.description}, ${document.format}")
         }
     }
+    progress.step("Generating the SBOM from ${image.layers.size} layers")
     val document = try {
         generateSbom(image.layers, image.name)
     } catch (e: ImageFsLimitException) {

@@ -38,7 +38,7 @@ class SbomCommandTest {
 
     @Test
     fun `generates the SBOM from the layers when none is attached`() {
-        val run = runKirc("sbom", "oci:${writeAlpineLayout(dir.resolve("plain"))}")
+        val run = runKirc("sbom", "--plain", "oci:${writeAlpineLayout(dir.resolve("plain"))}")
 
         run.status shouldBe 0
         val lines = run.out.lines()
@@ -50,15 +50,33 @@ class SbomCommandTest {
     }
 
     @Test
+    fun `the rich view shows the source, the counts per ecosystem and a package table`() {
+        val run = runKirc("sbom", "oci:${writeAlpineLayout(dir.resolve("rich"))}")
+
+        run.status shouldBe 0
+        run.out shouldContain "SBOM"
+        run.out shouldContain "generated from 2 layers"
+        run.out shouldContain "Alpine Linux v3.20"
+        run.out shouldContain "apk 3"
+        run.out shouldContain "Packages (3)"
+        run.out shouldContain "all found in /lib/apk/db/installed"
+        run.out shouldContain "libssl3"
+        run.out shouldContain "3.3.1-r0"
+        runKirc("sbom", "--package", "nothing-like-it", "oci:${writeAlpineLayout(dir.resolve("rich-none"))}").out shouldContain
+            "no package named like 'nothing-like-it'"
+        runKirc("sbom", "--plain", "--json", "oci:${writeAlpineLayout(dir.resolve("rich-both"))}").status shouldBe 2
+    }
+
+    @Test
     fun `prefers the attached BuildKit SBOM and --generate forces generation`() {
         val layout = attested()
 
-        val attached = runKirc("sbom", "oci:$layout").out
+        val attached = runKirc("sbom", "--plain", "oci:$layout").out
         attached shouldStartWith "source: attached-sbom (BuildKit attestation sha256:"
         attached shouldContain "(https://spdx.dev/Document), spdx-2.3)"
         attached shouldNotContain "libssl3 3.3.1-r0"
 
-        val generated = runKirc("sbom", "--generate", "oci:$layout").out
+        val generated = runKirc("sbom", "--plain", "--generate", "oci:$layout").out
         generated shouldContain "source: generated ("
         generated shouldContain "generated on request"
         generated shouldContain "apk libssl3 3.3.1-r0"
@@ -83,7 +101,7 @@ class SbomCommandTest {
     fun `--package filters exact matches first and --json is compact`() {
         val image = "oci:${writeAlpineLayout(dir.resolve("filter"))}"
 
-        val table = runKirc("sbom", "--package", "openssl", image).out
+        val table = runKirc("sbom", "--plain", "--package", "openssl", image).out
         table shouldContain "apk libcrypto3 3.3.1-r0"
         table shouldContain "apk libssl3 3.3.1-r0"
         table shouldNotContain "zlib"
@@ -93,7 +111,7 @@ class SbomCommandTest {
         json.getValue("sbomSource").jsonPrimitive.content shouldBe "generated"
         json.getValue("os").jsonObject.getValue("id").jsonPrimitive.content shouldBe "alpine"
 
-        runKirc("sbom", "--package", "nothing-like-it", image).stderr shouldContain "no package named like 'nothing-like-it'"
+        runKirc("sbom", "--plain", "--package", "nothing-like-it", image).stderr shouldContain "no package named like 'nothing-like-it'"
     }
 
     @Test
@@ -121,7 +139,7 @@ class SbomCommandTest {
         val layout = writeAlpineLayout(dir.resolve("broken"))
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to """{"not":"an sbom"}""".encodeToByteArray()))
 
-        val out = runKirc("sbom", "oci:$layout").out
+        val out = runKirc("sbom", "--plain", "oci:$layout").out
 
         out shouldContain "source: generated ("
         out shouldContain "note: BuildKit attestation sha256:"
@@ -135,7 +153,7 @@ class SbomCommandTest {
             """[{"SPDXID":"SPDXRef-x","name":"sha256:1","primaryPackagePurpose":"CONTAINER"}]}"""
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to empty.encodeToByteArray()))
 
-        val out = runKirc("sbom", "oci:$layout").out
+        val out = runKirc("sbom", "--plain", "oci:$layout").out
 
         out shouldContain "source: generated ("
         out shouldContain "lists no packages, skipped"

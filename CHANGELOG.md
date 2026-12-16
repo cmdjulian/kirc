@@ -31,7 +31,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff: metadata (config), layers (shared, only in A or
   B), history and the files of the final filesystems (added, removed, modified, with size changes). On a terminal it
   opens an explorer like `dive` (summary and layers on the left, the merged file tree on the right, filters for
-  added/removed/modified, search); without one it prints a report, `--json` the full result. Metadata, layers and
+  added/removed/modified, search); without one (or with `--plain`) it prints a colored report with `+`/`−`/`~`
+  markers and tables fitted to the terminal width, `--json` the full result. Metadata, layers and
   history read only manifests and configs; `--type files` downloads each layer once, also when both images share it.
   Also an MCP tool (`diff`), which leaves files out unless asked
 - `kirc fs ls IMAGE [GLOB]` and `kirc fs cat IMAGE PATH` list files and print one file of an image (MCP `fs_ls`,
@@ -40,15 +41,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   whiteouts respected, and `--layer N|digest` reads one layer
 - `kirc sbom` lists an image's packages: an attached SBOM (SPDX or CycloneDX, from a BuildKit attestation, an OCI
   referrer or a verified cosign attestation), else one generated from the layers (apk, dpkg, rpm sqlite, Java archives,
-  npm, Python, Go build info); `--package`, `--format cyclonedx`. MCP `sbom`
+  npm, Python, Go build info); `--package`, `--format cyclonedx`. Shows the source and counts per ecosystem and a
+  package table; `--plain` prints one line per package. MCP `sbom`
 - `kirc scan` reports the known vulnerabilities of those packages from OSV (severity counts, findings with fixed
-  versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). MCP `scan`
+  versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). On a terminal it shows its steps
+  live (resolving, finding or generating the SBOM, querying OSV, fetching details), then a table colored by severity
+  with each finding's summary under it; `--plain` prints plain lines. MCP `scan`
 - `kirc provenance` shows an image's SLSA provenance (v0.2 and v1): builder, source repository and commit, build args,
   base images and whether their tags still point to the same digest. MCP `provenance`
 - `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
   against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
-  and shows who signed; `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]` pin the signer. It
-  exits 1 unless verified. MCP `verify`
+  and shows who signed (verdict, signer, issuer, repository, commit and run of a GitHub workflow, and the exact flags
+  to pin it); `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]` pin the signer, `--plain`
+  prints one line per signature. It exits 1 unless verified. MCP `verify`
 - `kirc inspect --uncompressed-size` estimates each layer's unpacked size from a few bytes of it (the gzip ISIZE
   trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
   stay unknown

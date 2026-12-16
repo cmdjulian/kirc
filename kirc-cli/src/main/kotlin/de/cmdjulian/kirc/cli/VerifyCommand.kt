@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
@@ -41,6 +42,10 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
         help = "Accept signatures without a Rekor transparency log entry (keyless ones then need a signed timestamp)",
     ).flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the verification report as JSON").flag()
+    private val plain: Boolean by option(
+        "--plain",
+        help = "Output plain lines: the verdict, then one line per signature and attestation",
+    ).flag()
     private val image: String by argument("IMAGE", help = "Registry image to verify")
 
     override fun help(context: Context): String =
@@ -63,13 +68,16 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
             trustedRootFile = trustedRoot,
             ignoreTransparencyLog = ignoreTlog,
         )
+        val json = jsonOutput || globalConfig().json
+        if (json && plain) throw UsageError("--json and --plain exclude each other")
         val report = usageErrors { verifyImageSignatures(request) }
-        if (jsonOutput || globalConfig().json) {
-            println(report.toJson())
-        } else {
-            verifyLines(report).forEach { println(sanitizeForTerminal(it)) }
+        when {
+            json -> println(report.toJson())
+            plain -> verifyLines(report).forEach { println(sanitizeForTerminal(it)) }
+            else -> print(renderVerify(report, image))
         }
-        if (report.status == VerificationStatus.VERIFIED) {
+        // the rich view shows how to pin the signer itself
+        if (report.status == VerificationStatus.VERIFIED && (json || plain)) {
             System.err.println(
                 "warning: the signer identity was not pinned; pass --certificate-identity and --certificate-oidc-issuer (or --key)",
             )

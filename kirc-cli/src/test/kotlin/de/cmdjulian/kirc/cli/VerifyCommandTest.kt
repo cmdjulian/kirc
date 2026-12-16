@@ -39,13 +39,26 @@ class VerifyCommandTest {
     @Test
     fun `discovery verifies the signature, exits 0 and warns that the signer is not pinned`() {
         served(SigstoreFixture.CHAINGUARD) { image ->
-            val run = runKirc("verify", "--insecure", image)
+            val run = runKirc("verify", "--insecure", "--plain", image)
 
             run.status shouldBe 0
             run.out shouldStartWith "verified: signed by $CHAINGUARD_IDENTITY via $GITHUB_ISSUER"
             run.out shouldContain "  signature   verified by $CHAINGUARD_IDENTITY"
             run.out shouldContain "  attestation verified https://slsa.dev/provenance/v1"
             run.stderr shouldContain "warning: the signer identity was not pinned"
+
+            // the rich view shows the verdict, the signer's GitHub workflow and how to pin it, without the warning
+            val rich = runKirc("verify", "--insecure", image)
+            rich.status shouldBe 0
+            rich.out shouldContain "✔ Signature valid"
+            rich.out shouldContain "signer not pinned"
+            rich.out shouldContain "GitHub Actions"
+            rich.out shouldContain "Attestations ("
+            rich.out shouldContain "SLSA provenance v1"
+            rich.out shouldContain "⚠ Anyone with a valid Sigstore certificate passes this check"
+            rich.out shouldContain "--certificate-identity-regexp '^https://github\\.com/chainguard-images/images/'"
+            rich.stderr shouldNotContain "warning"
+            runKirc("verify", "--plain", "--json", image).status shouldBe 2
         }
     }
 
@@ -55,6 +68,7 @@ class VerifyCommandTest {
             val pinned = runKirc(
                 "verify",
                 "--insecure",
+                "--plain",
                 "--certificate-identity",
                 CHAINGUARD_IDENTITY,
                 "--certificate-oidc-issuer",
@@ -79,6 +93,7 @@ class VerifyCommandTest {
             val wrong = runKirc(
                 "verify",
                 "--insecure",
+                "--plain",
                 "--certificate-identity",
                 "someone@example.com",
                 "--certificate-oidc-issuer",
@@ -87,6 +102,18 @@ class VerifyCommandTest {
             )
             wrong.status shouldBe 1
             wrong.out shouldStartWith "signed-unverified: "
+            val wrongRich = runKirc(
+                "verify",
+                "--insecure",
+                "--certificate-identity",
+                "someone@example.com",
+                "--certificate-oidc-issuer",
+                GITHUB_ISSUER,
+                image,
+            )
+            wrongRich.status shouldBe 1
+            wrongRich.out shouldContain "✘ Not verified"
+            wrongRich.out shouldContain "Problem"
         }
     }
 
@@ -120,9 +147,10 @@ class VerifyCommandTest {
             report.getValue("status").jsonPrimitive.content shouldBe "unsigned"
             report.getValue("image").jsonPrimitive.content shouldBe "${registry.authority}/app@${Digest.of(index)}"
 
-            val platform = runKirc("verify", "--insecure", "--platform", "linux/arm64", image)
+            val platform = runKirc("verify", "--insecure", "--plain", "--platform", "linux/arm64", image)
             platform.status shouldBe 1
             platform.out shouldContain "unsigned: no signatures found for ${registry.authority}/app@${arm64.digest}"
+            runKirc("verify", "--insecure", image).out shouldContain "○ Not signed"
         }
     }
 

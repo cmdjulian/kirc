@@ -55,7 +55,7 @@ class ScanCommandTest {
     @Test
     fun `lists the known vulnerabilities of the generated SBOM's packages, most severe first`() {
         fakeOsv().use { osv ->
-            val run = scan(osv, image)
+            val run = scan(osv, "--plain", image)
 
             run.status shouldBe 0
             val out = run.out
@@ -96,7 +96,7 @@ class ScanCommandTest {
     @Test
     fun `--cve answers whether the image is affected, by which package and the fixed version`() {
         fakeOsv().use { osv ->
-            val run = scan(osv, "--cve", "CVE-2024-6119", image)
+            val run = scan(osv, "--plain", "--cve", "CVE-2024-6119", image)
 
             run.status shouldBe 0
             run.out shouldContain "CVE-2024-6119: affected: libssl3 3.3.1-r0 (fixed in 3.3.2-r0)"
@@ -105,6 +105,29 @@ class ScanCommandTest {
             val json = Json.parseToJsonElement(scan(osv, "--json", "--cve", "CVE-2024-6119", image).out).jsonObject
             json.getValue("affected").jsonPrimitive.content shouldBe "true"
             json.getValue("source").jsonObject.getValue("kind").jsonPrimitive.content shouldBe "generated"
+
+            val rich = scan(osv, "--cve", "CVE-2024-6119", image).out
+            rich shouldContain "✘ Affected"
+            rich shouldContain "2 packages affected"
+            rich shouldContain "Packages checked (2)"
+            rich shouldContain "libcrypto3"
+            scan(osv, "--cve", "CVE-2024-6119", "--package", "zlib", image).out shouldContain "✔ Not affected"
+        }
+    }
+
+    @Test
+    fun `the rich view counts per severity and lists each finding with its summary under it`() {
+        fakeOsv().use { osv ->
+            val run = scan(osv, image)
+
+            run.status shouldBe 0
+            run.out shouldContain "Vulnerability scan"
+            run.out shouldContain "2 vulnerabilities:"
+            run.out shouldContain "Vulnerabilities (2)"
+            run.out shouldContain "Severity"
+            run.out shouldContain "libssl3"
+            run.out shouldContain "3.3.2-r0"
+            scan(osv, "--plain", "--json", image).status shouldBe 2
         }
     }
 

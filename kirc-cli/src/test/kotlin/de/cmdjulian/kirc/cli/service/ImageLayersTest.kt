@@ -58,7 +58,7 @@ class ImageLayersTest {
 
         runKirc("fs", "cat", archive.toString(), "/etc/os-release").out shouldBe ALPINE_OS_RELEASE
         runKirc("fs", "ls", archive.toString(), "/usr/lib/jvm/default-jvm").out shouldContain "/usr/lib/jvm/default-jvm/release"
-        runKirc("sbom", archive.toString()).out shouldContain "apk libssl3 3.3.1-r0"
+        runKirc("sbom", "--plain", archive.toString()).out shouldContain "apk libssl3 3.3.1-r0"
     }
 
     @Test

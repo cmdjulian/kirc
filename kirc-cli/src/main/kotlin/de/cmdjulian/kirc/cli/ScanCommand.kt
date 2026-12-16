@@ -49,6 +49,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     ).convert { parseSeverity(it) }
     private val generate: Boolean by option("--generate", help = "Scan an SBOM generated from the layers, not the attached one").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the report as JSON").flag()
+    private val plain: Boolean by option("--plain", help = "Output plain lines and a plain table instead of the rich view").flag()
     private val osvUrl: String? by option(
         "--osv-url",
         hidden = true,
@@ -77,15 +78,26 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
             // clikt-core reads no environment variables, so the override is read here
             osvUrl = osvUrl ?: System.getenv(OSV_URL_ENV),
         )
-        val json = jsonOutput || globalConfig().json
-        when (val result = usageErrors { scanImage(request) }) {
-            is ScanResult.Cve -> if (json) println(CliJson.encodeToString(JsonObject.serializer(), cveJson(result))) else printCve(result)
+        val global = globalConfig()
+        val json = jsonOutput || global.json
+        if (json && plain) throw UsageError("--json and --plain exclude each other")
+        val spinner = StepSpinner(enabled = !json && !global.quiet && isStderrTerminal())
+        when (val result = spinner.track { usageErrors { scanImage(request, it) } }) {
+            is ScanResult.Cve -> when {
+                json -> println(CliJson.encodeToString(JsonObject.serializer(), cveJson(result)))
+                plain -> printCve(result)
+                else -> print(renderCve(result))
+            }
 
             is ScanResult.Full -> {
-                if (json) {
-                    println(CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject))
-                } else {
-                    printReport(result.image, result.report)
+                when {
+                    json -> println(
+                        CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject),
+                    )
+
+                    plain -> printReport(result.image, result.report)
+
+                    else -> print(renderScan(result))
                 }
                 val threshold = failOn ?: return
                 val failing = failingFindings(result.report, threshold)
