@@ -1,10 +1,8 @@
 package de.cmdjulian.kirc.cli.service
 
-import de.cmdjulian.kirc.DigestMismatchException
-import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -15,8 +13,6 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.Locale
 import kotlin.io.path.name
 
@@ -29,33 +25,27 @@ internal const val CACHE_MAX_ENV: String = "KIRC_CACHE_MAX"
 /** How long a temporary file of an unfinished write is kept before a prune removes it (its process died). */
 private const val STALE_TEMP_MILLIS: Long = 60 * 60 * 1000L
 private const val TEMP_SUFFIX = ".tmp"
-private const val SKIP_BUFFER = 64 * 1024
-
-/**
- * At most this much of a blob is still read when its stream is closed, so it can be cached: a decompressor stops
- * before the end of the compressed stream (a gzip trailer, the padding of a tar), a walk that stops early leaves more.
- */
-private const val DRAIN_LIMIT_BYTES: Long = 1L shl 20
 
 /**
  * The blobs (layers and configs) kirc read from registries, kept on disk under [root] as `sha256/<hex>`, so a second
- * read of the same blob costs no download. Manifests are never cached: tags move, and a manifest is small.
+ * read of the same blob costs no download. It is the [BlobCache] of the registry clients the commands create: the
+ * library reads every blob through it, verifies cached blobs like downloads (a mismatch is [invalidated][invalidate])
+ * and hands it a download as it streams in ([writer]), committing it only once the whole blob matched its digest.
+ * Manifests are never cached: tags move, and a manifest is small.
  *
- * A blob is added while it streams from the registry: into a temporary file next to its place, whose SHA-256 is checked
- * against the digest when the blob was read to its end, then moved into place atomically; a blob read only partly, or
- * whose content does not match, is discarded. Several kirc processes can share the cache: a blob two of them add is
- * written twice and moved into place by both, with the same content. A cached blob is trusted as it is
- * (content-addressed, only its size is checked) and read from disk.
+ * A download is written into a temporary file next to its place and moved into place atomically on commit; an aborted
+ * one is deleted. Several kirc processes can share the cache: a blob two of them add is written twice and moved into
+ * place by both, with the same content.
  *
  * The cache is bounded by [maxBytes] (least recently used blobs are evicted after each added blob: a hit touches the
  * file's modification time); `0` reads the cache but adds nothing. No I/O error of the cache fails a read: the blob
  * is downloaded as without a cache.
  */
-internal class BlobCache(
+internal class DiskBlobCache(
     val root: Path,
     val maxBytes: Long = DEFAULT_CACHE_MAX_BYTES,
     private val clock: () -> Long = System::currentTimeMillis,
-) {
+) : BlobCache {
     private val dir: Path = root.resolve(Digest.Algorithm.SHA256.value)
 
     /** The file of [digest], `null` for an algorithm other than SHA-256 (not cached). */
@@ -79,41 +69,38 @@ internal class BlobCache(
         }
     }
 
-    /**
-     * Blob [descriptor]: the cached file on a hit (a [CachedBlobStream]), else what [network] opens; with [write] a
-     * network read is added to the cache when it is read to its end and matches the digest.
-     */
-    fun open(descriptor: Descriptor, write: Boolean, network: () -> InputStream): InputStream {
-        lookup(descriptor)?.let { file ->
-            try {
-                return CachedBlobStream(Files.newInputStream(file), file, descriptor.digest)
-            } catch (_: IOException) {
-                // evicted or unreadable since the lookup: downloaded as without a cache
-            }
+    override fun open(descriptor: Descriptor): InputStream? {
+        val file = lookup(descriptor) ?: return null
+        return try {
+            Files.newInputStream(file)
+        } catch (_: IOException) {
+            // evicted or unreadable since the lookup: downloaded as without a cache
+            null
         }
-        val input = network()
-        return if (write) adding(descriptor, input) else input
     }
 
     /** Whether blob [descriptor] would be added: a SHA-256 blob not larger than the limit (0 adds nothing). */
     fun accepts(descriptor: Descriptor): Boolean = maxBytes > 0 && fileOf(descriptor.digest) != null && descriptor.size in 0..maxBytes
 
-    /** [input], the content of [descriptor], copied into the cache as it is read, see [open]. */
-    fun adding(descriptor: Descriptor, input: InputStream): InputStream {
-        if (!accepts(descriptor)) return input
+    override fun writer(descriptor: Descriptor): BlobCache.Writer? {
+        if (!accepts(descriptor)) return null
         val temp = try {
             Files.createDirectories(dir)
             Files.createTempFile(dir, descriptor.digest.hex, TEMP_SUFFIX)
         } catch (_: IOException) {
-            return input
+            return null
         }
         val out = try {
             Files.newOutputStream(temp)
         } catch (_: IOException) {
             deleteQuietly(temp)
-            return input
+            return null
         }
-        return CachingInputStream(input, out, temp, descriptor)
+        return TempFileWriter(temp, out, descriptor)
+    }
+
+    override fun invalidate(descriptor: Descriptor) {
+        fileOf(descriptor.digest)?.let(::deleteQuietly)
     }
 
     /** Moves the verified [temp] file of [digest] into place and evicts down to the limit. */
@@ -134,6 +121,39 @@ internal class BlobCache(
             deleteQuietly(temp)
         }
         evict(maxBytes)
+    }
+
+    /**
+     * The download of [descriptor] into the temporary file [temp] through [out]: moved into place on [commit] (the
+     * library verified the digest; a size other than the descriptor's is dropped), deleted on [abort].
+     */
+    private inner class TempFileWriter(private val temp: Path, private val out: OutputStream, private val descriptor: Descriptor) :
+        BlobCache.Writer {
+        private var bytes = 0L
+
+        override fun write(bytes: ByteArray, offset: Int, length: Int) {
+            out.write(bytes, offset, length)
+            this.bytes += length
+        }
+
+        override fun commit() {
+            val closed = try {
+                out.close()
+                true
+            } catch (_: IOException) {
+                false
+            }
+            if (closed && bytes == descriptor.size) commit(temp, descriptor.digest) else deleteQuietly(temp)
+        }
+
+        override fun abort() {
+            try {
+                out.close()
+            } catch (_: IOException) {
+                // deleted anyway
+            }
+            deleteQuietly(temp)
+        }
     }
 
     /** The blobs in the cache and their total size. */
@@ -206,114 +226,7 @@ internal class BlobCache(
 
     private class Entry(val file: Path, val size: Long, val lastUsed: Long)
 
-    /**
-     * Copies what is read from [input] (the content of [descriptor]) to [out], the temporary file [temp], and hashes it.
-     * Once the whole blob was read (its end, or as many bytes as it has when closed), a matching digest moves it into
-     * the cache; anything else (closed early, a failed write, a mismatch) deletes it. Reading is never affected. A
-     * stream closed less than [DRAIN_LIMIT_BYTES] before its end is read to the end first.
-     */
-    private inner class CachingInputStream(
-        input: InputStream,
-        private val out: OutputStream,
-        private val temp: Path,
-        private val descriptor: Descriptor,
-    ) : FilterInputStream(input) {
-        private val hash: MessageDigest = descriptor.digest.algorithm.newMessageDigest()
-        private var bytes = 0L
-        private var writing = true
-        private var finished = false
-
-        override fun read(): Int {
-            val value = failing { super.read() }
-            if (value < 0) finish() else copy(byteArrayOf(value.toByte()), 0, 1)
-            return value
-        }
-
-        override fun read(b: ByteArray, off: Int, len: Int): Int {
-            val read = failing { super.read(b, off, len) }
-            if (read < 0) finish() else copy(b, off, read)
-            return read
-        }
-
-        /** Runs the read [block]; a read that fails (e.g. the download's own digest check) leaves the blob uncached. */
-        private inline fun failing(block: () -> Int): Int = try {
-            block()
-        } catch (e: Throwable) {
-            writing = false
-            throw e
-        }
-
-        // skipped bytes are read, so the copy stays complete
-        override fun skip(n: Long): Long {
-            if (n <= 0) return 0
-            val buffer = ByteArray(minOf(n, SKIP_BUFFER.toLong()).toInt())
-            val read = read(buffer, 0, buffer.size)
-            return if (read < 0) 0 else read.toLong()
-        }
-
-        override fun markSupported(): Boolean = false
-
-        override fun close() {
-            try {
-                if (!finished) drainRest()
-            } finally {
-                try {
-                    super.close()
-                } finally {
-                    finish()
-                }
-            }
-        }
-
-        /** Reads the last bytes a decompressor left, see [DRAIN_LIMIT_BYTES]; a failure only leaves the blob uncached. */
-        private fun drainRest() {
-            val rest = descriptor.size - bytes
-            if (!writing || rest !in 1..DRAIN_LIMIT_BYTES || Thread.currentThread().isInterrupted) return
-            val buffer = ByteArray(SKIP_BUFFER)
-            try {
-                while (!finished && read(buffer, 0, buffer.size) >= 0) {
-                    // read() copies and hashes; its end commits
-                }
-            } catch (_: IOException) {
-                writing = false
-            } catch (_: KircException) {
-                // a download that fails at its end (a digest mismatch): the read already got what it wanted
-                writing = false
-            } catch (@Suppress("TooGenericExceptionCaught") _: RuntimeException) {
-                // anything else of the transport: closing must not fail a read that has what it wanted
-                writing = false
-            }
-        }
-
-        private fun copy(b: ByteArray, off: Int, len: Int) {
-            bytes += len
-            if (!writing || len == 0) return
-            try {
-                out.write(b, off, len)
-                hash.update(b, off, len)
-            } catch (_: IOException) {
-                // disk full or the like: the blob is read on without caching it
-                writing = false
-            }
-        }
-
-        private fun finish() {
-            if (finished) return
-            finished = true
-            val closed = try {
-                out.close()
-                true
-            } catch (_: IOException) {
-                false
-            }
-            val complete = writing && closed && bytes == descriptor.size
-            if (complete && Digest(descriptor.digest.algorithm, hex(hash.digest())) == descriptor.digest) {
-                commit(temp, descriptor.digest)
-            } else {
-                deleteQuietly(temp)
-            }
-        }
-    }
+    override fun toString(): String = "DiskBlobCache($root, maxBytes=$maxBytes)"
 
     companion object {
         /** The cache directory of the user: `blobs` in [userCacheDir], or null without a home directory. */
@@ -333,71 +246,23 @@ internal class BlobCache(
             root: Path? = null,
             env: Map<String, String> = System.getenv(),
             userHome: String? = System.getProperty("user.home"),
-        ): BlobCache? {
+        ): DiskBlobCache? {
             val dir = root ?: defaultRoot(env, userHome) ?: return null
             val max = env[CACHE_MAX_ENV]?.takeIf { it.isNotBlank() }?.let { raw ->
                 parseCacheSize(raw) ?: throw InvalidRequestException("$CACHE_MAX_ENV=$raw is no size, use e.g. 500M, 20G or 0")
             } ?: DEFAULT_CACHE_MAX_BYTES
-            return BlobCache(dir, max)
+            return DiskBlobCache(dir, max)
         }
     }
 }
 
-/**
- * A blob read from the [BlobCache] [file], not downloaded: a progress view shows it as cached. A read to its end is
- * checked against [digest]: content that changed on disk is removed from the cache and fails the read with a
- * [DigestMismatchException] (the next read downloads it again).
- */
-internal class CachedBlobStream(input: InputStream, private val file: Path? = null, private val digest: Digest? = null) :
-    FilterInputStream(input) {
-    private val hash: MessageDigest? = digest?.algorithm?.newMessageDigest()
-    private var checked = false
+/** [cache] without adding blobs: it is read, but [BlobCache.writer] gives `null`. */
+internal fun BlobCache.readOnly(): BlobCache = this as? ReadOnlyBlobCache ?: ReadOnlyBlobCache(this)
 
-    override fun read(): Int {
-        val value = super.read()
-        if (value < 0) check() else hash?.update(value.toByte())
-        return value
-    }
+private class ReadOnlyBlobCache(private val cache: BlobCache) : BlobCache by cache {
+    override fun writer(descriptor: Descriptor): BlobCache.Writer? = null
 
-    override fun read(b: ByteArray, off: Int, len: Int): Int {
-        val read = super.read(b, off, len)
-        if (read < 0) {
-            check()
-        } else if (read > 0) {
-            hash?.update(b, off, read)
-        }
-        return read
-    }
-
-    // skipped bytes are read, so the check stays complete
-    override fun skip(n: Long): Long {
-        if (n <= 0) return 0
-        val buffer = ByteArray(minOf(n, SKIP_BUFFER.toLong()).toInt())
-        val read = read(buffer, 0, buffer.size)
-        return if (read < 0) 0 else read.toLong()
-    }
-
-    override fun markSupported(): Boolean = false
-
-    private fun check() {
-        val hash = hash ?: return
-        val expected = digest ?: return
-        if (checked) return
-        checked = true
-        val actual = Digest(expected.algorithm, hex(hash.digest()))
-        if (actual != expected) {
-            file?.let(::deleteQuietly)
-            throw DigestMismatchException(expected, actual)
-        }
-    }
-}
-
-/** How an operation uses the blob cache: it reads [cache], and adds downloaded blobs to it with [write]. */
-internal class CacheUse(val cache: BlobCache, val write: Boolean = true) {
-    /** Blob [descriptor] through the cache, see [BlobCache.open]. */
-    fun open(descriptor: Descriptor, network: () -> InputStream): InputStream = cache.open(descriptor, write, network)
-
-    override fun toString(): String = "CacheUse(${cache.root}, write=$write)"
+    override fun toString(): String = "ReadOnlyBlobCache($cache)"
 }
 
 /** The [count] of blobs in the cache and their total [bytes]. */
@@ -427,8 +292,6 @@ internal fun parseCacheSize(raw: String): Long? {
         null
     }
 }
-
-private fun hex(bytes: ByteArray): String = HexFormat.of().formatHex(bytes)
 
 /** Deletes [file]; whether it was there. */
 private fun deleteQuietly(file: Path): Boolean = try {

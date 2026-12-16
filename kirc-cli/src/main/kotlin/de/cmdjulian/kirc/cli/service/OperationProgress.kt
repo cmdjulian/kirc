@@ -42,7 +42,7 @@ internal interface OperationProgress {
  * The progress of one blob of a transfer, like a [ProgressEvent] (which only the library creates): [key] names it
  * (the short digest), [bytes] of [total] are done, [totalBlobs] is the number of blobs of the transfer when known.
  * [isLayer] is false for a config blob, which a finished transfer does not count as a layer. [cached] is true for a
- * blob read from the blob cache instead of downloaded.
+ * blob the library read from the blob cache instead of downloading it ([ProgressEvent.isCached]).
  */
 internal data class LayerProgress(
     val kind: ProgressEvent.Kind,
@@ -65,6 +65,7 @@ internal data class LayerProgress(
             event.total,
             event.totalBlobs,
             isLayer = !isConfig(event.descriptor.mediaType),
+            cached = event.isCached,
         )
 
         /** Whether [mediaType] is an image config, which a finished transfer does not count as a layer. */

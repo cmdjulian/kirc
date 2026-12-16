@@ -8,15 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `BlobCache`, an extension point of the core client for caching blob contents: `RegistryClient.Builder.blobCache`
+  (and `blobCache = …` in the Kotlin DSL) sets one, and every blob the client reads goes through it: `blob`,
+  `blobRange`, the configs read while resolving a platform, and the blobs of pulls, exports, copies (referrers
+  included) and Docker daemon loads from a registry. A hit (`open`) is read instead of downloaded and verified like a
+  download, a mismatch fails that read and is reported to `invalidate`; a download is handed to a `BlobCache.Writer` as
+  it streams in and committed only after the whole blob matched its digest (aborted on a partial read, a mismatch, an
+  error or a cancellation; a `null` writer stores nothing). Nothing the cache throws fails a read, manifests are never
+  cached, and kirc ships no implementation. `ProgressEvent.isCached` marks the events of a blob served by the cache,
+  and the new `RegistryClient.blob(repository, descriptor, listener)` opens a blob (bounded by the descriptor's size)
+  reporting its read like a transfer does
 - A local blob cache for the CLI: the layers and configs kirc reads from registries are kept in
   `blobs` of the platform cache directory (`$XDG_CACHE_HOME/kirc` when set, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there instead of downloaded again, by `analyze`,
-  `diff`, `dive`, `scan`, `artifact cat`/`pull`, the MCP tools, and `copy`/`sync` from a registry. A blob is written
+  `diff`, `dive`, `scan`, `artifact cat`/`pull`, the MCP tools, `copy`/`sync` from a registry (referrers included)
+  and the sources of `mutate` and `index create`; configs read while resolving a platform too. It is the disk store
+  behind the library's `BlobCache`: a blob is written
   to a temporary file while it streams, checked against its SHA-256 and moved into place atomically, so a partial
   read or a mismatch never lands in the cache and several kirc processes can share it; manifests always come from the
   registry and local sources are never cached. `copy` and `sync` always read the cache and add to it for a local
-  destination (archive, `oci:`, `dir:`, `docker-daemon:`), registry to registry only with `--cache`. The cache keeps
+  destination (archive, `oci:`, `dir:`, `docker-daemon:`), registry to registry only with `--cache`; `mutate` and
+  `index create` only read it. The cache keeps
   at most 10 GiB, the least recently used blobs evicted first; `KIRC_CACHE_MAX` sets another limit (`500M`, `20G`,
-  `0` adds nothing). `--no-cache` on every layer-reading command (and `copy`/`sync`) neither reads nor adds blobs. New
+  `0` adds nothing). `--no-cache` on every layer-reading command (and `copy`/`sync`/`mutate`/`index create`) neither reads nor adds blobs. New
   `kirc cache ls` (blobs, size, limit, path) and `kirc cache prune [--all]` (`--json` receipts). A layer read from
   the cache shows `✔ cached` in the progress bars, and the finished line counts them:
   `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`. Cache I/O errors never fail a command

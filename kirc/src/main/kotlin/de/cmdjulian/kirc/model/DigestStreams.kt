@@ -36,6 +36,24 @@ public class DigestingInputStream private constructor(
     public var bytesRead: Long = 0
         private set
 
+    /** Whether the content is read from a [de.cmdjulian.kirc.client.BlobCache] instead of a registry. */
+    internal var fromCache: Boolean = false
+
+    /** Called once with the outcome of the verification: `true` when it matched, `false` on a mismatch. */
+    private var verified: ((Boolean) -> Unit)? = null
+
+    /** Calls [listener] once, when the content was verified (`true`) or failed verification (`false`). */
+    internal fun onVerification(listener: (Boolean) -> Unit) {
+        val previous = verified
+        verified = if (previous == null) listener else { ok -> previous(ok).also { listener(ok) } }
+    }
+
+    private fun verdict(ok: Boolean) {
+        val listener = verified ?: return
+        verified = null
+        listener(ok)
+    }
+
     /** Hashes [input] with [algorithm] without verifying it; [digest] is available once the end was read. */
     @JvmOverloads
     public constructor(input: InputStream, algorithm: Digest.Algorithm = Digest.Algorithm.SHA256) :
@@ -160,11 +178,13 @@ public class DigestingInputStream private constructor(
         result = actual
         if (expectedSize >= 0 && bytesRead != expectedSize) fail(sizeMismatch(actual))
         if (expected != null && expected != actual) fail(DigestMismatchException(expected, actual))
+        if (expected != null) verdict(true)
     }
 
     // A failed verification is sticky: every further read throws it again.
     private fun fail(exception: DigestMismatchException): Nothing {
         failure = exception
+        verdict(false)
         throw exception
     }
 

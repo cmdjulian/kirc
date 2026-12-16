@@ -98,7 +98,7 @@ kirc verify ghcr.io/org/app:1.0                          # cosign signatures, ke
 | **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java archives and runtimes, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV, and NVD for Java runtimes) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`blobs` in the platform cache directory: `~/.cache/kirc`, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows, or `$XDG_CACHE_HOME/kirc`; 10 GiB by default, `KIRC_CACHE_MAX`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc cache ls|prune` manage it, `--no-cache` skips it.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`blobs` in the platform cache directory: `~/.cache/kirc`, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows, or `$XDG_CACHE_HOME/kirc`; 10 GiB by default, `KIRC_CACHE_MAX`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc cache ls|prune` manage it, `--no-cache` skips it. The cache is the CLI's disk store behind the library's `BlobCache` extension point (`RegistryClient.builder().blobCache(...)`), which any application can implement.
 
 ### Built for AI Agents & CI Automation
 
@@ -427,6 +427,16 @@ Like Docker, `localhost`, `127.0.0.0/8`, `::1`, and insecure registries try HTTP
 Every transfer verifies digests (`DigestMismatchException` on mismatch), cleans up partial downloads, and aborts all parallel transfers on failure or cancellation. Upload sessions of a failed push are cancelled; those of a cancelled (interrupted) push are left to the registry's upload expiry.
 
 For 1:1 OCI Distribution API calls (`ping`, `catalog`, `tags`, `headManifest`, `manifest`, `putManifest`, `deleteManifest`, `blob`, `blobRange`, `mountBlob`, `pushBlob`, `referrers`), call methods directly on `RegistryClient`.
+
+### Blob Cache (`BlobCache`)
+
+kirc keeps no state, but a client can read every blob (layers and configs, never manifests) through a cache the application provides:
+
+```kotlin
+val client = RegistryClient.builder().blobCache(myCache).build() // Kotlin DSL: RegistryClient { blobCache = myCache }
+```
+
+`BlobCache.open(descriptor)` returns the cached content or `null`; `writer(descriptor)` returns a `BlobCache.Writer` that receives a download as it streams in (or `null` to store nothing, e.g. for a read-only cache). Every read of the client goes through it: `blob`, `blobRange`, the configs read while resolving a platform, and the blobs of `pull`, `export`, `copy` (referrers included) and Docker daemon loads. kirc still verifies: a cached blob is checked against its digest like a download (a mismatch fails the read and calls `invalidate`), and a writer is committed only after the whole blob matched its digest, aborted otherwise. Nothing the cache throws fails a read. `ProgressEvent.isCached` marks blobs served by the cache. The `kirc` CLI's disk cache (`kirc cache ls`) is such an implementation.
 
 ### Image Archives (`ImageArchive`)
 

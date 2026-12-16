@@ -26,6 +26,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions(default = "all platforms")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be created without modifying the registry").flag()
@@ -47,6 +48,7 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             destAuth = destAuth.settings(),
             insecure = tls.insecure,
             dryRun = dryRun,
+            cache = cache.cache(),
         )
         val receipt = progressView(silent = isJson).track { usageErrors { createIndex(request, it) } }
         when {

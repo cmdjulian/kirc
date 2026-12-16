@@ -23,6 +23,7 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("mutate")
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
     private val envs: List<String> by option("-e", "--env", help = "Set env VAR=VALUE (repeatable)").multiple()
@@ -81,6 +82,7 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             destAuth = destAuth.settings(),
             insecure = tls.insecure,
             dryRun = dryRun,
+            cache = cache.cache(),
         )
         val result = progressView(silent = isJson).track { usageErrors { MutateOperation(layerPreparer).mutate(request, it) } }
         if (isJson) println(CliJson.encodeToString(MutateOutput.serializer(), result.output)) else println(result.summary)

@@ -1,8 +1,8 @@
 package de.cmdjulian.kirc.cli
 
-import de.cmdjulian.kirc.cli.service.CachedBlobStream
 import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.cli.service.OperationProgress
+import de.cmdjulian.kirc.cli.service.RegistryBlobStream
 import de.cmdjulian.kirc.cli.service.reportingRead
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.Descriptor
@@ -20,6 +20,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.PrintStream
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TerminalProgressTest {
     private val ansi = Regex("\u001b\\[[?0-9;]*[A-Za-z]")
@@ -173,6 +174,10 @@ class TerminalProgressTest {
         reportingRead(ByteArrayInputStream(content), layer, OperationProgress.None).javaClass shouldBe ByteArrayInputStream::class.java
     }
 
+    /** [content] as a registry blob the library reported as read from the blob cache. */
+    private fun cachedBlob(content: ByteArray) =
+        RegistryBlobStream(ByteArrayInputStream(content), content.size.toLong(), drain = false, AtomicBoolean(true))
+
     @Test
     fun `layers read from the blob cache are counted on the finished line`() {
         val out = ByteArrayOutputStream()
@@ -181,8 +186,8 @@ class TerminalProgressTest {
         val layers = (1..3).map { Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(byteArrayOf(it.toByte())), 1024) }
         view(out, clock = { now }, blankLineAfter = false).use { progress ->
             progress.transfer("Reading")
-            reportingRead(CachedBlobStream(ByteArrayInputStream(content)), layers[0], progress, 3).use { it.readAllBytes() }
-            reportingRead(CachedBlobStream(ByteArrayInputStream(content)), layers[1], progress, 3).use { it.readAllBytes() }
+            reportingRead(cachedBlob(content), layers[0], progress, 3).use { it.readAllBytes() }
+            reportingRead(cachedBlob(content), layers[1], progress, 3).use { it.readAllBytes() }
             screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ cached"
             reportingRead(ByteArrayInputStream(content), layers[2], progress, 3).use { it.readAllBytes() }
             now = 300

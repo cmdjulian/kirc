@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.cli.checkingInterrupts
 import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.parseRef
 import de.cmdjulian.kirc.cli.runInterruptibly
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ResolvedImage
@@ -36,7 +37,8 @@ import java.util.zip.GZIPOutputStream
  * [removeAnnotations] remove those. Other config fields stay as they are. On an image index, [stripAttestations]
  * ([STRIP_ALL], `sbom` or `provenance`) removes the BuildKit attestations of every platform and [removePlatforms] removes
  * platform images with their attestations.
- * [platform] selects the platform image of a multi-platform tag. Credentials as for [IndexCreateRequest].
+ * [platform] selects the platform image of a multi-platform tag. Credentials as for [IndexCreateRequest]. The source
+ * is read through [cache] (`null`: none) without adding to it, like a registry to registry copy.
  */
 internal data class MutateRequest(
     val image: String,
@@ -59,6 +61,7 @@ internal data class MutateRequest(
     val destAuth: AuthSettings = AuthSettings(),
     val insecure: Boolean = false,
     val dryRun: Boolean = false,
+    val cache: BlobCache? = null,
 )
 
 /** The receipt of a mutation and the one-line summary the CLI prints without `--json`. */
@@ -85,7 +88,8 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
 
         val registries = setOf(src.registry, dest.registry)
         val credentials = SourceDestinationAuth(request.auth, request.srcAuth, request.destAuth)
-        return registryClient(credentials.source(listOf(src.registry), dest.registry), request.insecure, registries).use { srcClient ->
+        val sourceCredentials = credentials.source(listOf(src.registry), dest.registry)
+        return registryClient(sourceCredentials, request.insecure, registries, cache = request.cache?.readOnly()).use { srcClient ->
             registryClient(credentials.destination(dest.registry), request.insecure, registries).use { client ->
                 Mutation(request, srcClient, client, src, dest, progress).run(selected, parsedLabels, parsedAnnotations)
             }

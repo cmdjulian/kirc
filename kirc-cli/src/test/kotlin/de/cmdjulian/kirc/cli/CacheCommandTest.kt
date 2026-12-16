@@ -1,6 +1,6 @@
 package de.cmdjulian.kirc.cli
 
-import de.cmdjulian.kirc.cli.service.BlobCache
+import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
@@ -49,18 +49,18 @@ class CacheCommandTest {
             val reads = registry.blobReads
             runKirc("diff", "--insecure", "--cache-dir", cacheDir, "--json", "-t", "size", a, b).status shouldBe 0
             runKirc("dive", "--insecure", "--cache-dir", cacheDir, "--ci", a).status shouldBe 0
-            // only the configs the platform resolution reads (two for the diff, one for dive), no layer
-            registry.blobReads - reads shouldBe 3
+            // the configs the platform resolution reads come from the cache too: nothing is downloaded
+            registry.blobReads - reads shouldBe 0
 
             val listed = runKirc("cache", "ls", "--cache-dir", cacheDir).out
-            // b's layer joined; its config was read by the platform resolution, not through the cache
-            listed shouldContain "Blobs:  4"
+            // b's config and layer joined
+            listed shouldContain "Blobs:  5"
 
-            runKirc("cache", "prune", "--cache-dir", cacheDir).out shouldContain "Removed 0 blobs (0 B), 4 blobs"
+            runKirc("cache", "prune", "--cache-dir", cacheDir).out shouldContain "Removed 0 blobs (0 B), 5 blobs"
             val pruned = json(runKirc("cache", "prune", "--all", "--json", "--cache-dir", cacheDir).out)
-            pruned["removed"]!!.jsonPrimitive.long shouldBe 4
+            pruned["removed"]!!.jsonPrimitive.long shouldBe 5
             pruned["blobs"]!!.jsonPrimitive.long shouldBe 0
-            BlobCache(Path.of(cacheDir)).stats().count shouldBe 0
+            DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 0
         }
     }
 
@@ -74,7 +74,7 @@ class CacheCommandTest {
             runKirc("analyze", "file", "--insecure", "--no-cache", "--cache-dir", cacheDir, a, "/etc/passwd").out shouldBe PASSWD
             registry.blobReads shouldBe reads + 3
             runKirc("analyze", "file", "--insecure", "--no-cache", "--cache-dir", dir.resolve("other").toString(), a, "/etc/passwd")
-            BlobCache(dir.resolve("other")).stats().count shouldBe 0
+            DiskBlobCache(dir.resolve("other")).stats().count shouldBe 0
         }
     }
 

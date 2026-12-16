@@ -28,7 +28,7 @@ class CopyCacheTest {
     @TempDir
     lateinit var dir: Path
 
-    private val cache: BlobCache by lazy { BlobCache(dir.resolve("cache")) }
+    private val cache: DiskBlobCache by lazy { DiskBlobCache(dir.resolve("cache")) }
     private val insecure = RegistryAccess(insecure = true)
 
     /** Records the layer updates of a transfer. */
@@ -49,7 +49,7 @@ class CopyCacheTest {
         source: String,
         destination: String,
         progress: OperationProgress = OperationProgress.None,
-        cache: BlobCache? = this.cache,
+        cache: DiskBlobCache? = this.cache,
         cacheRegistryCopy: Boolean = false,
         operation: CopyOperation = CopyOperation(),
     ) = operation.copy(
@@ -148,7 +148,7 @@ class CopyCacheTest {
     }
 
     @Test
-    fun `a copy with referrers and a copy without a cache bypass it`(): Unit = runBlocking {
+    fun `a copy without a cache bypasses it, a copy with referrers goes through it`(): Unit = runBlocking {
         MiniRegistry().use { source ->
             MiniRegistry().use { target ->
                 val image = source.app()
@@ -166,7 +166,7 @@ class CopyCacheTest {
                         cacheRegistryCopy = true,
                     ),
                 ).action shouldBe "transferred"
-                cache.stats().count shouldBe 0
+                cache.stats().count shouldBe 2
             }
         }
     }
@@ -198,6 +198,30 @@ class CopyCacheTest {
     }
 
     @Test
+    fun `index create and mutate read their sources through the cache without adding to it`(): Unit = runBlocking {
+        MiniRegistry().use { registry ->
+            val image = registry.app()
+            copy(image, "oci:${dir.resolve("warm")}")
+            cache.stats().count shouldBe 2
+            val reads = registry.blobReads
+
+            createIndex(
+                IndexCreateRequest("${registry.authority}/index:1", listOf(image), insecure = true, cache = cache),
+            ).manifestsCount shouldBe 1
+            MutateOperation().mutate(
+                MutateRequest(image, tag = "${registry.authority}/mutated:1", labels = listOf("a=b"), insecure = true, cache = cache),
+            )
+
+            registry.blobReads shouldBe reads
+            cache.stats().count shouldBe 2
+
+            // without the cache the sources are downloaded
+            createIndex(IndexCreateRequest("${registry.authority}/uncached:1", listOf(image), insecure = true))
+            registry.blobReads shouldBeGreaterThan reads
+        }
+    }
+
+    @Test
     fun `the copy and sync commands take --no-cache and --cache, not both`() {
         MiniRegistry().use { registry ->
             val image = registry.app()
@@ -205,7 +229,7 @@ class CopyCacheTest {
             runKirc("copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}").status shouldBe 0
             Files.exists(dir.resolve("cli-cache")) shouldBe false
             runKirc("copy", "-q", "--src-insecure", "--cache-dir", cacheDir, image, "oci:${dir.resolve("b")}").status shouldBe 0
-            BlobCache(Path.of(cacheDir)).stats().count shouldBe 2
+            DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 2
 
             val both = runKirc("copy", "--cache", "--no-cache", image, "oci:${dir.resolve("c")}")
             both.status shouldBe 2

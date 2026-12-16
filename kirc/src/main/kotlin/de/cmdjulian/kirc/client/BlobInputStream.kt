@@ -185,8 +185,31 @@ private class ContentRange(val first: Long, val end: Long, val total: Long?) {
 /**
  * The blob stream [RegistryClient.blob] returns: [input] verifies the blob when its end is read, and closing before
  * the end aborts the download instead of reading (and verifying) the rest like [DigestingInputStream.close] does.
+ * Reads go through [top] (a stream over [input], e.g. one reporting progress); [verified] is called once, after the
+ * read that verified the blob.
  */
-internal class AbortingInputStream(private val input: DigestingInputStream) : FilterInputStream(input) {
+internal class AbortingInputStream(
+    private val input: DigestingInputStream,
+    top: InputStream = input,
+    private val verified: (() -> Unit)? = null,
+) : FilterInputStream(top),
+    CacheOrigin {
+    private var reported = false
+
+    override val fromCache: Boolean get() = input.fromCache
+
+    override fun read(): Int = super.read().also { checkVerified() }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { checkVerified() }
+
+    override fun skip(n: Long): Long = super.skip(n).also { checkVerified() }
+
+    private fun checkVerified() {
+        if (reported || verified == null || !input.isComplete) return
+        reported = true
+        verified.invoke()
+    }
+
     override fun close() {
         if (input.isComplete) input.close() else input.abort()
     }

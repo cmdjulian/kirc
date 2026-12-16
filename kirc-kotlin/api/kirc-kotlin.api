@@ -66,10 +66,12 @@ public abstract interface annotation class de/cmdjulian/kirc/kotlin/KircDsl : ja
 
 public final class de/cmdjulian/kirc/kotlin/RegistryClientDsl {
 	public final fun credentials (Lkotlin/jvm/functions/Function1;)V
+	public final fun getBlobCache ()Lde/cmdjulian/kirc/client/BlobCache;
 	public final fun getMaxAttempts ()Ljava/lang/Integer;
 	public final fun getUserAgent ()Ljava/lang/String;
 	public final fun hosts (Lde/cmdjulian/kirc/transport/RegistryHosts;)V
 	public final fun hosts (Lkotlin/jvm/functions/Function1;)V
+	public final fun setBlobCache (Lde/cmdjulian/kirc/client/BlobCache;)V
 	public final fun setMaxAttempts (Ljava/lang/Integer;)V
 	public final fun setUserAgent (Ljava/lang/String;)V
 	public final fun timeouts (Lkotlin/jvm/functions/Function1;)V

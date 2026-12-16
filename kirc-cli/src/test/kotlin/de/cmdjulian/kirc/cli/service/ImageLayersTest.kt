@@ -63,7 +63,7 @@ class ImageLayersTest {
 
             // the config and both layers come from the cache
             registry.blobReads - before shouldBe 0
-            BlobCache(dir.resolve("cache")).stats().count shouldBe 3
+            DiskBlobCache(dir.resolve("cache")).stats().count shouldBe 3
         }
     }
 

@@ -4,8 +4,11 @@ import com.sun.net.httpserver.HttpExchange
 import de.cmdjulian.kirc.RecordingTransport
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.auth.Credentials
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.docker.DockerConfig
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
@@ -27,6 +30,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.time.Duration
@@ -71,6 +76,28 @@ class RegistryClientDslTest {
     private fun TestServer.seen() = requests.map { listOf(it.method, it.path, it.headers["Authorization"], it.headers["User-Agent"]) }
 
     private fun hosts() = RegistryHosts.builder().apply { servers.forEach { endpoint(it.authority, it.base) } }.build()
+
+    @Test
+    fun `a DSL client reads blobs through its blob cache`() {
+        val content = "cached".encodeToByteArray()
+        val cache = object : BlobCache {
+            override fun open(descriptor: Descriptor): InputStream? =
+                if (descriptor.digest == Digest.of(content)) ByteArrayInputStream(content) else null
+
+            override fun writer(descriptor: Descriptor): BlobCache.Writer? = null
+
+            override fun invalidate(descriptor: Descriptor) = Unit
+        }
+
+        RegistryClient {
+            hosts { endpoint(first.authority, first.base) }
+            blobCache = cache
+        }.use { client ->
+            client.blob(repository(first), Digest.of(content)).use { it.readAllBytes() } shouldBe content
+        }
+
+        withClue("the cache answered, the registry was not asked") { first.requests.shouldHaveSize(0) }
+    }
 
     @Test
     fun `a DSL client sends what a builder client sends`() {

@@ -134,7 +134,7 @@ internal fun interface RangeOpener {
 }
 
 /** Reads at most [limit] bytes of [input]. */
-private class LimitedInputStream(input: InputStream, private var limit: Long) : FilterInputStream(input) {
+internal class LimitedInputStream(input: InputStream, private var limit: Long) : FilterInputStream(input) {
     override fun read(): Int {
         if (limit <= 0) return -1
         return super.read().also { if (it >= 0) limit-- }
