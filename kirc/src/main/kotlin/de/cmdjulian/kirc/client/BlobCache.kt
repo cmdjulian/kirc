@@ -60,9 +60,9 @@ public interface BlobCache {
 
     /**
      * Receives the content of one downloaded blob, see [BlobCache.writer]. Exactly one of [commit] and [abort] is
-     * called, on the thread that reads the blob. A stream closed from another thread (a cancelled transfer) is
-     * aborted by its reading thread once the running read returns or, if none is running, on a virtual thread kirc
-     * starts for it: the thread that closes a stream never calls the cache.
+     * called. Every call runs on a thread that reads the blob: a stream closed from another thread (a cancelled
+     * transfer) is aborted by its reading thread once the running read returns or, if none is running, on a virtual
+     * thread kirc starts for it, so closing a stream from outside never waits for the cache.
      */
     public interface Writer {
         /** The next [length] bytes of the blob, from [bytes] at [offset]; the array is reused after the call. */

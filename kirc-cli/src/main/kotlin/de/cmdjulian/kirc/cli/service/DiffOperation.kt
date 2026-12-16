@@ -550,6 +550,9 @@ private class DiffSession(private val request: DiffRequest, private val selected
     private var client: SuspendingRegistryClient? = null
     private var spoolDir: Path? = null
     private val kept = ConcurrentHashMap<Digest, Path>()
+
+    /** The layers whose first read was left to the blob cache, see [KeepingBlobs]. */
+    private val leftToCache: MutableSet<Digest> = ConcurrentHashMap.newKeySet()
     private val keepDownloads = DiffType.FILES in request.types && DiffType.PACKAGES in request.types
 
     suspend fun open(raw: String): DiffSide = when (val target = parseImageLocation(raw)) {
@@ -607,7 +610,11 @@ private class DiffSession(private val request: DiffRequest, private val selected
         val manifest = resolved.imageManifest
         requireContainerImage(name, manifest)
         val registryBlobs = RegistryBlobs(client.blocking, reference.repositoryRef, drain = request.access.cache != null)
-        val blobs = if (keepDownloads) KeepingBlobs(registryBlobs, kept, ::spoolDirectory, request.access.cache) else registryBlobs
+        val blobs = if (keepDownloads) {
+            KeepingBlobs(registryBlobs, kept, ::spoolDirectory, request.access.cache, leftToCache)
+        } else {
+            registryBlobs
+        }
         return DiffSide(displayLocation(name), resolved.descriptor, manifest, resolved.config.parsed, blobs)
     }
 
@@ -703,21 +710,20 @@ private class SpooledBlobs(private val spool: () -> Map<Digest, Path>) : LayerBl
  * afterwards ([kept] by digest, shared by both images).
  *
  * The client's blob [cache] keeps a layer itself: one it holds is read from there, and the first read of one it
- * accepts is left to it. A layer it did not end up keeping (a limit of 0 or below the layer's size, a failed write, a
- * read that stopped early) is kept here on its next read, so no layer is downloaded more than twice, and one the
- * cache does not accept only once.
+ * accepts is left to it, once per diff ([leftToCache], shared by both images). A layer the cache does not accept (a
+ * limit of 0 or below the layer's size) is kept here from its first read, so it is downloaded once. One it accepted
+ * but did not end up keeping (a failed write, a read that stopped early) is kept here by its next read; only when
+ * both images read such a layer at the same moment is it downloaded by each.
  */
 private class KeepingBlobs(
     private val delegate: LayerBlobs,
     private val kept: MutableMap<Digest, Path>,
     private val directory: () -> Path,
     cache: BlobCache?,
+    private val leftToCache: MutableSet<Digest>,
 ) : LayerBlobs {
     // a read-only view adds nothing, its layers are kept here
     private val cache = cache as? DiskBlobCache
-
-    /** The layers whose first read was left to the cache. */
-    private val leftToCache: MutableSet<Digest> = ConcurrentHashMap.newKeySet()
 
     private fun cacheKeeps(layer: Descriptor): Boolean {
         val cache = cache ?: return false

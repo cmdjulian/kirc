@@ -134,10 +134,11 @@ internal class DiskBlobCache(
             return
         }
         val added = try {
-            val replaced = Files.exists(target)
+            // a file of another size (a size-mismatch miss) is replaced: only the difference is added
+            val replaced = if (Files.exists(target)) Files.size(target) else 0L
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)
             touch(target)
-            if (replaced) 0L else bytes
+            bytes - replaced
         } catch (_: FileAlreadyExistsException) {
             // another process added it first, with the same content
             0L
@@ -153,12 +154,14 @@ internal class DiskBlobCache(
     /**
      * Counts [bytes] more in the cache: the first time by scanning it (and removing stale temporary files), afterwards
      * by adding to the running total. Over [maxBytes], evicts down to it (which scans again and corrects the total).
+     * Races count a blob twice rather than not at all: too large a total only evicts (and rescans) early.
      */
     private fun added(bytes: Long) {
         var total = size.updateAndGet { if (it < 0) it else it + bytes }
         if (total < 0) {
             total = scanning.withLock {
-                size.get().takeIf { it >= 0 } ?: run {
+                // another thread scanned first, maybe before this blob was moved into place: count it on top
+                size.get().takeIf { it >= 0 }?.let { size.addAndGet(bytes) } ?: run {
                     removeStaleTemps()
                     entries().sumOf { it.size }.also(size::set)
                 }
@@ -226,6 +229,7 @@ internal class DiskBlobCache(
 
     /** Removes the least recently used blobs until the cache holds at most [limit] bytes; sets the running total. */
     private fun evictEntries(limit: Long): PruneResult {
+        val before = size.get()
         val entries = entries().sortedBy { it.lastUsed }
         var total = entries.sumOf { it.size }
         var removed = 0
@@ -238,7 +242,8 @@ internal class DiskBlobCache(
             }
             total -= entry.size
         }
-        size.set(total)
+        // what other threads added while this ran stays counted (maybe twice, which only evicts early)
+        size.updateAndGet { if (it < 0 || before < 0) total else it - before + total }
         return PruneResult(removed, freed, entries.size - removed, total)
     }
 
