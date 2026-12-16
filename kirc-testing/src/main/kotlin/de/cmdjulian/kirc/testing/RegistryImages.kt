@@ -11,7 +11,7 @@ public object RegistryImages {
     /** The CNCF distribution registry, version 3 (`registry:3.1.4` by digest), the default of [RegistryContainer]. */
     @JvmField
     public val DISTRIBUTION: DockerImageName =
-        pinned("registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2")
+        pinned("registry:3.1.4@sha256:41d26afe8fcc6a4207477775043700b6a3af939268b9d5b44b8af9bd6aeef2c0")
 
     /** The CNCF distribution registry, version 2 (`registry:2.8.3` by digest). */
     @JvmField
