@@ -19,7 +19,6 @@ import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
@@ -44,13 +43,7 @@ internal data class LayerRow(
 
 internal data class HistoryRow(val index: Int, val created: String, val emptyLayer: Boolean, val command: String)
 
-internal data class AttestationBlob(
-    val kind: String,
-    val mediaType: String,
-    val predicateType: String?,
-    val digest: String,
-    val jsonContent: String?,
-)
+internal data class AttestationBlob(val kind: String, val mediaType: String, val predicateType: String?, val digest: String)
 
 internal data class InspectViewData(
     val repository: String,
@@ -84,7 +77,6 @@ internal data class InspectViewData(
     val stopSignal: String? = null,
     val healthcheck: List<String> = emptyList(),
     val attestations: List<AttestationBlob> = emptyList(),
-    val isAttestationOnly: Boolean = false,
 ) {
     /** The estimated uncompressed size of all layers, `null` unless every layer's size is known. */
     val uncompressedSizeBytes: Long?
@@ -127,20 +119,18 @@ internal object CliTables {
         val data = view.sanitizedForTerminal()
         renderInspectSummary(data)
 
-        if (!data.isAttestationOnly) {
-            renderManifestTree(data)
-            renderRuntimeConfig(data)
-            renderLayersAndHistory(data)
+        renderManifestTree(data)
+        renderRuntimeConfig(data)
+        renderLayersAndHistory(data)
 
-            renderKeyValueTable("Labels (${data.labels.size})", data.labels)
-            renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
+        renderKeyValueTable("Labels (${data.labels.size})", data.labels)
+        renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
 
-            val envPairs = data.env.associate { entry ->
-                val eq = entry.indexOf('=')
-                if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
-            }
-            renderKeyValueTable("Environment (${data.env.size})", envPairs)
+        val envPairs = data.env.associate { entry ->
+            val eq = entry.indexOf('=')
+            if (eq > 0) entry.substring(0, eq) to entry.substring(eq + 1) else entry to ""
         }
+        renderKeyValueTable("Environment (${data.env.size})", envPairs)
         renderAttestations(data.attestations)
         terminal.println()
     }
@@ -276,25 +266,18 @@ internal object CliTables {
         emit("Size: ${data.totalSizeBytes}")
         data.uncompressedSizeBytes?.let { emit("UncompressedSize: $it") }
         emit("Layers: ${data.layers.size}")
-        if (!data.isAttestationOnly) {
-            for (layer in data.layers) {
-                val uncompressed = layer.uncompressedSizeBytes?.let { " uncompressed=$it" }.orEmpty()
-                emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}$uncompressed")
-            }
-            for (h in data.history) {
-                emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
-            }
-            for ((k, v) in data.labels) emit("Label: $k=$v")
-            for ((k, v) in data.annotations) emit("Annotation: $k=$v")
-            for (e in data.env) emit("Env: $e")
+        for (layer in data.layers) {
+            val uncompressed = layer.uncompressedSizeBytes?.let { " uncompressed=$it" }.orEmpty()
+            emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}$uncompressed")
         }
+        for (h in data.history) {
+            emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
+        }
+        for ((k, v) in data.labels) emit("Label: $k=$v")
+        for ((k, v) in data.annotations) emit("Annotation: $k=$v")
+        for (e in data.env) emit("Env: $e")
         for (att in data.attestations) {
             emit("Attestation[${att.kind}]: ${att.digest} ${att.mediaType} ${att.predicateType.orEmpty()}".trim())
-            if (att.jsonContent != null) {
-                println(sanitizeForTerminal(att.jsonContent, keepTabs = true, keepNewlines = true))
-            } else if (att.kind == "cache") {
-                emit("(BuildKit cache data — non-JSON blob)")
-            }
         }
     }
 
@@ -671,25 +654,14 @@ internal object CliTables {
         )
     }
 
+    /** The referrers of the image, one line each tagged with its kind; `kirc sbom`, `provenance` and `verify` read them. */
     private fun renderAttestations(attestations: List<AttestationBlob>) {
         if (attestations.isEmpty()) return
-        printSectionTitle("Attestations & SBOM (${attestations.size})")
-        attestations.forEachIndexed { idx, att ->
-            if (idx > 0) terminal.println()
+        printSectionTitle("Attestations (${attestations.size})")
+        val kindWidth = attestations.maxOf { it.kind.length }
+        for (att in attestations) {
             val pred = att.predicateType?.let { " · $it" }.orEmpty()
-            terminal.println("  ${bold(cyan(att.kind))} ${gray("(${att.digest} · ${att.mediaType}$pred)")}")
-            when {
-                att.jsonContent != null -> {
-                    val formatted = formatJsonForDisplay(att.jsonContent)
-                    for (line in formatted.lineSequence()) {
-                        terminal.println("    ${sanitizeForTerminal(line, keepTabs = true)}")
-                    }
-                }
-
-                att.kind == "cache" -> terminal.println("    ${gray("(BuildKit cache data — non-JSON blob)")}")
-
-                else -> terminal.println("    ${gray("(non-JSON attestation payload)")}")
-            }
+            terminal.println("  ${bold(cyan(att.kind.padEnd(kindWidth)))}  ${att.digest} ${gray("${att.mediaType}$pred")}")
         }
     }
 }
@@ -834,11 +806,6 @@ internal fun sanitizeForTerminal(
         }
     }
 }
-
-private fun formatJsonForDisplay(raw: String): String = runCatching {
-    val element = CliJson.parseToJsonElement(raw)
-    CliJson.encodeToString(JsonElement.serializer(), element)
-}.getOrDefault(raw)
 
 private val SEMVER_REGEX = Regex("""^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+.*)?$""")
 

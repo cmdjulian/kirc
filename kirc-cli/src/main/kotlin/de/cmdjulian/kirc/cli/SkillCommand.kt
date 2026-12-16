@@ -51,9 +51,7 @@ internal class SkillCommand(
         )
     }
 
-    override fun help(context: Context): String =
-        "Install the kirc agent skill (SKILL.md) for coding agents such as Claude Code, Codex, Cursor, Gemini CLI, " +
-            "GitHub Copilot and OpenCode."
+    override fun help(context: Context): String = "Install the kirc agent skill for coding agents."
 
     override suspend fun run() = Unit
 }

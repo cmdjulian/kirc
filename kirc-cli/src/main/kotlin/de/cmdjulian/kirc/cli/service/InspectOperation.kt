@@ -1,7 +1,5 @@
 package de.cmdjulian.kirc.cli.service
 
-import de.cmdjulian.kirc.InvalidManifestException
-import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.cli.AttestationBlob
 import de.cmdjulian.kirc.cli.HistoryRow
 import de.cmdjulian.kirc.cli.ImageLocation
@@ -20,17 +18,14 @@ import de.cmdjulian.kirc.cli.sortTagsNewestFirst
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
 import de.cmdjulian.kirc.image.ResolvedImage
-import de.cmdjulian.kirc.model.ConfigResponse
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
-import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.RepositoryRef
-import java.io.IOException
 
 /** What `inspect` reports about an image. */
 internal enum class InspectMode {
@@ -63,8 +58,6 @@ internal data class InspectRequest(
     val platform: String? = null,
     val noTags: Boolean = false,
     val access: RegistryAccess = RegistryAccess(),
-    /** Leaves out the contents of attestations (an SBOM can be megabytes); their kinds are still listed. */
-    val light: Boolean = false,
     /** Estimates the uncompressed size of every layer of the view from a few bytes of each blob. */
     val uncompressedSize: Boolean = false,
 )
@@ -114,14 +107,10 @@ private class RegistryInspection(
     private val mode = request.mode
 
     suspend fun inspect(reference: ImageReference): InspectResult {
-        val directManifest = if (reference.digest != null) {
-            runCatchingUnlessCancelled { client.manifest(reference) }.getOrNull()
-        } else {
-            null
-        }
-        val directImageManifest = directManifest?.parsed as? ImageManifest
-        if (directManifest != null && directImageManifest != null && isAttestationOrArtifactManifest(directImageManifest)) {
-            return directAttestation(reference, directManifest, directImageManifest)
+        // the manifest the reference points to: an index, an image manifest, or an artifact that is no image
+        val directManifest = runCatchingUnlessCancelled { client.manifest(reference) }.getOrNull()
+        (directManifest?.parsed as? ImageManifest)?.let { manifest ->
+            nonImageError(manifest, reference.repositoryRef.toString())?.let { throw OperationFailedException(it) }
         }
         if (mode == InspectMode.RAW && selected == null) {
             // the manifest the reference points to, like skopeo: the index of a multi-platform image
@@ -190,57 +179,6 @@ private class RegistryInspection(
         InspectMode.SUMMARY, InspectMode.VIEW -> null
     }
 
-    private suspend fun directAttestation(
-        reference: ImageReference,
-        directManifest: ManifestResponse,
-        directImageManifest: ImageManifest,
-    ): InspectResult {
-        val repository = reference.repositoryRef
-        return when (mode) {
-            InspectMode.DIGEST -> InspectResult.DigestOnly(directManifest.digest.toString())
-
-            InspectMode.RAW -> InspectResult.RawManifest(directManifest.text())
-
-            InspectMode.CONFIG -> InspectResult.RawConfig(fetchConfig(repository, directImageManifest.config).text())
-
-            InspectMode.REFERRERS -> referrers(repository, directManifest.digest)
-
-            InspectMode.SUMMARY -> {
-                // an artifact's config is often the empty `{}`, which has no platform
-                val configBytes = fetchConfig(repository, directImageManifest.config).bytes()
-                val config = runCatching { ImageConfig.parse(configBytes) }.getOrElse { ImageConfig() }
-                InspectResult.Summary(
-                    buildInspectOutput(
-                        name = repository.toString(),
-                        digest = directManifest.digest,
-                        manifest = directImageManifest,
-                        config = config,
-                        repoTags = emptyList(),
-                    ),
-                )
-            }
-
-            InspectMode.VIEW -> InspectResult.View(
-                buildViewData(
-                    repository = repository.toString(),
-                    reference = reference.familiarString,
-                    digest = directManifest.digest.toString(),
-                    selectedManifestDigest = directManifest.digest.toString(),
-                    isIndex = false,
-                    mediaType = directManifest.mediaType,
-                    platformSelection = "attestation / artifact",
-                    manifest = directImageManifest,
-                    config = ImageConfig(architecture = "unknown", os = "unknown"),
-                    repoTags = emptyList(),
-                    platforms = emptyList(),
-                    annotations = directImageManifest.annotations,
-                    attestations = manifestAttestationBlobs(repository, directImageManifest),
-                    isAttestationOnly = true,
-                ),
-            )
-        }
-    }
-
     private suspend fun referrers(repository: RepositoryRef, subject: Digest): InspectResult.Referrers {
         val entries = client.referrers(repository, subject).map { ref ->
             ReferrerEntry(ref.digest.toString(), ref.mediaType, ref.size, ref.artifactType, ref.annotations)
@@ -261,27 +199,9 @@ private class RegistryInspection(
         return referrers.flatMap { referrer ->
             runCatchingUnlessCancelled {
                 val manifest = client.manifest(repository.withDigest(referrer.digest)).parsed as? ImageManifest
-                manifest?.let { manifestAttestationBlobs(repository, it) }.orEmpty()
+                manifest?.let { manifestAttestationBlobs(it) }.orEmpty()
             }.getOrDefault(emptyList())
         }
-    }
-
-    /**
-     * The config [descriptor] of an artifact, read like the library reads image configs: embedded data if present, else
-     * at most [ManifestResponse.MAX_SIZE] bytes of the blob, verified against the digest.
-     *
-     * @throws InvalidManifestException if the descriptor claims or the registry sends more than the limit
-     */
-    private suspend fun fetchConfig(repository: RepositoryRef, descriptor: Descriptor): ConfigResponse {
-        descriptor.decodeData()?.let { return ConfigResponse(it, descriptor.digest) }
-        if (descriptor.size > ManifestResponse.MAX_SIZE) {
-            throw InvalidManifestException(
-                "config ${descriptor.digest} too large: ${descriptor.size} bytes, at most ${ManifestResponse.MAX_SIZE} are allowed",
-            )
-        }
-        // reading one byte past the limit lets ConfigResponse reject an oversized blob without buffering all of it
-        val bytes = client.blob(repository, descriptor.digest) { it.readNBytes(ManifestResponse.MAX_SIZE + 1) }
-        return ConfigResponse(bytes, descriptor.digest)
     }
 
     private suspend fun platformRow(reference: ImageReference, desc: Descriptor): PlatformRow {
@@ -300,43 +220,14 @@ private class RegistryInspection(
         return PlatformRow(platformLabel(desc), desc.digest.toString(), desc.size, media)
     }
 
-    private suspend fun manifestAttestationBlobs(repo: RepositoryRef, manifest: ImageManifest): List<AttestationBlob> =
-        manifest.layers.map { layer ->
-            val pred = layer.annotations["in-toto.io/predicate-type"]
-            val media = layer.mediaType
-            val kind = classifyAttestation(pred, media, manifest.artifactType)
-            val isJson = isJsonAttestationBlob(kind, layer.size, media, pred)
-            val jsonContent = if (isJson && !request.light) fetchTextBlob(repo, layer.digest, layer.size) else null
-            AttestationBlob(
-                kind = kind,
-                mediaType = media,
-                predicateType = pred,
-                digest = layer.digest.toString(),
-                jsonContent = jsonContent,
-            )
-        }
-
-    /**
-     * The JSON text of blob [digest], read only up to [size] (the descriptor's size, at most [MAX_ATTESTATION_BYTES]):
-     * a blob that turns out longer is abandoned, not buffered, and `null` is returned, as for unreadable or non-JSON
-     * blobs. Cancellation and errors propagate.
-     */
-    private suspend fun fetchTextBlob(repo: RepositoryRef, digest: Digest, size: Long): String? {
-        val bytes = try {
-            client.blob(repo, digest) { input ->
-                val head = input.readNBytes(Math.toIntExact(size) + 1)
-                // throwing aborts the download instead of reading and verifying the rest
-                if (head.size > size) throw AttestationTooLargeException()
-                head
-            }
-        } catch (_: KircException) {
-            return null
-        } catch (_: IOException) {
-            // also the AttestationTooLargeException thrown above
-            return null
-        }
-        val text = bytes.decodeToString().trim()
-        return text.takeIf { it.startsWith("{") || it.startsWith("[") }
+    private fun manifestAttestationBlobs(manifest: ImageManifest): List<AttestationBlob> = manifest.layers.map { layer ->
+        val pred = layer.annotations["in-toto.io/predicate-type"]
+        AttestationBlob(
+            kind = classifyAttestation(pred, layer.mediaType, manifest.artifactType),
+            mediaType = layer.mediaType,
+            predicateType = pred,
+            digest = layer.digest.toString(),
+        )
     }
 }
 
@@ -351,6 +242,8 @@ private suspend fun inspectArchive(target: ImageLocation.Archive, request: Inspe
         // like the registry view: the digest is the index's, the manifest tree lists its entries
         val topLevel = meta.index ?: meta.manifest
         val index = meta.index?.parsed as? ImageIndex
+        val name = image.reference?.repositoryRef?.toString() ?: path.toString()
+        nonImageError(meta.imageManifest, name)?.let { throw OperationFailedException(it) }
         when (request.mode) {
             InspectMode.DIGEST -> InspectResult.DigestOnly(topLevel.digest.toString())
 
@@ -427,7 +320,6 @@ internal fun buildViewData(
     platforms: List<PlatformRow>,
     annotations: Map<String, String>,
     attestations: List<AttestationBlob> = emptyList(),
-    isAttestationOnly: Boolean = false,
     platform: Platform? = null,
 ): InspectViewData {
     val container = config.config
@@ -464,27 +356,46 @@ internal fun buildViewData(
         stopSignal = container?.stopSignal,
         healthcheck = container?.healthcheck?.test.orEmpty(),
         attestations = attestations,
-        isAttestationOnly = isAttestationOnly,
     )
 }
 
-private fun isAttestationOrArtifactManifest(manifest: ImageManifest): Boolean = manifest.artifactType != null ||
-    manifest.config.mediaType == "application/vnd.oci.empty.v1+json" ||
-    manifest.layers.any {
-        it.annotations.containsKey("in-toto.io/predicate-type") ||
-            it.mediaType.contains("in-toto") ||
-            it.mediaType.contains("spdx") ||
-            it.mediaType.contains("cyclonedx") ||
-            it.mediaType.contains("buildkit")
-    }
+/** The config media types of runnable images (OCI and Docker). */
+private val IMAGE_CONFIG_MEDIA_TYPES = setOf(
+    "application/vnd.oci.image.config.v1+json",
+    "application/vnd.docker.container.image.v1+json",
+)
 
-private fun isJsonAttestationBlob(kind: String, layerSize: Long, media: String, predicateType: String?): Boolean {
-    if (kind == "cache" || layerSize !in 1..MAX_ATTESTATION_BYTES) return false
-    return media.contains("json") || media.contains("in-toto") || predicateType != null
+/** Whether [mediaType] is a filesystem layer (OCI, Docker, foreign or non-distributable), not an attestation payload. */
+private fun isFilesystemLayer(mediaType: String): Boolean = "image.layer" in mediaType || "image.rootfs" in mediaType
+
+/**
+ * Why [manifest] is no image that `inspect` shows, `null` for an image. An image has an image config and only
+ * filesystem layers; anything else is an artifact: a BuildKit or in-toto attestation (pointing to `kirc sbom` or
+ * `kirc provenance` by its kinds), a cosign signature or Sigstore bundle (pointing to `kirc verify`), or any other OCI
+ * artifact such as a Helm chart. [repository] names the image in the hints; an artifact with a `subject` names that
+ * digest.
+ */
+internal fun nonImageError(manifest: ImageManifest, repository: String): String? {
+    val image = manifest.artifactType == null &&
+        manifest.config.mediaType in IMAGE_CONFIG_MEDIA_TYPES &&
+        manifest.layers.all { isFilesystemLayer(it.mediaType) && "in-toto.io/predicate-type" !in it.annotations }
+    if (image) return null
+    val target = manifest.subject?.let { "$repository@${it.digest}" } ?: "$repository:TAG"
+    val kinds = manifest.layers
+        .map { classifyAttestation(it.annotations["in-toto.io/predicate-type"], it.mediaType, manifest.artifactType) }
+        .distinct()
+    val hints = buildList {
+        if ("sbom" in kinds) add("kirc sbom $target")
+        if ("provenance" in kinds) add("kirc provenance $target")
+    }
+    return when {
+        hints.isNotEmpty() -> "not an image: this is an attestation (${kinds.joinToString(", ")})\n" +
+            "hint: ${hints.joinToString(" / ")}"
+
+        "signature" in kinds -> "not an image: this is a signature (cosign / Sigstore)\nhint: kirc verify $target"
+
+        else -> "not an image (artifact type ${manifest.artifactType ?: manifest.config.mediaType})"
+    }
 }
 
-/** An attestation blob is longer than its descriptor claims. */
-private class AttestationTooLargeException : IOException("attestation blob is larger than its descriptor")
-
-private const val MAX_ATTESTATION_BYTES = 512L * 1024L
 private const val MAX_REFERRERS_SHOWN = 16

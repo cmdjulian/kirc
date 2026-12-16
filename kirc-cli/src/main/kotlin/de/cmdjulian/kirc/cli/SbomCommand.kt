@@ -21,15 +21,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
-/** `kirc sbom`: the packages of an image, from an attached SBOM or generated from its layers. */
+/**
+ * `kirc sbom`: the SBOM attached to an image (BuildKit attestation, OCI referrer, verified cosign attestation). Without
+ * one it fails and points to `kirc analyze`, which detects the packages from the layers.
+ */
 internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions("sbom")
-    private val generate: Boolean by option(
-        "--generate",
-        help = "Generate the SBOM from the layers even if the image has one attached",
-    ).flag()
     private val packageName: String? by option(
         "--package",
         help = "Only the packages named like this (exact names first, then names containing it), e.g. openssl",
@@ -40,9 +39,9 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         help = "table: source, counts and a package table; plain: one line per package (type, name, version, location); " +
             "cyclonedx: a full CycloneDX SBOM document",
     ).choice("table", "plain", "cyclonedx").default("table")
-    private val image: String by argument("IMAGE", help = "Image to list the packages of")
+    private val image: String by argument("IMAGE", help = "Image whose attached SBOM to show")
 
-    override fun help(context: Context): String = "List the packages of an image."
+    override fun help(context: Context): String = "Show the SBOM attached to an image."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
 
@@ -50,7 +49,7 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         val json = jsonOutput || globalConfig().json
         if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
-        val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), generate, packageName)
+        val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName)
         val spinner = StepSpinner(enabled = !json && format != "cyclonedx" && !globalConfig().quiet && isStderrTerminal())
         val result = spinner.track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)

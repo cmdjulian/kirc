@@ -43,7 +43,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 | Command | Purpose | Key `--json` Fields |
 |---|---|---|
-| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible) | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
+| `kirc inspect <image> --json` | Image metadata (Skopeo-compatible); images only, an attestation or signature digest exits 1 with a hint to `sbom`, `provenance` or `verify` | `Name`, `Digest`, `RepoTags`, `Architecture`, `Os`, `Layers`, `Labels`, `Env` |
 | `kirc inspect <image> --referrers` | OCI 1.1 referrers (signatures, SBOMs, attached artifacts) | `subject`, `referrers[]` |
 | `kirc ls <registry\|repo> --json` | Catalog repositories or list tags | `Registry`/`Repositories[]` or `Repository`/`Tags[]` |
 | `kirc dive <image> --json` | Layer tree & efficiency analysis | `efficiencyPercent`, `wastedBytes`, `layers[]` |
@@ -59,9 +59,10 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
 | `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
 | `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
-| `kirc diff <a> <b> --json` | Compare two images (`--type metadata,layers,history,files`) | `identical`, `metadata[]`, `layers`, `history`, `files` |
-| `kirc fs ls <image> [glob]` / `kirc fs cat <image> <path>` | List files / print one file (`--layer N\|digest`, symlinks followed); reads layers top-down and stops early | `fs ls --json`: entries with `path`, `mode`, `size`, `linkTarget` |
-| `kirc sbom <image> --json` | Packages: attached SBOM, else generated (`--package`, `--generate`, `--format cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc diff <a> <b> --json` | Compare two images (`-t size,metadata,history,layers,packages,files` or `all`, default `size,metadata,packages`; `--file <path>` unified diff of one file; `--sort name\|size`, `--limit N`, 0 = all) | one field per type: `size`, `metadata[]`, `history`, `layers`, `packages`, `files` |
+| `kirc analyze <image> --json` | Packages detected from the layers, never an attached SBOM (`--package`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc analyze -t files <image> [glob] --json` / `kirc analyze --file <path> <image>` | List files (`--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed); reads layers top-down and stops early | entries with `path`, `mode`, `size`, `linkTarget`, `layer` |
+| `kirc sbom <image> --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--package`, `--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
 | `kirc scan <image> --json` | Known vulnerabilities via OSV (`--cve`, `--severity`, `--fixable`, `--fail-on`) | `counts`, `findings[]`, `scannedPackages`, `unscannedPackages` |
 | `kirc provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
 | `kirc verify <image> --json` | cosign signatures: keyless or `--key`, pin with `--certificate-identity` + `--certificate-oidc-issuer`; exit 1 if not verified | `status`, `verified`, `identityPinned`, `summary`, `signatures[]` |
@@ -69,11 +70,11 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 ## MCP Server
 
-If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `fs_ls`, `fs_cat`, `sbom`, `scan`, `provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze`, `sbom`, `scan`, `provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
 
-Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), files `fs cat`/`fs ls` (users: `inspect` user + `fs cat /etc/passwd`), packages `sbom --package`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), what is in the layers `analyze` (installed packages and versions `analyze --package`, files `analyze -t files`, one file `analyze --file`; users: `inspect` user + `analyze --file /etc/passwd`), the declared SBOM `sbom`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
 
 ```shell
 # Non-interactive login from env/stdin

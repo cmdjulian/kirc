@@ -28,22 +28,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   compressed sizes, user, entrypoint, env, labels, base image, attestation kinds; history, tags and size estimates on
   request), `list` caps the names it returns, `dive` shortens commands and returns the largest wasted paths, and
   `copy` dry runs report the manifests, blobs and bytes they would move without downloading a blob
-- `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff: metadata (config), layers (shared, only in A or
-  B), history and the files of the final filesystems (added, removed, modified, with size changes). On a terminal it
-  opens an explorer like `dive` (summary and layers on the left, the merged file tree on the right, filters for
-  added/removed/modified, search); without one (or with `--plain`) it prints a colored report with `+`/`−`/`~`
-  markers and tables fitted to the terminal width, `--json` the full result. Metadata, layers and
-  history read only manifests and configs; `--type files` downloads each layer once, also when both images share it.
-  Also an MCP tool (`diff`), which leaves files out unless asked
-- `kirc fs ls IMAGE [GLOB]` and `kirc fs cat IMAGE PATH` list files and print one file of an image (MCP `fs_ls`,
-  `fs_cat`) from registries, layouts, archives and the Docker daemon: layers are read from the top and only as far as
-  needed, a registry download stops once the file is found; symlinks (also in parent directories) are followed,
-  whiteouts respected, and `--layer N|digest` reads one layer
-- `kirc sbom` lists an image's packages: an attached SBOM (SPDX or CycloneDX, from a BuildKit attestation, an OCI
-  referrer or a verified cosign attestation), else one generated from the layers (apk, dpkg, rpm sqlite, Java archives,
-  npm, Python, Go build info); `--package`. `--format table` (default) shows the source, counts per ecosystem and a
-  package table, `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. MCP `sbom`
-- `kirc scan` reports the known vulnerabilities of those packages from OSV (severity counts, findings with fixed
+- `kirc diff IMAGE_A IMAGE_B` compares two images like container-diff, as a static report colored with `+`/`−`/`~`
+  markers and tables fitted to the terminal width, or `--json`. `-t/--type` picks `size`, `metadata` (config),
+  `history`, `layers` (shared, only in A or B), `packages` (always detected from the layers) and `files` (added,
+  removed, modified, with size changes), or `all`; the default is `size,metadata,packages`. `--file PATH` prints the
+  unified diff of one file, `--sort name|size` orders the files and `--limit` caps them (default 30, 0 = all). Size,
+  metadata, history and layers read only manifests and configs; packages and files download each layer once, also
+  when both images share it. Also an MCP tool (`diff`), which leaves files out unless asked
+- `kirc analyze IMAGE [GLOB]` shows what is actually in an image's layers (MCP `analyze`), from registries, layouts,
+  archives and the Docker daemon. `-t packages` (default) detects the installed packages (apk, dpkg, rpm sqlite, Java
+  archives, npm, Python, Go build info) with live progress on a terminal, never reading an attached SBOM; `--package`
+  filters, `--format table` (default) shows counts per ecosystem and a package table, `--format plain` one line per
+  package, `--format cyclonedx` a CycloneDX document. `-t files` lists paths matching GLOB in a table (mode, size,
+  path, link target) or as plain lines; `--layer N|digest` lists what one layer adds, `--sort name|size` orders them
+  (size: the largest of all matches), `--limit` caps them (default 1000, 0 = all). `--file PATH` prints one file byte
+  for byte. Layers are read from the top and only as far as needed, a registry download stops once the file is found;
+  symlinks (also in parent directories) are followed and whiteouts respected
+- `kirc sbom` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit attestation, an OCI referrer or a
+  verified cosign attestation); `--package`. `--format table` (default) shows the source, counts per ecosystem and a
+  package table, `--format plain` one line per package, `--format cyclonedx` a CycloneDX document. Without an attached
+  SBOM it fails (exit 1) and points to `kirc analyze`. MCP `sbom`
+- `kirc scan` reports the known vulnerabilities of an image's packages (its attached SBOM, else the packages detected
+  from the layers; `--generate` forces the layers) from OSV (severity counts, findings with fixed
   versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). On a terminal it shows its steps
   live (resolving, finding or generating the SBOM, querying OSV, fetching details), then a table colored by severity
   with each finding's summary under it and the ids linked to OSV; `--cve` links the advisories (OSV, GitHub, NVD);
@@ -63,6 +69,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   names the version tags of `latest`
 
 ### Changed
+
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
 
 - **Breaking:** Pushing an image archive no longer checks each compressed layer against the diff ID in its config
   by default, matching skopeo. That check decompressed every layer, one after another, before the upload started,
@@ -196,6 +209,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
+
 - Enforced Kotlin 2.4 API and language floor (`apiVersion = 2.4`, `languageVersion = 2.4`, `coreLibrariesVersion = "2.4.21"`) across all published modules
 - `ImageArchive.image()` and `ImageArchive.image(name)` now throw `ArchiveException` (a `KircException` subtype) instead of `IllegalArgumentException`
 
@@ -294,6 +314,13 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 
 ### Changed
 
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
+
 - New modules `kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor` and `kirc-testing` replace `kirc-core`, `kirc-image`,
   `kirc-suspending`, `kirc-blocking` and `kirc-reactive`; published on JitPack as `com.github.cmdjulian.kirc:<module>`
 - JDK 25 baseline; the JDK `HttpClient` (a small pool of clients for parallel transfers) replaces Ktor, kotlinx
@@ -339,6 +366,13 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 
 ### Changed
 
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
+
 - `ImageExtractor.manifest(index, platform)` resolves the manifest matching a platform (default: current platform),
   following nested image indexes and skipping attestation manifests; throws `KircException.PlatformNotMatching` if
   none matches
@@ -355,6 +389,13 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 - Switching between Streamed and Chunked upload modes for image upload
 
 ### Changed
+
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
 
 - Replaced Fuel http library with Ktor http client
 - Error handling improvements
@@ -391,6 +432,13 @@ continues on `main`; the design is described in [docs/v2-plan.md](docs/v2-plan.m
 ## [v1.3.1] - 2025-10-01
 
 ### Changed
+
+- **Breaking:** `kirc inspect` (and the MCP `inspect` tool) shows images only, in every mode (`--json`, `--raw`,
+  `--config`, `--digest`, `--referrers`, `--plain`). The digest of an attestation, a cosign signature, a Sigstore bundle
+  or any other artifact (e.g. a Helm chart) fails with exit code 1 and names what it is: attestations point to
+  `kirc sbom` / `kirc provenance`, signatures to `kirc verify`, other artifacts name their artifact type. Before, it
+  printed the attestation's JSON. An image's index still lists its attestation entries, tagged with their kinds
+- The root `kirc --help` lists every command with a one-sentence description and shows shorter examples
 
 - Allow simultaneous upload of max. 3 blobs
 

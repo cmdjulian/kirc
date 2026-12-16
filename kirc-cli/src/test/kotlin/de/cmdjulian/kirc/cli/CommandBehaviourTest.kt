@@ -256,7 +256,7 @@ class CommandBehaviourTest {
     }
 
     @Test
-    fun `inspect --json, --config and --referrers on an artifact manifest digest print their output, not the table`(): Unit = runBlocking {
+    fun `inspect --json, --config and --referrers reject an artifact manifest digest and print nothing`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             val subject = registry.seedImage("app", "v1", Platform("linux", "amd64"))
             val config = "{}".encodeToByteArray()
@@ -266,20 +266,19 @@ class CommandBehaviourTest {
                 artifactType = "application/spdx+json",
                 config = Descriptor(MediaTypes.OCI_EMPTY, registry.putBlob("app", config), config.size.toLong()),
                 layers = listOf(Descriptor("application/spdx+json", registry.putBlob("app", sbom), sbom.size.toLong())),
+                subject = Descriptor(MediaTypes.OCI_MANIFEST, subject, 1),
             ).encode()
             val digest = registry.putManifest("app", MediaTypes.OCI_MANIFEST, artifact)
             val image = "${registry.authority}/app@$digest"
 
-            val json = captureStdout { InspectCommand().parse(listOf("--json", "--insecure", image)) }
-            val output = CliJson.decodeFromString(InspectOutput.serializer(), json)
-            output.digest shouldBe digest.toString()
-            output.layers shouldBe listOf(Digest.of(sbom).toString())
-
-            captureStdout { InspectCommand().parse(listOf("--config", "--insecure", image)) } shouldBe "{}"
-
-            val referrers = captureStdout { InspectCommand().parse(listOf("--referrers", "--insecure", image)) }
-            CliJson.decodeFromString(ReferrersOutput.serializer(), referrers).subject shouldBe digest.toString()
-            subject shouldNotBe digest
+            for (mode in listOf("--json", "--config", "--referrers")) {
+                var error: CliExecutionError? = null
+                val out = captureStdout {
+                    error = shouldThrow<CliExecutionError> { InspectCommand().parse(listOf(mode, "--insecure", image)) }
+                }
+                out shouldBe ""
+                error.shouldNotBeNull().message shouldContain "hint: kirc sbom ${registry.authority}/app@$subject"
+            }
         }
     }
 

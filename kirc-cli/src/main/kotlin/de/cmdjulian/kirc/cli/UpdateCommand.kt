@@ -106,8 +106,7 @@ internal class UpdateCommand(
 
     private fun isJsonOutput(): Boolean = json || outputFormat == "json" || globalConfig().json
 
-    override fun help(context: Context): String =
-        "Update the kirc CLI (native binary, fat JAR or kirc-jvm executable) in place from GitHub Releases."
+    override fun help(context: Context): String = "Update kirc in place from GitHub Releases."
 
     override suspend fun run() {
         val currentVersion = currentVersionProvider()

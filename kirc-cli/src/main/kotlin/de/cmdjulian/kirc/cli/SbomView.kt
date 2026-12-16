@@ -19,25 +19,33 @@ private val LONG_DIGEST = Regex("""sha256:([0-9a-f]{12})[0-9a-f]{52}""")
  * The rich view of a `sbom` [result]: where the SBOM came from and the package counts per ecosystem, then the
  * packages in a table, sorted by ecosystem and name. With `--package` only the matching packages are listed.
  */
-internal fun renderSbom(result: SbomResult, document: SbomDocument, view: ReportView = ReportView()): String {
-    view.section("SBOM")
+internal fun renderSbom(result: SbomResult, document: SbomDocument, view: ReportView = ReportView()): String =
+    renderPackageReport("SBOM", sourceText(result.source), result, document, view)
+
+/**
+ * The rich view of `analyze` (type packages): the packages detected from the layers of the image of [result], like
+ * [renderSbom] shows an attached SBOM.
+ */
+internal fun renderPackages(result: SbomResult, document: SbomDocument, view: ReportView = ReportView()): String =
+    renderPackageReport("Packages", "${yellow("detected")} from ${result.source.layers.size} layers", result, document, view)
+
+private fun renderPackageReport(title: String, source: String, result: SbomResult, document: SbomDocument, view: ReportView): String {
+    view.section(title)
     view.keyValues(
         listOf(
             "Image" to "${bold(clean(result.image))} ${gray("(${clean(result.platform)})")}",
-            "Source" to sourceText(result.source),
+            "Source" to source,
             "OS" to result.document.os?.let(::osText).orEmpty(),
             "Packages" to packageCounts(result.document.packages),
         ),
     )
     val search = result.search
-    val title = if (search !=
-        null
-    ) {
+    val tableTitle = if (search != null) {
         "Packages named like '${clean(search.query)}' (${document.packages.size})"
     } else {
         "Packages (${document.packages.size})"
     }
-    view.section(title)
+    view.section(tableTitle)
     if (document.packages.isEmpty()) {
         view.line(yellow(if (search != null) "no package named like '${clean(search.query)}'" else "no packages found"))
     } else {

@@ -12,15 +12,22 @@ import de.cmdjulian.kirc.cli.supplychain.sbom.generateSbom
 import de.cmdjulian.kirc.cli.supplychain.sbom.parseSbom
 
 /**
- * The SBOM of [image]: an attached one (BuildKit attestation, OCI referrer, verified cosign attestation, in that order)
- * or, without one or with [generate], one generated from the layers. [packageName] filters the packages like
- * `findPackages` (exact names first, then partial matches).
+ * The SBOM attached to [image] (BuildKit attestation, OCI referrer, verified cosign attestation, in that order).
+ * [packageName] filters the packages like `findPackages` (exact names first, then partial matches). The packages
+ * detected from the layers are [PackagesRequest]'s.
  */
 internal data class SbomRequest(
     val image: String,
     val platform: String? = null,
     val access: RegistryAccess = RegistryAccess(),
-    val generate: Boolean = false,
+    val packageName: String? = null,
+)
+
+/** The packages detected from the layers of [image] (never an attached SBOM), filtered by [packageName] like [SbomRequest]. */
+internal data class PackagesRequest(
+    val image: String,
+    val platform: String? = null,
+    val access: RegistryAccess = RegistryAccess(),
     val packageName: String? = null,
 )
 
@@ -33,49 +40,95 @@ internal class SbomResult(
     val search: PackageSearchResult? = null,
 )
 
-/** Finds or generates the SBOM of the image of [request]. */
+/**
+ * The SBOM attached to the image of [request].
+ *
+ * @throws OperationFailedException if no readable SBOM with packages is attached, naming the skipped ones
+ */
 internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = StepProgress.None): SbomResult {
-    val packageName = request.packageName?.trim()
-    if (packageName != null && packageName.isEmpty()) throw InvalidRequestException("--package must not be empty")
+    val packageName = packageFilter(request.packageName)
     progress.step("Resolving ${request.image}")
     return openImage(request.image, request.platform, request.access).use { image ->
-        val (document, source) = runInterruptibly { sbomOf(image, request.generate, progress) }
+        val notes = ArrayList<String>()
+        val (document, source) = runInterruptibly { attachedSbom(image, notes, progress) }
+            ?: throw OperationFailedException(noAttachedSbomMessage(request.image, notes))
         SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
     }
 }
 
+/** The packages detected from the layers of the image of [request], as an SBOM document. */
+internal suspend fun imagePackages(request: PackagesRequest, progress: StepProgress = StepProgress.None): SbomResult {
+    val packageName = packageFilter(request.packageName)
+    progress.step("Resolving ${request.image}")
+    return openImage(request.image, request.platform, request.access).use { image ->
+        val (document, source) = runInterruptibly { generatedSbom(image, "detected from the layers", emptyList(), progress) }
+        SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
+    }
+}
+
+/** The trimmed package filter [name], `null` without one. */
+private fun packageFilter(name: String?): String? {
+    val trimmed = name?.trim()
+    if (trimmed != null && trimmed.isEmpty()) throw InvalidRequestException("--package must not be empty")
+    return trimmed
+}
+
+/** The error that [image] has no SBOM attached, with the [notes] on the skipped ones and a pointer to `kirc analyze`. */
+internal fun noAttachedSbomMessage(image: String, notes: List<String>): String = buildString {
+    append("no SBOM is attached to ").append(image)
+    for (note in notes) append("\n  ").append(note)
+    append("\nhint: kirc analyze ").append(image).append(" lists the packages detected from its layers")
+}
+
 /**
- * The SBOM of [image] and its source: the first attached SBOM that parses and lists packages, else (or with
+ * The SBOM of [image] and its source for a scan: the first attached SBOM that parses and lists packages, else (or with
  * [generate]) one generated from the layers. Attached SBOMs that cannot be read or list no packages are named in the
  * document's notes.
  */
-@Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
 internal fun sbomOf(image: OpenedImage, generate: Boolean, progress: StepProgress = StepProgress.None): Pair<SbomDocument, ScanSource> {
     val notes = ArrayList<String>()
-    if (!generate) {
-        progress.step("Looking for an attached SBOM")
-        for (found in findAttestations(image, AttestationKind.SBOM, notes)) {
-            val document = try {
-                parseSbom(unwrapBundle(found.document), found.description)
-            } catch (e: SbomFormatException) {
-                notes += "${found.description} is no SBOM kirc can read: ${e.message}"
-                continue
-            }
-            if (document.packages.isEmpty()) {
-                // e.g. the SBOM of an index, which lists its platform images and no packages
-                notes += "${found.description} lists no packages, skipped"
-                continue
-            }
-            return document.copy(notes = notes + document.notes) to ScanSource.attached("${found.description}, ${document.format}")
+    if (!generate) attachedSbom(image, notes, progress)?.let { return it }
+    return generatedSbom(image, if (generate) "generated on request" else "no attached SBOM found", notes, progress)
+}
+
+/**
+ * The first SBOM attached to [image] that parses and lists packages, with its source, or `null`. The attached SBOMs
+ * that cannot be read or list no packages are added to [notes].
+ */
+@Suppress("SwallowedException") // the note carries the message; the user needs no stack trace
+private fun attachedSbom(image: OpenedImage, notes: MutableList<String>, progress: StepProgress): Pair<SbomDocument, ScanSource>? {
+    progress.step("Looking for an attached SBOM")
+    for (found in findAttestations(image, AttestationKind.SBOM, notes)) {
+        val document = try {
+            parseSbom(unwrapBundle(found.document), found.description)
+        } catch (e: SbomFormatException) {
+            notes += "${found.description} is no SBOM kirc can read: ${e.message}"
+            continue
         }
+        if (document.packages.isEmpty()) {
+            // e.g. the SBOM of an index, which lists its platform images and no packages
+            notes += "${found.description} lists no packages, skipped"
+            continue
+        }
+        return document.copy(notes = notes + document.notes) to ScanSource.attached("${found.description}, ${document.format}")
     }
-    progress.step("Generating the SBOM from ${image.layers.size} layers")
+    return null
+}
+
+/** The SBOM generated from the layers of [image]; [reason] says why, [notes] are prepended to the document's. */
+@Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
+private fun generatedSbom(
+    image: OpenedImage,
+    reason: String,
+    notes: List<String>,
+    progress: StepProgress,
+): Pair<SbomDocument, ScanSource> {
+    progress.step("Detecting packages in ${image.layers.size} layers")
     val document = try {
         generateSbom(image.layers, image.name)
     } catch (e: ImageFsLimitException) {
         throw OperationFailedException(e.message ?: "the image has too many layer entries")
     }
-    val reason = if (generate) "generated on request" else "no attached SBOM found"
     return document.copy(notes = notes + document.notes) to
         ScanSource.generated("${image.name} (${image.platform}), $reason", image.layers.map { it.digest })
 }

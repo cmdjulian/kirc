@@ -46,8 +46,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val sourceRaw: String by argument("SOURCE", help = "Source repository, without a tag or digest (all its tags are synced)")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination repository or directory")
 
-    override fun help(context: Context): String =
-        "Mirror all tags of a repository from SOURCE to DESTINATION (unlike 'copy', which transfers one image)."
+    override fun help(context: Context): String = "Mirror all tags of a repository from SOURCE to DESTINATION."
 
     override fun helpEpilog(context: Context): String = """
         |**Transports** (selected via --src / --dest):

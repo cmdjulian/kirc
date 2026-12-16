@@ -77,7 +77,7 @@ class SupplyChainToolsTest {
     fun `the supply-chain tools are read-only and listed in read-only mode`() {
         client { client ->
             val tools = client.request("tools/list").getValue("result").jsonObject.getValue("tools").jsonArray.map { it.jsonObject }
-            val names = listOf("fs_ls", "fs_cat", "sbom", "scan", "provenance", "verify")
+            val names = listOf("analyze", "sbom", "scan", "provenance", "verify")
             tools.map { it.str("name") }.filter { it in names } shouldContainExactlyInAnyOrder names
             for (tool in tools.filter { it.str("name") in names }) {
                 withClue(tool.str("name")) {
@@ -89,12 +89,13 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `fs_ls lists a directory, globs at any depth and one layer`() {
+    fun `analyze type files lists a directory, globs at any depth and one layer`() {
         client { client ->
             val etc = client.ok(
-                "fs_ls",
+                "analyze",
                 args {
                     put("image", image)
+                    put("type", "files")
                     put("glob", "/etc")
                 },
             )
@@ -103,9 +104,10 @@ class SupplyChainToolsTest {
             etc.text shouldContain "paths match /etc in "
 
             val confs = client.ok(
-                "fs_ls",
+                "analyze",
                 args {
                     put("image", image)
+                    put("type", "files")
                     put("glob", "/etc/**/*.conf")
                 },
             )
@@ -114,9 +116,10 @@ class SupplyChainToolsTest {
             confs.structured.int("count") shouldBe 3
 
             val top = client.ok(
-                "fs_ls",
+                "analyze",
                 args {
                     put("image", image)
+                    put("type", "files")
                     put("glob", "/**")
                     put("layer", -1)
                 },
@@ -125,9 +128,10 @@ class SupplyChainToolsTest {
             top.structured.strings("files").joinToString("\n") shouldContain "/app/data.bin"
 
             val limited = client.ok(
-                "fs_ls",
+                "analyze",
                 args {
                     put("image", image)
+                    put("type", "files")
                     put("glob", "/**")
                     put("limit", 2)
                 },
@@ -139,13 +143,13 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `fs_cat returns text, base64 and truncated content and resolves symlinked directories`() {
+    fun `analyze file returns text, base64 and truncated content and resolves symlinked directories`() {
         client { client ->
             val passwd = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/passwd")
+                    put("file", "/etc/passwd")
                 },
             )
             passwd.structured.str("encoding") shouldBe "text"
@@ -155,20 +159,20 @@ class SupplyChainToolsTest {
             users shouldContainExactly listOf("root", "nobody", "app")
 
             val java = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/usr/lib/jvm/default-jvm/release")
+                    put("file", "/usr/lib/jvm/default-jvm/release")
                 },
             )
             java.structured.str("content") shouldBe JAVA_RELEASE
             java.structured.str("resolvedPath") shouldBe "/usr/lib/jvm/java-21-openjdk/release"
 
             val binary = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/app/data.bin")
+                    put("file", "/app/data.bin")
                 },
             )
             binary.structured.str("encoding") shouldBe "base64"
@@ -176,10 +180,10 @@ class SupplyChainToolsTest {
             binary.structured.int("layer") shouldBe 2
 
             val cut = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/passwd")
+                    put("file", "/etc/passwd")
                     put("maxBytes", 4)
                 },
             )
@@ -187,10 +191,10 @@ class SupplyChainToolsTest {
             cut.structured.str("truncated") shouldBe "true"
 
             val base = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/os-release")
+                    put("file", "/etc/os-release")
                     put("layer", "1")
                 },
             )
@@ -199,44 +203,44 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `fs_cat explains directories, deleted files and bad layers`() {
+    fun `analyze file explains directories, deleted files and bad layers`() {
         client { client ->
             val directory = client.callTool(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc")
+                    put("file", "/etc")
                 },
             )
             directory.isError.shouldBeTrue()
             directory.text shouldContain "is a directory"
-            directory.structured.str("hint") shouldContain "fs_ls"
+            directory.structured.str("hint") shouldContain "analyze with type files"
 
             val deleted = client.callTool(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/secret")
+                    put("file", "/etc/secret")
                 },
             )
             deleted.isError.shouldBeTrue()
             deleted.text shouldContain "deleted in layer 2"
 
             val missing = client.callTool(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/nope")
+                    put("file", "/nope")
                 },
             )
             missing.isError.shouldBeTrue()
             missing.text shouldContain "no such file in the image"
 
             val layer = client.callTool(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/passwd")
+                    put("file", "/etc/passwd")
                     put("layer", 9)
                 },
             )
@@ -246,15 +250,15 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `the image user comes from inspect and its passwd entry from fs_cat`() {
+    fun `the image user comes from inspect and its passwd entry from analyze file`() {
         client(readOnly = false) { client ->
             val user = client.ok("inspect", args { put("image", image) }).structured.str("user")
             user shouldBe "app"
             val passwd = client.ok(
-                "fs_cat",
+                "analyze",
                 args {
                     put("image", image)
-                    put("path", "/etc/passwd")
+                    put("file", "/etc/passwd")
                 },
             ).structured.str("content")
             passwd.lines().single { it.startsWith("$user:") } shouldContain ":1000:1000:"
@@ -262,9 +266,9 @@ class SupplyChainToolsTest {
     }
 
     @Test
-    fun `sbom returns counts, a capped list and package searches`() {
+    fun `analyze returns the packages of the layers as counts, a capped list and package searches`() {
         client { client ->
-            val all = client.ok("sbom", args { put("image", image) })
+            val all = client.ok("analyze", args { put("image", image) })
             all.structured.int("packageCount") shouldBe 3
             obj(all.structured["byType"]).int("apk") shouldBe 3
             obj(all.structured["source"]).str("kind") shouldBe "generated"
@@ -272,9 +276,10 @@ class SupplyChainToolsTest {
             all.structured.strings("packages").map { it.substringBefore("  ") } shouldContainExactly
                 listOf("apk libcrypto3 3.3.1-r0", "apk libssl3 3.3.1-r0", "apk zlib 1.3.1-r1")
             all.text shouldStartWith "3 packages in "
+            all.text shouldContain "from the layers"
 
             val capped = client.ok(
-                "sbom",
+                "analyze",
                 args {
                     put("image", image)
                     put("limit", 1)
@@ -284,24 +289,94 @@ class SupplyChainToolsTest {
             capped.structured.str("truncated") shouldBe "true"
 
             val search = client.ok(
-                "sbom",
+                "analyze",
                 args {
                     put("image", image)
                     put("package", "libssl3")
-                    put("generate", true)
+                    put("type", "packages")
                 },
             )
             search.structured.strings("exact").single() shouldStartWith "apk libssl3 3.3.1-r0"
             search.text shouldContain "'libssl3': 1 exact"
 
             val none = client.ok(
-                "sbom",
+                "analyze",
                 args {
                     put("image", image)
                     put("package", "glibc")
                 },
             )
             none.text shouldContain "no package named like 'glibc'"
+        }
+    }
+
+    @Test
+    fun `analyze rejects arguments of the other type`() {
+        client { client ->
+            fun usage(vararg pairs: Pair<String, Any>): String {
+                val result = client.callTool(
+                    "analyze",
+                    args {
+                        put("image", image)
+                        for ((key, value) in pairs) if (value is Int) put(key, value) else put(key, value.toString())
+                    },
+                )
+                result.isError.shouldBeTrue()
+                result.structured.str("error") shouldBe "usage_error"
+                return result.text
+            }
+            usage("file" to "/etc/passwd", "type" to "files") shouldContain "file reads one file; it excludes type"
+            usage("file" to "/etc/passwd", "glob" to "/etc") shouldContain "excludes glob"
+            usage("type" to "files", "package" to "zlib") shouldContain "package filters packages"
+            usage("glob" to "/etc") shouldContain "glob list files; set type to files"
+            usage("layer" to 1) shouldContain "layer list files"
+            usage("type" to "layers") shouldContain "type must be packages or files"
+        }
+    }
+
+    @Test
+    fun `analyze type files sorts by size and limit 0 lists all`() {
+        client { client ->
+            val all = client.ok(
+                "analyze",
+                args {
+                    put("image", image)
+                    put("type", "files")
+                    put("glob", "/**")
+                    put("limit", 0)
+                },
+            )
+            all.structured.str("truncated") shouldBe "false"
+            val largest = client.ok(
+                "analyze",
+                args {
+                    put("image", image)
+                    put("type", "files")
+                    put("glob", "/**")
+                    put("sort", "size")
+                    put("limit", 1)
+                },
+            )
+            val sizes = all.structured.strings("files").map { it.split(Regex(" +"))[1].toLong() }
+            largest.structured.strings("files").single().split(Regex(" +"))[1].toLong() shouldBe sizes.max()
+        }
+    }
+
+    @Test
+    fun `sbom shows the attached SBOM only and fails with a hint without one`() {
+        client { client ->
+            val none = client.callTool("sbom", args { put("image", image) })
+            none.isError.shouldBeTrue()
+            none.text shouldContain "no SBOM is attached to $image"
+            none.text shouldContain "kirc analyze"
+
+            val layout = writeAlpineLayout(dir.resolve("attested"))
+            val spdx = checkNotNull(SupplyChainToolsTest::class.java.getResourceAsStream(SPDX_RESOURCE)).use { it.readAllBytes() }
+            attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to spdx))
+            val attached = client.ok("sbom", args { put("image", "oci:$layout") })
+            obj(attached.structured["source"]).str("kind") shouldBe "attached-sbom"
+            attached.structured.int("packageCount") shouldBe 7
+            attached.text shouldContain "from attached-sbom"
         }
     }
 
@@ -453,6 +528,10 @@ class SupplyChainToolsTest {
                 }
             }
         }
+    }
+
+    private companion object {
+        const val SPDX_RESOURCE = "/supplychain/sbom/alpine-3.20-buildkit-spdx.intoto.json"
     }
 }
 

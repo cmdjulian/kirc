@@ -58,7 +58,8 @@ expect "login" "$work/help.txt"
 expect "logout" "$work/help.txt"
 expect "sync" "$work/help.txt"
 expect "completion" "$work/help.txt"
-for command in fs sbom scan provenance verify; do expect "^  $command " "$work/help.txt"; done
+for command in analyze sbom scan provenance verify; do expect "^  $command " "$work/help.txt"; done
+grep -q "^  fs " "$work/help.txt" && fail "kirc --help still lists fs"
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
@@ -124,6 +125,23 @@ echo "sbom-data" > "$work/sbom.json"
 "$kirc" mutate --attach "$work/sbom.json" --artifact-type application/spdx+json "$R3/smoke/app:mutated" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
 expect "application/spdx+json" "$work/referrers.json"
+# inspect shows images only: an attached SBOM or signature is rejected with a pointer to its command
+sbom_referrer=$(grep -o '"digest": *"sha256:[0-9a-f]*"' "$work/referrers.json" | head -n 1 | grep -o 'sha256:[0-9a-f]*')
+[ -n "$sbom_referrer" ] || fail "no referrer digest in inspect --referrers"
+expect_code 1 "$kirc" inspect "$R3/smoke/app@$sbom_referrer"
+"$kirc" inspect "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom.err" > /dev/null || true
+expect "not an image: this is an attestation (sbom)" "$work/inspect-sbom.err"
+expect "hint: kirc sbom $R3/smoke/app@sha256:" "$work/inspect-sbom.err"
+"$kirc" inspect --json "$R3/smoke/app@$sbom_referrer" 2> "$work/inspect-sbom-json.err" > /dev/null || true
+expect '"hint": "kirc sbom ' "$work/inspect-sbom-json.err"
+echo '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}' > "$work/bundle.json"
+"$kirc" mutate --attach "$work/bundle.json" --artifact-type application/vnd.dev.sigstore.bundle.v0.3+json "$R3/smoke/app:mutated" > /dev/null
+"$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers-bundle.json"
+bundle_referrer=$(grep -B 3 -A 3 'sigstore.bundle' "$work/referrers-bundle.json" | grep -o '"digest": *"sha256:[0-9a-f]*"' | head -n 1 | grep -o 'sha256:[0-9a-f]*')
+[ -n "$bundle_referrer" ] || fail "no Sigstore bundle referrer in inspect --referrers"
+expect_code 1 "$kirc" inspect --raw "$R3/smoke/app@$bundle_referrer"
+"$kirc" inspect "$R3/smoke/app@$bundle_referrer" 2> "$work/inspect-bundle.err" > /dev/null || true
+expect "hint: kirc verify" "$work/inspect-bundle.err"
 # an arm64 variant of the same layer, so the index gets two platforms
 arm_layout=$work/layout-arm64
 mkdir -p "$arm_layout/blobs/sha256"
@@ -293,44 +311,59 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
 "$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
 "$kirc" copy -q "oci:$sc" "$work/sc.tar"
 
-step "fs ls and fs cat (OCI layout, registry, archive)"
-"$kirc" fs ls "oci:$sc" > "$work/fs-root.txt"
+step "analyze -t files and --file (OCI layout, registry, archive)"
+"$kirc" analyze -t files --format plain "oci:$sc" > "$work/fs-root.txt"
 expect " /etc$" "$work/fs-root.txt"
 expect " /usr$" "$work/fs-root.txt"
-"$kirc" fs ls "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
+"$kirc" analyze -t files "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
 expect "/etc/nginx/nginx.conf" "$work/fs-conf.txt"
 expect "/etc/nginx/conf.d/default.conf" "$work/fs-conf.txt"
-"$kirc" fs ls --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
+expect "Mode" "$work/fs-conf.txt"
+"$kirc" analyze -t files --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
 expect '"/app/data.bin"' "$work/fs-top.json"
-"$kirc" fs cat "$R3/smoke/sc:1" /etc/passwd > "$work/fs-passwd.txt"
+"$kirc" analyze -t files --format plain --sort size --limit 1 "oci:$sc" '/**' > "$work/fs-largest.txt" 2> /dev/null
+expect " /etc/os-release$" "$work/fs-largest.txt"
+"$kirc" analyze --file /etc/passwd "$R3/smoke/sc:1" > "$work/fs-passwd.txt"
 expect "^app:x:1000:1000:" "$work/fs-passwd.txt"
-"$kirc" fs cat "$work/sc.tar" /usr/lib/jvm/default-jvm/release | grep -q 'JAVA_VERSION="21.0.5"' || fail "fs cat through a symlinked directory"
-"$kirc" fs cat "oci:$sc" /app/data.bin | cmp -s - "$work/sc2/app/data.bin" || fail "fs cat changed binary bytes"
-"$kirc" fs cat --layer 1 "oci:$sc" /etc/secret | grep -q hunter2 || fail "fs cat --layer 1"
-expect_code 1 "$kirc" fs cat "oci:$sc" /etc/secret
-"$kirc" fs cat "oci:$sc" /etc/secret 2> "$work/fs-deleted.txt" || true
+"$kirc" analyze --file /usr/lib/jvm/default-jvm/release "$work/sc.tar" | grep -q 'JAVA_VERSION="21.0.5"' || fail "analyze --file through a symlinked directory"
+"$kirc" analyze --file /app/data.bin "oci:$sc" | cmp -s - "$work/sc2/app/data.bin" || fail "analyze --file changed binary bytes"
+"$kirc" analyze --layer 1 --file /etc/secret "oci:$sc" | grep -q hunter2 || fail "analyze --file --layer 1"
+expect_code 1 "$kirc" analyze --file /etc/secret "oci:$sc"
+"$kirc" analyze --file /etc/secret "oci:$sc" 2> "$work/fs-deleted.txt" || true
 expect "deleted in layer 2" "$work/fs-deleted.txt"
-"$kirc" fs cat "oci:$sc" /etc 2> "$work/fs-dir.txt" || true
-expect "kirc fs ls" "$work/fs-dir.txt"
+"$kirc" analyze --file /etc "oci:$sc" 2> "$work/fs-dir.txt" || true
+expect "kirc analyze -t files" "$work/fs-dir.txt"
+expect_code 2 "$kirc" analyze --file /etc/passwd -t files "oci:$sc"
+expect_code 2 "$kirc" analyze -t files --format cyclonedx "oci:$sc"
+expect_code 2 "$kirc" fs ls "oci:$sc"
 
-step "sbom (generated, attached as an OCI referrer, CycloneDX)"
-"$kirc" sbom "oci:$sc" > "$work/sbom-gen.txt"
-expect "generated from" "$work/sbom-gen.txt"
-"$kirc" sbom --format plain "oci:$sc" > "$work/sbom-plain.txt"
-expect "^source: generated" "$work/sbom-plain.txt"
-expect "^apk libssl3" "$work/sbom-plain.txt"
-expect "libssl3" "$work/sbom-gen.txt"
-"$kirc" sbom --format cyclonedx "oci:$sc" > "$work/sbom-cdx.json"
-expect '"bomFormat"' "$work/sbom-cdx.json"
-expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/sbom-cdx.json"
+step "analyze packages (from the layers) and sbom (attached only: OCI referrer)"
+"$kirc" analyze "oci:$sc" > "$work/pkgs.txt"
+expect "detected from 2 layers" "$work/pkgs.txt"
+expect "libssl3" "$work/pkgs.txt"
+"$kirc" analyze --format plain "oci:$sc" > "$work/pkgs-plain.txt"
+expect "^apk libssl3" "$work/pkgs-plain.txt"
+"$kirc" analyze --format cyclonedx "oci:$sc" > "$work/pkgs-cdx.json"
+expect '"bomFormat"' "$work/pkgs-cdx.json"
+expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
+expect_code 1 "$kirc" sbom "oci:$sc"
+"$kirc" sbom "oci:$sc" 2> "$work/sbom-none.err" > /dev/null || true
+expect "no SBOM is attached to oci:$sc" "$work/sbom-none.err"
+expect "hint: kirc analyze oci:$sc lists the packages detected from its layers" "$work/sbom-none.err"
+expect_code 2 "$kirc" sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
 "$kirc" mutate --attach "$work/sc-spdx.json" --artifact-type application/spdx+json "$R3/smoke/sc:1" > /dev/null
 "$kirc" sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
 expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
 expect '"source": "referrer sha256:' "$work/sbom-ref.json"
 expect 'smoke-lib' "$work/sbom-ref.json"
-"$kirc" sbom --generate --package zlib "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
-expect "zlib" "$work/sbom-pkg.txt"
+"$kirc" sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
+expect "attached" "$work/sbom-ref.txt"
+"$kirc" sbom --format plain --package smoke "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
+expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
+"$kirc" analyze --format plain --package zlib "$R3/smoke/sc:1" > "$work/pkgs-zlib.txt"
+expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
+grep -q "smoke-lib" "$work/pkgs-zlib.txt" && fail "analyze read the attached SBOM"
 
 step "scan against a fake OSV (KIRC_OSV_URL, offline)"
 # the public OSV API is not reachable from every CI runner and its answers change: a fake serves one known record
@@ -434,7 +467,7 @@ expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
 expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
 # the image filesystem of a daemon image, read through a spool of the one layer it needs
-DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" fs cat "docker-daemon:smoke/renamed:1" /hello.txt > "$work/dind-fs.txt"
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" analyze --file /hello.txt "docker-daemon:smoke/renamed:1" > "$work/dind-fs.txt"
 expect "hello from the kirc smoke test" "$work/dind-fs.txt"
 
 step "completion"
@@ -510,12 +543,14 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
   '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated"}}' \
-  '{"name":"fs_ls","arguments":{"image":"'"$R3"'/smoke/sc:1","glob":"/etc/**/*.conf"}}' \
-  '{"name":"fs_cat","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
-  '{"name":"sbom","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"analyze","arguments":{"image":"'"$R3"'/smoke/sc:1","type":"files","glob":"/etc/**/*.conf"}}' \
+  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'","file":"/app/data.bin"}}' \
+  '{"name":"analyze","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
   '{"name":"provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
-  '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}')"
+  '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"sbom","arguments":{"image":"oci:'"$sc"'"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -532,19 +567,23 @@ grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
 for id in 7 8 9 10 11 12; do
   grep "\"id\":$id[,}]" "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp supply-chain call $id returned an error result"
 done
-grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp fs_ls found no config files"
-grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp fs_cat did not base64-encode a binary file"
-grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":2' || fail "kirc mcp sbom did not count the packages"
+grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp analyze (files) found no config files"
+grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp analyze (file) did not base64-encode a binary file"
+grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":2' || fail "kirc mcp analyze (packages) did not count the packages"
 grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
 grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
 grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
+grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
+grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
+grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
 expect '"name":"diff"' "$work/mcp-ro.jsonl"
-for tool in fs_ls fs_cat sbom scan provenance verify; do
+for tool in analyze sbom scan provenance verify; do
   expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
 done
+grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"
 for destructive in copy sync tag delete mutate index_create; do
   grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
 done

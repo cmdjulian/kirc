@@ -23,7 +23,7 @@ internal class McpCommand(private val tools: () -> KircTools = { KircTools() }, 
         help = "Expose only the tools that never change anything (version, inspect, list, dive)",
     ).flag()
 
-    override fun help(context: Context): String = "Serve kirc as an MCP server over stdio, for AI agents without a shell."
+    override fun help(context: Context): String = "Serve kirc to AI agents as an MCP server over stdio."
 
     override fun helpEpilog(context: Context): String = """
         |**Setup:**

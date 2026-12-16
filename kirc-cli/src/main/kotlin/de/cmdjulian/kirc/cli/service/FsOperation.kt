@@ -14,15 +14,16 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.readFile
 import de.cmdjulian.kirc.cli.supplychain.imagefs.resolveFinalPath
 import kotlinx.serialization.Serializable
 
-/** Default cap on the bytes `fs cat` reads over MCP. */
+/** Default cap on the bytes `analyze --file` reads over MCP. */
 internal const val DEFAULT_MCP_CAT_BYTES: Int = 64 * 1024
 
-/** Default cap on the bytes `kirc fs cat` writes. */
+/** Default cap on the bytes `kirc analyze --file` writes. */
 internal const val DEFAULT_CLI_CAT_BYTES: Int = 256 shl 20
 
 /**
  * Lists the paths of [image] matching [glob] (`**`, `*`, `?`; a path without wildcards lists that directory, or names
- * the file itself). [layer] restricts the listing to one layer, see [selectLayer]; [limit] caps the entries.
+ * the file itself). [layer] restricts the listing to one layer, see [selectLayer]; [limit] caps the entries (0: all).
+ * [sort] orders them by path or by size (largest first; the largest of all matches, not of the first [limit]).
  */
 internal data class FsLsRequest(
     val image: String,
@@ -31,7 +32,11 @@ internal data class FsLsRequest(
     val limit: Int = DEFAULT_MAX_FIND_RESULTS,
     val platform: String? = null,
     val access: RegistryAccess = RegistryAccess(),
+    val sort: FsSort = FsSort.NAME,
 )
+
+/** The order of a file listing: by path, or by size with the largest first. */
+internal enum class FsSort { NAME, SIZE }
 
 /** Reads the file [path] of [image] (symlinks followed), at most [maxBytes] bytes; [layer] reads it from one layer. */
 internal data class FsCatRequest(
@@ -43,7 +48,7 @@ internal data class FsCatRequest(
     val access: RegistryAccess = RegistryAccess(),
 )
 
-/** One path of an `fs ls` listing; [layer] counts from 1 (the base layer) like `inspect` shows the layers. */
+/** One path of an `analyze -t files` listing; [layer] counts from 1 (the base layer) like `inspect` shows the layers. */
 @Serializable
 internal data class FsEntryOutput(
     val path: String,
@@ -57,7 +62,7 @@ internal data class FsEntryOutput(
     val layerDigest: String,
 )
 
-/** The result of `fs ls`. */
+/** The result of `analyze -t files`. */
 @Serializable
 internal data class FsLsOutput(
     val image: String,
@@ -72,7 +77,7 @@ internal data class FsLsOutput(
     val truncated: Boolean,
 )
 
-/** The result of `fs cat`: the file's [bytes] (at most the requested cap) and where they came from. */
+/** The result of `analyze --file`: the file's [bytes] (at most the requested cap) and where they came from. */
 @Suppress("LongParameterList") // the file's bytes and where they came from, one property each
 internal class FsCatResult(
     val image: String,
@@ -131,21 +136,27 @@ internal fun selectLayer(layers: List<LayerSource>, raw: String): Int {
 
 /** Lists the paths of the image of [request]. */
 internal suspend fun listImageFiles(request: FsLsRequest): FsLsOutput {
-    if (request.limit < 1) throw InvalidRequestException("limit must be at least 1")
+    if (request.limit < 0) throw InvalidRequestException("limit must not be negative (0 lists all paths)")
+    val limit = if (request.limit == 0) Int.MAX_VALUE else request.limit
     val glob = request.glob?.trim()?.takeIf { it.isNotEmpty() } ?: "/*"
     return openImage(request.image, request.platform, request.access).use { image ->
         val layerIndex = request.layer?.let { selectLayer(image.layers, it) }
         runInterruptibly {
-            limitErrors { listFiles(image, glob, layerIndex, request.limit) }
+            limitErrors { listFiles(image, glob, layerIndex, limit, request.sort) }
         }
     }
 }
 
-private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit: Int): FsLsOutput {
+private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit: Int, sort: FsSort): FsLsOutput {
     val layers = layerIndex?.let { listOf(image.layers[it]) } ?: image.layers
     val effective = if (hasWildcard(glob)) glob else directoryGlob(layers, glob, layerIndex != null)
-    val found = findFiles(layers, effective, maxResults = limit)
-    val entries = found.matches.map { it.toOutput(layerIndex) }
+    // the largest paths need all matches; the walk's entry budget bounds them
+    val found = findFiles(layers, effective, maxResults = if (sort == FsSort.SIZE) Int.MAX_VALUE else limit)
+    val sorted = when (sort) {
+        FsSort.NAME -> found.matches.sortedBy { it.path }
+        FsSort.SIZE -> found.matches.sortedWith(compareByDescending<FoundFile> { it.size }.thenBy { it.path })
+    }
+    val entries = sorted.take(limit).map { it.toOutput(layerIndex) }
     return FsLsOutput(
         image = image.name,
         platform = image.platform,
@@ -153,7 +164,7 @@ private fun listFiles(image: OpenedImage, glob: String, layerIndex: Int?, limit:
         resolvedGlob = found.resolvedGlob ?: effective.takeIf { it != glob },
         layer = layerIndex?.let { it + 1 },
         entries = entries,
-        truncated = found.truncated,
+        truncated = found.truncated || sorted.size > limit,
     )
 }
 
@@ -207,7 +218,7 @@ private fun catResult(image: OpenedImage, result: ReadFileResult): FsCatResult =
 
     is ReadFileResult.IsDirectory -> throw OperationFailedException(
         "${result.path} is a directory" + (if (result.resolvedPath != result.path) " (${result.resolvedPath})" else "") +
-            "\nhint: list it with 'kirc fs ls ${image.name} ${result.path}' (MCP: fs_ls)",
+            "\nhint: list it with 'kirc analyze -t files ${image.name} ${result.path}' (MCP: analyze with type files)",
     )
 
     is ReadFileResult.Symlink -> throw OperationFailedException(
@@ -230,7 +241,7 @@ private inline fun <T> limitErrors(block: () -> T): T = try {
     throw OperationFailedException(e.message ?: "the image has too many layer entries")
 }
 
-/** The `ls -l` style type and permission string of an `fs ls` entry, e.g. `drwxr-xr-x`. */
+/** The `ls -l` style type and permission string of an `analyze -t files` entry, e.g. `drwxr-xr-x`. */
 internal fun FsEntryOutput.modeString(): String {
     val typeChar = when (type) {
         "directory" -> 'd'
@@ -250,6 +261,6 @@ internal fun FsEntryOutput.modeString(): String {
     return "$typeChar$perms"
 }
 
-/** One line of an `fs ls` listing: mode, size, path and link target. */
+/** One line of an `analyze -t files` listing: mode, size, path and link target. */
 internal fun FsEntryOutput.line(sizeWidth: Int = 0): String =
     "${modeString()} ${size.toString().padStart(sizeWidth)} $path" + linkTarget?.let { " -> $it" }.orEmpty()

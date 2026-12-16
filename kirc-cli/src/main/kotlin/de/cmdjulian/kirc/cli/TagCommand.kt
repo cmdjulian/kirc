@@ -17,7 +17,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
     private val newTagRaw: String by argument("NEW_TAG", help = "New tag name")
 
-    override fun help(context: Context): String = "Add a tag to an existing remote image without re-uploading blobs."
+    override fun help(context: Context): String = "Tag an existing image without re-uploading it."
 
     override suspend fun run() {
         val isJson = json || globalConfig().json

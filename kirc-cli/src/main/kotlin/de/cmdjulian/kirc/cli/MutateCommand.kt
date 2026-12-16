@@ -46,7 +46,7 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
 
-    override fun help(context: Context): String = "Mutate config, labels, env, layers, or attach an OCI artifact."
+    override fun help(context: Context): String = "Change an image's config or labels, or attach an artifact."
 
     override suspend fun run() {
         val isJson = json || globalConfig().json

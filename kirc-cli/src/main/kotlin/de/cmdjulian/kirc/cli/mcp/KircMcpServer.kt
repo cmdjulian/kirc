@@ -37,12 +37,14 @@ internal const val MCP_INSTRUCTIONS: String =
         "shell workarounds like 'crane export | tar' or pulling the image, and prefer the cheapest tool:\n" +
         "- metadata, user, entrypoint, env, labels, platforms, sizes: inspect (no layer download; uncompressedSize " +
         "estimates unpacked sizes)\n" +
-        "- a file's content (/etc/passwd, /etc/os-release, a JDK release file): fs_cat; find files: fs_ls. Both read " +
-        "layers top-down and stop when found. Which users exist: inspect (user) + fs_cat /etc/passwd and /etc/group\n" +
-        "- installed packages and versions: sbom (package filters); known vulnerabilities or one CVE: scan\n" +
+        "- what is in the layers: analyze. Installed packages, 'is X installed', 'which version of X': analyze " +
+        "(package filter). A file's content (/etc/os-release, a JDK release file): analyze file; find files: analyze " +
+        "type files (glob, sort size). Which users exist: analyze file /etc/passwd (and /etc/group) + inspect (user)\n" +
+        "- the SBOM the image declares (attached): sbom; known vulnerabilities or one CVE: scan\n" +
         "- how and from what it was built, base image and whether it is current: provenance\n" +
         "- is it signed and verified (cosign, keyless): verify\n" +
-        "- what changed between two images: diff (add files to types only when needed)\n" +
+        "- what changed between two images: diff (default size, metadata, packages; add files, or one file's " +
+        "unified diff, only when needed)\n" +
         "- tags, which version a tag is: list (tagRegex, digest)\n" +
         "- dive downloads every layer: only for wasted space and efficiency.\n" +
         "Write tools (copy, sync, tag, delete, mutate, index_create) accept dryRun to check a request first."

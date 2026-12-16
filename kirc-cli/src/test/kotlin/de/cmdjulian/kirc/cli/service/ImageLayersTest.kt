@@ -40,12 +40,12 @@ class ImageLayersTest {
             val reference = pushLayout(registry, writeAlpineLayout(dir.resolve("app")), "lazy/app", "1")
 
             val before = registry.blobReads
-            runKirc("fs", "cat", "--insecure", reference, "/app/data.bin").stdout shouldBe BINARY_CONTENT
+            runKirc("analyze", "--file", "/app/data.bin", "--insecure", reference).stdout shouldBe BINARY_CONTENT
             // the config and the top layer: the base layer is never fetched
             registry.blobReads - before shouldBe 2
 
             val again = registry.blobReads
-            runKirc("fs", "cat", "--insecure", reference, "/etc/passwd").out shouldBe PASSWD
+            runKirc("analyze", "--file", "/etc/passwd", "--insecure", reference).out shouldBe PASSWD
             registry.blobReads - again shouldBe 3
         }
     }
@@ -56,9 +56,10 @@ class ImageLayersTest {
         val archive = dir.resolve("app.tar")
         ImageOperations.export(ImageSource.ociLayout(layout), ImageReference.parse("example.com/app:1"), archive)
 
-        runKirc("fs", "cat", archive.toString(), "/etc/os-release").out shouldBe ALPINE_OS_RELEASE
-        runKirc("fs", "ls", archive.toString(), "/usr/lib/jvm/default-jvm").out shouldContain "/usr/lib/jvm/default-jvm/release"
-        runKirc("sbom", "--format", "plain", archive.toString()).out shouldContain "apk libssl3 3.3.1-r0"
+        runKirc("analyze", "--file", "/etc/os-release", archive.toString()).out shouldBe ALPINE_OS_RELEASE
+        runKirc("analyze", "-t", "files", "--format", "plain", archive.toString(), "/usr/lib/jvm/default-jvm").out shouldContain
+            "/usr/lib/jvm/default-jvm/release"
+        runKirc("analyze", "--format", "plain", archive.toString()).out shouldContain "apk libssl3 3.3.1-r0"
     }
 
     @Test

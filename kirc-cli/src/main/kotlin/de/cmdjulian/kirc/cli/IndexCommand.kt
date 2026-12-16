@@ -16,7 +16,7 @@ internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
         subcommands(IndexCreateCommand())
     }
 
-    override fun help(context: Context): String = "Manage multi-platform image indexes."
+    override fun help(context: Context): String = "Create multi-platform image indexes."
 
     override suspend fun run() = Unit
 }

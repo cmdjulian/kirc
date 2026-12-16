@@ -138,7 +138,9 @@ internal class KircTools(
                 compressed size per layer and in total, user (root if unset), entrypoint, cmd, ports, env, labels,
                 base image, attestation kinds; history=true adds the build steps, tags=true the newest tags,
                 uncompressedSize=true the estimated unpacked sizes (exact sizes need dive, which downloads everything). 'digest':
-                the digest only. 'raw': manifest JSON. 'config': config JSON. 'referrers': OCI 1.1 referrers.
+                the digest only. 'raw': manifest JSON. 'config': config JSON. 'referrers': OCI 1.1 referrers. Images
+                only: the digest of an attestation, signature or other artifact fails with a hint to sbom, provenance
+                or verify.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", "Image reference, archive path, oci:<dir> or docker-daemon:<name>", required = true)
@@ -161,7 +163,6 @@ internal class KircTools(
             platform = args.string("platform"),
             noTags = !withTags,
             access = args.access(),
-            light = true,
             uncompressedSize = args.boolean("uncompressedSize"),
         )
         when (val result = inspectImage(request)) {
@@ -260,7 +261,7 @@ internal class KircTools(
                 Analyzes an image's layers like dive: per layer its uncompressed size, the build command and how many
                 files it adds, modifies and removes, plus the image efficiency and the paths that waste the most space.
                 Downloads ALL layers of one platform, so use it only for wasted space and efficiency: sizes come
-                cheaper from inspect, files from fs_cat/fs_ls, changes between images from diff. Thresholds give a
+                cheaper from inspect, files and packages from analyze, changes between images from diff. Thresholds give a
                 pass/fail verdict like 'kirc dive --ci'.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {

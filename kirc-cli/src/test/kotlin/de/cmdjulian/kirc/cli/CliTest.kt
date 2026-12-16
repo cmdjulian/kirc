@@ -17,6 +17,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -326,7 +327,7 @@ class CliTest {
     }
 
     @Test
-    fun `renderInspectPlain outputs OCI metadata, maintainer, and SBOM attestation content`() {
+    fun `renderInspectPlain outputs OCI metadata, maintainer, and the attestations tagged by kind`() {
         val fullDigest = "sha256:" + "a".repeat(64)
         val view = InspectViewData(
             repository = "ghcr.io/example/app",
@@ -365,14 +366,12 @@ class CliTest {
                     mediaType = "application/vnd.in-toto+json",
                     predicateType = "https://spdx.dev/Document",
                     digest = "sha256:" + "c".repeat(64),
-                    jsonContent = """{"spdxVersion":"SPDX-2.3"}""",
                 ),
                 AttestationBlob(
                     kind = "cache",
                     mediaType = "application/vnd.buildkit.cacheconfig.v0",
                     predicateType = null,
                     digest = "sha256:" + "d".repeat(64),
-                    jsonContent = null,
                 ),
             ),
         )
@@ -388,8 +387,9 @@ class CliTest {
         text shouldContain "Title: My App"
         text shouldContain "Version: 1.0.0"
         text shouldContain "Maintainer: Alice <alice@example.com> · team@example.com"
-        text shouldContain """{"spdxVersion":"SPDX-2.3"}"""
-        text shouldContain "(BuildKit cache data — non-JSON blob)"
+        text shouldContain "Attestation[sbom]: sha256:${"c".repeat(64)} application/vnd.in-toto+json https://spdx.dev/Document"
+        text shouldContain "Attestation[cache]: sha256:${"d".repeat(64)} application/vnd.buildkit.cacheconfig.v0"
+        text shouldNotContain "spdxVersion"
     }
 
     @Test
@@ -424,7 +424,7 @@ class CliTest {
             user = null,
             exposedPorts = emptyList(),
             attestations = listOf(
-                AttestationBlob("sbom", "application/json", null, "sha256:" + "c".repeat(64), "{\"a\":1,\n\"b\":\"$esc[2J\"}"),
+                AttestationBlob("sbom", "application/json$esc[2J", null, "sha256:" + "c".repeat(64)),
             ),
         )
         val buf = ByteArrayOutputStream()
@@ -442,7 +442,7 @@ class CliTest {
         text shouldContain """Env: E=\x1b[31mred"""
         text shouldContain """Annotation: a=line1\x0aDigest: forged"""
         text.lines().count { it.startsWith("Digest:") } shouldBe 1
-        text shouldContain "\"a\":1,\n"
+        text shouldContain """Attestation[sbom]: sha256:${"c".repeat(64)} application/json\x1b[2J"""
     }
 
     @Test
@@ -479,7 +479,7 @@ class CliTest {
             user = "u$hostile",
             exposedPorts = listOf("80$hostile"),
             author = "me$hostile",
-            attestations = listOf(AttestationBlob("sbom", "application/json$hostile", "p$hostile", "sha256:" + "c".repeat(64), null)),
+            attestations = listOf(AttestationBlob("sbom", "application/json$hostile", "p$hostile", "sha256:" + "c".repeat(64))),
         )
         val tags = listOf(
             TagRow(

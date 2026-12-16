@@ -39,7 +39,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             DeleteCommand(),
             DiffCommand(),
             DiveCommand(),
-            FsCommand(),
+            AnalyzeCommand(),
             InspectCommand(),
             LsCommand(),
             TagCommand(),
@@ -71,11 +71,13 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     override fun helpEpilog(context: Context): String = """
         ```
         Examples:
-          kirc dive postgres:17                   Explore layers & wasted space interactively
-          kirc diff alpine:3.20 alpine:3.21       Compare config, layers, history & files
-          kirc inspect alpine:3.21                Manifest tree, layer waterfall & attestations
-          kirc ls library/alpine --wide           Tags, platforms, sizes & metadata
-          kirc copy nginx:1.27 nginx.tar.gz       Export image to compressed archive
+          kirc inspect alpine:3.21                 manifest, config, layers
+          kirc analyze alpine:3.21                 packages in the layers
+          kirc analyze -t files alpine:3.21 /etc   files in the layers
+          kirc diff alpine:3.20 alpine:3.21        what changed
+          kirc scan nginx:1.27                     known vulnerabilities
+          kirc verify ghcr.io/org/app:1.0          who signed it
+          kirc copy nginx:1.27 nginx.tar.gz        export to an archive
         ```
     """.trimIndent()
 

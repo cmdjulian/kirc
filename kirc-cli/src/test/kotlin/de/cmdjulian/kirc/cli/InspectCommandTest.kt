@@ -2,7 +2,6 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.UsageError
-import de.cmdjulian.kirc.InvalidManifestException
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
@@ -13,6 +12,7 @@ import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -49,7 +49,7 @@ class InspectCommandTest {
     }
 
     @Test
-    fun `inspect --config and --json of an artifact reject a config larger than the manifest limit`(): Unit = runBlocking {
+    fun `inspect --config and --json reject an artifact before reading its config, however large`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             // the descriptor claims more than the limit
             val small = "{}".encodeToByteArray()
@@ -60,9 +60,9 @@ class InspectCommandTest {
 
             for (digest in listOf(claimsTooMuch, sendsTooMuch)) {
                 for (mode in listOf("--config", "--json")) {
-                    shouldThrow<InvalidManifestException> {
+                    shouldThrow<CliExecutionError> {
                         captureStdout { InspectCommand().parse(listOf(mode, "--insecure", "${registry.authority}/app@$digest")) }
-                    }.message shouldContain "too large"
+                    }.message shouldContain "not an image: this is an attestation (sbom)"
                 }
             }
         }
@@ -116,17 +116,18 @@ class InspectCommandTest {
 
             val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
             plain shouldContain "Attestation[sbom]: ${Digest.of(SBOM)}"
-            plain shouldContain "SPDX-2.3"
+            // the kinds are listed, their content is what kirc sbom and kirc provenance read
+            plain shouldNotContain "spdxVersion"
 
             val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "--platform", "linux/arm64", image)) }
-            rich shouldContain "Attestations & SBOM (1)"
+            rich shouldContain "Attestations (1)"
 
             // a referrer of the selected platform manifest shows up as well
             val onArm = Descriptor(MediaTypes.OCI_MANIFEST, artifact(registry, emptyConfig(registry), "ARM-ONLY"), 1)
             referrersTag(registry, manifests.getValue(ARM64), onArm)
             val both = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
-            both shouldContain "SPDX-2.3"
-            both shouldContain "ARM-ONLY"
+            both shouldContain "Attestation[sbom]: ${Digest.of(SBOM)}"
+            both shouldContain "Attestation[sbom]: ${Digest.of("""{"spdxVersion":"ARM-ONLY"}""".encodeToByteArray())}"
         }
     }
 

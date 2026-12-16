@@ -55,7 +55,7 @@ internal class DiveCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress download progress output").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to explore")
 
-    override fun help(context: Context): String = "Explore image layers, file trees, and wasted space interactively (dive-style)."
+    override fun help(context: Context): String = "Explore an image's layers, files and wasted space interactively."
 
     override fun helpEpilog(context: Context): String = """
         |**Locations:**

@@ -40,7 +40,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     ).flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
-    override fun help(context: Context): String = "Inspect low-level information about an image."
+    override fun help(context: Context): String = "Show an image's manifest, config, layers and attestations."
 
     override fun helpEpilog(context: Context): String = """
         |**Locations:**

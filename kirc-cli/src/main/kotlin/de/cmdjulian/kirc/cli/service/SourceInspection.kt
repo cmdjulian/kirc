@@ -58,12 +58,20 @@ private suspend fun inspectSource(
 ): InspectResult {
     val root = runInterruptibly { source.root() }
     val (filter, manifestDescriptor) = resolveImage(source, selected)
+    val manifestBytes = runInterruptibly { source.manifest(manifestDescriptor) }
+    val manifest = ImageManifest.parse(manifestBytes)
+    nonImageError(manifest, reference?.repositoryRef?.toString() ?: name)?.let { throw OperationFailedException(it) }
     if (request.mode == InspectMode.DIGEST) return InspectResult.DigestOnly(root.digest.toString())
     if (request.mode == InspectMode.RAW) {
-        val descriptor = if (selected != null) manifestDescriptor else root
-        return InspectResult.RawManifest(runInterruptibly { source.manifest(descriptor) }.decodeToString())
+        val bytes = if (selected != null ||
+            root.digest == manifestDescriptor.digest
+        ) {
+            manifestBytes
+        } else {
+            runInterruptibly { source.manifest(root) }
+        }
+        return InspectResult.RawManifest(bytes.decodeToString())
     }
-    val manifest = ImageManifest.parse(runInterruptibly { source.manifest(manifestDescriptor) })
     val configBytes = readConfig(source, reference, filter, manifest.config.digest)
     if (request.mode == InspectMode.CONFIG) return InspectResult.RawConfig(configBytes.decodeToString())
     val config = ImageConfig.parse(configBytes)

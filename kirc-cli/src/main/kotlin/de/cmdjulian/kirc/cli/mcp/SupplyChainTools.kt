@@ -3,8 +3,10 @@ package de.cmdjulian.kirc.cli.mcp
 import de.cmdjulian.kirc.cli.service.DEFAULT_MCP_CAT_BYTES
 import de.cmdjulian.kirc.cli.service.FsCatRequest
 import de.cmdjulian.kirc.cli.service.FsLsRequest
+import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
+import de.cmdjulian.kirc.cli.service.PackagesRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceSummary
 import de.cmdjulian.kirc.cli.service.SbomRequest
@@ -12,6 +14,7 @@ import de.cmdjulian.kirc.cli.service.SbomResult
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.VerifyRequest
+import de.cmdjulian.kirc.cli.service.imagePackages
 import de.cmdjulian.kirc.cli.service.imageProvenance
 import de.cmdjulian.kirc.cli.service.imageSbom
 import de.cmdjulian.kirc.cli.service.line
@@ -39,8 +42,8 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.Base64
 
-/** Default number of paths `fs_ls` returns. */
-private const val DEFAULT_LS_ENTRIES = 200
+/** Default number of packages or paths `analyze` returns. */
+private const val DEFAULT_ANALYZE_ENTRIES = 200
 
 /** Default number of packages `sbom` returns. */
 private const val DEFAULT_SBOM_PACKAGES = 200
@@ -55,45 +58,93 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
     "top (-1 is the top layer), or a layer digest prefix. Default: the final filesystem"
 
 /**
- * The tools that interpret an image's content: its filesystem (`fs_ls`, `fs_cat`), packages (`sbom`), known
+ * The tools that interpret an image's content: its layers (`analyze`: packages and files), attached SBOM (`sbom`), known
  * vulnerabilities (`scan`), build provenance (`provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
  * OSV API to scan with (`KIRC_OSV_URL`, default the public API); tests replace it.
  */
 internal class SupplyChainTools(private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) }) {
     /** The tools, in the order `tools/list` shows them. */
-    fun tools(): List<KircTool> = listOf(fsLsTool(), fsCatTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
+    fun tools(): List<KircTool> = listOf(analyzeTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
 
-    private fun fsLsTool() = KircTool(
+    private fun analyzeTool() = KircTool(
         Tool(
-            name = "fs_ls",
-            title = "List files of an image",
+            name = "analyze",
+            title = "Analyze the layers of an image",
             description = """
-                Lists paths of an image's filesystem without pulling or running it, one line each: mode, size, path and
-                symlink target. 'glob' is a directory (default /) or a glob: * within a directory, ** any depth, ?
-                one character; a glob without / matches file names anywhere (e.g. '*.jar'). Examples: '/etc' lists
-                /etc, '/etc/**/*.conf' finds config files, '/usr/lib/jvm/*' lists the installed JDKs. Symlinked
-                directories are resolved. Layers are read top-down, only as far as needed. 'layer' lists what one
-                layer adds. For file contents use fs_cat.
+                What is actually in an image's layers, read without pulling or running it (an attached SBOM is never
+                used: that is the sbom tool). type=packages (default): the packages installed in the layers (OS
+                packages apk/deb/rpm, Java, npm, Python, Go modules), the input for 'is X installed' and 'which version
+                of X'; 'package' returns only the packages named like it (exact matches first). type=files: paths,
+                one line each (mode, size, path, symlink target); 'glob' is a directory (default /) or a glob (*
+                within a directory, ** any depth, ?; without / it matches file names anywhere, e.g. '*.jar'); 'sort'
+                size lists the largest first; 'layer' lists what one layer adds. 'file': the content of one file,
+                symlinks followed (text as text, binary as base64, at most maxBytes, default 64 KiB), e.g. /etc/passwd
+                for the users (plus inspect's user field for the user the image runs as), /etc/os-release for the OS,
+                /usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
-                string("glob", "Directory or glob to list (default: /)")
-                string("layer", LAYER_DESCRIPTION)
-                integer("limit", "Return at most this many paths", minimum = 1, default = DEFAULT_LS_ENTRIES.toLong())
+                enum("type", "packages (default) or files; not with file", listOf("packages", "files"))
+                string("package", "packages: only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
+                string("glob", "files: directory or glob to list (default: /)")
+                enum("sort", "files: order by name (default) or size, largest first", listOf("name", "size"))
+                string("file", "Absolute path of one file to read instead, e.g. /etc/os-release")
+                string("layer", LAYER_DESCRIPTION + " (files and file)")
+                integer(
+                    "limit",
+                    "Return at most this many packages or paths, 0 for all",
+                    minimum = 0,
+                    default = DEFAULT_ANALYZE_ENTRIES.toLong(),
+                )
+                integer("maxBytes", "file: return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
-            annotations = readOnlyAnnotations("List files of an image"),
+            annotations = readOnlyAnnotations("Analyze the layers of an image"),
         ),
         readOnly = true,
     ) { args, _ ->
+        val file = args.string("file")
+        val type = args.string("type")
+        if (type != null && type !in listOf("packages", "files")) throw InvalidRequestException("type must be packages or files")
+        when {
+            file != null -> {
+                val excluded = listOf("type", "glob", "package", "sort").filter { args.string(it) != null }
+                if (excluded.isNotEmpty()) throw InvalidRequestException("file reads one file; it excludes ${excluded.joinToString()}")
+                readFileOutcome(args, file)
+            }
+
+            type == "files" -> {
+                if (args.string("package") != null) throw InvalidRequestException("package filters packages, not files (use glob)")
+                listFilesOutcome(args)
+            }
+
+            else -> {
+                val excluded =
+                    listOf("glob", "sort").filter { args.string(it) != null } + listOfNotNull("layer".takeIf { args.layer() != null })
+                if (excluded.isNotEmpty()) throw InvalidRequestException("${excluded.joinToString()} list files; set type to files")
+                val request = PackagesRequest(
+                    image = args.requiredString("image"),
+                    platform = args.string("platform"),
+                    access = args.access(),
+                    packageName = args.string("package"),
+                )
+                val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
+                val result = imagePackages(request)
+                ToolOutcome(sbomSummary(result, "the layers"), sbomStructured(result, if (limit == 0) Int.MAX_VALUE else limit))
+            }
+        }
+    }
+
+    private suspend fun listFilesOutcome(args: McpArguments): ToolOutcome {
         val request = FsLsRequest(
             image = args.requiredString("image"),
             glob = args.string("glob"),
             layer = args.layer(),
-            limit = args.int("limit") ?: DEFAULT_LS_ENTRIES,
+            limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
             platform = args.string("platform"),
             access = args.access(),
+            sort = if (args.string("sort") == "size") FsSort.SIZE else FsSort.NAME,
         )
         val output = listImageFiles(request)
         val structured = buildJsonObject {
@@ -107,36 +158,13 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             putJsonArray("files") { output.entries.forEach { add(it.line()) } }
         }
         val more = if (output.truncated) ", more not shown (raise limit)" else ""
-        ToolOutcome("${output.entries.size} paths match ${output.glob} in ${output.image} (${output.platform})$more", structured)
+        return ToolOutcome("${output.entries.size} paths match ${output.glob} in ${output.image} (${output.platform})$more", structured)
     }
 
-    private fun fsCatTool() = KircTool(
-        Tool(
-            name = "fs_cat",
-            title = "Read a file of an image",
-            description = """
-                Reads one file of an image without pulling or running it, following symlinks (also of parent
-                directories, e.g. /usr/lib/jvm/default-jvm/release). Text files come back as text, binary files as
-                base64; at most maxBytes (default 64 KiB), 'truncated' says if there is more. Answers questions such as
-                which users exist (/etc/passwd, plus inspect's user field for the user the image runs as), which OS
-                (/etc/os-release) or which Java version (/usr/lib/jvm/default-jvm/release, or 'release' of the JDK
-                fs_ls finds). 'layer' reads the file as one layer wrote it. A directory fails with a hint to fs_ls.
-            """.trimIndent().replace('\n', ' '),
-            inputSchema = toolSchema {
-                string("image", IMAGE_DESCRIPTION, required = true)
-                string("path", "Absolute path of the file, e.g. /etc/os-release", required = true)
-                string("layer", LAYER_DESCRIPTION)
-                integer("maxBytes", "Return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
-                string("platform", PLATFORM_DESCRIPTION)
-                registryOptions()
-            },
-            annotations = readOnlyAnnotations("Read a file of an image"),
-        ),
-        readOnly = true,
-    ) { args, _ ->
+    private suspend fun readFileOutcome(args: McpArguments, path: String): ToolOutcome {
         val request = FsCatRequest(
             image = args.requiredString("image"),
-            path = args.requiredString("path"),
+            path = path,
             layer = args.layer(),
             maxBytes = args.int("maxBytes") ?: DEFAULT_MCP_CAT_BYTES,
             platform = args.string("platform"),
@@ -159,30 +187,28 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
         }
         val via = if (result.resolvedPath != result.path) " -> ${result.resolvedPath}" else ""
         val truncated = if (result.truncated) ", truncated to ${result.bytes.size}" else ""
-        ToolOutcome("${result.path}$via: ${result.size} bytes ($encoding$truncated), layer ${result.layer}", structured)
+        return ToolOutcome("${result.path}$via: ${result.size} bytes ($encoding$truncated), layer ${result.layer}", structured)
     }
 
     private fun sbomTool() = KircTool(
         Tool(
             name = "sbom",
-            title = "List the packages of an image",
+            title = "Show the SBOM attached to an image",
             description = """
-                The packages of an image (OS packages apk/deb/rpm, Java, npm, Python, Go modules): the input for 'does
-                the image contain X' and 'which version of X'. Uses the SBOM attached to the image (BuildKit
-                attestation, OCI referrer, verified cosign attestation) or generates one from the layers (generate=true
-                forces that); the result names its source. Returns the counts per package type and the packages as
-                'type name version' lines, capped by limit; 'package' returns only the packages named like it (exact
-                matches first). For known vulnerabilities use scan.
+                The SBOM the image declares: attached as a BuildKit attestation, an OCI referrer or a verified cosign
+                attestation; the result names which. Fails with a hint when none is attached: the packages actually in
+                the layers are the analyze tool's. Returns the counts per package type and the packages as 'type name
+                version' lines, capped by limit; 'package' returns only the packages named like it (exact matches
+                first). For known vulnerabilities use scan.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
                 string("package", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
-                boolean("generate", "Generate the SBOM from the layers even if one is attached")
                 integer("limit", "Return at most this many packages", minimum = 0, default = DEFAULT_SBOM_PACKAGES.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
-            annotations = readOnlyAnnotations("List the packages of an image"),
+            annotations = readOnlyAnnotations("Show the SBOM attached to an image"),
         ),
         readOnly = true,
     ) { args, _ ->
@@ -190,7 +216,6 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             image = args.requiredString("image"),
             platform = args.string("platform"),
             access = args.access(),
-            generate = args.boolean("generate"),
             packageName = args.string("package"),
         )
         val limit = args.int("limit") ?: DEFAULT_SBOM_PACKAGES
@@ -204,7 +229,7 @@ internal class SupplyChainTools(private val osvUrl: () -> String? = { System.get
             title = "Scan an image for vulnerabilities",
             description = """
                 The one call to answer 'does image X have known vulnerabilities' and 'is image X affected by CVE-Y':
-                takes the image's SBOM (attached or generated from the layers, see sbom) and checks every package
+                takes the image's SBOM (the attached one, else the packages detected from the layers, see analyze) and checks every package
                 against OSV (osv.dev). Without 'cve': the vulnerabilities, most severe first (capped by limit), with
                 severity, score, affected package and the fixed versions; filter with severity, fixable and package.
                 With 'cve' (a CVE, GHSA or distribution id): whether the image is affected, by which package and
@@ -334,11 +359,12 @@ private fun SbomPackage.compactLine(): String =
 
 private fun OsRelease.label(): String = prettyName ?: listOfNotNull(id, versionId).joinToString(" ")
 
-private fun sbomSummary(result: SbomResult): String {
+/** The one-line summary of [result]; [origin] says where the packages came from (default: the source's kind). */
+private fun sbomSummary(result: SbomResult, origin: String = result.source.kind): String {
     val document = result.document
     val os = document.os?.let { "; os ${it.label()}" }.orEmpty()
     val search = result.search ?: return "${document.packages.size} packages in ${result.image} (${result.platform}) from " +
-        "${result.source.kind}$os"
+        "$origin$os"
     val matches = search.exact + search.partial
     if (matches.isEmpty()) return "no package named like '${search.query}' among ${document.packages.size} packages of ${result.image}$os"
     val shown = matches.take(SUMMARY_MATCHES).joinToString { "${it.name} ${it.version ?: "?"} (${it.type})" }

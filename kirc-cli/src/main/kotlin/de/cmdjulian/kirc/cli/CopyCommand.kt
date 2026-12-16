@@ -64,7 +64,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val sourceRaw: String by argument("SOURCE", help = "Source image location")
     private val destinationRaw: String by argument("DESTINATION", help = "Destination image location")
 
-    override fun help(context: Context): String = "Copy a single image (tag or digest) from SOURCE to DESTINATION."
+    override fun help(context: Context): String = "Copy an image between registries, archives, layouts and daemons."
 
     override fun helpEpilog(context: Context): String = """
         |**Locations** (unprefixed paths and registry references are auto-detected):

@@ -37,7 +37,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         help = "Registry host (catalog, e.g. ghcr.io) or repository (tags, e.g. ghcr.io/org/app)",
     )
 
-    override fun help(context: Context): String = "List repositories of a registry or tags of a repository."
+    override fun help(context: Context): String = "List the repositories of a registry or the tags of a repository."
 
     override fun helpEpilog(context: Context): String = """
         |**Examples:**
