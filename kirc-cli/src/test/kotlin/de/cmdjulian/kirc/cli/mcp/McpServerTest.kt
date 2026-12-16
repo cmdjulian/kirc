@@ -10,6 +10,8 @@ import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldNotBeEmpty
+import io.kotest.matchers.ints.shouldBeGreaterThan
+import io.kotest.matchers.longs.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -274,18 +276,21 @@ class McpServerTest {
     }
 
     @Test
-    fun `dry runs of the write tools validate without changing anything`() {
+    fun `dry runs of the write tools validate without changing anything`(@TempDir dir: Path) {
         client().use { client ->
             val copy =
                 client.callTool(
                     "copy",
                     args {
-                        put("source", "localhost:1/a:1")
-                        put("destination", "localhost:1/b:1")
+                        put("source", "oci:${writeLayout(dir.resolve("layout"))}")
+                        put("destination", "oci:${dir.resolve("copy")}")
                         put("dryRun", true)
                     },
                 )
-            copy.structured.str("action") shouldBe "dry-run"
+            withClue(copy.text) { copy.structured.str("action") shouldBe "dry-run" }
+            copy.structured.str("manifests") shouldBe "1"
+            copy.structured.str("blobs") shouldBe "2"
+            dir.resolve("copy").toFile().exists().shouldBeFalse()
             val delete = client.callTool(
                 "delete",
                 args {
@@ -375,6 +380,29 @@ class McpServerTest {
                 },
             )
             referrers.isError.shouldBeTrue()
+        }
+    }
+
+    @Test
+    fun `a copy dry run plans the transfer from manifests only`() {
+        MiniRegistry().use { registry ->
+            registry.tagImage("app", "1", Platform("linux", "amd64"))
+            client().use { client ->
+                val plan = client.callTool(
+                    "copy",
+                    args {
+                        put("source", "${registry.authority}/app:1")
+                        put("destination", "${registry.authority}/mirror:1")
+                        put("dryRun", true)
+                    },
+                )
+                withClue(plan.text) { plan.isError.shouldBeFalse() }
+                plan.structured.str("manifests") shouldBe "1"
+                plan.structured.str("blobs").toInt() shouldBeGreaterThan 0
+                plan.structured.str("transferredBytes").toLong() shouldBeGreaterThan 0L
+                registry.blobReads shouldBe 0
+                registry.manifest("mirror", "1").shouldBeNull()
+            }
         }
     }
 

@@ -285,7 +285,7 @@ internal class KircTools(
                 manifests and blobs were transferred. Locations: a registry reference (alpine:3.21, ghcr.io/org/app:v1),
                 oci:path[:tag] (OCI layout directory), dir:path, an archive path (.tar, .tar.gz/.tgz, .tar.zst;
                 docker-archive:/oci-archive: fix the format), docker-daemon:name[:tag]. Overwrites the destination tag
-                or file. stdin/stdout ('-') are not available over MCP. Set dryRun to only validate the locations.
+                or file. stdin/stdout ('-') are not available over MCP. dryRun reports what would be moved without moving it.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("source", "Source image location", required = true)
@@ -297,7 +297,7 @@ internal class KircTools(
                 enum("compression", "Archive destination compression (default: by file name)", CompressionOption.entries.map { it.id })
                 boolean("verifyDiffIds", "Check a source archive's layers against the diff ids of its config before pushing")
                 integer("parallelism", "Parallel blob transfers", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
-                boolean("dryRun", "Only validate the request, copy nothing")
+                boolean("dryRun", "Copy nothing: validate and report the manifests, blobs and bytes the copy would move (no blob download)")
                 transferOptions()
             },
             annotations = writeAnnotations("Copy an image", idempotent = true),
@@ -319,7 +319,7 @@ internal class KircTools(
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
             dryRun = args.boolean("dryRun"),
         )
-        val receipt = copy.copy(request, progress)
+        val receipt = if (request.dryRun) copy.plan(copy.prepare(request)) else copy.copy(request, progress)
         ToolOutcome(
             "${receipt.action} ${receipt.source} -> ${receipt.destination}: ${receipt.manifests} manifests, ${receipt.blobs} blobs, " +
                 "${receipt.transferredBytes} bytes",

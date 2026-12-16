@@ -129,6 +129,13 @@ internal class CopyOperation(
     suspend fun run(prepared: PreparedCopy, progress: OperationProgress = OperationProgress.None): CopyOutput =
         Copy(prepared, progress).run()
 
+    /**
+     * The receipt of a dry run with what the copy would move: the source's manifests (filtered by platform like the
+     * copy) and its distinct blobs with their total size, read from manifests only, no blob is downloaded. A
+     * `docker-daemon:` source, which can only be exported as a whole, keeps the plain dry-run receipt.
+     */
+    suspend fun plan(prepared: PreparedCopy): CopyOutput = Copy(prepared, OperationProgress.None).plan()
+
     /** Prepares and runs [request]; a dry run only returns its receipt. */
     suspend fun copy(request: CopyRequest, progress: OperationProgress = OperationProgress.None): CopyOutput {
         val prepared = prepare(request)
@@ -165,6 +172,31 @@ internal class CopyOperation(
                 unchangedLoad(src, dest)?.let { loadArchiveToDaemon(src, it) } ?: copyLocal()
 
             else -> copyLocal()
+        }
+
+        suspend fun plan(): CopyOutput {
+            val sink = PlanningSink()
+            when (src) {
+                is ImageLocation.RegistryRefLoc -> sourceClient(src.reference).use { client ->
+                    client.images().pull(src.reference, sink, platforms = filter, parallelism = 1)
+                }
+
+                is ImageLocation.DockerDaemonLoc -> return PreparedCopy(request, src, dest, filter, archiveFormat).dryRunReceipt
+
+                else -> withLocalSource { source, ref ->
+                    SuspendingImageOperations.copy(source, sink, ref, platforms = filter, parallelism = 1)
+                }
+            }
+            val plan = sink.plan
+            return CopyOutput(
+                source = request.source,
+                destination = request.destination,
+                action = "dry-run",
+                manifests = plan.manifests,
+                blobs = plan.blobs,
+                transferredBytes = plan.bytes,
+                dryRun = true,
+            )
         }
 
         private fun sourceClient(reference: ImageReference) =

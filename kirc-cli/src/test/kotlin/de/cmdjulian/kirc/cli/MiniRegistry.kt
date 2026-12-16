@@ -22,6 +22,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A tiny in-memory plain-HTTP registry on [host]: manifests, blobs and chunked uploads, enough for `kirc mutate`,
@@ -39,6 +40,10 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
     private val manifests = ConcurrentHashMap<String, Pair<String, ByteArray>>()
     private val blobs = ConcurrentHashMap<String, ByteArray>()
     private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
+    private val blobGets = AtomicInteger()
+
+    /** How many blob downloads (GET) the registry served. */
+    val blobReads: Int get() = blobGets.get()
 
     /** Every `Authorization` header received, in order. */
     val authorizations: MutableList<String> = CopyOnWriteArrayList()
@@ -188,6 +193,7 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
             }
 
             "/blobs/" in path -> {
+                if (method == "GET") blobGets.incrementAndGet()
                 val repository = path.substring(4, path.indexOf("/blobs/"))
                 val bytes = blobs["$repository/${path.substringAfter("/blobs/")}"] ?: return exchange.send(404)
                 exchange.send(200, bytes.takeIf { method != "HEAD" }, mapOf("Content-Type" to "application/octet-stream"), bytes.size)
