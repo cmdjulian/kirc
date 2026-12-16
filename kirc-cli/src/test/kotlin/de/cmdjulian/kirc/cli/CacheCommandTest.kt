@@ -81,7 +81,7 @@ class CacheCommandTest {
     @Test
     fun `the cache help names the location and the limit variable`() {
         val help = runKirc("cache", "--help").out
-        help shouldContain "kirc/blobs"
+        help shouldContain "Library/Caches/kirc"
         help shouldContain "KIRC_CACHE_MAX"
         runKirc("--help").out shouldContain "cache"
     }

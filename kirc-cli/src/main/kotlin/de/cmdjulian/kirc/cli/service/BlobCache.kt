@@ -316,15 +316,12 @@ internal class BlobCache(
     }
 
     companion object {
-        /**
-         * The cache directory of the user: `$XDG_CACHE_HOME/kirc/blobs`, else `~/.cache/kirc/blobs` (the home from
-         * `$HOME`, else the `user.home` property), or null without either.
-         */
-        fun defaultRoot(env: Map<String, String> = System.getenv(), userHome: String? = System.getProperty("user.home")): Path? {
-            env["XDG_CACHE_HOME"]?.takeIf { it.isNotBlank() }?.let { return Path.of(it, "kirc", "blobs") }
-            val home = env["HOME"]?.takeIf { it.isNotBlank() } ?: userHome?.takeIf { it.isNotBlank() } ?: return null
-            return Path.of(home, ".cache", "kirc", "blobs")
-        }
+        /** The cache directory of the user: `blobs` in [userCacheDir], or null without a home directory. */
+        fun defaultRoot(
+            env: Map<String, String> = System.getenv(),
+            userHome: String? = System.getProperty("user.home"),
+            osName: String = System.getProperty("os.name").orEmpty(),
+        ): Path? = userCacheDir(env, userHome, osName)?.resolve("blobs")
 
         /**
          * The cache at [root] (default: [defaultRoot]) with the limit of [CACHE_MAX_ENV] (default 10 GiB); `null` when

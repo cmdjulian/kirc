@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
+import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
 import de.cmdjulian.kirc.cli.service.failingFindings
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
@@ -75,7 +76,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     private val nvdCacheDir: Path? by option(
         "--nvd-cache-dir",
         hidden = true,
-        help = "Where NVD answers are cached for a day (default: \$XDG_CACHE_HOME/kirc/nvd or ~/.cache/kirc/nvd)",
+        help = "Where NVD answers are cached for a day (default: nvd in $USER_CACHE_DIR_HELP)",
     ).convert { Path.of(it) }
     private val image: String by argument("IMAGE", help = "Image to scan")
 

@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - A local blob cache for the CLI: the layers and configs kirc reads from registries are kept in
-  `$XDG_CACHE_HOME/kirc/blobs` (`~/.cache/kirc/blobs`) and read from there instead of downloaded again, by `analyze`,
+  `blobs` of the platform cache directory (`$XDG_CACHE_HOME/kirc` when set, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there instead of downloaded again, by `analyze`,
   `diff`, `dive`, `scan`, `artifact cat`/`pull`, the MCP tools, and `copy`/`sync` from a registry. A blob is written
   to a temporary file while it streams, checked against its SHA-256 and moved into place atomically, so a partial
   read or a mismatch never lands in the cache and several kirc processes can share it; manifests always come from the
@@ -40,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   tables, severity counts, `--severity`, `--fixable`, `--package` and `--fail-on` cover both, and `--cve` finds
   NVD-only CVEs. `NVD_API_KEY` raises NVD's rate limit (5 requests per 30 seconds without it); kirc keeps below it,
   backs off on HTTP 403/429/503 and then leaves a note instead of failing the scan. NVD answers are cached for 24 hours
-  under `$XDG_CACHE_HOME/kirc/nvd` (`~/.cache/kirc/nvd`); `KIRC_NVD_URL` points at another endpoint. The MCP `scan`
+  in `nvd` of the same platform cache directory as the blob cache; `KIRC_NVD_URL` points at another endpoint. The MCP `scan`
   tool takes `source` and returns it per finding
 - `kirc skill install` installs the kirc agent skill (`SKILL.md`, built into the binary and stamped with its version)
   for the coding agents it detects: Claude Code, OpenAI Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode and the

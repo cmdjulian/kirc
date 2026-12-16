@@ -307,9 +307,9 @@ class BlobCacheTest {
     @Test
     fun `the cache lives under XDG_CACHE_HOME, else the home, with the limit of KIRC_CACHE_MAX`() {
         BlobCache.defaultRoot(mapOf("XDG_CACHE_HOME" to "/x"), "/h") shouldBe Path.of("/x/kirc/blobs")
-        BlobCache.defaultRoot(mapOf("HOME" to "/home/u"), "/h") shouldBe Path.of("/home/u/.cache/kirc/blobs")
-        BlobCache.defaultRoot(emptyMap(), "/h") shouldBe Path.of("/h/.cache/kirc/blobs")
-        BlobCache.defaultRoot(emptyMap(), null).shouldBeNull()
+        BlobCache.defaultRoot(mapOf("HOME" to "/home/u"), "/h", "Linux") shouldBe Path.of("/home/u/.cache/kirc/blobs")
+        BlobCache.defaultRoot(emptyMap(), "/h", "Linux") shouldBe Path.of("/h/.cache/kirc/blobs")
+        BlobCache.defaultRoot(emptyMap(), null, "Linux").shouldBeNull()
 
         BlobCache.fromEnvironment(env = emptyMap(), userHome = null).shouldBeNull()
         BlobCache.fromEnvironment(env = mapOf("HOME" to "/home/u"))!!.maxBytes shouldBe DEFAULT_CACHE_MAX_BYTES

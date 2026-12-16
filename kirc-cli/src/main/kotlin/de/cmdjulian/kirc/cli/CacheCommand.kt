@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.BlobCache
 import de.cmdjulian.kirc.cli.service.CACHE_MAX_ENV
 import de.cmdjulian.kirc.cli.service.PruneResult
+import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
 
@@ -22,8 +23,8 @@ internal class CacheCommand : CoreSuspendingCliktCommand(name = "cache") {
 
     override fun helpEpilog(context: Context): String = """
         |Layers and configs read from registries (analyze, diff, dive, scan, artifact cat/pull, and copy/sync from a
-        |registry) are kept in `${'$'}XDG_CACHE_HOME/kirc/blobs` (default `~/.cache/kirc/blobs`), checked against their
-        |digest, so reading them again costs no download. Manifests always come from the registry.
+        |registry) are kept in `blobs` under $USER_CACHE_DIR_HELP, checked against their digest, so reading them
+        |again costs no download (`kirc cache ls` shows the path). Manifests always come from the registry.
         |
         |The cache holds at most 10 GiB; `$CACHE_MAX_ENV` sets another limit (e.g. `500M`, `20G`; `0` adds nothing).
         |The least recently used blobs are removed first. `--no-cache` on a command neither reads nor adds blobs.

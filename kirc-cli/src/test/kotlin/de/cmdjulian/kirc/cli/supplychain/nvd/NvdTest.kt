@@ -242,9 +242,9 @@ class NvdTest {
             NvdClient(fake.baseUrl, cache = NvdCache(blocked.resolve("sub"))).use { it.cvesFor("cpe:2.3:a:oracle:jdk").size shouldBe 2 }
         }
         NvdCache.defaultDir(mapOf("XDG_CACHE_HOME" to "/c"), "/u") shouldBe Path.of("/c/kirc/nvd")
-        NvdCache.defaultDir(mapOf("HOME" to "/h"), "/u") shouldBe Path.of("/h/.cache/kirc/nvd")
-        NvdCache.defaultDir(emptyMap(), "/u") shouldBe Path.of("/u/.cache/kirc/nvd")
-        NvdCache.defaultDir(emptyMap(), null).shouldBeNull()
+        NvdCache.defaultDir(mapOf("HOME" to "/h"), "/u", "Linux") shouldBe Path.of("/h/.cache/kirc/nvd")
+        NvdCache.defaultDir(emptyMap(), "/u", "Linux") shouldBe Path.of("/u/.cache/kirc/nvd")
+        NvdCache.defaultDir(emptyMap(), null, "Linux").shouldBeNull()
     }
 
     @Test

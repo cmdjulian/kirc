@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.supplychain.nvd
 
+import de.cmdjulian.kirc.cli.service.userCacheDir
 import kotlinx.serialization.SerializationException
 import java.io.IOException
 import java.net.URI
@@ -226,14 +227,11 @@ internal class NvdCache(
     }
 
     companion object {
-        /**
-         * The cache directory of the user: `$XDG_CACHE_HOME/kirc/nvd`, else `~/.cache/kirc/nvd` (the home from `$HOME`,
-         * else the `user.home` property), or null without either.
-         */
-        fun defaultDir(env: Map<String, String> = System.getenv(), userHome: String? = System.getProperty("user.home")): Path? {
-            env["XDG_CACHE_HOME"]?.takeIf { it.isNotBlank() }?.let { return Path.of(it, "kirc", "nvd") }
-            val home = env["HOME"]?.takeIf { it.isNotBlank() } ?: userHome?.takeIf { it.isNotBlank() } ?: return null
-            return Path.of(home, ".cache", "kirc", "nvd")
-        }
+        /** The cache directory of the user: `nvd` in [userCacheDir], or null without a home directory. */
+        fun defaultDir(
+            env: Map<String, String> = System.getenv(),
+            userHome: String? = System.getProperty("user.home"),
+            osName: String = System.getProperty("os.name").orEmpty(),
+        ): Path? = userCacheDir(env, userHome, osName)?.resolve("nvd")
     }
 }
