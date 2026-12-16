@@ -464,7 +464,10 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             }
         }
 
-        /** Exports an image from [source] into an archive file [target] without a registry. */
+        /**
+         * Exports an image from [source] into an archive file [target] without a registry. Blobs are read one at a time;
+         * with [TransferOption.parallelism] above 1 further blobs are prefetched like a registry export does.
+         */
         @Throws(IOException::class, InterruptedException::class)
         public fun export(source: ImageSource, reference: ImageReference, target: Path, vararg options: ExportOption): TransferResult {
             val settings = ExportSettings.of(options)
@@ -475,7 +478,10 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             return result
         }
 
-        /** Exports an image from [source] into an archive written to [output] (not closed) without a registry. */
+        /**
+         * Exports an image from [source] into an archive written to [output] (not closed) without a registry, see the
+         * overload with a [Path] for [TransferOption.parallelism].
+         */
         @Throws(IOException::class, InterruptedException::class)
         public fun export(
             source: ImageSource,
@@ -493,10 +499,11 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             val root = source.root()
             val resolver = Resolver(SourceReader(source))
             val graph = resolver.graph(root, resolver.manifest(root), settings.platforms)
-            val transferred =
-                ArchiveWriter(settings).write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
-                    readVerified(resolver, source, descriptor, consumer)
-                }
+            // one blob at a time, unless parallelism is asked for (a source that downloads its blobs, e.g.)
+            val writer = ArchiveWriter(settings, settings.parallelism ?: 1)
+            val transferred = writer.write(output, listOf(ExportImage(reference, graph, resolver))) { _, descriptor, consumer ->
+                readVerified(resolver, source, descriptor, consumer)
+            }
             return TransferResult(reference, graph.root, graph.manifests.map { it.descriptor }, graph.blobs, transferred.single())
         }
 
