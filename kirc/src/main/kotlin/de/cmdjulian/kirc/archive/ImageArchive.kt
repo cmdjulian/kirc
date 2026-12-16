@@ -23,9 +23,9 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
-import de.cmdjulian.kirc.model.isArtifactType
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.model.PlatformMatcher
+import de.cmdjulian.kirc.model.isArtifactType
 import io.airlift.compress.v3.MalformedInputException
 import java.io.BufferedInputStream
 import java.io.FilterInputStream
