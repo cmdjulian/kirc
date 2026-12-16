@@ -249,7 +249,7 @@ expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
 
 step "docker-daemon via dind (tcp:// and http://)"
 # pinned by digest like every test container; Renovate updates it (customManagers in .github/renovate.json)
-dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:29.10.2-dind@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881)
+dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:29.10.2-dind@sha256:d29f030233d47ad2b60f7853bbcb7a1ac9af90763a2b024f94795799d299ca13)
 dind_port=$(docker port "$dind_cid" 2375/tcp | tail -n 1 | sed 's/.*://')
 dind_ready=false
 for _ in $(seq 1 60); do
