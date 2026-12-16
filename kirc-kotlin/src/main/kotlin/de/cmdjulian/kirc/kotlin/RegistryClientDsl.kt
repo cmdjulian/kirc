@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.kotlin
 
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.transport.HttpTransport
 import de.cmdjulian.kirc.transport.RegistryHosts
@@ -16,6 +17,7 @@ import de.cmdjulian.kirc.transport.RegistryHosts
  *     hosts { insecure("localhost:5000") }
  *     transfers { maxParallel = 8 }
  *     timeouts { connect = 10.seconds; idle = 1.minutes }
+ *     blobCache = myCache
  * }
  * ```
  *
@@ -46,6 +48,12 @@ public class RegistryClientDsl internal constructor() {
      * `null` keeps the default (3).
      */
     public var maxAttempts: Int? = null
+
+    /**
+     * The cache every blob read goes through, see [RegistryClient.Builder.blobCache] and [BlobCache]; `null` (default)
+     * reads without one.
+     */
+    public var blobCache: BlobCache? = null
 
     /**
      * The transport to use instead of the default JDK one, see [RegistryClient.Builder.transport]; the client does not
@@ -92,6 +100,7 @@ public class RegistryClientDsl internal constructor() {
         (registryHosts ?: hostsDsl?.build())?.let(builder::registryHosts)
         userAgent?.let(builder::userAgent)
         maxAttempts?.let(builder::maxAttempts)
+        blobCache?.let(builder::blobCache)
         timeouts.applyTo(builder)
         transfers.applyTo(builder)
         return builder

@@ -2,7 +2,9 @@ package de.cmdjulian.kirc.image
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.client.BlobSource
+import de.cmdjulian.kirc.client.CacheOrigin
 import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.client.isFromCache
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.RepositoryRef
@@ -14,7 +16,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * The blobs of a copy: configs from the [resolver]'s cache, everything else as verifying blob streams of the source
- * registry. Remembers the failure a source stream threw, so the copy reports it instead of the broken upload it
+ * registry (read through the client's blob cache, if it has one). Remembers the failure a source stream threw, so the copy reports it instead of the broken upload it
  * caused, and closes what is left open after each blob.
  */
 internal class SourceStreams(private val client: RegistryClient, private val repository: RepositoryRef, private val resolver: Resolver) :
@@ -34,7 +36,7 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
             failures.remove(descriptor.digest)
             val input = try {
                 if (offset == 0L && (length == null || length == descriptor.size)) {
-                    client.blob(repository, descriptor.digest, descriptor.size)
+                    client.blob(repository, descriptor)
                 } else {
                     client.blobRange(repository, descriptor.digest, offset, length)
                 }
@@ -82,7 +84,11 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
     override fun failure(descriptor: Descriptor, error: Throwable): Throwable =
         (error as? InterruptedException) ?: failures.remove(descriptor.digest) ?: error
 
-    private inner class Recording(private val digest: Digest, input: InputStream) : FilterInputStream(input) {
+    private inner class Recording(private val digest: Digest, input: InputStream) :
+        FilterInputStream(input),
+        CacheOrigin {
+        override val fromCache: Boolean = input.isFromCache()
+
         override fun read(): Int = record { super.read() }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int = record { super.read(b, off, len) }

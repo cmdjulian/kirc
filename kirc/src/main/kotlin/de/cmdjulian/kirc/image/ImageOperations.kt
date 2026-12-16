@@ -174,7 +174,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
             settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers),
             settings.progress,
         ) { descriptor, consumer ->
-            client.blob(repository, descriptor.digest, descriptor.size, consumer)
+            client.readBlob(repository, descriptor, consumer)
         }
     }
 
@@ -312,7 +312,7 @@ public class ImageOperations internal constructor(private val client: RegistryCl
         val parallelism =
             settings.parallelism?.let { minOf(it, client.maxParallelTransfers) } ?: minOf(DOWNLOADS, client.maxParallelTransfers)
         val transferred = ArchiveWriter(settings, parallelism).write(output, images) { image, descriptor, consumer ->
-            client.blob(image.reference.repositoryRef, descriptor.digest, descriptor.size, consumer)
+            client.readBlob(image.reference.repositoryRef, descriptor, consumer)
         }
         return images.mapIndexed { i, image ->
             TransferResult(
