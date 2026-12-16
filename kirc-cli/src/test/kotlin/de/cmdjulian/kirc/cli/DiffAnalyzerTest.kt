@@ -4,8 +4,11 @@ import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffSide
 import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.LayerBlobs
 import de.cmdjulian.kirc.cli.service.compareImages
 import de.cmdjulian.kirc.model.ContainerConfig
+import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Healthcheck
 import de.cmdjulian.kirc.model.History
 import de.cmdjulian.kirc.model.ImageConfig
@@ -20,7 +23,9 @@ import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
 import java.util.SortedMap
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class DiffAnalyzerTest {
@@ -280,6 +285,75 @@ class DiffAnalyzerTest {
     }
 
     @Test
+    fun `a depth cap sums the changes below a directory into its entry, the counts stay per path`() {
+        val root = tree(IMAGE_A.layers, IMAGE_B.layers)
+        val shallow = summarizeFiles(root, maxDepth = 1)
+        shallow.entries.map { it.path } shouldContainExactlyInAnyOrder listOf("/app/", "/etc/", "/usr/")
+        shallow.entries.associateBy { it.path }.let { byPath ->
+            byPath.getValue("/app/").entries shouldBe 5
+            byPath.getValue("/app/").changed shouldContainExactly listOf(CHILDREN_CHANGED)
+            byPath.getValue("/usr/").entries shouldBe 5
+            byPath.getValue("/etc/").entries shouldBe 1
+        }
+        listOf(shallow.added, shallow.removed, shallow.modified) shouldContainExactly listOf(4, 4, 3)
+        summarizeFiles(root, "/usr", maxDepth = 1).entries.map { it.path } shouldContainExactlyInAnyOrder listOf("/usr/bin/", "/usr/share/")
+        summarizeFiles(root, maxDepth = 3).entries.map { it.path } shouldContainExactlyInAnyOrder
+            summarizeFiles(root).entries.map { it.path }
+    }
+
+    @Test
+    fun `the changed entries list every changed path with its owner, also inside added directories`() {
+        val entries = changedEntries(tree(IMAGE_A.layers, IMAGE_B.layers)).associateBy { it.path }
+        entries.keys shouldContainExactlyInAnyOrder listOf(
+            "/app/", "/app/new.txt", "/app/data/", "/app/data/one", "/app/data/two", "/app/old.txt",
+            "/etc/", "/etc/passwd",
+            "/usr/", "/usr/bin/", "/usr/bin/tool", "/usr/bin/link", "/usr/share/", "/usr/share/doc/", "/usr/share/doc/a.txt",
+            "/usr/share/doc/b.txt",
+        )
+        entries.getValue("/app/").changed.shouldBeEmpty()
+        entries.getValue("/app/data/one").owner shouldBe "0:0"
+        entries.getValue("/app/data/").entries shouldBe 3
+    }
+
+    @Test
+    fun `layers read to their end give exact uncompressed sizes, estimates retry and leave out what fails`(): Unit = runBlocking {
+        val tars = IMAGE_A.layers.sumOf { it.size.toLong() }
+        val tried = ConcurrentHashMap.newKeySet<Digest>()
+        // every range request fails: the packages read the layers anyway, their sizes are counted
+        val counted = compareImages(flaky("a", IMAGE_A) { true }, flaky("b", IMAGE_B) { true }, DiffType.DEFAULT).report.size
+        counted.shouldNotBeNull().uncompressedExact shouldBe true
+        counted.uncompressedA shouldBe tars
+        counted.uncompressedB shouldBe IMAGE_B.layers.sumOf { it.size.toLong() }
+        val files = setOf(DiffType.SIZE, DiffType.FILES)
+        compareImages(flaky("a", IMAGE_A) { true }, flaky("b", IMAGE_B) { true }, files).report.size.shouldNotBeNull().let {
+            it.uncompressedExact shouldBe true
+            it.uncompressedA shouldBe tars
+        }
+
+        // the first request of each layer fails: tried again
+        val retried = compareImages(
+            flaky("a", IMAGE_A) { tried.add(it) },
+            flaky("b", IMAGE_B) { false },
+            setOf(DiffType.SIZE),
+        ).report.size.shouldNotBeNull()
+        retried.uncompressedA shouldBe tars
+        retried.unknownLayersA shouldBe 0
+        retried.uncompressedExact shouldBe false
+
+        // the base layer's requests always fail: the other layers are summed, the base counted as unknown
+        val base = encodeImage(IMAGE_A).third.first()
+        val partial = compareImages(
+            flaky("a", IMAGE_A) { it == Digest.of(base) },
+            flaky("b", IMAGE_B) { false },
+            setOf(DiffType.SIZE),
+        ).report.size.shouldNotBeNull()
+        partial.uncompressedA shouldBe IMAGE_A.layers[1].size.toLong()
+        partial.unknownLayersA shouldBe 1
+        partial.unknownLayersB shouldBe 0
+        partial.unknownReason shouldBe "range request failed"
+    }
+
+    @Test
     fun `diff selections parse one id, all or file=PATH per value`() {
         DiffSelection.parse(listOf("files", "metadata")).types shouldBe setOf(DiffType.FILES, DiffType.METADATA)
         DiffSelection.parse(listOf("layers", "all")).types shouldBe DiffType.ALL
@@ -297,6 +371,20 @@ class DiffAnalyzerTest {
     private fun parsed(image: TestImage): Pair<ImageManifest, ImageConfig> {
         val (manifest, config, _) = encodeImage(image)
         return ImageManifest.parse(manifest) to ImageConfig.parse(config)
+    }
+
+    /** A side of [image] whose range requests of a layer fail when [fails] says so. */
+    private fun flaky(name: String, image: TestImage, fails: (Digest) -> Boolean): DiffSide {
+        val side = testDiffSide(name, image)
+        val blobs = object : LayerBlobs {
+            override fun open(layer: Descriptor) = side.blobs.open(layer)
+
+            override fun range(layer: Descriptor, offset: Long, length: Int): ByteArray {
+                if (fails(layer.digest)) throw IOException("range request failed")
+                return side.blobs.range(layer, offset, length)
+            }
+        }
+        return DiffSide(side.name, side.manifestDescriptor, side.manifest, side.config, blobs)
     }
 
     /** A side of [image] whose blobs count each whole layer read in [reads]. */

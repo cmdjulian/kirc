@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.CHILDREN_CHANGED
 import de.cmdjulian.kirc.cli.DiffImageInfo
 import de.cmdjulian.kirc.cli.DiffNode
 import de.cmdjulian.kirc.cli.FileChange
@@ -42,7 +43,8 @@ internal fun diffTool() = KircTool(
             created), 'history' (build steps added or removed) and 'layers' (side by side by position) read no whole
             layer: fast, the default. 'packages' detects the OS and language packages in the layers of both images
             and lists version changes (upgraded/downgraded), added and removed packages; 'files' compares the final
-            filesystems (added, removed, modified paths, directories rolled up; narrow it with 'path'). Both read
+            filesystems (added, removed, modified paths, directories rolled up; narrow it with 'path', cap it with
+            'depth': a directory at that depth stands for the changes below it, 'changed' holding 'children'). Both read
             every layer, so ask for them only when needed. 'file=PATH' (repeatable, combinable) adds a unified diff of
             that file (or size and sha256 of a binary one), reading only the layers down to it. Counts come first, lists are capped at
             'limit' with a 'truncated' count. Empty sections are left out. Images: registry reference,
@@ -59,6 +61,11 @@ internal fun diffTool() = KircTool(
             )
             string("path", "files: only paths under this directory, e.g. /usr/lib")
             integer("limit", "Entries listed per category", minimum = 1, default = DEFAULT_DIFF_LIMIT.toLong())
+            integer(
+                "depth",
+                "files: levels below 'path' listed, deeper changes counted into the directory at that depth (default: all)",
+                minimum = 1,
+            )
             registryOptions()
         },
         annotations = readOnlyAnnotations("Compare two images"),
@@ -71,6 +78,9 @@ internal fun diffTool() = KircTool(
     if (path != null && DiffType.FILES !in types) throw InvalidRequestException("'path' filters the files diff: add 'files' to types")
     val limit = args.int("limit") ?: DEFAULT_DIFF_LIMIT
     if (limit < 1) throw InvalidRequestException("argument 'limit' must be at least 1")
+    val depth = args.int("depth")
+    if (depth != null && depth < 1) throw InvalidRequestException("argument 'depth' must be at least 1")
+    if (depth != null && DiffType.FILES !in types) throw InvalidRequestException("'depth' caps the files diff: add 'files' to types")
     val request = DiffRequest(
         imageA = args.requiredString("imageA"),
         imageB = args.requiredString("imageB"),
@@ -79,7 +89,7 @@ internal fun diffTool() = KircTool(
         files = selection.files,
         access = args.access(),
     )
-    val output = diffToolOutput(diffImages(request, progress), path, limit)
+    val output = diffToolOutput(diffImages(request, progress), path, limit, depth ?: 0)
     ToolOutcome(diffToolSummary(output), encode(DiffToolOutput.serializer(), output))
 }
 
@@ -184,7 +194,10 @@ internal data class DiffToolFiles(
 @Serializable
 internal data class DiffToolFileGroup(val count: Int, val bytes: Long = 0, val paths: List<DiffToolPath>, val truncated: Int = 0)
 
-/** A changed path: a directory ends with `/` and stands for its [entries]; [changed] names what differs in a modified one. */
+/**
+ * A changed path: a directory ends with `/` and stands for its [entries]; [changed] names what differs in a modified
+ * one, `children` for a directory at the depth cap that stands for the [entries] changed paths below it.
+ */
 @Serializable
 internal data class DiffToolPath(
     val path: String,
@@ -210,8 +223,8 @@ internal data class DiffToolFile(
     val truncatedLines: Int = 0,
 )
 
-/** The compact tool result of [diff]: files under [path], at most [limit] entries per list. */
-internal fun diffToolOutput(diff: ImageDiff, path: String?, limit: Int): DiffToolOutput {
+/** The compact tool result of [diff]: files under [path] down to [depth] levels (0: all), at most [limit] entries per list. */
+internal fun diffToolOutput(diff: ImageDiff, path: String?, limit: Int, depth: Int = 0): DiffToolOutput {
     val report = diff.report
     return DiffToolOutput(
         a = report.imageA.toTool(),
@@ -246,7 +259,7 @@ internal fun diffToolOutput(diff: ImageDiff, path: String?, limit: Int): DiffToo
             )
         },
         packages = report.packages?.let { packagesOutput(it, limit) },
-        files = diff.fileTree?.let { filesOutput(it, path, limit) },
+        files = diff.fileTree?.let { filesOutput(it, path, limit, depth) },
         fileDiffs = report.fileDiffs.orEmpty().map { it.toTool() },
     )
 }
@@ -285,8 +298,8 @@ private fun PackageChange.toTool(): String {
 
 private fun PackageVersion.toTool(): String = "$type $name $version"
 
-private fun filesOutput(root: DiffNode, path: String?, limit: Int): DiffToolFiles {
-    val files = summarizeFiles(root, path)
+private fun filesOutput(root: DiffNode, path: String?, limit: Int, depth: Int): DiffToolFiles {
+    val files = summarizeFiles(root, path, depth)
 
     fun group(change: FileChange, count: Int, bytes: Long, toPath: (FileDiffEntry) -> DiffToolPath): DiffToolFileGroup? {
         if (count == 0) return null
@@ -304,8 +317,15 @@ private fun filesOutput(root: DiffNode, path: String?, limit: Int): DiffToolFile
             DiffToolPath(it.path, size = it.sizeA, entries = it.entries)
         },
         modified = group(FileChange.MODIFIED, files.modified, 0) { entry ->
-            val sized = "size" in entry.changed
-            DiffToolPath(entry.path, sizeA = entry.sizeA.takeIf { sized }, sizeB = entry.sizeB.takeIf { sized }, changed = entry.changed)
+            val below = CHILDREN_CHANGED in entry.changed
+            val sized = "size" in entry.changed || below
+            DiffToolPath(
+                entry.path,
+                sizeA = entry.sizeA.takeIf { sized },
+                sizeB = entry.sizeB.takeIf { sized },
+                entries = entry.entries.takeIf { below },
+                changed = entry.changed,
+            )
         },
         mtimeOnly = files.mtimeOnly,
     )
