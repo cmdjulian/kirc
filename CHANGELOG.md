@@ -34,6 +34,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   added/removed/modified, search); without one it prints a report, `--json` the full result. Metadata, layers and
   history read only manifests and configs; `--type files` downloads each layer once, also when both images share it.
   Also an MCP tool (`diff`), which leaves files out unless asked
+- `kirc fs ls IMAGE [GLOB]` and `kirc fs cat IMAGE PATH` list files and print one file of an image (MCP `fs_ls`,
+  `fs_cat`) from registries, layouts, archives and the Docker daemon: layers are read from the top and only as far as
+  needed, a registry download stops once the file is found; symlinks (also in parent directories) are followed,
+  whiteouts respected, and `--layer N|digest` reads one layer
+- `kirc sbom` lists an image's packages: an attached SBOM (SPDX or CycloneDX, from a BuildKit attestation, an OCI
+  referrer or a verified cosign attestation), else one generated from the layers (apk, dpkg, rpm sqlite, Java archives,
+  npm, Python, Go build info); `--package`, `--format cyclonedx`. MCP `sbom`
+- `kirc scan` reports the known vulnerabilities of those packages from OSV (severity counts, findings with fixed
+  versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI). MCP `scan`
+- `kirc provenance` shows an image's SLSA provenance (v0.2 and v1): builder, source repository and commit, build args,
+  base images and whether their tags still point to the same digest. MCP `provenance`
+- `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
+  against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
+  and shows who signed; `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]` pin the signer. It
+  exits 1 unless verified. MCP `verify`
 - `kirc inspect --uncompressed-size` estimates each layer's unpacked size from a few bytes of it (the gzip ISIZE
   trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
   stay unknown

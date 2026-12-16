@@ -59,13 +59,21 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc version --json` | CLI and library versions | `version`, `kircVersion` |
 | `kirc skill install --agent <id> --json` | Install this skill for coding agents (`--all-detected`, `--scope user\|project`, `--mode symlink\|copy`, `--dry-run`) | `operation`, `scope`, `mode`, `ok`, `detectedAgents[]`, `steps[]` |
 | `kirc skill uninstall --json` / `kirc skill show` | Remove the installed skill / print it | `steps[]` (`path`, `action`, `kind`, `error`) |
+| `kirc diff <a> <b> --json` | Compare two images (`--type metadata,layers,history,files`) | `identical`, `metadata[]`, `layers`, `history`, `files` |
+| `kirc fs ls <image> [glob]` / `kirc fs cat <image> <path>` | List files / print one file (`--layer N\|digest`, symlinks followed); reads layers top-down and stops early | `fs ls --json`: entries with `path`, `mode`, `size`, `linkTarget` |
+| `kirc sbom <image> --json` | Packages: attached SBOM, else generated (`--package`, `--generate`, `--format cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
+| `kirc scan <image> --json` | Known vulnerabilities via OSV (`--cve`, `--severity`, `--fixable`, `--fail-on`) | `counts`, `findings[]`, `scannedPackages`, `unscannedPackages` |
+| `kirc provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
+| `kirc verify <image> --json` | cosign signatures: keyless or `--key`, pin with `--certificate-identity` + `--certificate-oidc-issuer`; exit 1 if not verified | `status`, `verified`, `identityPinned`, `summary`, `signatures[]` |
 | `kirc mcp [--read-only]` | Serve these operations as MCP tools over stdio (see below) | JSON-RPC on stdout, logs on stderr |
 
 ## MCP Server
 
-If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out: `inspect`, `list`, `dive`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `fs_ls`, `fs_cat`, `sbom`, `scan`, `provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
+
+Answer image questions with the cheapest command: metadata and sizes `inspect` (`--uncompressed-size`), files `fs cat`/`fs ls` (users: `inspect` user + `fs cat /etc/passwd`), packages `sbom --package`, vulnerabilities `scan` (`--cve`), build origin `provenance`, signatures `verify`, changes `diff`. `dive` downloads every layer: use it only for wasted space.
 
 ```shell
 # Non-interactive login from env/stdin

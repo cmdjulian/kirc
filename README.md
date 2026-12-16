@@ -53,6 +53,12 @@ kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress 
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core registry.example.com/app:1.0
 kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.example.com/app:1.0
+kirc diff app:1.0 app:1.1                                # what changed: config, layers, history, files (explorer like dive)
+kirc fs cat alpine:3.21 /etc/os-release                  # one file, read top-down; stops downloading once found
+kirc sbom alpine:3.21 --package openssl                  # attached SBOM (BuildKit, referrers, cosign) or generated
+kirc scan alpine:3.21 --fail-on high                     # known vulnerabilities via OSV; --cve CVE-2024-... for one
+kirc provenance ghcr.io/org/app:1.0                      # SLSA provenance: builder, source, base images and if current
+kirc verify ghcr.io/org/app:1.0                          # cosign signatures, keyless (Fulcio/Rekor) or --key
 ```
 
 <details>
@@ -84,6 +90,8 @@ kirc mutate --attach sbom.json --artifact-type application/spdx+json registry.ex
 | **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform indexes |
 | **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
 | **`oras`** | OCI 1.1 referrers and artifact attachment (`kirc mutate --attach`), shown in `kirc inspect` with SBOM/provenance summaries |
+| **`container-diff`** | `kirc diff`: metadata, layers, history and file changes of two images, as an explorer like `dive`, a report or `--json` |
+| **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc sbom` (attached SBOMs, or generated from apk, dpkg, rpm, Java, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV) and `kirc provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
 Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification.
@@ -99,7 +107,7 @@ Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CO
 
 ### Use with AI Agents (MCP)
 
-`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns the same structured result as the `--json` receipt plus a short text summary, and is annotated as read-only or destructive. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
+`kirc mcp` is an [MCP](https://modelcontextprotocol.io) server over stdio. It offers one tool per operation: `inspect`, `list`, `dive`, `diff`, `fs_ls`, `fs_cat`, `sbom`, `scan`, `provenance`, `verify`, `version` (read-only) and `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`. Each tool takes a JSON Schema-described input, returns a compact structured result plus a one-line text summary, and is annotated as read-only or destructive. The tools download as little as possible: `inspect` reads manifests and configs only, `fs_cat` stops at the layer that holds the file, and only `dive` (and `diff` with files) reads every layer, so questions like "which users exist", "which Java version", "is it signed" or "is it affected by CVE-X" take one or two calls. Write tools accept `dryRun`. Failures come back as error results with the structured error (`error`, `message`, `hint`). Long transfers report progress when the client sends a progress token, and a cancelled call stops the transfer.
 
 - **`--read-only`** exposes only the tools that never change anything.
 - **Credentials** come from the Docker config and credential helpers, as for every other command (`kirc login` first). There are no login tools, and tools never take passwords.

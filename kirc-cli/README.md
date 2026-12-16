@@ -94,6 +94,22 @@ kirc inspect alpine:3.21                             # manifest tree, layer wate
 kirc inspect --platform linux/arm64 nginx:1.27       # one platform of a multi-arch index
 kirc ls docker.io/library/alpine --limit 10          # newest SemVer tags with sizes, platforms and layer counts
 kirc ls registry.example.com --wide                  # catalog with tag counts, latest digest, platforms, size, created
+kirc ls nginx --digest sha256:...                    # which version tags point to the same image as latest
+kirc inspect --uncompressed-size nginx:1.27          # unpacked layer sizes, estimated without downloading layers
+kirc diff nginx:1.26 nginx:1.27                      # explorer of config, layer, history and file changes
+kirc fs ls alpine:3.21 '/etc/**/*.conf'              # find files; layers are read top-down and only as far as needed
+kirc fs cat alpine:3.21 /etc/passwd                  # print one file (symlinks followed; --layer N for one layer)
+
+# Supply chain
+kirc sbom alpine:3.21 --package openssl              # attached SBOM, else generated from the layers
+kirc sbom alpine:3.21 --format cyclonedx > sbom.json
+kirc scan alpine:3.21 --severity high --fail-on critical   # known vulnerabilities (OSV)
+kirc scan alpine:3.21 --cve CVE-2024-6119            # is this image affected by one CVE?
+kirc provenance ghcr.io/org/app:1.0                  # SLSA provenance, base images and whether they are current
+kirc verify ghcr.io/org/app:1.0                      # cosign signatures (keyless), shows who signed
+kirc verify ghcr.io/org/app:1.0 \
+  --certificate-identity-regexp '^https://github.com/org/app/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Move images around
 kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21 -j 8
@@ -153,8 +169,14 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | Command | What it does |
 |---|---|
 | `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
-| `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall; `--json` is Skopeo `inspect` compatible |
-| `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--json` / `--plain` / `-1` for scripts |
+| `inspect` | Manifest tree with full digests, OCI labels, attestations/SBOM/provenance summaries, and a layer size waterfall (`--uncompressed-size` estimates unpacked sizes); registries, archives, `oci:` and `docker-daemon:`; `--json` is Skopeo `inspect` compatible |
+| `diff` | Compares two images like container-diff: config, layers (shared, only in A or B), history and files of the final filesystems. An explorer like `dive` on a terminal, a report otherwise, `--json` for tooling; `--type` picks what to compare (only `files` downloads layers) |
+| `fs ls` / `fs cat` | Lists files matching a glob / prints one file of an image (`--layer N\|digest`, symlinks followed). Layers are read from the top and only as far as needed |
+| `ls` | Lists a registry catalog or a repository's tags with sizes, platforms and layer counts; `--tag-regex`, `--digest` (the tags pointing to an image); `--json` / `--plain` / `-1` for scripts |
+| `provenance` | The SLSA provenance of an image (BuildKit attestation, referrer or cosign attestation): builder, source repository and commit, build args, base images and whether their tags still point to the same digest (`--json`) |
+| `sbom` | The packages of an image: an attached SBOM (SPDX or CycloneDX from a BuildKit attestation, referrer or cosign attestation), else generated from apk, dpkg, rpm, Java archives, npm, Python and Go binaries; `--package`, `--format cyclonedx`, `--json` |
+| `scan` | Known vulnerabilities of the image's packages from [OSV](https://osv.dev): severity counts and findings with fixed versions; `--cve` checks one CVE, `--severity`, `--fixable`, `--fail-on` for CI, `--json` |
+| `verify` | Verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers): keyless against Fulcio and Rekor, or `--key`; pin the signer with `--certificate-identity[-regexp]` and `--certificate-oidc-issuer[-regexp]`. Exits 1 unless verified (`--json`) |
 | `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |
 | `sync` | Mirrors all tags of a repository, optionally filtered by tag regex (`--dry-run`, `--json`) |
 | `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
