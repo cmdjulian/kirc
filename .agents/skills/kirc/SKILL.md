@@ -50,7 +50,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc copy <src> <dest> --json` | Copy between any two transports | `source`, `destination`, `action`, `manifests`, `blobs`, `transferredBytes`, `dryRun` |
 | `kirc sync <src> <dest> --json` | Mirror repository tags (`--tag-regex`) | `source`, `destination`, `dryRun`, `tags[]` |
 | `kirc tag <image> <new-tag> --json` | Add tag without re-uploading blobs | `source`, `destination`, `digest`, `dryRun` |
-| `kirc mutate <image> ... --json` | Mutate labels/env/annotations/entrypoint/cmd/layers (new image digest) | `source`, `destination`, `digest`, `platform`, `dryRun` |
+| `kirc mutate <image> ... --json` | Mutate labels/env/annotations/entrypoint/cmd/layers, `--strip-inline-cache` (new image digest) | `source`, `destination`, `digest`, `platform`, `dryRun` |
 | `kirc artifact push <repo[:tag]> <file[:type]>... --json` / `kirc artifact pull <ref> [dir\|-]` / `kirc artifact rm <ref>` | Push files as an artifact (`--subject <image>` attaches it, `--artifact-type`, `--annotation`) / download its files / delete one | `digest`, `subject`, `files[]`, `referrersTag` |
 | `kirc index create <dest> <src...> --json` | Build multi-platform OCI index | `destination`, `sources[]`, `digest`, `manifestsCount`, `dryRun` |
 | `kirc delete <image> --json` | Delete from registry or `docker-daemon:` | `target`, `transport`, `deleted`, `dryRun` |
@@ -65,6 +65,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc analyze files <image> [dir or glob] --json` / `kirc analyze file <image> <path>` | List files, a directory as a tree (`--depth N`, `--layer N\|digest`, `--sort name\|size`, `--limit N`, 0 = all) / print one file (symlinks followed, `--json` for mode, size, layer); reads layers top-down and stops early | entries with `path`, `mode`, `uid`, `gid`, `size`, `linkTarget`, `layer` |
 | `kirc artifact list <image> --json` | What is attached: BuildKit attestations, referrers, cosign tags, inline cache (manifests only) | `entries[]` with `kind`, `type`, `origin`, `reference`, `digest`, `size` |
 | `kirc artifact show <ref> --json` / `kirc artifact cat <ref> [file]` | One artifact: kind, files, config, annotations, subject / print one file (title, position or digest prefix) | `kind`, `artifactType`, `files[]`, `config`, `annotations` |
+| `kirc artifact cache <ref> --json` | A BuildKit registry cache or an image's inline cache: records, layers, size | `kind`, `records`, `layers[]`, `size`, `configBytes` |
 | `kirc artifact sbom <image> [name] --json` | The SBOM attached to the image (BuildKit, referrer, cosign); exit 1 if none (`--format table\|plain\|cyclonedx`) | `source`, `os`, `packageCount`, `packages[]` |
 | `kirc scan <image> --json` | Known vulnerabilities via OSV (`--cve`, `--severity`, `--fixable`, `--fail-on`) | `counts`, `findings[]`, `scannedPackages`, `unscannedPackages` |
 | `kirc artifact provenance <image> --json` | SLSA provenance and whether base images are current | `builderId`, `sourceRepository`, `sourceCommit`, `materials[]` |
@@ -73,7 +74,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 
 ## MCP Server
 
-If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`, `artifact_push`, `artifact_rm` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
+If kirc is connected as an MCP server (`kirc mcp`), prefer its tools over shelling out (never `crane export | tar` to read a file): `inspect`, `list`, `dive`, `diff`, `analyze_packages`, `analyze_files`, `analyze_file`, `artifact_list`, `artifact_show`, `artifact_cat`, `artifact_cache`, `artifact_sbom`, `scan`, `artifact_provenance`, `verify`, `version` are read-only; `copy`, `sync`, `tag`, `delete`, `mutate`, `index_create`, `artifact_push`, `artifact_rm` change registries or files and accept `dryRun`. Results carry the same fields as the `--json` receipts above; failures are error results with `error`, `message`, `hint`. Credentials come from the Docker config (run `kirc login` in a shell; there is no login tool). Archives cannot use stdin/stdout (`-`) through MCP. Setup: `claude mcp add kirc -- kirc mcp`, or `{"mcpServers": {"kirc": {"command": "kirc", "args": ["mcp"]}}}`.
 
 ## Common Agent Recipes
 

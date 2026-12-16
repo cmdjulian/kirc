@@ -122,6 +122,20 @@ class ArtifactToolsTest {
     }
 
     @Test
+    fun `artifact_cache reads the registry cache and the inline cache`() {
+        artifactRegistry { registry, _ ->
+            client { client ->
+                val registryCache = client.ok("artifact_cache", args { put("reference", "${registry.authority}/app:buildcache") })
+                registryCache.structured.str("kind") shouldBe "registry"
+                registryCache.text shouldContain "BuildKit registry cache"
+                val inline = client.ok("artifact_cache", args { put("reference", "${registry.authority}/app:1") })
+                inline.structured.str("kind") shouldBe "inline"
+                client.callTool("artifact_cache", args { put("reference", "${registry.authority}/charts:1.0.0") }).isError.shouldBeTrue()
+            }
+        }
+    }
+
+    @Test
     fun `artifact_push attaches a file to an image and artifact_rm removes it`(@TempDir dir: Path) {
         artifactRegistry { registry, image ->
             val file = Files.writeString(dir.resolve("notes.txt"), "hello")

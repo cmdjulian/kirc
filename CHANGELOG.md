@@ -65,11 +65,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   artifact (`--artifact-type`, `--config`, `--annotation`; `--subject IMAGE [--platform]` attaches it as an OCI 1.1
   referrer and keeps the `sha256-<digest>` tag of registries without the referrers API up to date) and
   `artifact rm REFERENCE` deletes one and its referrers tag entry (images and BuildKit attestations are refused).
-  `artifact sbom IMAGE [NAME]` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit
+  `artifact cache REFERENCE` shows a BuildKit cache, a registry cache (`--cache-to type=registry`, as an index or a
+  manifest) or the inline cache in an image's config (`--cache-to type=inline`): records, layers with size and creation
+  time, total size and the bytes an inline cache adds to the config. `artifact sbom IMAGE [NAME]` shows the SBOM attached to an image (SPDX or CycloneDX, from a BuildKit
   attestation, an OCI referrer or a verified cosign attestation; `--format table|plain|cyclonedx`) and fails with a
   pointer to `kirc analyze packages` without one; `artifact provenance IMAGE` shows the SLSA provenance (v0.2 and v1):
   builder, source repository and commit, build args, base images and whether their tags still point to the same
-  digest. MCP `artifact_list`, `artifact_show`, `artifact_cat` (text or base64, capped by `maxBytes`), `artifact_sbom`,
+  digest. MCP `artifact_list`, `artifact_show`, `artifact_cat` (text or base64, capped by `maxBytes`), `artifact_cache`,
+  `artifact_sbom`,
   `artifact_provenance`, and the write tools `artifact_push` and `artifact_rm`
 - `kirc verify` verifies cosign signatures and attestations (tag scheme and Sigstore bundles as referrers), keyless
   against Fulcio and Rekor (SET, inclusion proof, RFC 3161 timestamps; embedded Sigstore trusted root) or with `--key`,
@@ -82,6 +85,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
   stay unknown
 - `kirc inspect` reads OCI layouts (`oci:`) and the Docker daemon (`docker-daemon:`), not only registries and archives
+- `kirc mutate --strip-inline-cache` removes the BuildKit inline cache from an image's config (MCP `mutate`
+  `stripInlineCache`)
 - `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
   names the version tags of `latest`
 
@@ -147,6 +152,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc mutate` keeps the config fields it does not change: it used to rewrite the config through its model and drop
+  every field the model does not know, such as BuildKit's build info and inline cache or vendor extensions
 - Images whose index entry names the config media type as `artifactType` (Chainguard's `cgr.dev` images) resolve as
   images; they used to be skipped as artifacts ("available: none")
 - `kirc dive` reports layer sizes uncompressed, like dive (the files each layer adds), and the compressed blob sizes

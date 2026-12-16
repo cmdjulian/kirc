@@ -10,6 +10,8 @@ import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
+import de.cmdjulian.kirc.cli.service.ArtifactCacheRequest
 import de.cmdjulian.kirc.cli.service.ArtifactCatRequest
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListRequest
@@ -26,13 +28,14 @@ import de.cmdjulian.kirc.cli.service.catArtifact
 import de.cmdjulian.kirc.cli.service.listArtifacts
 import de.cmdjulian.kirc.cli.service.pullArtifact
 import de.cmdjulian.kirc.cli.service.pushArtifact
+import de.cmdjulian.kirc.cli.service.readCache
 import de.cmdjulian.kirc.cli.service.removeArtifact
 import de.cmdjulian.kirc.cli.service.showArtifact
 
 /**
  * `kirc artifact`: everything that is not an image. Generic commands work on any artifact (`list` what is attached to
- * an image, `show` one, `cat` a file of it, `pull`, `push` and `rm` one); `sbom` and `provenance` interpret
- * attestations.
+ * an image, `show` one, `cat` a file of it, `pull`, `push` and `rm` one); `sbom`, `provenance` and `cache`
+ * interpret attestations and BuildKit caches.
  */
 internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
     init {
@@ -45,6 +48,7 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
             ArtifactRmCommand(),
             SbomCommand(),
             ProvenanceCommand(),
+            ArtifactCacheCommand(),
         )
     }
 
@@ -63,6 +67,7 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
           kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
           kirc artifact sbom nginx:1.27                       The attached SBOM
           kirc artifact provenance nginx:1.27                 How the image was built
+          kirc artifact cache ghcr.io/org/app:buildcache      A BuildKit cache (registry or inline)
         ```
     """.trimIndent()
 
@@ -210,6 +215,33 @@ private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
             jsonOutput || globalConfig().json -> println(CliJson.encodeToString(ArtifactRmOutput.serializer(), output))
             output.dryRun -> println("DRY-RUN: would delete ${output.kind} ${output.digest}")
             else -> println("deleted ${output.kind} ${output.digest}")
+        }
+    }
+}
+
+/** `kirc artifact cache REFERENCE`: a BuildKit registry cache, or the inline cache in an image's config. */
+private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("artifact cache")
+    private val jsonOutput: Boolean by option("--json", help = "Output the cache as JSON").flag()
+    private val reference: String by argument(
+        "REFERENCE",
+        help = "A registry cache (--cache-to type=registry) or an image with an inline cache",
+    )
+
+    override fun help(context: Context): String = "Show a BuildKit cache: records, layers and size."
+
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+
+    override suspend fun run() {
+        val _ = platform.selectedPlatform()
+        val request = ArtifactCacheRequest(reference, platform.platforms.singleOrNull(), registryAccess(auth, tls))
+        val output = usageErrors { readCache(request) }
+        if (jsonOutput || globalConfig().json) {
+            println(CliJson.encodeToString(ArtifactCacheOutput.serializer(), output))
+        } else {
+            print(renderArtifactCache(output))
         }
     }
 }

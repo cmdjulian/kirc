@@ -461,7 +461,8 @@ internal class KircTools(
             description = """
                 Changes an image in a registry and pushes the result to 'tag' (default: overwrites the image's own
                 tag): sets labels, env vars (KEY=VALUE each), manifest annotations, entrypoint and cmd, and appends
-                local tar/tar.gz files as layers. For a multi-platform tag only the selected platform is replaced.
+                local tar/tar.gz files as layers; stripInlineCache removes the BuildKit inline cache. Other config
+                fields stay as they are. For a multi-platform tag only the selected platform is replaced.
                 Returns the new digest. To attach a file to an image use artifact_push with 'subject'.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
@@ -474,6 +475,7 @@ internal class KircTools(
                 strings("entrypoint", "New entrypoint, one array element per argument")
                 strings("cmd", "New cmd, one array element per argument")
                 strings("appendLayers", "Local tar or tar.gz files to append as layers")
+                boolean("stripInlineCache", "Remove the BuildKit inline cache from the config (see artifact_cache)")
                 boolean("dryRun", "Only validate the request")
                 registryOptions()
             },
@@ -491,6 +493,7 @@ internal class KircTools(
             entrypoint = args.strings("entrypoint").takeIf { it.isNotEmpty() },
             cmd = args.strings("cmd").takeIf { it.isNotEmpty() },
             appendLayers = args.strings("appendLayers").map(Path::of),
+            stripInlineCache = args.boolean("stripInlineCache"),
             auth = args.auth(),
             insecure = args.boolean("insecure"),
             dryRun = args.boolean("dryRun"),

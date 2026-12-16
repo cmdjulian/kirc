@@ -141,6 +141,9 @@ internal suspend fun openArtifact(reference: String, access: RegistryAccess): Op
             val bytes = content.source.manifest(root)
             if (MediaTypes.isIndex(root.mediaType)) {
                 val entries = ImageIndex.parse(bytes).manifests
+                if (entries.any { it.mediaType == BUILDKIT_CACHE_CONFIG }) {
+                    throw OperationFailedException("$reference is a BuildKit cache index\nhint: kirc artifact cache $reference")
+                }
                 if (entries.any { it.annotations[REFERENCE_TYPE_ANNOTATION] == null && it.platform?.os != "unknown" }) {
                     throw OperationFailedException("$reference is an image, not an artifact\nhint: kirc inspect $reference")
                 }

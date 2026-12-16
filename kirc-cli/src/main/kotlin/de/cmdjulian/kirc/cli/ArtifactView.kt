@@ -6,6 +6,7 @@ import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.magenta
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
+import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
 
@@ -95,6 +96,45 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
     }
     return view.text()
 }
+
+/** The rich view of `artifact cache`: which BuildKit cache it is, its records and layers. */
+internal fun renderArtifactCache(output: ArtifactCacheOutput, view: ReportView = ReportView()): String {
+    view.section("Cache")
+    val image = output.platform?.let { " ${gray("($it)")}" }.orEmpty()
+    view.keyValues(
+        listOf(
+            "Reference" to "${bold(clean(output.reference))}$image",
+            "Digest" to gray(output.digest),
+            "Kind" to yellow(if (output.kind == "inline") "BuildKit inline cache · in the image config" else "BuildKit registry cache"),
+            "Records" to "${output.records} build steps",
+            "Layers" to "${output.layers.size} · ${ProgressRenderer.formatBytes(output.size)}" +
+                output.configBytes?.let { gray(" · adds ${ProgressRenderer.formatBytes(it)} to the config") }.orEmpty(),
+        ),
+    )
+    if (output.layers.isNotEmpty()) {
+        view.section("Layers (${output.layers.size})")
+        view.table(
+            listOf(
+                TableColumn("#", whole = true, style = { gray(it) }),
+                TableColumn("Digest", style = { gray(it) }),
+                TableColumn("Size", whole = true),
+                TableColumn("Created", whole = true, secondary = true),
+            ),
+            output.layers.map { layer ->
+                listOf(
+                    "${layer.index + 1}",
+                    layer.digest.substringAfter(':').take(SHORT_DIGEST),
+                    layer.size?.let(ProgressRenderer::formatBytes) ?: if (layer.inImage == false) "not in image" else "–",
+                    layer.createdAt?.let { clean(it.substringBefore('.').replace('T', ' ')) } ?: "–",
+                )
+            },
+        )
+    }
+    if (output.kind == "inline") view.line(gray("kirc mutate --strip-inline-cache IMAGE removes it"))
+    return view.text()
+}
+
+private const val SHORT_DIGEST = 12
 
 private val FIELD_COLUMNS = listOf(TableColumn("Field", style = { gray(it) }), TableColumn("Value"))
 

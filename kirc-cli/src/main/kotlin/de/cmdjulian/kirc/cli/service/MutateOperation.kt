@@ -16,7 +16,11 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
-import de.cmdjulian.kirc.model.RootFs
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
@@ -26,7 +30,8 @@ import java.util.zip.GZIPOutputStream
 
 /**
  * Mutates [image] and pushes the result to [tag] (default: [image] itself): sets [labels], [env] (`KEY=VALUE` each),
- * manifest [annotations], [entrypoint] and [cmd], and appends the tar or tar.gz [appendLayers].
+ * manifest [annotations], [entrypoint] and [cmd], appends the tar or tar.gz [appendLayers] and, with
+ * [stripInlineCache], removes the BuildKit inline cache from the config. Other config fields stay as they are.
  * [platform] selects the platform image of a multi-platform tag. Credentials as for [IndexCreateRequest].
  */
 internal data class MutateRequest(
@@ -39,6 +44,7 @@ internal data class MutateRequest(
     val entrypoint: List<String>? = null,
     val cmd: List<String>? = null,
     val appendLayers: List<Path> = emptyList(),
+    val stripInlineCache: Boolean = false,
     val auth: AuthSettings = AuthSettings(),
     val srcAuth: AuthSettings = AuthSettings(),
     val destAuth: AuthSettings = AuthSettings(),
@@ -101,12 +107,6 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
             val oldConfig = resolved.config.parsed
             val oldContainer = oldConfig.config ?: ContainerConfig()
-            val newContainer = oldContainer.copy(
-                labels = oldContainer.labels + parsedLabels,
-                env = mergeEnv(oldContainer.env, request.env),
-                entrypoint = request.entrypoint ?: oldContainer.entrypoint,
-                cmd = request.cmd ?: oldContainer.cmd,
-            )
 
             val manifest = resolved.manifest.parsed as ImageManifest
             val diffIds = oldConfig.rootfs.diffIds.toMutableList()
@@ -123,8 +123,15 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 }
             }
 
-            val newConfig = oldConfig.copy(config = newContainer, rootfs = RootFs(oldConfig.rootfs.type, diffIds))
-            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig.encode()))
+            val edit = ConfigEdit(
+                labels = (oldContainer.labels + parsedLabels).takeIf { parsedLabels.isNotEmpty() },
+                env = mergeEnv(oldContainer.env, request.env).takeIf { request.env.isNotEmpty() },
+                entrypoint = request.entrypoint,
+                cmd = request.cmd,
+                diffIds = diffIds.takeIf { request.appendLayers.isNotEmpty() },
+                stripInlineCache = request.stripInlineCache,
+            )
+            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(edit.apply(resolved.config.text())))
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
                 layers = layers,
@@ -216,6 +223,48 @@ private fun checkDirectEntry(index: ImageIndex, manifest: Digest) {
             "cannot mutate $manifest: it is not a direct entry of the image index (nested indexes are not supported)",
         )
     }
+}
+
+/**
+ * The changes `mutate` makes to an image config: each non-null field replaces its value, [stripInlineCache] removes
+ * the BuildKit inline cache. [apply] edits the config JSON in place, so fields the model does not know (BuildKit's
+ * build info, vendor extensions) and the key order are kept.
+ */
+internal class ConfigEdit(
+    private val labels: Map<String, String>? = null,
+    private val env: List<String>? = null,
+    private val entrypoint: List<String>? = null,
+    private val cmd: List<String>? = null,
+    private val diffIds: List<Digest>? = null,
+    private val stripInlineCache: Boolean = false,
+) {
+    /** [config] (the JSON of an image config) with the changes applied, as bytes. */
+    fun apply(config: String): ByteArray {
+        val root = (Json.parseToJsonElement(config) as? JsonObject)?.toMutableMap()
+            ?: throw OperationFailedException("the image config is not a JSON object")
+        val containerKey = root.keyIgnoringCase("config")
+        val container = (root[containerKey] as? JsonObject)?.toMutableMap() ?: LinkedHashMap()
+        labels?.let { container[container.keyIgnoringCase("Labels")] = JsonObject(it.mapValues { (_, v) -> JsonPrimitive(v) }) }
+        env?.let { container[container.keyIgnoringCase("Env")] = strings(it) }
+        entrypoint?.let { container[container.keyIgnoringCase("Entrypoint")] = strings(it) }
+        cmd?.let { container[container.keyIgnoringCase("Cmd")] = strings(it) }
+        if (listOf(labels, env, entrypoint, cmd).any { it != null }) root[containerKey] = JsonObject(container)
+        diffIds?.let { ids ->
+            val rootfsKey = root.keyIgnoringCase("rootfs")
+            val rootfs: MutableMap<String, JsonElement> =
+                (root[rootfsKey] as? JsonObject)?.toMutableMap() ?: mutableMapOf("type" to JsonPrimitive("layers"))
+            rootfs[rootfs.keyIgnoringCase("diff_ids")] = strings(ids.map { it.toString() })
+            root[rootfsKey] = JsonObject(rootfs)
+        }
+        if (stripInlineCache) root.remove(INLINE_CACHE_KEY)
+        return JsonObject(root).toString().encodeToByteArray()
+    }
+
+    private fun strings(values: List<String>) = JsonArray(values.map(::JsonPrimitive))
+
+    /** The key of this object equal to [name], ignoring case (as Go's `encoding/json` reads it), else [name]. */
+    private fun Map<String, JsonElement>.keyIgnoringCase(name: String): String =
+        if (name in this) name else keys.firstOrNull { it.equals(name, ignoreCase = true) } ?: name
 }
 
 private fun parseKeyValues(items: List<String>): Map<String, String> = items.associate { item ->

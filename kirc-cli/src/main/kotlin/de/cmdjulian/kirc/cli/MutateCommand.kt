@@ -31,6 +31,10 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
         mustExist = true,
         canBeDir = false,
     ).multiple()
+    private val stripInlineCache: Boolean by option(
+        "--strip-inline-cache",
+        help = "Remove the BuildKit inline cache (--cache-to type=inline) from the config",
+    ).flag()
     private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE)")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
@@ -50,6 +54,7 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             entrypoint = entrypoint?.split(','),
             cmd = cmd?.split(','),
             appendLayers = appendLayers,
+            stripInlineCache = stripInlineCache,
             auth = auth.settings(),
             srcAuth = srcAuth.settings(),
             destAuth = destAuth.settings(),

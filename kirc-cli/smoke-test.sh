@@ -496,6 +496,41 @@ expect '"deleted": true' "$work/rm.json"
 expect_code 1 "$kirc" artifact show "$R3/smoke/bundle:1"
 expect_code 1 "$kirc" artifact rm "$R3/smoke/sc:1"
 
+step "artifact cache (inline and registry BuildKit cache) and mutate --strip-inline-cache"
+cached="$work/cached"
+mkdir -p "$cached/blobs/sha256"
+cp "$sc"/blobs/sha256/* "$cached/blobs/sha256/"
+sc_first_layer=$(printf '%s' "$sc_layers" | grep -o 'sha256:[0-9a-f]*' | head -n 1)
+printf '{"layers":[{"blob":"%s","parent":-1}],"records":[{"digest":"sha256:%s","results":[{"layer":0,"createdAt":"2026-12-01T10:00:00Z"}]}]}' \
+  "$sc_first_layer" "$(printf 'step' | sha256sum | cut -d' ' -f1)" > "$work/cache-config.json"
+sed 's/}$/,"moby.buildkit.cache.v0":"'"$(base64 -w0 < "$work/cache-config.json")"'"}/' "$work/sc-config.json" > "$work/cached-config.json"
+cp "$work/cached-config.json" "$cached/blobs/sha256/$(sha "$work/cached-config.json")"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[%s]}' \
+  "$(sha "$work/cached-config.json")" "$(stat -c %s "$work/cached-config.json")" "$sc_layers" > "$work/cached-manifest.json"
+cp "$work/cached-manifest.json" "$cached/blobs/sha256/$(sha "$work/cached-manifest.json")"
+cp "$sc/oci-layout" "$cached/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d}]}' \
+  "$(sha "$work/cached-manifest.json")" "$(stat -c %s "$work/cached-manifest.json")" > "$cached/index.json"
+"$kirc" artifact cache "oci:$cached" > "$work/cache-inline.txt"
+expect "BuildKit inline cache" "$work/cache-inline.txt"
+expect "1 build steps" "$work/cache-inline.txt"
+"$kirc" copy -q "oci:$cached" "$R3/smoke/cached:1"
+"$kirc" artifact cache --json "$R3/smoke/cached:1" > "$work/cache-inline.json"
+expect '"kind": "inline"' "$work/cache-inline.json"
+expect '"inImage": true' "$work/cache-inline.json"
+"$kirc" artifact list "$R3/smoke/cached:1" > "$work/cached-list.txt"
+expect "BuildKit inline cache" "$work/cached-list.txt"
+"$kirc" mutate --strip-inline-cache "$R3/smoke/cached:1" > /dev/null
+expect_code 1 "$kirc" artifact cache "$R3/smoke/cached:1"
+"$kirc" inspect --config "$R3/smoke/cached:1" > "$work/cached-stripped.json"
+grep -q 'moby.buildkit.cache.v0' "$work/cached-stripped.json" && fail "mutate --strip-inline-cache left the inline cache"
+expect '"User":"app"' "$work/cached-stripped.json"
+"$kirc" artifact push --config "$work/cache-config.json:application/vnd.buildkit.cacheconfig.v0" \
+  "$R3/smoke/cached:buildcache" "$work/sc1.tar.gz:application/vnd.oci.image.layer.v1.tar+gzip" > /dev/null
+"$kirc" artifact cache "$R3/smoke/cached:buildcache" > "$work/cache-registry.txt"
+expect "BuildKit registry cache" "$work/cache-registry.txt"
+expect "2026-12-01 10:00:00" "$work/cache-registry.txt"
+
 step "verify (unsigned registry image, local images refused)"
 expect_code 1 "$kirc" verify "$R3/smoke/sc:1"
 "$kirc" verify "$R3/smoke/sc:1" > "$work/verify.txt" || true
@@ -614,7 +649,8 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"artifact_sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"artifact_sbom","arguments":{"image":"oci:'"$sc"'"}}' \
-  '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}')"
+  '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -643,11 +679,12 @@ grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbo
 grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
 grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
 grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
+grep '"id":16[,}]' "$work/mcp.jsonl" | grep -q '"kind":"registry"' || fail "kirc mcp artifact_cache did not read the registry cache"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
 expect '"name":"diff"' "$work/mcp-ro.jsonl"
-for tool in analyze_packages analyze_files analyze_file artifact_list artifact_show artifact_cat artifact_sbom scan artifact_provenance verify; do
+for tool in analyze_packages analyze_files analyze_file artifact_list artifact_show artifact_cat artifact_cache artifact_sbom scan artifact_provenance verify; do
   expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
 done
 grep -q '"name":"fs_ls"' "$work/mcp-ro.jsonl" && fail "kirc mcp still exposes fs_ls"

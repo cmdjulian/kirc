@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
+import de.cmdjulian.kirc.cli.service.ArtifactCacheRequest
 import de.cmdjulian.kirc.cli.service.ArtifactCatRequest
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListRequest
@@ -13,6 +15,7 @@ import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
 import de.cmdjulian.kirc.cli.service.listArtifacts
 import de.cmdjulian.kirc.cli.service.pushArtifact
 import de.cmdjulian.kirc.cli.service.readArtifactFile
+import de.cmdjulian.kirc.cli.service.readCache
 import de.cmdjulian.kirc.cli.service.removeArtifact
 import de.cmdjulian.kirc.cli.service.showArtifact
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
@@ -26,11 +29,11 @@ private const val DEFAULT_ARTIFACT_CAT_BYTES = 64 * 1024
 private const val REFERENCE_DESCRIPTION = "The artifact: a tag or repo@digest, e.g. a reference from artifact_list"
 
 /**
- * The tools of the `artifact` group that work on any artifact: list what is attached, show one, read a file
- * (read-only), push one and remove one.
+ * The tools of the `artifact` group that work on any artifact: list what is attached, show one, read a file,
+ * read a BuildKit cache (read-only), push one and remove one.
  */
 internal fun artifactTools(): List<KircTool> =
-    listOf(artifactListTool(), artifactShowTool(), artifactCatTool(), artifactPushTool(), artifactRmTool())
+    listOf(artifactListTool(), artifactShowTool(), artifactCatTool(), artifactCacheTool(), artifactPushTool(), artifactRmTool())
 
 private fun artifactListTool() = KircTool(
     Tool(
@@ -118,6 +121,32 @@ private fun artifactCatTool() = KircTool(
     }
     val truncated = if (content.truncated) ", truncated to ${content.bytes.size}" else ""
     ToolOutcome("${content.file.name}: ${content.file.size} bytes ($encoding$truncated)", structured)
+}
+
+private fun artifactCacheTool() = KircTool(
+    Tool(
+        name = "artifact_cache",
+        title = "Show a BuildKit cache",
+        description = """
+            A BuildKit cache: a registry cache (--cache-to type=registry, e.g. app:buildcache) or the inline cache in
+            an image's config (--cache-to type=inline). Returns its records (build steps), layers with size and
+            creation time, the total size and, inline, the bytes it adds to the config; mutate with stripInlineCache
+            removes an inline cache. Reads the cache config only.
+        """.trimIndent().replace('\n', ' '),
+        inputSchema = toolSchema {
+            string("reference", "A registry cache reference, or an image (registry, archive, oci:<dir>, docker-daemon:)", required = true)
+            string("platform", "os/arch[/variant] of a multi-platform image (default: this machine's)")
+            registryOptions()
+        },
+        annotations = readOnlyAnnotations("Show a BuildKit cache"),
+    ),
+    readOnly = true,
+) { args, _ ->
+    val output = readCache(ArtifactCacheRequest(args.requiredString("reference"), args.string("platform"), args.access()))
+    ToolOutcome(
+        "${output.reference}: BuildKit ${output.kind} cache, ${output.records} records, ${output.layers.size} layers, ${output.size} bytes",
+        encode(ArtifactCacheOutput.serializer(), output),
+    )
 }
 
 private fun artifactPushTool() = KircTool(
