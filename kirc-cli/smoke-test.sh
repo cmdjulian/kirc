@@ -144,6 +144,18 @@ expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
 
+step "diff (plain, --json, registry & oci layout)"
+"$kirc" diff --quiet "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff.txt"
+expect "-----Metadata-----" "$work/diff.txt"
+expect "labels.org.example" "$work/diff.txt"
+expect "env.FOO" "$work/diff.txt"
+expect "Shared layers: 1" "$work/diff.txt"
+"$kirc" diff --json --type metadata,files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
+expect '"identical": false' "$work/diff.json"
+expect '"files": {' "$work/diff.json"
+"$kirc" diff --json "$R2/smoke/app:1" "oci:$work/pulled" > "$work/diff-same.json"
+expect '"identical": true' "$work/diff-same.json"
+
 step "inspect (table, --json, --raw, --config)"
 if command -v script > /dev/null; then
   script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
@@ -344,7 +356,8 @@ mcp_session() {
 mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
-  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}')"
+  '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
+  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -356,10 +369,12 @@ grep '"id":4[,}]' "$work/mcp.jsonl" | grep -q '"action":"pulled"' || fail "kirc 
 [ -f "$work/mcp-layout/index.json" ] || fail "kirc mcp copy wrote no OCI layout"
 grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp inspect of a missing tag did not fail"
 grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
+grep '"id":6[,}]' "$work/mcp.jsonl" | grep -q '"field":"env.FOO"' || fail "kirc mcp diff did not report the env change"
 grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
+expect '"name":"diff"' "$work/mcp-ro.jsonl"
 for destructive in copy sync tag delete mutate index_create; do
   grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
 done

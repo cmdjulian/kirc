@@ -592,6 +592,7 @@ private fun renderDiffFilesPane(state: DiffTuiState, width: Int, height: Int, la
 }
 
 private const val MODE_COLUMN_WIDTH = 72
+private const val UNIX_MODE_WIDTH = 10
 
 private fun diffFileRow(row: DiffTreeRow, width: Int, showMode: Boolean, selected: Boolean, terminal: Terminal): String {
     val node = row.node
@@ -599,7 +600,7 @@ private fun diffFileRow(row: DiffTreeRow, width: Int, showMode: Boolean, selecte
     val marker = changeMarker(node)
     val size = ProgressRenderer.formatBytes(if (node.inB) node.sizeB else node.sizeA).padStart(9)
     val delta = (if (node.delta == 0L) "" else signedBytes(node.delta)).padStart(10)
-    val mode = if (showMode) (entry?.let { formatUnixMode(it.mode, it.isDir, it.isSymlink) } ?: "d---------") + " " else ""
+    val mode = if (showMode) (entry?.let { formatUnixMode(it.mode, it.isDir, it.isSymlink) } ?: " ".repeat(UNIX_MODE_WIDTH)) + " " else ""
     val meta = "$marker $mode$size $delta  "
     val glyph = when {
         !node.isDir || node.children.isEmpty() -> ""

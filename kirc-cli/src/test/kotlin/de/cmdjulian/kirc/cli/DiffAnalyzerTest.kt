@@ -44,7 +44,13 @@ class DiffAnalyzerTest {
         files.mtimeOnly shouldBe 1
         val byPath = files.entries.associateBy { it.path }
         byPath.keys shouldContainExactlyInAnyOrder listOf(
-            "/app/data/", "/app/new.txt", "/app/old.txt", "/etc/passwd", "/usr/bin/link", "/usr/bin/tool", "/usr/share/doc/",
+            "/app/data/",
+            "/app/new.txt",
+            "/app/old.txt",
+            "/etc/passwd",
+            "/usr/bin/link",
+            "/usr/bin/tool",
+            "/usr/share/doc/",
         )
         byPath.getValue("/app/data/").let {
             it.change shouldBe FileChange.ADDED
@@ -186,7 +192,8 @@ class DiffAnalyzerTest {
         layers.shared shouldBe 1
         layers.onlyA shouldBe 1
         layers.onlyB shouldBe 2
-        layers.rows.map { it.presence } shouldContainExactly listOf(LayerPresence.SHARED, LayerPresence.ONLY_A, LayerPresence.ONLY_B, LayerPresence.ONLY_B)
+        layers.rows.map { it.presence } shouldContainExactly
+            listOf(LayerPresence.SHARED, LayerPresence.ONLY_A, LayerPresence.ONLY_B, LayerPresence.ONLY_B)
         layers.rows[0].indexA shouldBe 1
         layers.rows[0].indexB shouldBe 1
         layers.rows[1].command shouldBe "COPY app"

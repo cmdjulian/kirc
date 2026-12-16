@@ -58,9 +58,9 @@ class McpServerTest {
 
             val tools = client.toolsByName()
             tools.keys shouldContainExactlyInAnyOrder listOf(
-                "version", "inspect", "list", "dive", "copy", "sync", "tag", "delete", "mutate", "index_create",
+                "version", "inspect", "list", "dive", "diff", "copy", "sync", "tag", "delete", "mutate", "index_create",
             )
-            for (name in listOf("version", "inspect", "list", "dive")) {
+            for (name in listOf("version", "inspect", "list", "dive", "diff")) {
                 withClue(name) { obj(tools.getValue(name)["annotations"]).str("readOnlyHint") shouldBe "true" }
             }
             for (name in listOf("copy", "sync", "tag", "delete", "mutate", "index_create")) {
@@ -80,7 +80,7 @@ class McpServerTest {
     @Test
     fun `--read-only lists only the tools that change nothing`() {
         client(readOnly = true).use { client ->
-            client.toolsByName().keys shouldContainExactlyInAnyOrder listOf("version", "inspect", "list", "dive")
+            client.toolsByName().keys shouldContainExactlyInAnyOrder listOf("version", "inspect", "list", "dive", "diff")
             val result = client.callTool("delete", args { put("target", "localhost:1/app:1") })
             result.isError.shouldBeTrue()
         }
