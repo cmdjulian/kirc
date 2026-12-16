@@ -12,6 +12,7 @@ import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
+import de.cmdjulian.kirc.model.isArtifactType
 import de.cmdjulian.kirc.model.Platform
 import de.cmdjulian.kirc.platformNotFound
 import java.util.concurrent.ConcurrentHashMap
@@ -61,7 +62,7 @@ internal class Resolver(private val reader: ContentReader) {
             when {
                 isAttestation(entry) -> attestations?.add(entry)
 
-                entry.artifactType != null -> Unit
+                isArtifactType(entry.artifactType) -> Unit
 
                 MediaTypes.isIndex(entry.mediaType) -> collect(manifest(entry), depth + 1, into, attestations)
 

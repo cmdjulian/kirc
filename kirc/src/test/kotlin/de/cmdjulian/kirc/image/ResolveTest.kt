@@ -96,6 +96,23 @@ class ResolveTest {
     }
 
     @Test
+    fun `an image whose artifact type is its config type is an image, like Chainguard's`() {
+        val amd = ImageBuilder.image(amd64)
+        val arm = ImageBuilder.image(arm64)
+        val sbom = ImageBuilder.image(arm64)
+        val entries = listOf(
+            TestImage(amd.root.copy(artifactType = MediaTypes.OCI_CONFIG), amd.manifests, amd.blobs),
+            TestImage(arm.root.copy(artifactType = MediaTypes.DOCKER_CONFIG), arm.manifests, arm.blobs),
+            // a real artifact stays skipped
+            TestImage(sbom.root.copy(artifactType = "application/spdx+json"), sbom.manifests, sbom.blobs),
+        )
+        registry.put("chainguard", ImageBuilder.index(entries))
+
+        images.resolveAll(registry.reference("chainguard")).map { it.platform }.shouldContainExactly(amd64, arm64)
+        images.resolve(registry.reference("chainguard"), amd64).manifestDigest shouldBe amd.digest
+    }
+
+    @Test
     fun `attestations are skipped by either marker alone and by their config`() {
         val amd = ImageBuilder.image(amd64)
         val arm = ImageBuilder.image(arm64)
