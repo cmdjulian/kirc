@@ -1,0 +1,1 @@
+{"critical":{"identity":{"docker-reference":"ghcr.io/github/github-mcp-server"},"image":{"docker-manifest-digest":"sha256:f8ee4dedc7d5c8cb32854ab91cc92a31c55a8a5510708cf8742e9f9427588ca6"},"type":"cosign container image signature"},"optional":null}

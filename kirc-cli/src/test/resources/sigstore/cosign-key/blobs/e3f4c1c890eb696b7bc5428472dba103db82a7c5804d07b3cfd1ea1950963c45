@@ -1,0 +1,1 @@
+{"critical":{"identity":{"docker-reference":"localhost:5077/demo"},"image":{"docker-manifest-digest":"sha256:61f512761cd07bf508307609981979bfa7888e3b767166a9f6f5e7f1e609b3e0"},"type":"cosign container image signature"},"optional":null}
