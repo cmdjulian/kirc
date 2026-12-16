@@ -171,7 +171,7 @@ private class RegistryInspection(
         val repository = reference.repositoryRef
         return InspectResult.View(
             view.withUncompressedSizes(manifest.layers) { layer, offset, length ->
-                client.blocking.blobRange(repository, layer.digest, offset, length.toLong()).use { it.readNBytes(length) }
+                client.blocking.blobRange(repository, layer, offset, length.toLong()).use { it.readNBytes(length) }
             },
         )
     }

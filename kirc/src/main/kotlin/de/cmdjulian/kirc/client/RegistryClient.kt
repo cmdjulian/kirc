@@ -79,7 +79,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     private val pager: ListPager
     private val blobPusher = BlobPusher(this, builder.chunkSize)
     private val referrersLister: ReferrersLister
-    private val cache: CacheReads? = builder.blobCache?.let(::CacheReads)
+    private val cache: CacheReads? = builder.blobCache?.let { CacheReads(it, closed::get) }
 
     init {
         val transport = builder.transport
@@ -336,10 +336,24 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * With a [BlobCache] a cached blob is read from there (and verified the same way), a downloaded one is added to
      * it once read to its end; this holds for every `blob` overload.
      *
-     * @throws NotFoundException if the blob does not exist
+     * @throws NotFoundException if the blob does not exist in the registry and the [BlobCache] does not hold it (a hit
+     *   is not checked against the registry, see [BlobCache])
+     * @throws IllegalStateException if the client is closed
      */
     @Throws(InterruptedException::class)
     public fun blob(repository: RepositoryRef, digest: Digest): InputStream = AbortingInputStream(verifyingBlob(repository, digest))
+
+    /**
+     * Opens blob [descriptor] of [repository] like [blob], bounded by [Descriptor.size] (when not negative) instead of
+     * the registry's `Content-Length`: a `Content-Length` differing from it fails with [DigestMismatchException]
+     * before the body is read. The [BlobCache] gets [descriptor] with its media type.
+     *
+     * @throws NotFoundException if the blob does not exist in the registry and the [BlobCache] does not hold it
+     * @throws IllegalStateException if the client is closed
+     */
+    @Throws(InterruptedException::class)
+    public fun blob(repository: RepositoryRef, descriptor: Descriptor): InputStream =
+        AbortingInputStream(verifyingBlob(repository, descriptor))
 
     /**
      * Opens blob [descriptor] of [repository] like [blob], bounded by [Descriptor.size] (when not negative) instead of
@@ -349,45 +363,36 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * before). [ProgressEvent.isCached] tells a blob served by the client's [BlobCache]. The listener runs on the
      * reading thread.
      *
-     * @throws NotFoundException if the blob does not exist
+     * @throws NotFoundException if the blob does not exist in the registry and the [BlobCache] does not hold it
+     * @throws IllegalStateException if the client is closed
      */
     @Throws(InterruptedException::class)
     public fun blob(repository: RepositoryRef, descriptor: Descriptor, listener: ProgressListener): InputStream {
-        val input = verifyingBlob(repository, descriptor.digest, descriptor.size, descriptor.mediaType)
+        val input = verifyingBlob(repository, descriptor)
         val progress = BlobProgress(listener, descriptor)
         return AbortingInputStream(input, progress.track(input)) { progress.finished(ProgressEvent.Kind.COMPLETED) }
     }
-
-    /**
-     * Like [blob], but bounded by the trusted descriptor size [expectedSize] (ignored if negative, i.e. unknown)
-     * rather than the registry's `Content-Length`. A `Content-Length` differing from [expectedSize] fails with
-     * [DigestMismatchException] before the body is read.
-     */
-    @Throws(InterruptedException::class)
-    internal fun blob(repository: RepositoryRef, digest: Digest, expectedSize: Long): InputStream =
-        AbortingInputStream(verifyingBlob(repository, digest, expectedSize))
-
-    /** Like [blob], bounded by the size of [descriptor], whose media type the [BlobCache] gets. */
-    @Throws(InterruptedException::class)
-    internal fun blob(repository: RepositoryRef, descriptor: Descriptor): InputStream =
-        AbortingInputStream(verifyingBlob(repository, descriptor.digest, descriptor.size, descriptor.mediaType))
 
     /**
      * Opens [digest] as a verifying stream. A known (non-negative) [expectedSize] from a descriptor bounds the stream
      * and must match the `Content-Length` if the registry sends one, so an untrusted length cannot make the download
      * exceed the descriptor. Without a known size, the `Content-Length` (if any) bounds it. A negative size
      * (descriptors carry `-1` for an unknown size) counts as unknown, so only the digest is verified. The opened GET is
-     * closed if the stream cannot be built. With a [BlobCache], a hit is read from there instead, and a download is
-     * copied into it ([mediaType] is what the cache is told the blob is).
+     * closed if the stream cannot be built. With a [BlobCache], a hit is read from there instead (unless [fromCache] is
+     * `false`), and a download is copied into it ([mediaType] is what the cache is told the blob is).
+     *
+     * @throws IllegalStateException if the client is closed
      */
     private fun verifyingBlob(
         repository: RepositoryRef,
         digest: Digest,
         expectedSize: Long? = null,
         mediaType: String = BlobSource.OCTET_STREAM,
+        fromCache: Boolean = true,
     ): DigestingInputStream {
+        check(!closed.get()) { "client is closed" }
         val known = expectedSize?.takeIf { it >= 0 }
-        cache?.hit(Descriptor(mediaType, digest, known ?: -1))?.let { return it }
+        if (fromCache) cache?.hit(repository, Descriptor(mediaType, digest, known ?: -1))?.let { return it }
         val input = openBlob(repository, digest, 0, null)
         try {
             val announced = input.firstLength?.takeIf { it >= 0 }
@@ -399,7 +404,7 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
                 )
             }
             val size = known ?: announced
-            cache?.let { return it.caching(input, Descriptor(mediaType, digest, size ?: -1), size) }
+            cache?.let { return it.caching(input, repository, Descriptor(mediaType, digest, size ?: -1), size) }
             return if (size != null) DigestingInputStream(input, digest, size) else DigestingInputStream(input, digest)
         } catch (e: Throwable) {
             input.close()
@@ -454,15 +459,30 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     public fun <T> blob(repository: RepositoryRef, digest: Digest, reader: BlobReader<T>): T =
         read(verifyingBlob(repository, digest), reader)
 
-    /** Like the [BlobReader] overload of [blob], bounded by the descriptor size [expectedSize] as the stream overload is. */
-    @Throws(IOException::class, InterruptedException::class)
-    internal fun <T> blob(repository: RepositoryRef, digest: Digest, expectedSize: Long, reader: BlobReader<T>): T =
-        read(verifyingBlob(repository, digest, expectedSize), reader)
-
     /** Like the [BlobReader] overload of [blob], bounded by the size of [descriptor], whose media type the cache gets. */
     @Throws(IOException::class, InterruptedException::class)
     internal fun <T> readBlob(repository: RepositoryRef, descriptor: Descriptor, reader: BlobReader<T>): T =
-        read(verifyingBlob(repository, descriptor.digest, descriptor.size, descriptor.mediaType), reader)
+        read(verifyingBlob(repository, descriptor), reader)
+
+    /**
+     * The first [limit] bytes of blob [descriptor] of [repository], the whole blob verified, for a small blob held in
+     * memory (a config). A cached content that does not match is invalidated and the blob downloaded once more, which
+     * a streamed read cannot do (its reader has seen the wrong bytes already).
+     */
+    @Throws(IOException::class, InterruptedException::class)
+    internal fun blobBytes(repository: RepositoryRef, descriptor: Descriptor, limit: Int): ByteArray {
+        val input = verifyingBlob(repository, descriptor)
+        try {
+            return read(input) { it.readNBytes(limit) }
+        } catch (e: DigestMismatchException) {
+            if (!input.fromCache) throw e
+            // invalidated by the failed verification, the registry has the real blob
+        }
+        return read(verifyingBlob(repository, descriptor, fromCache = false)) { it.readNBytes(limit) }
+    }
+
+    private fun verifyingBlob(repository: RepositoryRef, descriptor: Descriptor, fromCache: Boolean = true): DigestingInputStream =
+        verifyingBlob(repository, descriptor.digest, descriptor.size, descriptor.mediaType, fromCache)
 
     private fun <T> read(input: DigestingInputStream, reader: BlobReader<T>): T {
         val result = try {
@@ -479,9 +499,11 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
     /**
      * Opens the bytes of blob [digest] of [repository] from [offset] to its end with a `Range` request, e.g. to resume
      * a download. The content is **not** verified; the caller verifies the whole blob. Registries that ignore `Range`
-     * are handled by skipping. A blob the [BlobCache] holds is read from there. The caller must close the stream.
+     * are handled by skipping. A blob the [BlobCache] holds is read from there, not verified either. The caller must
+     * close the stream.
      *
-     * @throws NotFoundException if the blob does not exist
+     * @throws NotFoundException if the blob does not exist in the registry and the [BlobCache] does not hold it
+     * @throws IllegalStateException if the client is closed
      */
     @Throws(InterruptedException::class)
     public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long): InputStream = blobRange(repository, digest, offset, null)
@@ -490,11 +512,22 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
      * Opens [length] bytes (to the end if `null`) of blob [digest] of [repository] from [offset], see [blobRange].
      */
     @Throws(InterruptedException::class)
-    public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long, length: Long?): InputStream {
+    public fun blobRange(repository: RepositoryRef, digest: Digest, offset: Long, length: Long?): InputStream =
+        blobRange(repository, Descriptor(BlobSource.OCTET_STREAM, digest, -1), offset, length)
+
+    /**
+     * Opens [length] bytes (to the end if `null`) of blob [descriptor] of [repository] from [offset], see [blobRange].
+     * The [BlobCache] gets [descriptor]: a cached content of another size than [Descriptor.size] (when not negative)
+     * is a miss.
+     */
+    @Throws(InterruptedException::class)
+    public fun blobRange(repository: RepositoryRef, descriptor: Descriptor, offset: Long, length: Long?): InputStream {
         require(offset >= 0) { "negative offset: $offset" }
         require(length == null || length >= 0) { "negative length: $length" }
+        check(!closed.get()) { "client is closed" }
         if (length == 0L) return InputStream.nullInputStream()
-        cache?.range(Descriptor(BlobSource.OCTET_STREAM, digest, -1), offset, length)?.let { return it }
+        cache?.range(repository, descriptor, offset, length)?.let { return it }
+        val digest = descriptor.digest
         // a length beyond what a Long can address reads to the end, like an HTTP range end beyond the blob size
         return openBlob(repository, digest, offset, length?.takeIf { it <= Long.MAX_VALUE - offset }?.let { offset + it })
     }

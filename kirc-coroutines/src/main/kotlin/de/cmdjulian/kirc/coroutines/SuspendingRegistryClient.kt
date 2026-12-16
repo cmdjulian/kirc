@@ -39,7 +39,7 @@ import java.nio.file.Path
  * - **Thread locals:** the virtual thread is new for every call, so `ThreadLocal`s of the caller (e.g. a logging MDC)
  *   are not visible in callbacks; pass what they need explicitly. The coroutine context is not propagated either.
  * - **Streams:** no method returns a raw `InputStream` (reading it would block the coroutine's thread), so
- *   `blob(repository, digest)`, `blob(repository, descriptor, listener)` and `blobRange` have no twins here: read
+ *   `blob(repository, digest)`, the `blob(repository, descriptor)` overloads and `blobRange` have no twins here: read
  *   blobs into a [Path], an [OutputStream] or with a [BlobReader] that runs on the virtual thread. Use [blocking] for
  *   the stream variants.
  *

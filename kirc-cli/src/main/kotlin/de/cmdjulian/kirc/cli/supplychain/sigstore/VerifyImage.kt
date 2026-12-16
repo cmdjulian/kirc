@@ -138,7 +138,7 @@ private inline fun readEntry(kind: SignatureKind, source: SignatureSource, artif
  */
 private fun readBlob(client: RegistryClient, repository: RepositoryRef, layer: Descriptor): ByteArray {
     if (layer.size > MAX_SIGNATURE_BLOB_SIZE) throw SigstoreException("blob ${layer.digest} is too large (${layer.size} bytes)")
-    val bytes = client.blob(repository, layer.digest).use { it.readNBytes(MAX_SIGNATURE_BLOB_SIZE.toInt() + 1) }
+    val bytes = client.blob(repository, layer).use { it.readNBytes(MAX_SIGNATURE_BLOB_SIZE.toInt() + 1) }
     if (bytes.size > MAX_SIGNATURE_BLOB_SIZE) throw SigstoreException("blob ${layer.digest} is too large")
     if (Digest.of(bytes, layer.digest.algorithm) != layer.digest) throw SigstoreException("blob content does not match ${layer.digest}")
     return bytes

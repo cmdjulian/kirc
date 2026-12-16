@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
+import de.cmdjulian.kirc.model.RepositoryRef
 import de.cmdjulian.kirc.transport.respond
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -21,6 +22,7 @@ import io.kotest.matchers.maps.shouldBeEmpty
 import io.kotest.matchers.maps.shouldContainKey
 import io.kotest.matchers.maps.shouldNotContainKey
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -35,6 +37,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.random.Random
 
 /** A [BlobCache] in memory that records what the client asked of it. */
@@ -45,12 +50,24 @@ class MemoryBlobCache(private val writable: Boolean = true) : BlobCache {
     val aborted: MutableList<Digest> = CopyOnWriteArrayList()
     val invalidated: MutableList<Digest> = CopyOnWriteArrayList()
 
-    override fun open(descriptor: Descriptor): InputStream? {
+    /** The repositories of every call, in order. */
+    val repositories: MutableList<RepositoryRef> = CopyOnWriteArrayList()
+
+    /** The threads that aborted a write. */
+    val abortThreads: MutableList<Thread> = CopyOnWriteArrayList()
+
+    /** Counted down by every abort. */
+    @Volatile
+    var abortLatch: CountDownLatch = CountDownLatch(1)
+
+    override fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream? {
+        repositories += repository
         opened += descriptor
         return entries[descriptor.digest]?.let(::ByteArrayInputStream)
     }
 
-    override fun writer(descriptor: Descriptor): BlobCache.Writer? {
+    override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer? {
+        repositories += repository
         if (!writable) return null
         val buffer = ByteArrayOutputStream()
         return object : BlobCache.Writer {
@@ -63,11 +80,14 @@ class MemoryBlobCache(private val writable: Boolean = true) : BlobCache {
 
             override fun abort() {
                 aborted += descriptor.digest
+                abortThreads += Thread.currentThread()
+                abortLatch.countDown()
             }
         }
     }
 
-    override fun invalidate(descriptor: Descriptor) {
+    override fun invalidate(repository: RepositoryRef, descriptor: Descriptor) {
+        repositories += repository
         invalidated += descriptor.digest
         entries.remove(descriptor.digest)
     }
@@ -125,13 +145,70 @@ class BlobCacheTest {
     }
 
     @Test
-    fun `the cache gets the descriptor of the blob`() {
+    fun `the cache gets the descriptor of the blob and the repository it is read from`() {
         val content = "config".encodeToByteArray()
         val descriptor = Descriptor(MediaTypes.OCI_CONFIG, blob(content), content.size.toLong())
 
         client.blob(registry.repository("app"), descriptor, ProgressListener.NONE).use { it.readAllBytes() } shouldBe content
+        client.blob(registry.repository("app"), descriptor).use { it.readAllBytes() } shouldBe content
 
-        cache.opened.shouldContainExactly(descriptor)
+        cache.opened.shouldContainExactly(descriptor, descriptor)
+        cache.repositories.toSet() shouldBe setOf(registry.repository("app"))
+    }
+
+    @Test
+    fun `a closed client throws for a cached blob instead of reading it`() {
+        val content = "cached".encodeToByteArray()
+        val digest = blob(content)
+        cache.entries[digest] = content
+        val descriptor = Descriptor(MediaTypes.OCI_LAYER_TAR, digest, content.size.toLong())
+        val stream = client.blob(registry.repository("app"), digest)
+
+        client.close()
+
+        shouldThrow<IllegalStateException> { client.blob(registry.repository("app"), digest) }.message shouldContain "closed"
+        shouldThrow<IllegalStateException> { client.blob(registry.repository("app"), descriptor, ProgressListener.NONE) }
+        shouldThrow<IllegalStateException> { client.blob(registry.repository("app"), digest) { it.readAllBytes() } }
+        shouldThrow<IllegalStateException> { client.blobRange(registry.repository("app"), digest, 1) }
+        shouldThrow<IllegalStateException> { client.blobRange(registry.repository("app"), descriptor, 1, 2) }
+        withClue("a cached stream opened before stops as well") { shouldThrow<IllegalStateException> { stream.read() } }
+        stream.close()
+        downloads.shouldBeEmpty()
+    }
+
+    @Test
+    fun `an interrupt stops a cached read with an InterruptedException`() {
+        val content = Random.nextBytes(100_000)
+        val digest = blob(content)
+        cache.entries[digest] = content
+        val range = client.blobRange(registry.repository("app"), digest, 10)
+
+        client.blob(registry.repository("app"), digest).use { stream ->
+            stream.readNBytes(10)
+            Thread.currentThread().interrupt()
+            shouldThrow<InterruptedException> { stream.readNBytes(10) }
+        }
+        Thread.currentThread().interrupt()
+        shouldThrow<InterruptedException> { range.use { it.read() } }
+        Thread.interrupted() shouldBe false
+    }
+
+    @Test
+    fun `a download closed from another thread is aborted, never on the closing thread`() {
+        val content = Random.nextBytes(300_000)
+        val digest = blob(content)
+        val stream = AtomicReference<InputStream>()
+        val reader = Thread.ofVirtual().start {
+            stream.set(client.blob(registry.repository("app"), digest).also { it.readNBytes(1000) })
+        }
+        reader.join()
+
+        stream.get().close()
+
+        cache.abortLatch.await(10, TimeUnit.SECONDS) shouldBe true
+        cache.aborted.shouldContainExactly(digest)
+        cache.abortThreads.single() shouldNotBe Thread.currentThread()
+        cache.committed.shouldBeEmpty()
     }
 
     @Test
@@ -187,6 +264,20 @@ class BlobCacheTest {
     }
 
     @Test
+    fun `a corrupt cached config is downloaded again while resolving a platform`() {
+        val image = ImageBuilder.image(amd64)
+        registry.put("app", image)
+        val config = image.config()
+        cache.entries[config] = "rotten".encodeToByteArray()
+
+        client.images().config(registry.reference("app"), amd64).digest shouldBe config
+
+        cache.invalidated.shouldContainExactly(config)
+        downloads.shouldContainExactly(config)
+        cache.entries[config] shouldBe image.blobs.getValue(config)
+    }
+
+    @Test
     fun `a cached blob of the wrong size is invalidated`() {
         val content = "content".encodeToByteArray()
         val digest = blob(content)
@@ -219,9 +310,9 @@ class BlobCacheTest {
         val content = "content".encodeToByteArray()
         val digest = blob(content)
         val broken = object : BlobCache {
-            override fun open(descriptor: Descriptor): InputStream = throw IOException("disk gone")
+            override fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream = throw IOException("disk gone")
 
-            override fun writer(descriptor: Descriptor): BlobCache.Writer = object : BlobCache.Writer {
+            override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer = object : BlobCache.Writer {
                 override fun write(bytes: ByteArray, offset: Int, length: Int) = throw IOException("disk full")
 
                 override fun commit() = error("never committed")
@@ -229,7 +320,7 @@ class BlobCacheTest {
                 override fun abort() = error("abort must not throw")
             }
 
-            override fun invalidate(descriptor: Descriptor) = error("never invalidated")
+            override fun invalidate(repository: RepositoryRef, descriptor: Descriptor) = error("never invalidated")
         }
 
         registry.client { blobCache(broken) }.use { client ->
@@ -242,9 +333,9 @@ class BlobCacheTest {
         val content = "content".encodeToByteArray()
         val digest = blob(content)
         val failing = object : BlobCache {
-            override fun open(descriptor: Descriptor): InputStream? = null
+            override fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream? = null
 
-            override fun writer(descriptor: Descriptor): BlobCache.Writer = object : BlobCache.Writer {
+            override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer = object : BlobCache.Writer {
                 override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
 
                 override fun commit() = throw IOException("cannot move")
@@ -252,7 +343,7 @@ class BlobCacheTest {
                 override fun abort() = Unit
             }
 
-            override fun invalidate(descriptor: Descriptor) = Unit
+            override fun invalidate(repository: RepositoryRef, descriptor: Descriptor) = Unit
         }
 
         registry.client { blobCache(failing) }.use { client ->
@@ -270,6 +361,17 @@ class BlobCacheTest {
         client.blobRange(registry.repository("app"), digest, 9_990).use { it.readAllBytes() } shouldBe content.copyOfRange(9_990, 10_000)
 
         downloads.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a range of a known size tells the cache the size`() {
+        val content = Random.nextBytes(1000)
+        val descriptor = Descriptor(MediaTypes.OCI_LAYER_TAR, blob(content), content.size.toLong())
+        cache.entries[descriptor.digest] = content
+
+        client.blobRange(registry.repository("app"), descriptor, 10, 5).use { it.readAllBytes() } shouldBe content.copyOfRange(10, 15)
+
+        cache.opened.shouldContainExactly(descriptor)
     }
 
     @Test

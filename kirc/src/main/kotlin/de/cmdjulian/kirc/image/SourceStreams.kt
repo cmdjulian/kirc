@@ -38,7 +38,7 @@ internal class SourceStreams(private val client: RegistryClient, private val rep
                 if (offset == 0L && (length == null || length == descriptor.size)) {
                     client.blob(repository, descriptor)
                 } else {
-                    client.blobRange(repository, descriptor.digest, offset, length)
+                    client.blobRange(repository, descriptor, offset, length)
                 }
             } catch (e: KircException) {
                 failures.putIfAbsent(descriptor.digest, e)

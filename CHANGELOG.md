@@ -15,9 +15,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   download, a mismatch fails that read and is reported to `invalidate`; a download is handed to a `BlobCache.Writer` as
   it streams in and committed only after the whole blob matched its digest (aborted on a partial read, a mismatch, an
   error or a cancellation; a `null` writer stores nothing). Nothing the cache throws fails a read, manifests are never
-  cached, and kirc ships no implementation. `ProgressEvent.isCached` marks the events of a blob served by the cache,
-  and the new `RegistryClient.blob(repository, descriptor, listener)` opens a blob (bounded by the descriptor's size)
-  reporting its read like a transfer does
+  cached, and kirc ships no implementation. Every method gets the repository the blob is read from
+  (`open(repository, descriptor)`, `writer(repository, descriptor)`, `invalidate(repository, descriptor)`): a hit
+  skips the registry's existence and authorization checks, so a cache shared by several users or tenants keys its
+  entries by repository. A closed client throws `IllegalStateException` for cached blobs too, and a cached read stops
+  with `InterruptedException` when its thread is interrupted; a writer is committed or aborted on the reading thread,
+  never on a thread that closes the stream. A corrupt cached config read while resolving a platform is invalidated
+  and downloaded again; a streamed read fails. `ProgressEvent.isCached` marks the events of a blob served by the
+  cache. New `RegistryClient.blob(repository, descriptor)` and `blob(repository, descriptor, listener)` open a blob
+  bounded by the descriptor's size (the listener variant reports its read like a transfer does), and
+  `blobRange(repository, descriptor, offset, length)` reads a range of a blob whose size is known (a cached content of
+  another size is a miss)
 - A local blob cache for the CLI: the layers and configs kirc reads from registries are kept in
   `blobs` of the platform cache directory (`$XDG_CACHE_HOME/kirc` when set, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there instead of downloaded again, by `analyze`,
   `diff`, `dive`, `scan`, `artifact cat`/`pull`, the MCP tools, `copy`/`sync` from a registry (referrers included)
@@ -28,8 +36,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   registry and local sources are never cached. `copy` and `sync` always read the cache and add to it for a local
   destination (archive, `oci:`, `dir:`, `docker-daemon:`), registry to registry only with `--cache`; `mutate` and
   `index create` only read it. The cache keeps
-  at most 10 GiB, the least recently used blobs evicted first; `KIRC_CACHE_MAX` sets another limit (`500M`, `20G`,
-  `0` adds nothing). `--no-cache` on every layer-reading command (and `copy`/`sync`/`mutate`/`index create`) neither reads nor adds blobs. New
+  at most 10 GiB, the least recently used blobs evicted first (its size is scanned once per process and kept as a
+  running total, so adding a blob costs no directory scan until the cache is full); `KIRC_CACHE_MAX` sets another
+  limit (`500M`, `20G`, `0` adds nothing; `diff` then keeps the layers it reads twice in its own temporary directory,
+  so no layer is downloaded twice). `--no-cache` on every layer-reading command (and `copy`/`sync`/`mutate`/`index create`) neither reads nor adds blobs. New
   `kirc cache ls` (blobs, size, limit, path) and `kirc cache prune [--all]` (`--json` receipts). A layer read from
   the cache shows `✔ cached` in the progress bars, and the finished line counts them:
   `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`. Cache I/O errors never fail a command

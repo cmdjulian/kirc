@@ -40,6 +40,7 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.readFile
 import de.cmdjulian.kirc.cli.supplychain.imagefs.scanLayer
 import de.cmdjulian.kirc.cli.supplychain.sbom.generateSbom
 import de.cmdjulian.kirc.cli.unifiedDiff
+import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.client.RegistryClient
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.coroutines.SuspendingRegistryClient
@@ -606,14 +607,7 @@ private class DiffSession(private val request: DiffRequest, private val selected
         val manifest = resolved.imageManifest
         requireContainerImage(name, manifest)
         val registryBlobs = RegistryBlobs(client.blocking, reference.repositoryRef, drain = request.access.cache != null)
-        // with a blob cache, the client keeps what it downloaded
-        val blobs = if (keepDownloads &&
-            request.access.cache == null
-        ) {
-            KeepingBlobs(registryBlobs, kept, ::spoolDirectory)
-        } else {
-            registryBlobs
-        }
+        val blobs = if (keepDownloads) KeepingBlobs(registryBlobs, kept, ::spoolDirectory, request.access.cache) else registryBlobs
         return DiffSide(displayLocation(name), resolved.descriptor, manifest, resolved.config.parsed, blobs)
     }
 
@@ -686,7 +680,7 @@ private class RegistryBlobs(private val client: RegistryClient, private val repo
     override fun open(layer: Descriptor): InputStream = openRegistryBlob(client, repository, layer, drain)
 
     override fun range(layer: Descriptor, offset: Long, length: Int): ByteArray =
-        client.blobRange(repository, layer.digest, offset, length.toLong()).use { it.readNBytes(length) }
+        client.blobRange(repository, layer, offset, length.toLong()).use { it.readNBytes(length) }
 }
 
 /** Blobs without direct access (an archive, a daemon export): all layers are spooled to files by [spool] when first needed. */
@@ -707,14 +701,32 @@ private class SpooledBlobs(private val spool: () -> Map<Digest, Path>) : LayerBl
 /**
  * Blobs of [delegate] that are written to [directory] while read to their end the first time, and read from there
  * afterwards ([kept] by digest, shared by both images).
+ *
+ * The client's blob [cache] keeps a layer itself: one it holds is read from there, and the first read of one it
+ * accepts is left to it. A layer it did not end up keeping (a limit of 0 or below the layer's size, a failed write, a
+ * read that stopped early) is kept here on its next read, so no layer is downloaded more than twice, and one the
+ * cache does not accept only once.
  */
 private class KeepingBlobs(
     private val delegate: LayerBlobs,
     private val kept: MutableMap<Digest, Path>,
     private val directory: () -> Path,
+    cache: BlobCache?,
 ) : LayerBlobs {
+    // a read-only view adds nothing, its layers are kept here
+    private val cache = cache as? DiskBlobCache
+
+    /** The layers whose first read was left to the cache. */
+    private val leftToCache: MutableSet<Digest> = ConcurrentHashMap.newKeySet()
+
+    private fun cacheKeeps(layer: Descriptor): Boolean {
+        val cache = cache ?: return false
+        return cache.lookup(layer) != null || (cache.accepts(layer) && leftToCache.add(layer.digest))
+    }
+
     override fun open(layer: Descriptor): InputStream {
         kept[layer.digest]?.let { return Files.newInputStream(it) }
+        if (cacheKeeps(layer)) return delegate.open(layer)
         val input = delegate.open(layer)
         val part = try {
             Files.createTempFile(directory(), layer.digest.hex.take(SHORT_HEX), ".part")

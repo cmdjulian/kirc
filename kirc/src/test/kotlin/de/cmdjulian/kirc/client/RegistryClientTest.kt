@@ -539,8 +539,8 @@ class RegistryClientTest {
             exchange.responseBody.use { it.write(blobContent) }
         }
 
-        client.blob(repository, blobDigest, -1) { it.readAllBytes() } shouldBe blobContent
-        client.blob(repository, blobDigest, -1).use { it.readAllBytes() } shouldBe blobContent
+        client.readBlob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, blobDigest, -1)) { it.readAllBytes() } shouldBe blobContent
+        client.blob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, blobDigest, -1)).use { it.readAllBytes() } shouldBe blobContent
     }
 
     @Test

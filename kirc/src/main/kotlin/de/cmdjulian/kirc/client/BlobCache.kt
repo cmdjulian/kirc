@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.client
 
 import de.cmdjulian.kirc.model.Descriptor
+import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.IOException
 import java.io.InputStream
 
@@ -14,10 +15,17 @@ import java.io.InputStream
  * Docker daemon load from a registry. A hit ([open] returns a stream) is read instead of downloading the blob; a miss
  * is downloaded and, if [writer] gives a [Writer], its bytes are handed to it as they stream in.
  *
+ * **A hit skips the registry entirely**, including its checks that the blob exists in that repository and that the
+ * credentials may read it: whoever can ask the client for a digest gets the cached content. Every method gets the
+ * repository the blob is read from, so an implementation shared by several users or tenants should key its entries by
+ * repository (or at least by registry) and only answer [open] for content that was downloaded from there. A
+ * content-addressed cache of a single user may ignore the repository.
+ *
  * kirc keeps verifying: a cached blob is checked against its digest like a downloaded one, a content that does not
- * match fails that read with a [de.cmdjulian.kirc.DigestMismatchException] and is reported to [invalidate]. A
- * download is [committed][Writer.commit] only after its whole content was read and matched the digest; anything else
- * (a read stopped early, a mismatch, an error, a cancellation) [aborts][Writer.abort] it.
+ * match fails that read with a [de.cmdjulian.kirc.DigestMismatchException] and is reported to [invalidate] (a config
+ * read while resolving a platform is then downloaded once more instead). A download is
+ * [committed][Writer.commit] only after its whole content was read and matched the digest; anything else (a read
+ * stopped early, a mismatch, an error, a cancellation) [aborts][Writer.abort] it.
  *
  * The methods are called from several threads at once and must be thread-safe. An `IOException` or
  * `RuntimeException` they throw never fails a read: [open] counts as a miss, [writer] as no write, a failing
@@ -25,29 +33,36 @@ import java.io.InputStream
  */
 public interface BlobCache {
     /**
-     * The cached content of [descriptor], `null` on a miss. [Descriptor.size] is `-1` when the caller does not know the
-     * size (the [Descriptor.mediaType] is `application/octet-stream` then too). kirc closes the stream.
+     * The cached content of [descriptor], read from [repository], `null` on a miss. [Descriptor.size] is `-1` when the
+     * caller does not know the size (the [Descriptor.mediaType] is `application/octet-stream` then too); when it is
+     * known, a content of another size should be a miss. kirc closes the stream.
+     *
+     * The stream is also opened for [RegistryClient.blobRange]: kirc skips to the requested offset and reads from
+     * there, without verifying the range (as a range read from the registry is not verified either).
      */
     @Throws(IOException::class)
-    public fun open(descriptor: Descriptor): InputStream?
+    public fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream?
 
     /**
-     * Where to store the download of [descriptor], a blob [open] did not have; `null` to not store it (a read-only
-     * cache, a blob too large to keep). [Descriptor.size] is the size the registry announced if the caller did not
-     * know it, `-1` if neither did.
+     * Where to store the download of [descriptor] from [repository], a blob [open] did not have; `null` to not store
+     * it (a read-only cache, a blob too large to keep). [Descriptor.size] is the size the registry announced if the
+     * caller did not know it, `-1` if neither did.
      */
     @Throws(IOException::class)
-    public fun writer(descriptor: Descriptor): Writer?
+    public fun writer(repository: RepositoryRef, descriptor: Descriptor): Writer?
 
     /**
-     * The content [open] returned for [descriptor] did not match its digest or size: it should not be returned again.
-     * The read that found it failed.
+     * The content [open] returned for [descriptor] of [repository] did not match its digest or size: it should not be
+     * returned again. The read that found it failed (or, for a config read while resolving a platform, is downloaded
+     * once more).
      */
-    public fun invalidate(descriptor: Descriptor)
+    public fun invalidate(repository: RepositoryRef, descriptor: Descriptor)
 
     /**
      * Receives the content of one downloaded blob, see [BlobCache.writer]. Exactly one of [commit] and [abort] is
-     * called, from the thread that read the blob.
+     * called, on the thread that reads the blob. A stream closed from another thread (a cancelled transfer) is
+     * aborted by its reading thread once the running read returns or, if none is running, on a virtual thread kirc
+     * starts for it: the thread that closes a stream never calls the cache.
      */
     public interface Writer {
         /** The next [length] bytes of the blob, from [bytes] at [offset]; the array is reused after the call. */

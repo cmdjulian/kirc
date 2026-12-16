@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.nulls.shouldBeNull
@@ -22,6 +23,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import kotlin.random.Random
+
+/** The repository the tests read from; the disk cache ignores it. */
+private val REPO = RepositoryRef(Registry("registry.example"), Repository("app"))
 
 @Timeout(60)
 class BlobCacheTest {
@@ -40,9 +44,9 @@ class BlobCacheTest {
 
     /** Reads [descriptor] as the library does: a hit from the cache, else a download committed to the cache. */
     private fun DiskBlobCache.read(descriptor: Descriptor, bytes: ByteArray): ByteArray {
-        open(descriptor)?.use { return it.readAllBytes() }
+        open(REPO, descriptor)?.use { return it.readAllBytes() }
         downloads++
-        writer(descriptor)?.let { writer ->
+        writer(REPO, descriptor)?.let { writer ->
             writer.write(bytes, 0, bytes.size)
             writer.commit()
         }
@@ -78,11 +82,11 @@ class BlobCacheTest {
         cache.read(cached, cachedBytes)
         val readOnly = cache.readOnly()
 
-        readOnly.open(cached).shouldNotBeNull().use { it.readAllBytes() } shouldBe cachedBytes
-        readOnly.writer(other).shouldBeNull()
+        readOnly.open(REPO, cached).shouldNotBeNull().use { it.readAllBytes() } shouldBe cachedBytes
+        readOnly.writer(REPO, other).shouldBeNull()
         readOnly.readOnly() shouldBe readOnly
         readOnly.toString() shouldContain "ReadOnly"
-        readOnly.invalidate(cached)
+        readOnly.invalidate(REPO, cached)
         cache.lookup(cached).shouldBeNull()
     }
 
@@ -91,7 +95,7 @@ class BlobCacheTest {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
 
-        val writer = cache.writer(descriptor).shouldNotBeNull()
+        val writer = cache.writer(REPO, descriptor).shouldNotBeNull()
         writer.write(bytes, 0, 50)
         writer.abort()
 
@@ -104,7 +108,7 @@ class BlobCacheTest {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
 
-        val writer = cache.writer(descriptor).shouldNotBeNull()
+        val writer = cache.writer(REPO, descriptor).shouldNotBeNull()
         writer.write(bytes, 0, 50)
         writer.commit()
 
@@ -118,7 +122,7 @@ class BlobCacheTest {
         val (descriptor, bytes) = blob(100)
         cache.read(descriptor, bytes)
 
-        cache.invalidate(descriptor)
+        cache.invalidate(REPO, descriptor)
 
         Files.exists(file(descriptor)).shouldBeFalse()
         cache.read(descriptor, bytes)
@@ -154,14 +158,14 @@ class BlobCacheTest {
 
         cache(maxBytes = 99).accepts(descriptor).shouldBeFalse()
         cache(maxBytes = 100).accepts(descriptor).shouldBeTrue()
-        cache().writer(descriptor.copy(size = -1)).shouldBeNull()
+        cache().writer(REPO, descriptor.copy(size = -1)).shouldBeNull()
 
         val sha512 = Descriptor(MediaTypes.OCI_LAYER_TAR_GZIP, Digest.of(bytes, Digest.Algorithm.SHA512), 100)
         cache().accepts(sha512).shouldBeFalse()
         cache().read(sha512, bytes) shouldBe bytes
         cache().lookup(sha512).shouldBeNull()
-        cache().open(sha512).shouldBeNull()
-        cache().invalidate(sha512)
+        cache().open(REPO, sha512).shouldBeNull()
+        cache().invalidate(REPO, sha512)
     }
 
     @Test
@@ -184,7 +188,7 @@ class BlobCacheTest {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
 
-        cache.writer(descriptor).shouldBeNull()
+        cache.writer(REPO, descriptor).shouldBeNull()
         cache.read(descriptor, bytes) shouldBe bytes
         cache.stats() shouldBe CacheStats(0, 0)
         cache.evict(0) shouldBe PruneResult(0, 0, 0, 0)
@@ -194,13 +198,47 @@ class BlobCacheTest {
     fun `a temporary file that disappears leaves the blob uncached`() {
         val cache = cache()
         val (descriptor, bytes) = blob(100)
-        val writer = cache.writer(descriptor).shouldNotBeNull()
+        val writer = cache.writer(REPO, descriptor).shouldNotBeNull()
         writer.write(bytes, 0, bytes.size)
         temps().forEach(Files::delete)
 
         writer.commit()
 
         cache.lookup(descriptor).shouldBeNull()
+    }
+
+    @Test
+    fun `the size is scanned once and kept as a running total, stale temporary files removed with the scan`() {
+        val (existing, existingBytes) = blob(100, 1)
+        cache().read(existing, existingBytes)
+        val stale = dir.resolve("blobs/sha256/abc.tmp")
+        Files.write(stale, ByteArray(10))
+        Files.setLastModifiedTime(stale, FileTime.fromMillis(now - 2 * 60 * 60 * 1000))
+        val cache = cache(maxBytes = 250)
+        cache.knownSize shouldBe -1
+
+        val (second, secondBytes) = blob(100, 2)
+        cache.read(second, secondBytes)
+        cache.knownSize shouldBe 200
+        Files.exists(stale).shouldBeFalse()
+
+        // a blob another process adds is not seen until the cache is over its limit and scans again
+        val (foreign, foreignBytes) = blob(100, 3)
+        Files.write(file(foreign), foreignBytes)
+        cache.knownSize shouldBe 200
+        cache.invalidate(REPO, second)
+        cache.knownSize shouldBe 100
+
+        val (fourth, fourthBytes) = blob(100, 4)
+        now += 1000
+        cache.read(fourth, fourthBytes)
+        cache.knownSize shouldBe 200
+        now += 1000
+        val (fifth, fifthBytes) = blob(100, 5)
+        cache.read(fifth, fifthBytes)
+        withClue("over the limit: scanned, evicted, total corrected") { cache.knownSize shouldBe 200 }
+        cache.stats() shouldBe CacheStats(2, 200)
+        cache.lookup(fifth).shouldNotBeNull()
     }
 
     @Test
@@ -232,8 +270,8 @@ class BlobCacheTest {
     fun `a blob two writers add at once is cached once`() {
         val cache = cache()
         val (descriptor, bytes) = blob(1000)
-        val one = cache.writer(descriptor).shouldNotBeNull()
-        val two = cache.writer(descriptor).shouldNotBeNull()
+        val one = cache.writer(REPO, descriptor).shouldNotBeNull()
+        val two = cache.writer(REPO, descriptor).shouldNotBeNull()
         one.write(bytes, 0, bytes.size)
         two.write(bytes, 0, bytes.size)
 
@@ -253,7 +291,7 @@ class BlobCacheTest {
         file.toFile().setReadable(false).shouldBeTrue()
         try {
             if (Files.isReadable(file)) return // running as root: every file is readable
-            cache.open(descriptor).shouldBeNull()
+            cache.open(REPO, descriptor).shouldBeNull()
         } finally {
             file.toFile().setReadable(true)
         }

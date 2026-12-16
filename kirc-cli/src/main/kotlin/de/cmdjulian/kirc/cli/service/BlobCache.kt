@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli.service
 import de.cmdjulian.kirc.client.BlobCache
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.RepositoryRef
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -14,6 +15,9 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.FileTime
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlin.io.path.name
 
 /** The default limit of the blob cache: 10 GiB. */
@@ -37,9 +41,15 @@ private const val TEMP_SUFFIX = ".tmp"
  * one is deleted. Several kirc processes can share the cache: a blob two of them add is written twice and moved into
  * place by both, with the same content.
  *
- * The cache is bounded by [maxBytes] (least recently used blobs are evicted after each added blob: a hit touches the
- * file's modification time); `0` reads the cache but adds nothing. No I/O error of the cache fails a read: the blob
- * is downloaded as without a cache.
+ * Entries are keyed by digest alone, the repository a blob was read from is ignored: the cache belongs to one user, and
+ * the same content under the same digest is the same blob in every repository. A hit therefore skips the registry's
+ * existence and authorization checks (see [BlobCache]), which is fine for the user's own cache directory.
+ *
+ * The cache is bounded by [maxBytes]: the least recently used blobs are evicted once an added blob takes it over the
+ * limit (a hit touches the file's modification time). The size of the cache is scanned once, when the first blob is
+ * added (stale temporary files of dead processes are removed then too), and kept as a running total afterwards, so
+ * an added blob costs no directory scan unless the cache is full. `0` reads the cache but adds nothing. No I/O error
+ * of the cache fails a read: the blob is downloaded as without a cache.
  */
 internal class DiskBlobCache(
     val root: Path,
@@ -47,6 +57,12 @@ internal class DiskBlobCache(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : BlobCache {
     private val dir: Path = root.resolve(Digest.Algorithm.SHA256.value)
+
+    /** The bytes in the cache as far as this process knows, `-1` until the first added blob scanned them. */
+    private val size = AtomicLong(-1)
+
+    /** Serializes the scans of [added], so concurrent commits do not scan the directory at once. */
+    private val scanning = ReentrantLock()
 
     /** The file of [digest], `null` for an algorithm other than SHA-256 (not cached). */
     private fun fileOf(digest: Digest): Path? = if (digest.algorithm == Digest.Algorithm.SHA256) dir.resolve(digest.hex) else null
@@ -69,7 +85,8 @@ internal class DiskBlobCache(
         }
     }
 
-    override fun open(descriptor: Descriptor): InputStream? {
+    // keyed by digest, see the class documentation
+    override fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream? {
         val file = lookup(descriptor) ?: return null
         return try {
             Files.newInputStream(file)
@@ -82,7 +99,7 @@ internal class DiskBlobCache(
     /** Whether blob [descriptor] would be added: a SHA-256 blob not larger than the limit (0 adds nothing). */
     fun accepts(descriptor: Descriptor): Boolean = maxBytes > 0 && fileOf(descriptor.digest) != null && descriptor.size in 0..maxBytes
 
-    override fun writer(descriptor: Descriptor): BlobCache.Writer? {
+    override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer? {
         if (!accepts(descriptor)) return null
         val temp = try {
             Files.createDirectories(dir)
@@ -99,29 +116,65 @@ internal class DiskBlobCache(
         return TempFileWriter(temp, out, descriptor)
     }
 
-    override fun invalidate(descriptor: Descriptor) {
-        fileOf(descriptor.digest)?.let(::deleteQuietly)
+    override fun invalidate(repository: RepositoryRef, descriptor: Descriptor) {
+        val file = fileOf(descriptor.digest) ?: return
+        val bytes = try {
+            Files.size(file)
+        } catch (_: IOException) {
+            0L
+        }
+        if (deleteQuietly(file)) size.updateAndGet { if (it < 0) it else maxOf(0, it - bytes) }
     }
 
-    /** Moves the verified [temp] file of [digest] into place and evicts down to the limit. */
-    private fun commit(temp: Path, digest: Digest) {
+    /** Moves the verified [temp] file of [digest] ([bytes] long) into place and evicts if that takes it over the limit. */
+    private fun commit(temp: Path, digest: Digest, bytes: Long) {
         val target = fileOf(digest)
         if (target == null) {
             deleteQuietly(temp)
             return
         }
-        try {
+        val added = try {
+            val replaced = Files.exists(target)
             Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE)
             touch(target)
+            if (replaced) 0L else bytes
         } catch (_: FileAlreadyExistsException) {
             // another process added it first, with the same content
+            0L
         } catch (_: IOException) {
             // not cached: the blob was read anyway
+            0L
         } finally {
             deleteQuietly(temp)
         }
-        evict(maxBytes)
+        added(added)
     }
+
+    /**
+     * Counts [bytes] more in the cache: the first time by scanning it (and removing stale temporary files), afterwards
+     * by adding to the running total. Over [maxBytes], evicts down to it (which scans again and corrects the total).
+     */
+    private fun added(bytes: Long) {
+        var total = size.updateAndGet { if (it < 0) it else it + bytes }
+        if (total < 0) {
+            total = scanning.withLock {
+                size.get().takeIf { it >= 0 } ?: run {
+                    removeStaleTemps()
+                    entries().sumOf { it.size }.also(size::set)
+                }
+            }
+        }
+        if (total > maxBytes && scanning.tryLock()) {
+            try {
+                evictEntries(maxBytes)
+            } finally {
+                scanning.unlock()
+            }
+        }
+    }
+
+    /** The running total of the bytes in the cache, `-1` before anything was added (tests). */
+    internal val knownSize: Long get() = size.get()
 
     /**
      * The download of [descriptor] into the temporary file [temp] through [out]: moved into place on [commit] (the
@@ -143,7 +196,7 @@ internal class DiskBlobCache(
             } catch (_: IOException) {
                 false
             }
-            if (closed && bytes == descriptor.size) commit(temp, descriptor.digest) else deleteQuietly(temp)
+            if (closed && bytes == descriptor.size) commit(temp, descriptor.digest, bytes) else deleteQuietly(temp)
         }
 
         override fun abort() {
@@ -168,6 +221,11 @@ internal class DiskBlobCache(
      */
     fun evict(limit: Long = maxBytes): PruneResult {
         removeStaleTemps()
+        return evictEntries(limit)
+    }
+
+    /** Removes the least recently used blobs until the cache holds at most [limit] bytes; sets the running total. */
+    private fun evictEntries(limit: Long): PruneResult {
         val entries = entries().sortedBy { it.lastUsed }
         var total = entries.sumOf { it.size }
         var removed = 0
@@ -180,6 +238,7 @@ internal class DiskBlobCache(
             }
             total -= entry.size
         }
+        size.set(total)
         return PruneResult(removed, freed, entries.size - removed, total)
     }
 
@@ -260,7 +319,7 @@ internal class DiskBlobCache(
 internal fun BlobCache.readOnly(): BlobCache = this as? ReadOnlyBlobCache ?: ReadOnlyBlobCache(this)
 
 private class ReadOnlyBlobCache(private val cache: BlobCache) : BlobCache by cache {
-    override fun writer(descriptor: Descriptor): BlobCache.Writer? = null
+    override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer? = null
 
     override fun toString(): String = "ReadOnlyBlobCache($cache)"
 }

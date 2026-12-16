@@ -33,7 +33,7 @@ internal class RegistryImageSource(private val client: RegistryClient, private v
     }
 
     override fun blob(descriptor: Descriptor): BlobSource =
-        BlobSource.of({ client.blob(reference.repositoryRef, descriptor.digest) }, descriptor.size, descriptor.digest)
+        BlobSource.of({ client.blob(reference.repositoryRef, descriptor) }, descriptor.size, descriptor.digest)
 }
 
 /** What a transfer would move: [manifests] and the distinct [blobs] with their sizes. */

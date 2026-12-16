@@ -253,9 +253,9 @@ public final class de/cmdjulian/kirc/auth/Credentials$RegistryToken : de/cmdjuli
 }
 
 public abstract interface class de/cmdjulian/kirc/client/BlobCache {
-	public abstract fun invalidate (Lde/cmdjulian/kirc/model/Descriptor;)V
-	public abstract fun open (Lde/cmdjulian/kirc/model/Descriptor;)Ljava/io/InputStream;
-	public abstract fun writer (Lde/cmdjulian/kirc/model/Descriptor;)Lde/cmdjulian/kirc/client/BlobCache$Writer;
+	public abstract fun invalidate (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;)V
+	public abstract fun open (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;)Ljava/io/InputStream;
+	public abstract fun writer (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;)Lde/cmdjulian/kirc/client/BlobCache$Writer;
 }
 
 public abstract interface class de/cmdjulian/kirc/client/BlobCache$Writer {
@@ -339,11 +339,13 @@ public final class de/cmdjulian/kirc/client/PushedManifest {
 
 public final class de/cmdjulian/kirc/client/RegistryClient : java/lang/AutoCloseable {
 	public static final field Companion Lde/cmdjulian/kirc/client/RegistryClient$Companion;
+	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;)Ljava/io/InputStream;
 	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;Lde/cmdjulian/kirc/image/ProgressListener;)Ljava/io/InputStream;
 	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Ljava/io/InputStream;
 	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/client/BlobReader;)Ljava/lang/Object;
 	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/io/OutputStream;)J
 	public final fun blob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Ljava/nio/file/Path;)J
+	public final fun blobRange (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Descriptor;JLjava/lang/Long;)Ljava/io/InputStream;
 	public final fun blobRange (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;J)Ljava/io/InputStream;
 	public final fun blobRange (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;JLjava/lang/Long;)Ljava/io/InputStream;
 	public static final fun builder ()Lde/cmdjulian/kirc/client/RegistryClient$Builder;

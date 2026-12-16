@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.client
 
 import de.cmdjulian.kirc.DigestMismatchException
+import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
+import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
@@ -65,7 +67,7 @@ class BlobDescriptorSizeBoundTest {
         serveOversized(64L * 1024 * 1024)
 
         val e = shouldThrow<DigestMismatchException> {
-            client.blob(repository, digest, content.size.toLong()) { it.readAllBytes() }
+            client.readBlob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, digest, content.size.toLong())) { it.readAllBytes() }
         }
 
         e.message shouldContain "size mismatch"
@@ -76,7 +78,9 @@ class BlobDescriptorSizeBoundTest {
     fun `the stream overload fails on a Content-Length that differs from the descriptor size`() {
         serveOversized(64L * 1024 * 1024)
 
-        shouldThrow<DigestMismatchException> { client.blob(repository, digest, content.size.toLong()).use { it.readAllBytes() } }
+        shouldThrow<DigestMismatchException> {
+            client.blob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, digest, content.size.toLong())).use { it.readAllBytes() }
+        }
 
         sent.get() shouldBeLessThan 16L * 1024 * 1024
     }
@@ -88,7 +92,8 @@ class BlobDescriptorSizeBoundTest {
             exchange.responseBody.use { it.write(content) }
         }
 
-        client.blob(repository, digest, content.size.toLong()) { it.readAllBytes() } shouldBe content
+        client.readBlob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, digest, content.size.toLong())) { it.readAllBytes() } shouldBe
+            content
     }
 
     @Test
@@ -98,6 +103,6 @@ class BlobDescriptorSizeBoundTest {
             exchange.responseBody.use { it.write(content) }
         }
 
-        client.blob(repository, digest, -1) { it.readAllBytes() } shouldBe content
+        client.readBlob(repository, Descriptor(MediaTypes.OCI_LAYER_TAR, digest, -1)) { it.readAllBytes() } shouldBe content
     }
 }

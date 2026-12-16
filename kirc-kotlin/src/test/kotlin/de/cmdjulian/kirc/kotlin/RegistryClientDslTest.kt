@@ -81,12 +81,12 @@ class RegistryClientDslTest {
     fun `a DSL client reads blobs through its blob cache`() {
         val content = "cached".encodeToByteArray()
         val cache = object : BlobCache {
-            override fun open(descriptor: Descriptor): InputStream? =
+            override fun open(repository: RepositoryRef, descriptor: Descriptor): InputStream? =
                 if (descriptor.digest == Digest.of(content)) ByteArrayInputStream(content) else null
 
-            override fun writer(descriptor: Descriptor): BlobCache.Writer? = null
+            override fun writer(repository: RepositoryRef, descriptor: Descriptor): BlobCache.Writer? = null
 
-            override fun invalidate(descriptor: Descriptor) = Unit
+            override fun invalidate(repository: RepositoryRef, descriptor: Descriptor) = Unit
         }
 
         RegistryClient {

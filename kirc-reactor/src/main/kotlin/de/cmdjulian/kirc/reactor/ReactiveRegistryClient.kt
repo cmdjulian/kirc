@@ -42,9 +42,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   signalled.
  * - **Thread locals:** the virtual thread is new for every subscription, so `ThreadLocal`s of the subscriber (e.g. a
  *   logging MDC) and the Reactor `Context` are not visible in callbacks; pass what they need explicitly.
- * - **Streams:** no method returns a raw `InputStream`, so `blob(repository, digest)`, `blob(repository, descriptor,
- *   listener)` and `blobRange` have no twins: read blobs into a [Path], an [OutputStream] or with a [BlobReader]. Use
- *   [blocking] for the stream variants.
+ * - **Streams:** no method returns a raw `InputStream`, so `blob(repository, digest)`, the `blob(repository,
+ *   descriptor)` overloads and `blobRange` have no twins: read blobs into a [Path], an [OutputStream] or with a
+ *   [BlobReader]. Use [blocking] for the stream variants.
  *
  * Closing it closes the [blocking] client too and disposes the scheduler, which aborts running calls; later
  * subscriptions fail with `IllegalStateException` (also those of [images]). Closing it on one of its own threads (e.g.

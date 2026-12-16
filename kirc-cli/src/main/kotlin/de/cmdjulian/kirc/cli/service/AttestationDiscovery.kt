@@ -142,7 +142,7 @@ private fun referrerAttestations(image: OpenedImage, kind: AttestationKind, note
                             ?: manifest?.layers?.singleOrNull()
                             ?: throw IOException("it has no attestation layer")
                     val bytes =
-                        registry.client.blob(repository, layer.digest).use { readCapped(it.readNBytes(MAX_METADATA_BLOB_BYTES + 1)) }
+                        registry.client.blob(repository, layer).use { readCapped(it.readNBytes(MAX_METADATA_BLOB_BYTES + 1)) }
                     val document = parseJson(bytes)
                     FoundAttestation(
                         AttestationOrigin.REFERRER,
