@@ -246,7 +246,8 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Blob cache**: the layers and configs kirc reads from registries are kept in `$XDG_CACHE_HOME/kirc/blobs`
   (`blobs` in `$XDG_CACHE_HOME/kirc`, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there the next time instead of downloaded: by `analyze`, `diff`, `dive`,
-  `scan`, `artifact cat`/`pull` and the MCP tools, by `copy` and `sync` from a registry, and for the sources of
+  `scan`, `inspect`, `ls`, `verify`, `artifact sbom`/`provenance`/`list`/`show`/`cache`/`cat`/`pull` and the MCP
+  tools, by `copy` and `sync` from a registry, and for the sources of
   `mutate` and `index create`; configs read while resolving a platform too. A blob is added only after
   it was read to its end and its SHA-256 matched, atomically, so several kirc processes can share the cache; manifests
   always come from the registry, local sources (`oci:`, `dir:`, archives, the Docker daemon) are never cached. `copy`

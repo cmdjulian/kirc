@@ -78,6 +78,7 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
 private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("artifact list")
     private val jsonOutput: Boolean by option("--json", help = "Output the artifacts as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to list the artifacts of")
@@ -89,7 +90,7 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
     override suspend fun run() {
         val _ = platform.selectedPlatform()
         val json = jsonOutput || globalConfig().json
-        val request = ArtifactListRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls))
+        val request = ArtifactListRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
         val output = progressView(silent = json).track { usageErrors { listArtifacts(request, it) } }
         if (json) {
             println(CliJson.encodeToString(ArtifactListOutput.serializer(), output))
@@ -103,6 +104,7 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
 private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val jsonOutput: Boolean by option("--json", help = "Output the artifact as JSON").flag()
     private val reference: String by argument("REFERENCE", help = "The artifact: a tag or repo@digest (see artifact list)")
 
@@ -110,7 +112,7 @@ private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        val request = ArtifactShowRequest(reference, registryAccess(auth, tls))
+        val request = ArtifactShowRequest(reference, registryAccess(auth, tls, cache))
         val output = progressView(silent = json).track { usageErrors { showArtifact(request, it) } }
         if (json) {
             println(CliJson.encodeToString(ArtifactShowOutput.serializer(), output))
@@ -233,6 +235,7 @@ private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
 private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("artifact cache")
     private val jsonOutput: Boolean by option("--json", help = "Output the cache as JSON").flag()
     private val reference: String by argument(
@@ -246,7 +249,7 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
-        val request = ArtifactCacheRequest(reference, platform.platforms.singleOrNull(), registryAccess(auth, tls))
+        val request = ArtifactCacheRequest(reference, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
         val json = jsonOutput || globalConfig().json
         val output = progressView(silent = json).track { usageErrors { readCache(request, it) } }
         if (json) {

@@ -15,6 +15,7 @@ import de.cmdjulian.kirc.cli.service.inspectImage
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("inspect")
     private val jsonOutput: Boolean by option("--json", help = "Output Skopeo-compatible JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain key-value lines").flag()
@@ -73,7 +74,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             mode,
             platform.platforms.singleOrNull(),
             noTags,
-            registryAccess(auth, tls),
+            registryAccess(auth, tls, cache),
             uncompressedSize = uncompressedSize,
         )
         val progress = progressView(silent = mode != InspectMode.VIEW || plain)

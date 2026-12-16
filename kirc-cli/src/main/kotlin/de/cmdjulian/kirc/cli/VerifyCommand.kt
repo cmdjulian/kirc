@@ -21,6 +21,7 @@ import java.nio.file.Path
 internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("verify", default = "the digest the reference names")
     private val key: Path? by option("--key", help = "PEM public key the signatures must verify with (cosign.pub)").path()
     private val identity: String? by option("--certificate-identity", help = "Exact signer identity of a keyless signature")
@@ -55,7 +56,7 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
         val request = VerifyRequest(
             image = image,
             platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
             keyFile = key,
             identity = identity,
             identityRegexp = identityRegexp,

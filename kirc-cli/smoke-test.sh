@@ -479,6 +479,13 @@ KIRC_CACHE_MAX=0 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /d
 "$kirc" index create --no-cache "$R2/smoke/sc-index:1" "$R3/smoke/sc:1" > /dev/null
 [ "$(cache_blobs)" = 3 ] || fail "mutate or index create changed the cache: $(cache_blobs)"
 expect_code 2 "$kirc" copy --cache --no-cache "$R3/smoke/sc:1" "oci:$work/cache-both"
+# inspect and ls read the config through the cache too; --no-cache leaves it alone
+"$kirc" cache prune --all > /dev/null
+"$kirc" inspect --no-cache "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 0 ] || fail "inspect --no-cache added the config"
+"$kirc" inspect "$R3/smoke/sc:1" > /dev/null
+[ "$(cache_blobs)" = 1 ] || fail "inspect did not cache the config: $(cache_blobs)"
+"$kirc" ls --no-cache "$R3/smoke/sc" > /dev/null
 
 step "scan against a fake OSV and NVD (KIRC_OSV_URL, KIRC_NVD_URL, offline)"
 # the public OSV and NVD APIs are not reachable from every CI runner and their answers change: a fake serves one known

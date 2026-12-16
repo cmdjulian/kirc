@@ -1,7 +1,11 @@
 package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.cli.service.DiskBlobCache
+import de.cmdjulian.kirc.model.ImageManifest
+import de.cmdjulian.kirc.model.MediaTypes
+import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -75,6 +79,50 @@ class CacheCommandTest {
             registry.blobReads shouldBe reads + 3
             runKirc("analyze", "file", "--insecure", "--no-cache", "--cache-dir", dir.resolve("other").toString(), a, "/etc/passwd")
             DiskBlobCache(dir.resolve("other")).stats().count shouldBe 0
+        }
+    }
+
+    @Test
+    fun `inspect, ls, verify and artifact sbom, provenance, list, show and cache read through the cache`() {
+        MiniRegistry().use { registry ->
+            val image = pushLayout(registry, writeAlpineLayout(dir.resolve("a")), "readers/app", "1")
+            val repository = image.substringBeforeLast(':')
+            val config = registry.putBlob("readers/files", "application/vnd.example.config+json", """{"name":"x"}""".encodeToByteArray())
+            val file = registry.putBlob("readers/files", "text/plain", "a".encodeToByteArray())
+            registry.putManifest(
+                "readers/files",
+                "v1",
+                MediaTypes.OCI_MANIFEST,
+                ImageManifest(MediaTypes.OCI_MANIFEST, config, listOf(file)).encode(),
+            )
+            val commands = listOf(
+                listOf("inspect", image),
+                listOf("ls", repository),
+                listOf("artifact", "sbom", "--json", image),
+                listOf("artifact", "provenance", image),
+                listOf("artifact", "show", "${registry.authority}/readers/files:v1"),
+                listOf("verify", image),
+                listOf("artifact", "list", image),
+                listOf("artifact", "cache", image),
+            )
+            for (command in commands) {
+                runKirc(*command.toTypedArray(), "--insecure", "--cache-dir", cacheDir)
+            }
+            val cached = DiskBlobCache(Path.of(cacheDir)).stats().count
+            withClue("the image config, read while resolving the platform, and the artifact's") { cached shouldBe 2 }
+            val reads = registry.blobReads
+
+            for (command in commands) {
+                val run = runKirc(*command.toTypedArray(), "--insecure", "--cache-dir", cacheDir)
+                withClue("${command.joinToString(" ")}: ${run.stderr}") { run.status shouldNotBe 2 }
+            }
+            withClue("the second round read every blob from the cache") { registry.blobReads shouldBe reads }
+
+            for (command in commands) {
+                val run = runKirc(*command.toTypedArray(), "--insecure", "--no-cache", "--cache-dir", dir.resolve("none").toString())
+                withClue("${command.joinToString(" ")} takes --no-cache: ${run.stderr}") { run.status shouldNotBe 2 }
+            }
+            DiskBlobCache(dir.resolve("none")).stats().count shouldBe 0
         }
     }
 

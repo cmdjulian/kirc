@@ -29,6 +29,7 @@ import kotlinx.serialization.json.buildJsonObject
 internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("sbom")
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as compact JSON").flag()
     private val format: String by option(
@@ -50,7 +51,7 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
         val json = jsonOutput || globalConfig().json
         if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
-        val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), packageName)
+        val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName)
         val result = progressView(silent = json || format != "table").track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {

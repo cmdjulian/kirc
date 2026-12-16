@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonElement
 internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val platform by PlatformOptions("provenance")
     private val noCheckBase: Boolean by option(
         "--no-check-base",
@@ -31,7 +32,8 @@ internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
-        val request = ProvenanceRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls), checkBase = !noCheckBase)
+        val request =
+            ProvenanceRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), checkBase = !noCheckBase)
         val json = jsonOutput || globalConfig().json
         val summary = progressView(silent = json).track { usageErrors { imageProvenance(request, it) } }
         if (json) {

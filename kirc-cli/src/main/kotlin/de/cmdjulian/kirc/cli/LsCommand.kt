@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.cli.service.listTarget
 internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
+    private val cache by CacheOptions()
     private val json: Boolean by option("--json", help = "Output JSON (Skopeo list-tags format)").flag()
     private val plain: Boolean by option("-1", "--plain", help = "Output one entry per line (no metadata fetches)").flag()
     private val wide: Boolean by option("-w", "--wide", help = "Include labels, annotations, and env vars in table output").flag()
@@ -56,7 +57,7 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         if (effectiveJson && plain) throw UsageError("--json and --plain exclude each other")
         val request = LsRequest(
             target = targetRaw,
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, cache),
             details = !effectiveJson && !plain,
             wide = wide,
             limit = limit,
