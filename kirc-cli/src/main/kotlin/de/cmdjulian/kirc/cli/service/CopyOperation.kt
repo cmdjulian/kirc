@@ -9,6 +9,7 @@ import de.cmdjulian.kirc.cli.DirImageSource
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.STDIN_STDOUT_PATH
 import de.cmdjulian.kirc.cli.deleteRecursively
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.isOnePassPath
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
@@ -96,9 +97,15 @@ internal class PreparedCopy internal constructor(
             is ImageLocation.OciDir, is ImageLocation.DirLoc -> "writing layout..."
         }
 
+    /** The source as views and receipts name it, with the `latest` tag it defaulted to ([displayLocation]). */
+    val sourceName: String get() = displayLocation(request.source)
+
+    /** The destination as views and receipts name it, with the `latest` tag it defaulted to ([displayLocation]). */
+    val destinationName: String get() = displayLocation(request.destination)
+
     /** The receipt of a dry run. */
     val dryRunReceipt: CopyOutput
-        get() = CopyOutput(source = request.source, destination = request.destination, action = "dry-run", dryRun = true)
+        get() = CopyOutput(source = sourceName, destination = destinationName, action = "dry-run", dryRun = true)
 }
 
 /**
@@ -173,7 +180,7 @@ internal class CopyOperation(
         return requested ?: transportFormat ?: ArchiveFormat.DOCKER_25
     }
 
-    private inner class Copy(prepared: PreparedCopy, private val progress: OperationProgress) {
+    private inner class Copy(private val prepared: PreparedCopy, private val progress: OperationProgress) {
         private val request = prepared.request
         private val src = prepared.src
         private val dest = prepared.dest
@@ -207,8 +214,8 @@ internal class CopyOperation(
             }
             val plan = sink.plan
             return CopyOutput(
-                source = request.source,
-                destination = request.destination,
+                source = prepared.sourceName,
+                destination = prepared.destinationName,
                 action = "dry-run",
                 manifests = plan.manifests,
                 blobs = plan.blobs,
@@ -343,8 +350,8 @@ internal class CopyOperation(
             connectDaemon().use { daemon -> Files.newInputStream(src.path).use { input -> daemon.load(input) } }
             progress.message("Loaded ${src.path} into Docker daemon")
             return CopyOutput(
-                source = request.source,
-                destination = request.destination,
+                source = prepared.sourceName,
+                destination = prepared.destinationName,
                 action = "loaded",
                 manifests = counts.manifests,
                 blobs = counts.blobs,
@@ -485,8 +492,8 @@ internal class CopyOperation(
         private fun receipt(action: String, result: TransferResult): CopyOutput {
             progress.finish(action, result)
             return CopyOutput(
-                source = request.source,
-                destination = request.destination,
+                source = prepared.sourceName,
+                destination = prepared.destinationName,
                 action = action,
                 manifests = result.manifests.size,
                 blobs = result.blobs.size,

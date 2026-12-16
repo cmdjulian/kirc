@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.cli.ImageLocation
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.parseRef
 import de.cmdjulian.kirc.cli.runInterruptibly
@@ -276,7 +277,7 @@ internal suspend fun pullArtifact(request: ArtifactPullRequest, stdout: OutputSt
                 pullToDirectory(artifact, names, Path.of(destination), request.overwrite)
             }
         }
-        ArtifactPullOutput(request.reference, artifact.descriptor.digest.toString(), destination, pulled)
+        ArtifactPullOutput(artifact.name, artifact.descriptor.digest.toString(), destination, pulled)
     }
 
 /**
@@ -385,7 +386,7 @@ internal suspend fun removeArtifact(request: ArtifactRmRequest): ArtifactRmOutpu
         )
     }
     val output = ArtifactRmOutput(
-        reference = request.reference,
+        reference = displayLocation(request.reference),
         digest = descriptor.digest.toString(),
         kind = kind.id,
         subject = manifest.subject?.digest?.toString(),

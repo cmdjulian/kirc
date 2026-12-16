@@ -227,6 +227,12 @@ expect '"dryRun": true' "$work/copy-dry.json"
 expect '"action": "transferred"' "$work/copy-receipt.json"
 [ ! -s "$work/copy.txt" ] || fail "expected -q to suppress stderr progress"
 
+step "a reference without a tag is shown with the latest tag it defaulted to"
+"$kirc" -q copy --json "$R3/smoke/app:copied" "$R3/smoke/latest" > "$work/copy-latest.json"
+expect "\"destination\": \"$R3/smoke/latest:latest\"" "$work/copy-latest.json"
+"$kirc" analyze packages --json "$R3/smoke/latest" > "$work/pkgs-latest.json"
+expect "\"image\": \"$R3/smoke/latest:latest\"" "$work/pkgs-latest.json"
+
 step "copy registry -> oci layout"
 "$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
 

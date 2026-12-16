@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
@@ -72,7 +73,7 @@ internal suspend fun scanImage(request: ScanRequest, progress: StepProgress = St
     val packageName = request.packageName?.trim()
     if (packageName != null && packageName.isEmpty()) throw InvalidRequestException("--package must not be empty")
     val baseUrl = osvBaseUrl(request.osvUrl)
-    progress.step("Resolving ${request.image}")
+    progress.step("Resolving ${displayLocation(request.image)}")
     return openImage(request.image, request.platform, request.access).use { image ->
         runInterruptibly {
             val (document, source) = sbomOf(image, request.generate, progress)

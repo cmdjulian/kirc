@@ -98,6 +98,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Views, one-line summaries, `--json` receipts and MCP results name the `latest` tag when a registry or
+  `docker-daemon:` reference had no tag: `kirc artifact sbom cmdjulian/mopy` shows `cmdjulian/mopy:latest`, and
+  `analyze`, `artifact`, `scan`, `diff`, `dive` and `copy` do the same. A digest stays a digest (`repo@sha256:…`);
+  `oci:` layouts and archives, which have no default tag, are shown as given
 - **Breaking:** `kirc sbom` and `kirc provenance` moved to `kirc artifact sbom` and `kirc artifact provenance`;
   `artifact sbom` takes the package filter as an argument (`kirc artifact sbom IMAGE openssl`) instead of `--package`.
   The MCP tools are now `artifact_sbom` (filter `name`) and `artifact_provenance`

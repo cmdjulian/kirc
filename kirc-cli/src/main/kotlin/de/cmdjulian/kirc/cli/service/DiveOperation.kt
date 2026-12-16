@@ -11,6 +11,7 @@ import de.cmdjulian.kirc.cli.analyzeDirLayout
 import de.cmdjulian.kirc.cli.analyzeImageSource
 import de.cmdjulian.kirc.cli.analyzeOciLayout
 import de.cmdjulian.kirc.cli.analyzeOwnedImageSource
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
@@ -90,10 +91,11 @@ internal fun diveFailures(analysis: DiveAnalysis, thresholds: DiveThresholds): L
 
 private class DiveLoader(private val request: DiveRequest) {
     private val limits = DiveLimits(request.maxEntries, request.maxPathLength)
-    private val name = request.image
+    private val raw = request.image
+    private val name = displayLocation(raw) // the analysis shows the latest tag a reference without tag defaulted to
     private val parallelism = request.parallelism
 
-    suspend fun load(selected: Platform?, progress: OperationProgress): DiveAnalysis = when (val target = parseImageLocation(name)) {
+    suspend fun load(selected: Platform?, progress: OperationProgress): DiveAnalysis = when (val target = parseImageLocation(raw)) {
         is ImageLocation.RegistryRefLoc -> withDiveTempDirectory { tempDir ->
             createClient(request.access, listOf(target.reference.registry), maxParallel = parallelism).use { client ->
                 val resolved = if (selected != null) {

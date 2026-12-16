@@ -24,6 +24,7 @@ import de.cmdjulian.kirc.cli.diffImageInfo
 import de.cmdjulian.kirc.cli.diffLayers
 import de.cmdjulian.kirc.cli.diffMetadata
 import de.cmdjulian.kirc.cli.diffPackages
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.finalFilesystem
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
@@ -496,7 +497,7 @@ private class DiffSession(private val request: DiffRequest, private val selected
         requireContainerImage(name, manifest)
         val registryBlobs = RegistryBlobs(client.blocking, reference.repositoryRef)
         val blobs = if (keepDownloads) KeepingBlobs(registryBlobs, kept, ::spoolDirectory) else registryBlobs
-        return DiffSide(name, resolved.descriptor, manifest, resolved.config.parsed, blobs)
+        return DiffSide(displayLocation(name), resolved.descriptor, manifest, resolved.config.parsed, blobs)
     }
 
     private suspend fun openSource(
@@ -518,7 +519,7 @@ private class DiffSession(private val request: DiffRequest, private val selected
         )
         val config =
             ImageConfig.parse(configBytes ?: throw OperationFailedException("the image has no config blob ${manifest.config.digest}"))
-        return DiffSide(name, manifestDescriptor, manifest, config, blobs(filter, manifest))
+        return DiffSide(displayLocation(name), manifestDescriptor, manifest, config, blobs(filter, manifest))
     }
 
     /** Copies the layer blobs of [manifest] in [source] (picked by [filter]) into files at once: one pass over an archive. */

@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.archive.ImageArchive
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.decompressLayerStream
 import de.cmdjulian.kirc.cli.deleteRecursively
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.requireContainerImage
@@ -50,7 +51,7 @@ internal class RegistryImage(val client: RegistryClient, val reference: ImageRef
  */
 @Suppress("LongParameterList") // the resolved image's descriptors, documents and how to read its blobs
 internal class OpenedImage(
-    /** The location as the user named it. */
+    /** The location as the user named it, with the `latest` tag it defaulted to ([displayLocation]). */
     val name: String,
     val root: Descriptor,
     val manifestDescriptor: Descriptor,
@@ -108,7 +109,7 @@ internal suspend fun openImage(image: String, platform: String?, access: Registr
     val selected = platform?.let(::parsePlatform)
     val content = openContent(image, access)
     try {
-        return open(image, content, selected)
+        return open(displayLocation(image), content, selected)
     } catch (e: Throwable) {
         content.close()
         throw e

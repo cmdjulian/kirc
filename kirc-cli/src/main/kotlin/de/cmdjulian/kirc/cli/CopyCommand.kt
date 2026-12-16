@@ -117,7 +117,7 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
             if (isJson) {
                 println(CliJson.encodeToString(CopyOutput.serializer(), prepared.dryRunReceipt))
             } else {
-                println("DRY-RUN: would copy $sourceRaw -> $destinationRaw")
+                println("DRY-RUN: would copy ${prepared.sourceName} -> ${prepared.destinationName}")
             }
             return
         }

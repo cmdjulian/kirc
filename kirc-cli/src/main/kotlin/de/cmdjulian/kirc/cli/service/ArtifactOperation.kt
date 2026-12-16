@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.cli.classifyAttestation
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.predicateName
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.sanitizeForTerminal
@@ -158,7 +159,7 @@ internal suspend fun openArtifact(reference: String, access: RegistryAccess): Op
             if (nonImageError(manifest, reference) == null) {
                 throw OperationFailedException("$reference is an image, not an artifact\nhint: kirc inspect $reference")
             }
-            OpenedArtifact(reference, root, manifest, content)
+            OpenedArtifact(displayLocation(reference), root, manifest, content)
         }
     } catch (e: Throwable) {
         content.close()
@@ -176,7 +177,7 @@ internal suspend fun showArtifact(request: ArtifactShowRequest): ArtifactShowOut
             .distinct()
     val kind = if (layerKinds.size > 1) ArtifactKind.ATTESTATION else artifactKind(manifest)
     ArtifactShowOutput(
-        reference = request.reference,
+        reference = it.name,
         digest = it.descriptor.digest.toString(),
         mediaType = it.descriptor.mediaType,
         kind = kind.id,

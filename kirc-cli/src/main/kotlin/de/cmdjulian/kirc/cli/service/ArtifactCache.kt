@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.ImageLocation
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.model.Descriptor
@@ -84,7 +85,8 @@ internal suspend fun readCache(request: ArtifactCacheRequest): ArtifactCacheOutp
                     throw OperationFailedException("the cache config of ${request.reference} is too large")
                 }
                 val text = content.openBlob(config).use { it.readNBytes(MAX_CACHE_CONFIG_BYTES).decodeToString() }
-                cacheOutput(request.reference, "registry", root.digest.toString(), null, parseCacheConfig(text, request.reference), layers)
+                val name = displayLocation(request.reference)
+                cacheOutput(name, "registry", root.digest.toString(), null, parseCacheConfig(text, name), layers)
             }
         }
     }

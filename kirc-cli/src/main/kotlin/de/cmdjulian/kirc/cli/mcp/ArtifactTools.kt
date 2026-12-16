@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
 import de.cmdjulian.kirc.cli.service.ArtifactCacheRequest
 import de.cmdjulian.kirc.cli.service.ArtifactCatRequest
@@ -110,7 +111,7 @@ private fun artifactCatTool() = KircTool(
     val content = readArtifactFile(request, args.int("maxBytes") ?: DEFAULT_ARTIFACT_CAT_BYTES)
     val encoding = if (content.isText) "text" else "base64"
     val structured = buildJsonObject {
-        put("reference", request.reference)
+        put("reference", displayLocation(request.reference))
         put("file", content.file.name)
         put("mediaType", content.file.mediaType)
         put("digest", content.file.digest)

@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.cli.displayLocation
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.supplychain.StepProgress
 import de.cmdjulian.kirc.cli.supplychain.imagefs.ImageFsLimitException
@@ -50,11 +51,11 @@ internal class SbomResult(
  */
 internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = StepProgress.None): SbomResult {
     val packageName = packageFilter(request.packageName)
-    progress.step("Resolving ${request.image}")
+    progress.step("Resolving ${displayLocation(request.image)}")
     return openImage(request.image, request.platform, request.access).use { image ->
         val notes = ArrayList<String>()
         val (document, source) = runInterruptibly { attachedSbom(image, notes, progress) }
-            ?: throw OperationFailedException(noAttachedSbomMessage(request.image, notes))
+            ?: throw OperationFailedException(noAttachedSbomMessage(image.name, notes))
         SbomResult(image.name, image.platform, document, source, packageName?.let { findPackages(document, it) })
     }
 }
@@ -62,7 +63,7 @@ internal suspend fun imageSbom(request: SbomRequest, progress: StepProgress = St
 /** The packages detected from the layers of the image of [request], as an SBOM document. */
 internal suspend fun imagePackages(request: PackagesRequest, progress: StepProgress = StepProgress.None): SbomResult {
     val packageName = packageFilter(request.packageName)
-    progress.step("Resolving ${request.image}")
+    progress.step("Resolving ${displayLocation(request.image)}")
     return openImage(request.image, request.platform, request.access).use { image ->
         val index = request.layer?.let { selectLayer(image.layers, it) }
         val layers = index?.let { listOf(image.layers[it]) } ?: image.layers
