@@ -114,6 +114,7 @@ internal class TreeNode(
 internal data class LayerInput(
     val index: Int,
     val digest: String,
+    /** The size of the layer blob (compressed). */
     val sizeBytes: Long,
     val command: String,
     val entries: List<TarFileEntry>,
@@ -128,7 +129,10 @@ internal class AnalyzedLayer(
     val index: Int,
     val digest: String,
     val shortId: String,
+    /** The uncompressed size of the files this layer adds or replaces, as dive shows it. */
     val sizeBytes: Long,
+    /** The size of the layer blob in the registry: what a pull of this layer transfers. */
+    val compressedSizeBytes: Long,
     val command: String,
     val addedCount: Int,
     val modifiedCount: Int,
@@ -167,8 +171,12 @@ internal data class DiveJsonOutput(
     val digest: String,
     val architecture: String,
     val os: String,
+    /** The uncompressed size of the final filesystem. */
     val totalSizeBytes: Long,
+    /** The uncompressed size of all files in all layers, including those replaced or deleted later. */
     val totalLayerBytes: Long,
+    /** The size of all layer blobs: what pulling the image transfers. */
+    val compressedSizeBytes: Long,
     val wastedBytes: Long,
     val efficiencyPercent: Double,
     val layers: List<DiveLayerSummary>,
@@ -180,7 +188,10 @@ internal data class DiveJsonOutput(
 internal data class DiveLayerSummary(
     val index: Int,
     val digest: String,
+    /** The uncompressed size of the files this layer adds or replaces. */
     val sizeBytes: Long,
+    /** The size of the layer blob. */
+    val compressedSizeBytes: Long,
     val command: String,
     val added: Int,
     val modified: Int,
@@ -194,6 +205,7 @@ internal fun DiveAnalysis.toJsonOutput(): DiveJsonOutput = DiveJsonOutput(
     os = os,
     totalSizeBytes = totalSizeBytes,
     totalLayerBytes = totalLayerBytes,
+    compressedSizeBytes = layers.sumOf { it.compressedSizeBytes },
     wastedBytes = wastedBytes,
     efficiencyPercent = efficiencyPercent,
     layers = layers.map {
@@ -201,6 +213,7 @@ internal fun DiveAnalysis.toJsonOutput(): DiveJsonOutput = DiveJsonOutput(
             index = it.index,
             digest = it.digest,
             sizeBytes = it.sizeBytes,
+            compressedSizeBytes = it.compressedSizeBytes,
             command = it.command,
             added = it.addedCount,
             modified = it.modifiedCount,
@@ -1090,7 +1103,8 @@ internal fun buildDiveAnalysis(
             index = layer.index,
             digest = layer.digest,
             shortId = layer.digest.removePrefix("sha256:").take(12),
-            sizeBytes = layer.sizeBytes,
+            sizeBytes = layer.entries.filter { !it.isDir && !it.isSymlink }.sumOf { it.size },
+            compressedSizeBytes = layer.sizeBytes,
             command = layer.command,
             addedCount = changes.count { it == ChangeType.ADDED },
             modifiedCount = changes.count { it == ChangeType.MODIFIED },

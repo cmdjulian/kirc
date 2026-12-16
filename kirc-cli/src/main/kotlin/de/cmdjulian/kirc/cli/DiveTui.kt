@@ -1170,6 +1170,13 @@ private fun buildLayerDetailsLines(state: DiveState, width: Int, terminal: Termi
     val list = ArrayList<String>()
     list += kvLine("Digest:", layer.digest, width, terminal)
     list += kvLine("Size:", "${ProgressRenderer.formatBytes(layer.sizeBytes)} (${layer.sizeBytes} bytes)", width, terminal)
+    list +=
+        kvLine(
+            "Compressed:",
+            "${ProgressRenderer.formatBytes(layer.compressedSizeBytes)} (${layer.compressedSizeBytes} bytes)",
+            width,
+            terminal,
+        )
     list += kvLine(
         "Changes:",
         "+${layer.addedCount} added, ~${layer.modifiedCount} modified, -${layer.removedCount} removed",
