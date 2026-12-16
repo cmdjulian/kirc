@@ -166,7 +166,12 @@ private class Lister(
         val resolved = client.images().resolve(ref)
         val manifest = resolved.manifest.parsed as ImageManifest
         val config = resolved.config.parsed
-        val configPlatform = platformText(config.os, config.architecture, config.variant)
+        // a Helm chart, an SBOM, ...: no platform, its kind instead of an empty "/"
+        val configPlatform = if (config.os.isBlank() && config.architecture.isBlank()) {
+            artifactKind(manifest).id
+        } else {
+            platformText(config.os, config.architecture, config.variant)
+        }
         val platforms = if (index != null) {
             index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
                 .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }

@@ -306,10 +306,12 @@ private class ArtifactReads(val artifact: OpenedArtifact, private val progress: 
 }
 
 /**
- * The name of each file of [artifact] when pulled: its title (a relative path without `..`), else its kind or short
- * digest; names that would repeat get the short digest appended.
+ * The name of each file of [artifact] when pulled: its title (a relative path without `..`), else, for the chart and
+ * provenance layers of a Helm chart, `<name>-<version>.tgz` and `.tgz.prov` from its config as `helm package` names them,
+ * else its kind or short digest; names that would repeat get the short digest appended.
  */
 private fun fileNames(artifact: OpenedArtifact): List<String> {
+    val helm by lazy { helmChartBaseName(artifact) }
     val names = artifact.files.map { file ->
         val title = file.title
         if (title != null) {
@@ -319,7 +321,7 @@ private fun fileNames(artifact: OpenedArtifact): List<String> {
             }
             path.toString()
         } else {
-            file.name
+            helmFileName(file.mediaType) { helm } ?: file.name
         }
     }
     val counts = names.groupingBy { it }.eachCount()
@@ -329,6 +331,13 @@ private fun fileNames(artifact: OpenedArtifact): List<String> {
 }
 
 private const val SHORT_NAME_DIGEST = 12
+
+/** The file name of a Helm chart layer of [mediaType], for the chart named [baseName] (`<name>-<version>`, if known). */
+private fun helmFileName(mediaType: String, baseName: () -> String?): String? = when (mediaType) {
+    HELM_CHART_MEDIA_TYPE -> baseName()?.let { "$it.tgz" }
+    HELM_PROVENANCE_MEDIA_TYPE -> baseName()?.let { "$it.tgz.prov" }
+    else -> null
+}
 
 /**
  * Whether the file [title] (as [path], normalized) is no file inside the destination directory: outside it, the

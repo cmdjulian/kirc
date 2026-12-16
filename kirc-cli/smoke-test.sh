@@ -630,6 +630,28 @@ expect '"deleted": true' "$work/rm.json"
 expect_code 1 "$kirc" artifact show "$R3/smoke/bundle:1"
 expect_code 1 "$kirc" artifact rm "$R3/smoke/sc:1"
 
+step "a Helm chart as helm push stores it (no titles): artifact pull names it <name>-<version>.tgz, ls shows its kind"
+helm="$work/helm"
+mkdir -p "$helm/blobs/sha256" "$work/helm-chart/podinfo"
+echo "name: podinfo" > "$work/helm-chart/podinfo/Chart.yaml"
+tar -czf "$work/podinfo.tgz" -C "$work/helm-chart" podinfo
+printf '{"name":"podinfo","version":"6.7.1","apiVersion":"v2"}' > "$work/helm-config.json"
+cp "$work/podinfo.tgz" "$helm/blobs/sha256/$(sha "$work/podinfo.tgz")"
+cp "$work/helm-config.json" "$helm/blobs/sha256/$(sha "$work/helm-config.json")"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.cncf.helm.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.cncf.helm.chart.content.v1.tar+gzip","digest":"sha256:%s","size":%d}]}' \
+  "$(sha "$work/helm-config.json")" "$(stat -c %s "$work/helm-config.json")" "$(sha "$work/podinfo.tgz")" "$(stat -c %s "$work/podinfo.tgz")" > "$work/helm-manifest.json"
+cp "$work/helm-manifest.json" "$helm/blobs/sha256/$(sha "$work/helm-manifest.json")"
+printf '{"imageLayoutVersion":"1.0.0"}' > "$helm/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"6.7.1"}}]}' \
+  "$(sha "$work/helm-manifest.json")" "$(stat -c %s "$work/helm-manifest.json")" > "$helm/index.json"
+"$kirc" copy "oci:$helm:6.7.1" "$R3/smoke/podinfo:6.7.1" > /dev/null
+"$kirc" artifact show "$R3/smoke/podinfo:6.7.1" > "$work/helm-show.txt"
+expect "Helm chart" "$work/helm-show.txt"
+"$kirc" artifact pull "$R3/smoke/podinfo:6.7.1" "$work/helm-out" > /dev/null
+cmp -s "$work/podinfo.tgz" "$work/helm-out/podinfo-6.7.1.tgz" || fail "kirc artifact pull did not write podinfo-6.7.1.tgz"
+"$kirc" ls "$R3/smoke/podinfo" > "$work/helm-ls.txt"
+expect "helm" "$work/helm-ls.txt"
+
 step "artifact cache (inline and registry BuildKit cache) and mutate --strip-inline-cache"
 cached="$work/cached"
 mkdir -p "$cached/blobs/sha256"

@@ -51,7 +51,7 @@ Error types (`error`): `usage_error`, `unauthorized`, `denied`, `not_found`, `re
 | `kirc sync <src> <dest> --json` | Mirror repository tags (`--tag-regex`) | `source`, `destination`, `dryRun`, `tags[]` |
 | `kirc tag <image> <new-tag> --json` | Add tag without re-uploading blobs | `source`, `destination`, `digest`, `dryRun` |
 | `kirc mutate <image> ... --json` | Mutate labels/env/annotations/entrypoint/cmd/layers; remove with `--remove-label/-env/-annotation`, `--strip-inline-cache`, `--strip-attestations[=sbom\|provenance]`, `--remove-platform` (new image digest) | `source`, `destination`, `digest`, `platform`, `strippedAttestations`, `removedPlatforms`, `dryRun` |
-| `kirc artifact push <repo[:tag]> <file[:type]>... --json` / `kirc artifact pull <ref> [dir\|-]` / `kirc artifact rm <ref>` | Push files as an artifact (`--subject <image>` attaches it, `--artifact-type`, `--annotation`) / download its files / delete one | `digest`, `subject`, `files[]`, `referrersTag` |
+| `kirc artifact push <repo[:tag]> <file[:type]>... --json` / `kirc artifact pull <ref> [dir\|-]` / `kirc artifact rm <ref>` | Push files as an artifact (`--subject <image>` attaches it, `--artifact-type`, `--annotation`) / download its files (a Helm chart as `<name>-<version>.tgz`) / delete one | `digest`, `subject`, `files[]`, `referrersTag` |
 | `kirc index create <dest> <src...> --json` | Build multi-platform OCI index | `destination`, `sources[]`, `digest`, `manifestsCount`, `dryRun` |
 | `kirc delete <image> --json` | Delete from registry or `docker-daemon:` | `target`, `transport`, `deleted`, `dryRun` |
 | `kirc login <registry> --json` | Authenticate (`--username`, `--password-stdin`) | `registry`, `username`, `authenticated`, `method` |

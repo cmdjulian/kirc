@@ -249,6 +249,34 @@ private fun selectFile(artifact: OpenedArtifact, wanted: String?): Int {
         ?: throw InvalidRequestException("no single file of ${artifact.name} is named '$value'; its files:\n$listing")
 }
 
+/** What a Helm chart name or version may be in a file name: no path separators, no `..`, nothing a shell trips over. */
+private val HELM_NAME_PART = Regex("[A-Za-z0-9][A-Za-z0-9._+-]{0,127}")
+
+/**
+ * `<name>-<version>` of the Helm chart [artifact] (its config media type is [HELM_CONFIG_MEDIA_TYPE]), as `helm package`
+ * names the `.tgz`; `null` for another artifact, or when the config is unreadable or names a part that is no safe file
+ * name (a path separator, `..`, a control character).
+ */
+internal fun helmChartBaseName(artifact: OpenedArtifact): String? {
+    val config = artifact.manifest.config
+    if (config.mediaType != HELM_CONFIG_MEDIA_TYPE || config.size > MAX_CONFIG_BYTES) return null
+    val fields = try {
+        artifact.openBlob(config).use { artifactJson.parseToJsonElement(it.readNBytes(MAX_CONFIG_BYTES).decodeToString()) } as? JsonObject
+    } catch (_: IOException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: KircException) {
+        // a config the registry cannot serve: named by digest, the pull reports the layers
+        null
+    } ?: return null
+    val name = (fields["name"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    val version = (fields["version"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    return if (isSafeHelmPart(name) && isSafeHelmPart(version)) "$name-$version" else null
+}
+
+private fun isSafeHelmPart(part: String?): Boolean = part != null && HELM_NAME_PART.matches(part) && ".." !in part
+
 /** The fields of a small JSON config, flattened to `a.b` keys; empty for other configs. */
 private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<String, String> {
     if (config.size > MAX_CONFIG_BYTES || "json" !in config.mediaType || config.mediaType == MediaTypes.OCI_EMPTY) return emptyMap()

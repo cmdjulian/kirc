@@ -227,6 +227,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc ls` shows the kind of a tag that is no image (`helm` for a Helm chart, `sbom`, `artifact`, ...) in the
+  Platforms column instead of an empty `/`
+- `kirc artifact pull` names the files of a Helm chart pushed with `helm push` (no title annotations) as Helm does:
+  `<name>-<version>.tgz` and `<name>-<version>.tgz.prov` from the chart's config, so `helm install ./podinfo-6.7.1.tgz`
+  works; a name or version that is no safe file name falls back to the digest name
 - `kirc mutate` keeps the config fields it does not change: it used to rewrite the config through its model and drop
   every field the model does not know, such as BuildKit's build info and inline cache or vendor extensions
 - Images whose index entry names the config media type as `artifactType` (Chainguard's `cgr.dev` images) resolve as

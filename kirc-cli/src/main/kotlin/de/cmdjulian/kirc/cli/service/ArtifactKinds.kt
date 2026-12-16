@@ -10,6 +10,15 @@ internal const val TITLE_ANNOTATION = "org.opencontainers.image.title"
 /** The BuildKit cache config media type of a registry cache manifest (`--cache-to type=registry`). */
 internal const val BUILDKIT_CACHE_CONFIG = "application/vnd.buildkit.cacheconfig.v0"
 
+/** The config media type of a Helm chart pushed to an OCI registry (`helm push`). */
+internal const val HELM_CONFIG_MEDIA_TYPE = "application/vnd.cncf.helm.config.v1+json"
+
+/** The layer media type of a Helm chart's packaged `.tgz`. */
+internal const val HELM_CHART_MEDIA_TYPE = "application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+
+/** The layer media type of a Helm chart's provenance file (`helm package --sign`). */
+internal const val HELM_PROVENANCE_MEDIA_TYPE = "application/vnd.cncf.helm.chart.provenance.v1.prov"
+
 /** The config key BuildKit's inline cache (`--cache-to type=inline`) is stored under. */
 internal const val INLINE_CACHE_KEY = "moby.buildkit.cache.v0"
 
