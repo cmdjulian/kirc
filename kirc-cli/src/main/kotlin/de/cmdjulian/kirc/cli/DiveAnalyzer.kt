@@ -365,7 +365,7 @@ internal fun readTarEntries(
  * path would be rejected by the [DiveLimits] anyway), a PAX header (`x`, `X`, `g`) larger than [MAX_PAX_HEADER], and
  * more than [MAX_METADATA_HEADERS] of them in one layer. Each header record is checked when it is read.
  */
-private class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
+internal class BoundedTarInputStream(input: InputStream, private val maxPathLength: Int) : TarArchiveInputStream(input) {
     private var metadataBytes = 0L
 
     override fun readRecord(): ByteArray? = super.readRecord()?.also(::checkMetadataHeader)
