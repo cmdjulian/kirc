@@ -10,8 +10,10 @@ state=${3:?state dir missing}
 work=$state/work
 
 dind_cid=""
+fake_osv_pid=""
 cleanup() {
   [ -n "$dind_cid" ] && docker rm -f "$dind_cid" > /dev/null 2>&1 || true
+  [ -n "$fake_osv_pid" ] && kill "$fake_osv_pid" > /dev/null 2>&1 || true
   bash "$registries" down "$state"
 }
 KIRC_IT_REQUIRED=true bash "$registries" up "$state"
@@ -56,6 +58,7 @@ expect "login" "$work/help.txt"
 expect "logout" "$work/help.txt"
 expect "sync" "$work/help.txt"
 expect "completion" "$work/help.txt"
+for command in fs sbom scan provenance verify; do expect "^  $command " "$work/help.txt"; done
 "$kirc" completion zsh | grep -q '_kirc' || fail "completion zsh"
 "$kirc" version | grep -q '^kirc version ' || fail "version"
 "$kirc" version --output-format json | grep -q '"version"' || fail "version json"
@@ -259,6 +262,145 @@ expect "1 manifests, 2 blobs" "$work/pipe-in.txt"
 "$kirc" copy "$R3/smoke/app:copied" --format oci - 2> /dev/null | "$kirc" inspect --json - > "$work/pipe-inspect.json"
 expect '"Architecture": "amd64"' "$work/pipe-inspect.json"
 
+step "supply chain: build a two-layer Alpine-like OCI layout"
+sc=$work/sc-layout
+mkdir -p "$sc/blobs/sha256" "$work/sc1/etc/nginx/conf.d" "$work/sc1/lib/apk/db" "$work/sc1/usr/lib/jvm/java-21-openjdk" "$work/sc2/etc" "$work/sc2/usr/lib/jvm" "$work/sc2/app"
+printf 'NAME="Alpine Linux"\nID=alpine\nVERSION_ID=3.20.3\nPRETTY_NAME="Alpine Linux v3.20"\n' > "$work/sc1/etc/os-release"
+printf 'root:x:0:0:root:/root:/bin/sh\napp:x:1000:1000::/home/app:/bin/sh\n' > "$work/sc1/etc/passwd"
+echo "hunter2" > "$work/sc1/etc/secret"
+echo "events {}" > "$work/sc1/etc/nginx/nginx.conf"
+echo "server {}" > "$work/sc1/etc/nginx/conf.d/default.conf"
+printf 'P:libssl3\nV:3.3.1-r0\nA:x86_64\no:openssl\n\nP:zlib\nV:1.3.1-r1\nA:x86_64\no:zlib\n' > "$work/sc1/lib/apk/db/installed"
+printf 'JAVA_VERSION="21.0.5"\n' > "$work/sc1/usr/lib/jvm/java-21-openjdk/release"
+ln -s java-21-openjdk "$work/sc2/usr/lib/jvm/default-jvm"
+: > "$work/sc2/etc/.wh.secret"
+printf 'BIN\000\001\002' > "$work/sc2/app/data.bin"
+# sc_blob <file>: stores the file in the layout and prints its digest
+sc_blob() { local d; d=$(sha "$1"); cp "$1" "$sc/blobs/sha256/$d"; echo "$d"; }
+sc_layers="" sc_diffs=""
+for n in 1 2; do
+  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -C "$work/sc$n" -cf "$work/sc$n.tar" .
+  gzip -n -c "$work/sc$n.tar" > "$work/sc$n.tar.gz"
+  sc_diffs="$sc_diffs${sc_diffs:+,}\"sha256:$(sha "$work/sc$n.tar")\""
+  sc_layers="$sc_layers${sc_layers:+,}{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+gzip\",\"digest\":\"sha256:$(sc_blob "$work/sc$n.tar.gz")\",\"size\":$(stat -c %s "$work/sc$n.tar.gz")}"
+done
+printf '{"architecture":"amd64","os":"linux","config":{"User":"app"},"rootfs":{"type":"layers","diff_ids":[%s]}}' "$sc_diffs" > "$work/sc-config.json"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[%s]}' \
+  "$(sc_blob "$work/sc-config.json")" "$(stat -c %s "$work/sc-config.json")" "$sc_layers" > "$work/sc-manifest.json"
+echo '{"imageLayoutVersion":"1.0.0"}' > "$sc/oci-layout"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"annotations":{"org.opencontainers.image.ref.name":"1"}}]}' \
+  "$(sc_blob "$work/sc-manifest.json")" "$(stat -c %s "$work/sc-manifest.json")" > "$sc/index.json"
+"$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
+"$kirc" copy -q "oci:$sc" "$work/sc.tar"
+
+step "fs ls and fs cat (OCI layout, registry, archive)"
+"$kirc" fs ls "oci:$sc" > "$work/fs-root.txt"
+expect " /etc$" "$work/fs-root.txt"
+expect " /usr$" "$work/fs-root.txt"
+"$kirc" fs ls "$R3/smoke/sc:1" '/etc/**/*.conf' > "$work/fs-conf.txt"
+expect "/etc/nginx/nginx.conf" "$work/fs-conf.txt"
+expect "/etc/nginx/conf.d/default.conf" "$work/fs-conf.txt"
+"$kirc" fs ls --json --layer -1 "oci:$sc" '/**' > "$work/fs-top.json"
+expect '"/app/data.bin"' "$work/fs-top.json"
+"$kirc" fs cat "$R3/smoke/sc:1" /etc/passwd > "$work/fs-passwd.txt"
+expect "^app:x:1000:1000:" "$work/fs-passwd.txt"
+"$kirc" fs cat "$work/sc.tar" /usr/lib/jvm/default-jvm/release | grep -q 'JAVA_VERSION="21.0.5"' || fail "fs cat through a symlinked directory"
+"$kirc" fs cat "oci:$sc" /app/data.bin | cmp -s - "$work/sc2/app/data.bin" || fail "fs cat changed binary bytes"
+"$kirc" fs cat --layer 1 "oci:$sc" /etc/secret | grep -q hunter2 || fail "fs cat --layer 1"
+expect_code 1 "$kirc" fs cat "oci:$sc" /etc/secret
+"$kirc" fs cat "oci:$sc" /etc/secret 2> "$work/fs-deleted.txt" || true
+expect "deleted in layer 2" "$work/fs-deleted.txt"
+"$kirc" fs cat "oci:$sc" /etc 2> "$work/fs-dir.txt" || true
+expect "kirc fs ls" "$work/fs-dir.txt"
+
+step "sbom (generated, attached as an OCI referrer, CycloneDX)"
+"$kirc" sbom "oci:$sc" > "$work/sbom-gen.txt"
+expect "^source: generated" "$work/sbom-gen.txt"
+expect "libssl3" "$work/sbom-gen.txt"
+"$kirc" sbom --format cyclonedx "oci:$sc" > "$work/sbom-cdx.json"
+expect '"bomFormat"' "$work/sbom-cdx.json"
+expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/sbom-cdx.json"
+printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
+"$kirc" mutate --attach "$work/sc-spdx.json" --artifact-type application/spdx+json "$R3/smoke/sc:1" > /dev/null
+"$kirc" sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
+expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
+expect '"source": "referrer sha256:' "$work/sbom-ref.json"
+expect 'smoke-lib' "$work/sbom-ref.json"
+"$kirc" sbom --generate --package zlib "$R3/smoke/sc:1" > "$work/sbom-pkg.txt"
+expect "zlib" "$work/sbom-pkg.txt"
+
+step "scan against a fake OSV (KIRC_OSV_URL, offline)"
+# the public OSV API is not reachable from every CI runner and its answers change: a fake serves one known record
+cat > "$work/fake-osv.py" <<'PY'
+import json, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+VULN = {"id": "SMOKE-2024-0001", "summary": "smoke test vulnerability", "aliases": ["CVE-2024-99999"],
+        "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
+        "affected": [{"package": {"ecosystem": "Alpine:v3.20", "name": "openssl"},
+                      "ranges": [{"type": "ECOSYSTEM", "events": [{"introduced": "0"}, {"fixed": "3.3.2-r0"}]}]}]}
+class Handler(BaseHTTPRequestHandler):
+    def answer(self, body, status=200):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+    def do_POST(self):
+        request = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        hit = lambda q: q.get("package", {}).get("name") == "openssl"
+        if self.path == "/v1/querybatch":
+            self.answer({"results": [{"vulns": [{"id": VULN["id"]}]} if hit(q) else {} for q in request["queries"]]})
+        elif self.path == "/v1/query":
+            self.answer({"vulns": [VULN]} if hit(request) else {})
+        else:
+            self.answer({"message": "not found"}, 404)
+    def do_GET(self):
+        if self.path in ("/v1/vulns/" + VULN["id"], "/v1/vulns/CVE-2024-99999"):
+            self.answer(VULN)
+        else:
+            self.answer({"code": 5, "message": "Bug not found."}, 404)
+    def log_message(self, *args):
+        pass
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[1], "w") as port:
+    port.write(str(server.server_port))
+server.serve_forever()
+PY
+python3 -I "$work/fake-osv.py" "$work/fake-osv.port" &
+fake_osv_pid=$!
+for _ in $(seq 1 50); do [ -s "$work/fake-osv.port" ] && break; sleep 0.1; done
+[ -s "$work/fake-osv.port" ] || fail "fake OSV did not start"
+export KIRC_OSV_URL="http://127.0.0.1:$(cat "$work/fake-osv.port")"
+"$kirc" scan "oci:$sc" > "$work/scan.txt"
+expect "SMOKE-2024-0001" "$work/scan.txt"
+expect "3.3.2-r0" "$work/scan.txt"
+expect_code 1 "$kirc" scan --fail-on high "oci:$sc"
+expect_code 0 "$kirc" scan --fail-on critical --package zlib "oci:$sc"
+"$kirc" scan --json --fixable --severity high "$R3/smoke/sc:1" > "$work/scan.json"
+expect '"findings"' "$work/scan.json"
+"$kirc" scan --cve SMOKE-2024-0001 "$work/sc.tar" > "$work/scan-cve.txt"
+expect "SMOKE-2024-0001: affected: libssl3 3.3.1-r0" "$work/scan-cve.txt"
+
+step "provenance (SLSA v0.2 referrer, base image check)"
+printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[],"predicate":{"builder":{"id":"https://example.com/smoke-builder"},"buildType":"https://mobyproject.org/buildkit@v1","invocation":{"configSource":{"uri":"https://github.com/example/smoke.git#refs/heads/main","digest":{"sha1":"0123456789abcdef0123456789abcdef01234567"},"entryPoint":"Dockerfile"},"parameters":{"frontend":"dockerfile.v0","args":{"build-arg:SMOKE":"1"}}},"materials":[{"uri":"pkg:docker/%s/smoke/app@1?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' \
+  "$R2" "$manifest" > "$work/sc-provenance.json"
+"$kirc" mutate --attach "$work/sc-provenance.json" --artifact-type application/vnd.in-toto.provenance+json "$R3/smoke/sc:1" > /dev/null
+"$kirc" provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
+expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
+expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
+expect "SMOKE=1" "$work/provenance.txt"
+expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
+"$kirc" provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
+expect '"origin": "referrer"' "$work/provenance.json"
+expect_code 1 "$kirc" provenance "oci:$sc"
+
+step "verify (unsigned registry image, local images refused)"
+expect_code 1 "$kirc" verify "$R3/smoke/sc:1"
+"$kirc" verify "$R3/smoke/sc:1" > "$work/verify.txt" || true
+expect "^unsigned" "$work/verify.txt"
+expect_code 2 "$kirc" verify "oci:$sc"
+
 step "docker-daemon via dind (tcp:// and http://)"
 # pinned by digest like every test container; Renovate updates it (customManagers in .github/renovate.json)
 dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:29.10.2-dind@sha256:ff6bd2b68a433ad63bb88db1db2087d0e6d1a5a913b3ca42dfe3cb3bd6475881)
@@ -284,6 +426,9 @@ DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "$work/image.tar" "docker-
 expect "1 manifests, 2 blobs" "$work/dind-archive.txt"
 DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" copy "docker-daemon:smoke/from-archive:1" "$R2/smoke/from-dind-archive:1" 2> "$work/dind-archive-pull.txt"
 expect "1 manifests, 2 blobs" "$work/dind-archive-pull.txt"
+# the image filesystem of a daemon image, read through a spool of the one layer it needs
+DOCKER_HOST="tcp://127.0.0.1:$dind_port" "$kirc" fs cat "docker-daemon:smoke/renamed:1" /hello.txt > "$work/dind-fs.txt"
+expect "hello from the kirc smoke test" "$work/dind-fs.txt"
 
 step "completion"
 "$kirc" completion zsh | grep -q '_kirc' || fail "zsh completion output missing"
@@ -357,7 +502,13 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
-  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated"}}')"
+  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated"}}' \
+  '{"name":"fs_ls","arguments":{"image":"'"$R3"'/smoke/sc:1","glob":"/etc/**/*.conf"}}' \
+  '{"name":"fs_cat","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
+  '{"name":"sbom","arguments":{"image":"oci:'"$sc"'"}}' \
+  '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
+  '{"name":"provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
+  '{"name":"verify","arguments":{"image":"'"$R3"'/smoke/sc:1"}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -371,10 +522,22 @@ grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp
 grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
 grep '"id":6[,}]' "$work/mcp.jsonl" | grep -q '"field":"env.FOO"' || fail "kirc mcp diff did not report the env change"
 grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
+for id in 7 8 9 10 11 12; do
+  grep "\"id\":$id[,}]" "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp supply-chain call $id returned an error result"
+done
+grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp fs_ls found no config files"
+grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp fs_cat did not base64-encode a binary file"
+grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":2' || fail "kirc mcp sbom did not count the packages"
+grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
+grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
+grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"
 expect '"name":"diff"' "$work/mcp-ro.jsonl"
+for tool in fs_ls fs_cat sbom scan provenance verify; do
+  expect "\"name\":\"$tool\"" "$work/mcp-ro.jsonl"
+done
 for destructive in copy sync tag delete mutate index_create; do
   grep -q "\"name\":\"$destructive\"" "$work/mcp-ro.jsonl" && fail "kirc mcp --read-only exposes $destructive"
 done
