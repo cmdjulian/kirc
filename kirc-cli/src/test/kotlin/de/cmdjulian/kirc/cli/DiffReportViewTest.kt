@@ -19,8 +19,8 @@ class DiffReportViewTest {
         history: HistoryDiff? = null,
     ) = DiffReport(imageA, imageB, identical = false, types = emptyList(), size, metadata, history, layers, packages, files)
 
-    private fun render(report: DiffReport, limit: Int = DEFAULT_DIFF_ROWS, width: Int = 100) =
-        renderDiff(report, ReportView(testTerminal(width)), limit)
+    private fun render(report: DiffReport, limit: Int = DEFAULT_DIFF_ROWS, width: Int = 100, tree: FileTreeOptions = FileTreeOptions()) =
+        renderDiff(report, ReportView(testTerminal(width)), limit, tree)
 
     @Test
     fun `the header names both images, the size section shows the change in arrows and percent`() {
@@ -33,6 +33,18 @@ class DiffReportViewTest {
         val exact = render(report(size = SizeDiff(10, 5, 100, 50, uncompressedExact = true)))
         exact shouldContain "uncompressed  100 B  →  50 B  −50 B  (−50.0%)"
         render(report(size = SizeDiff(0, 5))) shouldContain "uncompressed  unknown"
+    }
+
+    @Test
+    fun `a partial uncompressed size names the layers left out and why, without a delta`() {
+        val partial = render(
+            report(
+                size = SizeDiff(6_000_000, 6_700_000, 6_400_000, 18_000_000, unknownLayersA = 1, unknownReason = "range request failed"),
+            ),
+        )
+        partial shouldContain "uncompressed  ~6.1 MiB  →  ~17.2 MiB  (1 layer of A unknown: range request failed)"
+        val both = render(report(size = SizeDiff(1, 2, null, 7, unknownLayersA = 2, unknownLayersB = 1, unknownReason = "x")))
+        both shouldContain "unknown  →  ~7 B  (2 layers of A, 1 layer of B unknown: x)"
     }
 
     @Test
@@ -87,35 +99,87 @@ class DiffReportViewTest {
         render(report(packages = PackagesDiff(4, 4, "Debian 12", "Debian 12"))) shouldContain "no differences (4 packages)"
     }
 
+    private val treeEntries = listOf(
+        FileDiffEntry("/frontend/mopy", FileChange.ADDED, "file", sizeB = 17_000_000, delta = 17_000_000, owner = "65534:65534"),
+        FileDiffEntry("/lib/apk/", FileChange.REMOVED, "dir", sizeA = 3_000, delta = -3_000, entries = 10, owner = "0:0"),
+        FileDiffEntry(
+            "/etc/passwd",
+            FileChange.MODIFIED,
+            "file",
+            sizeA = 1_200,
+            sizeB = 702,
+            delta = -498,
+            changed = listOf("size", "mode", "owner"),
+            modeA = "-rw-r--r--",
+            modeB = "-rw-------",
+            ownerA = "0:0",
+            ownerB = "1:1",
+            owner = "1:1",
+        ),
+    )
+    private val files = FilesDiff(16_000_000, 18_000_000, 2_000_000, 1, 10, 1, 2, 17_000_000, 3_000, treeEntries)
+
     @Test
-    fun `files are one merged list, sorted by name or by size, directories rolled up`() {
-        val entries = listOf(
-            FileDiffEntry("/frontend/mopy", FileChange.ADDED, "file", sizeB = 17_000_000, delta = 17_000_000),
-            FileDiffEntry("/lib/apk/", FileChange.REMOVED, "dir", sizeA = 3_000, delta = -3_000, entries = 10),
-            FileDiffEntry(
-                "/etc/passwd",
-                FileChange.MODIFIED,
-                "file",
-                sizeA = 1_200,
-                sizeB = 702,
-                delta = -498,
-                changed = listOf("size", "mode"),
-                modeA = "-rw-r--r--",
-                modeB = "-rw-------",
-            ),
-        )
-        val files = FilesDiff(16_000_000, 18_000_000, 2_000_000, 1, 10, 1, 2, 17_000_000, 3_000, entries)
+    fun `files are drawn as a tree, directories with the totals of their changes, siblings sorted`() {
         files.sortedBy(DiffSort.NAME).entries.map { it.path } shouldContainExactly listOf("/etc/passwd", "/frontend/mopy", "/lib/apk/")
         files.sortedBy(DiffSort.SIZE).entries.map { it.path } shouldContainExactly listOf("/frontend/mopy", "/lib/apk/", "/etc/passwd")
 
-        val text = render(report(files = files.sortedBy(DiffSort.SIZE)))
-        text shouldContain "══ Files  +1 −10 ~1 · 15.3 MiB → 17.2 MiB (+1.9 MiB)"
-        text shouldContain "+ /frontend/mopy"
-        text shouldContain "− /lib/apk/  (9 entries)"
-        text shouldContain "~ /etc/passwd             1.2 KiB → 702 B  −498 B · mode -rw-r--r-- → -rw-------"
-        text shouldContain "2 files differ in the modification time only"
-        text.indexOf("/frontend/mopy") shouldBe text.indexOf("+ /") + 2
-        render(report(files = files), limit = 1) shouldContain "… 2 more  (--limit 0 for all"
+        val byName = render(report(files = files))
+        byName shouldContain "══ Files  +1 −10 ~1 · 15.3 MiB → 17.2 MiB (+1.9 MiB)"
+        val tree = byName.lines().filter { "──" in it }
+        tree shouldContainExactly listOf(
+            "  ~ ├── etc/        1.2 KiB → 702 B     −498 B",
+            "  ~ │   └── passwd  1.2 KiB → 702 B     −498 B  0:0 → 1:1    mode -rw-r--r-- → -rw-------",
+            "  ~ ├── frontend/    0 B → 16.2 MiB  +16.2 MiB",
+            "  + │   └── mopy           16.2 MiB             65534:65534",
+            "  ~ └── lib/          2.9 KiB → 0 B   −2.9 KiB",
+            "  −     └── apk/            2.9 KiB             0:0          9 entries",
+        )
+        byName shouldContain "2 files differ in the modification time only"
+
+        val bySize = render(report(files = files), tree = FileTreeOptions(sort = DiffSort.SIZE)).lines().filter { "──" in it }
+        bySize.map { it.substringAfter("── ").substringBefore(' ') } shouldContainExactly
+            listOf("frontend/", "mopy", "lib/", "apk/", "etc/", "passwd")
+    }
+
+    @Test
+    fun `the tree is capped by --depth and --limit`() {
+        val shallow = render(report(files = files), tree = FileTreeOptions(depth = 1)).lines().filter { "──" in it }
+        shallow shouldContainExactly listOf(
+            "  ~ ├── etc/       1.2 KiB → 702 B     −498 B  1 change below",
+            "  ~ ├── frontend/   0 B → 16.2 MiB  +16.2 MiB  1 change below",
+            "  ~ └── lib/         2.9 KiB → 0 B   −2.9 KiB  10 changes below",
+        )
+        val limited = render(report(files = files), limit = 2)
+        limited.lines().count { "──" in it } shouldBe 2
+        limited shouldContain "… 4 more  (--limit 0 for all, --json for tooling)"
+        render(report(files = files.copy(entries = emptyList()))) shouldContain "no differences"
+    }
+
+    @Test
+    fun `the tree draws every changed path the file tree holds, deeper ones summed at the depth cap`() {
+        fun entry(path: String, change: FileChange, a: Long?, b: Long?, entries: Int? = null) =
+            FileDiffEntry(path, change, if (path.endsWith("/")) "dir" else "file", a, b, (b ?: 0) - (a ?: 0), entries, owner = "0:0")
+        val all = listOf(
+            entry("/app/", FileChange.MODIFIED, 10, 40),
+            entry("/app/lib/", FileChange.ADDED, null, 30, entries = 3),
+            entry("/app/lib/x/", FileChange.ADDED, null, 20, entries = 2),
+            entry("/app/lib/x/y.so", FileChange.ADDED, null, 20),
+            entry("/app/lib/z", FileChange.ADDED, null, 10),
+        )
+        val shape = Regex("^  (.) ([│├└─ ]*)(\\S+)")
+        fun shape(lines: List<String>) = lines.map { line -> shape.find(line)!!.destructured.let { (m, p, n) -> "$m $p$n" } }
+        val deep = render(report(files = files), tree = FileTreeOptions(entries = all)).lines().filter { "──" in it }
+        shape(deep) shouldContainExactly listOf(
+            "~ └── app/",
+            "+     └── lib/",
+            "+         ├── x/",
+            "+         │   └── y.so",
+            "+         └── z",
+        )
+        val capped = render(report(files = files), tree = FileTreeOptions(entries = all, depth = 2)).lines().filter { "──" in it }
+        shape(capped) shouldContainExactly listOf("~ └── app/", "+     └── lib/")
+        capped[1] shouldContain "3 entries"
     }
 
     @Test

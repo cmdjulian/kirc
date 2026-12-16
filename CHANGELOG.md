@@ -32,10 +32,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   markers and tables fitted to the terminal width, or `--json`. `-t/--type` picks `size`, `metadata` (config),
   `history`, `layers` (shared, only in A or B), `packages` (always detected from the layers) and `files` (added,
   removed, modified, with size changes), or `all`, one per value and repeatable; the default is size, metadata and
-  packages. `-t file=PATH` (repeatable, combinable with the other types) adds the unified diff of one file,
-  `--sort name|size` orders the files and `--limit` caps them (default 30, 0 = all). Size,
-  metadata, history and layers read only manifests and configs; packages and files download each layer once, also
-  when both images share it. Also an MCP tool (`diff`), which leaves files out unless asked
+  packages. `-t file=PATH` (repeatable, combinable with the other types) adds the unified diff of one file. The file
+  changes are drawn as a tree like `analyze files` (`├──`/`└──`, size or `old → new` and delta, `uid:gid`,
+  directories with the totals of their changes): `--sort name|size` orders siblings, `--depth N` caps the levels (the
+  deeper changes summed into the directory at the cap, default all) and `--limit` caps the rows (default 30, 0 = all);
+  `--json` keeps the flat list (directories added or removed as a whole rolled up), each entry with its `owner`. The
+  uncompressed size is the sum of the layer tars: exact when the diff reads the layers anyway (`packages`, `files`),
+  else estimated from a few bytes of each layer blob, a failed range request tried once more; a layer whose size
+  cannot be told is left out and named (`~6.1 MiB (1 layer of A unknown: range request failed)`, JSON
+  `unknownLayersA`/`unknownLayersB`/`unknownReason`). Size, metadata, history and layers read only manifests and
+  configs; packages and files download each layer once, also when both images share it. Also an MCP tool (`diff`),
+  which leaves files out unless asked (`path` narrows them, `depth` caps them)
 - `kirc analyze packages|files|file` shows what is actually in an image's layers (MCP `analyze_packages`,
   `analyze_files`, `analyze_file`), from registries, layouts, archives and the Docker daemon; each subcommand takes only
   its own options. `packages IMAGE [NAME]` detects the installed packages (apk, dpkg, rpm sqlite, Java archives, npm,

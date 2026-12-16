@@ -10,7 +10,6 @@ import de.cmdjulian.kirc.cli.DiveLimits
 import de.cmdjulian.kirc.cli.FileChange
 import de.cmdjulian.kirc.cli.FileDiff
 import de.cmdjulian.kirc.cli.FileVersion
-import de.cmdjulian.kirc.cli.FilesDiff
 import de.cmdjulian.kirc.cli.ImageDiff
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.ProgressRenderer
@@ -79,8 +78,8 @@ import java.util.HexFormat
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * What `diff` compares, in report order. [needsLayers] types read whole layers; `size` reads a few bytes of each layer
- * blob (or uses the files' sizes), the others only the manifest and the config of each image.
+ * What `diff` compares, in report order. [needsLayers] types read whole layers; `size` counts the uncompressed bytes of
+ * those reads, without them it reads a few bytes of each layer blob; the others read only manifest and config.
  */
 internal enum class DiffType(val id: String, val needsLayers: Boolean) {
     SIZE("size", false),
@@ -226,10 +225,11 @@ internal suspend fun compareImages(
     paths: List<String> = emptyList(),
 ): ImageDiff = coroutineScope {
     val identical = a.manifestDescriptor.digest == b.manifestDescriptor.digest
+    val sizes = LayerTarSizes()
     // the files first: registry blobs they download are kept for the packages (see DiffSession)
-    val fileTree = if (DiffType.FILES in types && !identical) readFileTree(a, b, options) else null
+    val fileTree = if (DiffType.FILES in types && !identical) readFileTree(a, b, options, sizes) else null
     val packages = if (DiffType.PACKAGES in types && !identical) {
-        val documents = listOf(a, b).map { async { packagesOf(it, options) } }.awaitAll()
+        val documents = listOf(a, b).map { async { packagesOf(it, options, sizes) } }.awaitAll()
         diffPackages(documents[0], documents[1])
     } else {
         null
@@ -240,7 +240,7 @@ internal suspend fun compareImages(
         imageB = diffImageInfo(b.name, b.manifestDescriptor.digest.toString(), b.manifest, b.config, b.manifestDescriptor),
         identical = identical,
         types = DiffType.entries.filter { it in types }.map { it.id },
-        size = if (DiffType.SIZE in types) sizeDiff(a, b, files, identical) else null,
+        size = if (DiffType.SIZE in types) sizeDiff(a, b, sizes, identical) else null,
         metadata = if (DiffType.METADATA in types) diffMetadata(a.config, b.config) else null,
         history = if (DiffType.HISTORY in types) diffHistory(a.config, b.config) else null,
         layers = if (DiffType.LAYERS in types) diffLayers(a.manifest, a.config, b.manifest, b.config) else null,
@@ -252,7 +252,7 @@ internal suspend fun compareImages(
 }
 
 /** Reads the layers of [a] and [b] (each digest once, [DiffOptions.parallelism] at once) and merges their final filesystems. */
-private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions) = coroutineScope {
+private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions, sizes: LayerTarSizes) = coroutineScope {
     val cache = ConcurrentHashMap<Digest, List<TarFileEntry>>()
     val owners = LinkedHashMap<Digest, Pair<DiffSide, Descriptor>>()
     for (side in listOf(a, b)) {
@@ -267,7 +267,10 @@ private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions)
                 val (side, layer) = owner
                 cache[digest] = runInterruptibly {
                     side.blobs.open(layer).use { input ->
-                        readLayerTar(input, options.limits, hashContent = true).also { input.transferTo(OutputStream.nullOutputStream()) }
+                        // counted decompressed; readLayerTar finds a plain tar then
+                        val tar = sizes.counting(layer.digest, decompressLayerStream(Unclosable(input)))
+                        tar.use { readLayerTar(it, options.limits, hashContent = true) }
+                            .also { input.transferTo(OutputStream.nullOutputStream()) }
                     }
                 }
                 options.progress.message("read layer ${digest.hex.take(SHORT_HEX)} (${ProgressRenderer.formatBytes(layer.size)})")
@@ -278,61 +281,162 @@ private suspend fun readFileTree(a: DiffSide, b: DiffSide, options: DiffOptions)
     buildFileDiffTree(filesOf(a), filesOf(b))
 }
 
-/** The packages detected in the layers of [side]. */
-private suspend fun packagesOf(side: DiffSide, options: DiffOptions) = runInterruptibly { generateSbom(layerSources(side), side.name) }
-    .also { options.progress.message("detected ${it.packages.size} packages in ${side.name}") }
+/** The packages detected in the layers of [side]; the uncompressed size of each layer read to its end goes to [sizes]. */
+private suspend fun packagesOf(side: DiffSide, options: DiffOptions, sizes: LayerTarSizes) =
+    runInterruptibly { generateSbom(layerSources(side, sizes), side.name) }
+        .also { options.progress.message("detected ${it.packages.size} packages in ${side.name}") }
 
-/** The layers of [side] as decompressed tar streams; a foreign layer, which cannot be fetched, as an empty tar. */
-private fun layerSources(side: DiffSide): List<LayerSource> = side.manifest.layers.map { layer ->
+/**
+ * The layers of [side] as decompressed tar streams; a foreign layer, which cannot be fetched, as an empty tar. With
+ * [sizes], the uncompressed bytes of each layer read to its end are counted into it.
+ */
+private fun layerSources(side: DiffSide, sizes: LayerTarSizes? = null): List<LayerSource> = side.manifest.layers.map { layer ->
     LayerSource(layer.digest.toString()) {
         if (MediaTypes.isNonDistributable(layer.mediaType)) {
             ByteArrayInputStream(ByteArray(EMPTY_TAR_BYTES))
         } else {
-            decompressLayerStream(
-                side.blobs.open(layer),
-            )
+            val tar = decompressLayerStream(side.blobs.open(layer))
+            sizes?.counting(layer.digest, tar) ?: tar
         }
     }
 }
 
 /**
- * The sizes of [a] and [b]: compressed from the manifests; uncompressed from the compared final filesystems ([files])
- * when there, else estimated from a few bytes of each layer blob (see [estimateUncompressedSize]).
+ * The sizes of [a] and [b]: compressed from the manifests, uncompressed the sum of the layer tars (see [SizeDiff]). A
+ * layer read to its end by this diff counts with its exact size from [sizes], any other is estimated from a few bytes
+ * of its blob ([estimateUncompressedSize]); one whose size cannot be told is left out and counted as unknown.
  */
-private suspend fun sizeDiff(a: DiffSide, b: DiffSide, files: FilesDiff?, identical: Boolean): SizeDiff {
-    val compressedA = compressedSize(a.manifest)
-    val compressedB = compressedSize(b.manifest)
-    if (files != null) return SizeDiff(compressedA, compressedB, files.sizeA, files.sizeB, uncompressedExact = true)
-    val uncompressedA = estimatedSize(a)
-    val uncompressedB = if (identical) uncompressedA else estimatedSize(b)
-    return SizeDiff(compressedA, compressedB, uncompressedA, uncompressedB)
+private suspend fun sizeDiff(a: DiffSide, b: DiffSide, sizes: LayerTarSizes, identical: Boolean): SizeDiff {
+    val uncompressedA = uncompressedSize(a, sizes)
+    val uncompressedB = if (identical) uncompressedA else uncompressedSize(b, sizes)
+    return SizeDiff(
+        compressedA = compressedSize(a.manifest),
+        compressedB = compressedSize(b.manifest),
+        uncompressedA = uncompressedA.bytes,
+        uncompressedB = uncompressedB.bytes,
+        uncompressedExact = uncompressedA.exact && uncompressedB.exact,
+        unknownLayersA = uncompressedA.unknown,
+        unknownLayersB = uncompressedB.unknown,
+        unknownReason = (uncompressedA.reasons + uncompressedB.reasons).distinct().takeIf { it.isNotEmpty() }?.joinToString("; "),
+    )
 }
 
 private fun compressedSize(manifest: ImageManifest): Long =
     manifest.layers.filter { !MediaTypes.isNonDistributable(it.mediaType) }.sumOf { it.size }
 
-/** The estimated uncompressed size of [side]'s layers, `null` if a layer's cannot be told. */
-private suspend fun estimatedSize(side: DiffSide): Long? = coroutineScope {
+/**
+ * The uncompressed size of an image's layers: the sum of those whose size is known ([bytes], `null` if none is),
+ * whether every one was counted exactly, how many are [unknown] and why.
+ */
+private class UncompressedSize(val bytes: Long?, val exact: Boolean, val unknown: Int, val reasons: List<String>)
+
+/** One layer's uncompressed size: [bytes] and whether it was counted exactly, or why it is unknown ([reason]). */
+private class LayerSize(val bytes: Long?, val exact: Boolean = false, val reason: String? = null)
+
+/** The uncompressed size of [side]'s layers: counted ones from [sizes], the others estimated, at most [SIZE_PARALLELISM] at once. */
+private suspend fun uncompressedSize(side: DiffSide, sizes: LayerTarSizes): UncompressedSize = coroutineScope {
     val gate = Semaphore(SIZE_PARALLELISM)
     val layers = side.manifest.layers.filter { !MediaTypes.isNonDistributable(it.mediaType) }
-    val sizes = layers.map { layer ->
+    val results = layers.map { layer ->
         async {
-            gate.withPermit {
-                runInterruptibly {
-                    try {
-                        estimateUncompressedSize(
-                            layer,
-                            tail = { length -> side.blobs.range(layer, (layer.size - length).coerceAtLeast(0), length) },
-                            head = { length -> side.blobs.range(layer, 0, minOf(length.toLong(), layer.size).toInt()) },
-                        )
-                    } catch (_: IOException) {
-                        null
-                    }
-                }
-            }
+            sizes[layer.digest]?.let { return@async LayerSize(it, exact = true) }
+            gate.withPermit { runInterruptibly { estimatedLayerSize(side.blobs, layer) } }
         }
     }.awaitAll()
-    if (sizes.any { it == null }) null else sizes.sumOf { it ?: 0L }
+    val known = results.mapNotNull { it.bytes }
+    UncompressedSize(
+        bytes = if (known.isEmpty() && results.isNotEmpty()) null else known.sum(),
+        exact = results.all { it.exact },
+        unknown = results.count { it.bytes == null },
+        reasons = results.mapNotNull { it.reason },
+    )
+}
+
+/** The estimated uncompressed size of [layer]; a failed range request is tried once more. */
+private fun estimatedLayerSize(blobs: LayerBlobs, layer: Descriptor): LayerSize {
+    var attempt = 0
+    while (true) {
+        try {
+            val size = estimateUncompressedSize(
+                layer,
+                tail = { length -> blobs.range(layer, (layer.size - length).coerceAtLeast(0), length) },
+                head = { length -> blobs.range(layer, 0, minOf(length.toLong(), layer.size).toInt()) },
+            )
+            return LayerSize(size, reason = if (size == null) NO_SIZE_HEADER else null)
+        } catch (_: IOException) {
+            if (++attempt >= RANGE_ATTEMPTS) return LayerSize(null, reason = RANGE_FAILED)
+        }
+    }
+}
+
+/**
+ * The exact uncompressed sizes of the layers this diff read to their end, by digest. [counting] wraps a decompressed
+ * layer stream: when it is closed at its end, or within [DRAIN_LIMIT] bytes of it (the tar readers stop at the
+ * end-of-archive marker, before the padding), the bytes it held are recorded.
+ */
+internal class LayerTarSizes {
+    private val sizes = ConcurrentHashMap<Digest, Long>()
+
+    /** The uncompressed size of the layer [digest], `null` if no read of it got to its end. */
+    operator fun get(digest: Digest): Long? = sizes[digest]
+
+    /** [tar] (the decompressed layer [digest]), counting its bytes. */
+    fun counting(digest: Digest, tar: InputStream): InputStream = CountingStream(tar) { sizes.putIfAbsent(digest, it) }
+
+    private class CountingStream(input: InputStream, private val complete: (Long) -> Unit) : FilterInputStream(input) {
+        private var count = 0L
+        private var ended = false
+        private var closed = false
+
+        override fun read(): Int = super.read().also { if (it < 0) ended = true else count++ }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int =
+            super.read(b, off, len).also { if (it < 0) ended = true else count += it }
+
+        override fun skip(n: Long): Long {
+            val buffer = ByteArray(minOf(n, HASH_BUFFER.toLong()).toInt().coerceAtLeast(1))
+            val read = read(buffer, 0, buffer.size)
+            return if (read < 0) 0 else read.toLong()
+        }
+
+        override fun markSupported(): Boolean = false
+
+        override fun close() {
+            if (closed) return
+            closed = true
+            try {
+                if (!ended) drain()
+                if (ended) complete(count)
+            } finally {
+                super.close()
+            }
+        }
+
+        /** Reads on to the end if that is at most [DRAIN_LIMIT] bytes away. */
+        @Suppress("SwallowedException")
+        private fun drain() {
+            val buffer = ByteArray(DRAIN_BUFFER)
+            var left = DRAIN_LIMIT
+            try {
+                while (!ended && left > 0) {
+                    val read = read(buffer, 0, minOf(buffer.size.toLong(), left).toInt())
+                    if (read > 0) left -= read
+                }
+            } catch (_: IOException) {
+                ended = false
+            }
+        }
+    }
+
+    private companion object {
+        const val DRAIN_LIMIT = 1L shl 20
+        const val DRAIN_BUFFER = 8 * 1024
+    }
+}
+
+/** [input] that is not closed by the reader it is handed to. */
+private class Unclosable(input: InputStream) : FilterInputStream(input) {
+    override fun close() = Unit
 }
 
 /**
@@ -695,6 +799,9 @@ private class CollectingSink(private val wanted: Set<Digest>, private val read: 
 private val SPOOL_REFERENCE: ImageReference = ImageReference.parse("localhost/diff:latest")
 private const val SHORT_HEX = 12
 private const val SIZE_PARALLELISM = 8
+private const val RANGE_ATTEMPTS = 2
+private const val RANGE_FAILED = "range request failed"
+private const val NO_SIZE_HEADER = "its blob does not tell its size"
 private const val HASH_BUFFER = 64 * 1024
 
 /** An empty tar: two zero blocks. */

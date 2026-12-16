@@ -18,9 +18,10 @@ import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.diffImages
 
 /**
- * `kirc diff`: compares two images in the types asked for (by default sizes, config and packages) and prints a report,
- * plus the unified diff of each file `-t file=PATH` names; `--json` prints the [DiffReport]. [progressRenderer] creates the progress
- * renderer of the layer reads (replaceable in tests).
+ * `kirc diff`: compares two images in the types asked for (by default sizes, config and packages) and prints a report
+ * (the file changes drawn as a tree, `--depth` levels deep), plus the unified diff of each file `-t file=PATH` names;
+ * `--json` prints the [DiffReport]. [progressRenderer] creates the progress renderer of the layer reads (replaceable in
+ * tests).
  */
 internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> ProgressRenderer = { ProgressRenderer(it) }) :
     CoreSuspendingCliktCommand(name = "diff") {
@@ -37,6 +38,11 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
     private val sort: DiffSort by option("--sort", help = "Order of the file changes").choice(DiffSort.entries.associateBy { it.id })
         .default(DiffSort.NAME, defaultForHelp = "name")
     private val limit: Int by option("--limit", metavar = "N", help = "Rows per section, 0 for all").int().default(DEFAULT_DIFF_ROWS)
+    private val depth: Int by option(
+        "--depth",
+        metavar = "N",
+        help = "Levels of the file tree drawn, deeper changes are summed into the directory at the cap; 0 for all",
+    ).int().default(0, defaultForHelp = "all")
     private val jsonOutput: Boolean by option("--json", help = "Print the differences as JSON").flag()
     private val parallelism: Int by option("-j", "--parallelism", help = "Concurrent layer downloads").int().default(
         DEFAULT_PARALLELISM,
@@ -53,7 +59,8 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         ```
         Examples:
           kirc diff app:1.0 app:1.1                         Size, config, packages
-          kirc diff app:1.0 app:1.1 -t files --sort size    Largest changes first
+          kirc diff app:1.0 app:1.1 -t files --sort size    File tree, largest changes first
+          kirc diff app:1.0 app:1.1 -t files --depth 2      File tree, two levels deep
           kirc diff app:1.0 app:1.1 -t file=/etc/passwd     Unified diff of one file
           kirc diff app:1.0 app:1.1 -t size -t file=/a.txt  Sizes and one file
           kirc diff app:1.0 app:1.1 -t all --json           Everything, for tooling
@@ -64,6 +71,7 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         val global = globalConfig()
         val effectiveJson = jsonOutput || global.json
         if (limit < 0) throw UsageError("--limit must not be negative")
+        if (depth < 0) throw UsageError("--depth must not be negative")
         val selection =
             usageErrors { DiffSelection.parse(types) }.takeUnless { it.isEmpty() } ?: DiffSelection(DiffType.DEFAULT, emptyList())
         val request = DiffRequest(
@@ -85,7 +93,8 @@ internal class DiffCommand(private val progressRenderer: (quiet: Boolean) -> Pro
         if (effectiveJson) {
             println(CliJson.encodeToString(DiffReport.serializer(), report))
         } else {
-            print(renderDiff(report, limit = limit))
+            val tree = FileTreeOptions(diff.fileTree?.let(::changedEntries), sort, depth)
+            print(renderDiff(report, limit = limit, tree = tree))
         }
     }
 }

@@ -35,9 +35,12 @@ internal data class DiffReport(
 )
 
 /**
- * The sizes of both images: compressed (the layer blobs) and uncompressed. The uncompressed sizes are the final
- * filesystems' regular files when the files were compared ([uncompressedExact]), else the layer tars estimated from
- * their blob headers (gzip ISIZE, zstd frame size); `null` when a layer has no such header (eStargz, zstd:chunked).
+ * The sizes of both images: compressed (the layer blobs) and uncompressed, the sum of the uncompressed layer tars (what
+ * is unpacked, not the final filesystem, see [FilesDiff.sizeA] for that). The uncompressed sizes are counted exactly
+ * ([uncompressedExact]) when the diff read every layer anyway (`packages`, `files`), else estimated from a few bytes of
+ * each layer blob (gzip ISIZE, zstd frame size). A layer whose size cannot be told (no such header: eStargz,
+ * zstd:chunked; a failed range request) is left out: [unknownLayersA] and [unknownLayersB] count those, [unknownReason]
+ * says why, and the uncompressed size is then the sum of the other layers, `null` when no layer's size is known.
  */
 @Serializable
 internal data class SizeDiff(
@@ -46,6 +49,9 @@ internal data class SizeDiff(
     val uncompressedA: Long? = null,
     val uncompressedB: Long? = null,
     val uncompressedExact: Boolean = false,
+    val unknownLayersA: Int = 0,
+    val unknownLayersB: Int = 0,
+    val unknownReason: String? = null,
 )
 
 /**
@@ -171,7 +177,8 @@ internal data class FilesDiff(
 /**
  * A path that was added, removed or modified. A directory ends with `/`; an added or removed one stands for its whole
  * subtree, [entries] paths. [changed] names the attributes of a modified path that differ: `type`, `size`, `mode`,
- * `owner`, `link`.
+ * `owner`, `link`, and `children` for a directory standing for the changes below it (`--depth`, the MCP tool's
+ * `depth`), [entries] being their number then. [owner] is the `uid:gid` of the path (B's, else A's).
  */
 @Serializable
 internal data class FileDiffEntry(
@@ -189,6 +196,7 @@ internal data class FileDiffEntry(
     val ownerB: String? = null,
     val linkA: String? = null,
     val linkB: String? = null,
+    val owner: String? = null,
 )
 
 /**
@@ -309,60 +317,88 @@ internal fun findNode(root: DiffNode, path: String): DiffNode? {
 
 /**
  * The file diff of [root]'s subtree at [prefix] (a path such as `/usr/lib`; `null` or `/`: all): per path counts and
- * the changed entries, an added or removed directory rolled up into one entry. A [prefix] neither image has gives an
- * empty diff.
+ * the changed entries, an added or removed directory rolled up into one entry. With a [maxDepth] above 0 (levels below
+ * [prefix]) a modified directory at that depth stands for the changes below it: one entry with `children` in its
+ * [FileDiffEntry.changed]; the counts still count every path. A [prefix] neither image has gives an empty diff.
  */
-internal fun summarizeFiles(root: DiffNode, prefix: String? = null): FilesDiff {
+internal fun summarizeFiles(root: DiffNode, prefix: String? = null, maxDepth: Int = 0): FilesDiff {
     val normalized = prefix?.let(::normalizeTarPath).orEmpty()
     val start = findNode(root, normalized) ?: return FilesDiff(0, 0, 0, 0, 0, 0, 0, 0, 0, emptyList())
-    val entries = ArrayList<FileDiffEntry>()
+    val tally = FileTally()
+    tally.walk(start, depth = 0, maxDepth = maxDepth, emit = true)
+    return FilesDiff(
+        sizeA = start.sizeA,
+        sizeB = start.sizeB,
+        delta = start.delta,
+        added = tally.added,
+        removed = tally.removed,
+        modified = tally.modified,
+        mtimeOnly = tally.mtimeOnly,
+        addedBytes = tally.addedBytes,
+        removedBytes = tally.removedBytes,
+        entries = tally.entries,
+    )
+}
+
+/** The counts and entries [summarizeFiles] collects. */
+private class FileTally {
     var added = 0
     var removed = 0
     var modified = 0
     var mtimeOnly = 0
     var addedBytes = 0L
     var removedBytes = 0L
-    val pending = ArrayDeque<DiffNode>()
-    pending.addLast(start)
-    while (pending.isNotEmpty()) {
-        val node = pending.removeLast()
+    val entries = ArrayList<FileDiffEntry>()
+
+    private val changedPaths: Int get() = added + removed + modified
+
+    /** Counts [node]'s subtree ([depth] levels below the start) and, if [emit], lists its entries (path order). */
+    fun walk(node: DiffNode, depth: Int, maxDepth: Int, emit: Boolean) {
         if (node.mtimeOnly) mtimeOnly++
         when (node.change) {
             FileChange.ADDED -> {
                 added += node.count
                 addedBytes += node.sizeB
-                entries += node.toEntry()
+                if (emit) entries += node.toEntry()
             }
 
             FileChange.REMOVED -> {
                 removed += node.count
                 removedBytes += node.sizeA
-                entries += node.toEntry()
+                if (emit) entries += node.toEntry()
             }
 
             FileChange.MODIFIED -> {
-                if (node.changed.isNotEmpty()) {
-                    modified++
-                    entries += node.toEntry()
+                if (node.changed.isNotEmpty()) modified++
+                val collapse = emit && maxDepth in 1..depth && node.children.values.any { it.change != FileChange.UNCHANGED }
+                if (collapse) {
+                    val before = changedPaths
+                    for (child in node.children.values) walk(child, depth + 1, maxDepth, emit = false)
+                    entries += node.toEntry(below = changedPaths - before)
+                } else {
+                    if (emit && node.changed.isNotEmpty()) entries += node.toEntry()
+                    for (child in node.children.values) walk(child, depth + 1, maxDepth, emit)
                 }
-                node.children.values.reversed().forEach(pending::addLast)
             }
 
-            FileChange.UNCHANGED -> node.children.values.reversed().forEach(pending::addLast)
+            FileChange.UNCHANGED -> for (child in node.children.values) walk(child, depth + 1, maxDepth, emit)
         }
     }
-    return FilesDiff(
-        sizeA = start.sizeA,
-        sizeB = start.sizeB,
-        delta = start.delta,
-        added = added,
-        removed = removed,
-        modified = modified,
-        mtimeOnly = mtimeOnly,
-        addedBytes = addedBytes,
-        removedBytes = removedBytes,
-        entries = entries,
-    )
+}
+
+/**
+ * Every changed path of [root]'s tree in path order, for the tree `diff -t files` draws: also the paths inside an added
+ * or removed directory and the directories that only hold changes (empty [FileDiffEntry.changed]).
+ */
+internal fun changedEntries(root: DiffNode): List<FileDiffEntry> {
+    val entries = ArrayList<FileDiffEntry>()
+    fun visit(node: DiffNode) {
+        if (node.change == FileChange.UNCHANGED) return
+        if (node !== root) entries += node.toEntry()
+        node.children.values.forEach(::visit)
+    }
+    visit(root)
+    return entries
 }
 
 /** How `diff` orders the file changes: by path, or by the size of the change (largest first). */
@@ -382,7 +418,8 @@ internal fun FilesDiff.sortedBy(sort: DiffSort): FilesDiff = copy(
 /** The display path of [node]: `/` and its path, directories end with `/`. */
 internal fun displayPath(node: DiffNode): String = if (node.isDir && node.path.isNotEmpty()) "/${node.path}/" else "/${node.path}"
 
-private fun DiffNode.toEntry(): FileDiffEntry {
+/** The entry of this path; [below] is the number of changed paths it stands for when the changes below are not listed. */
+private fun DiffNode.toEntry(below: Int? = null): FileDiffEntry {
     val rolled = isDir && change != FileChange.MODIFIED
     val modes = change == FileChange.MODIFIED && "mode" in changed
     val owners = change == FileChange.MODIFIED && "owner" in changed
@@ -394,16 +431,20 @@ private fun DiffNode.toEntry(): FileDiffEntry {
         sizeA = sizeA.takeIf { inA },
         sizeB = sizeB.takeIf { inB },
         delta = delta,
-        entries = count.takeIf { rolled && it > 1 },
-        changed = changed,
+        entries = below ?: count.takeIf { rolled && it > 1 },
+        changed = if (below != null) changed + CHILDREN_CHANGED else changed,
         modeA = a?.takeIf { modes }?.let { formatUnixMode(it.mode, it.isDir, it.isSymlink) },
         modeB = b?.takeIf { modes }?.let { formatUnixMode(it.mode, it.isDir, it.isSymlink) },
         ownerA = a?.takeIf { owners }?.let { "${it.uid}:${it.gid}" },
         ownerB = b?.takeIf { owners }?.let { "${it.uid}:${it.gid}" },
         linkA = a?.takeIf { links }?.linkName,
         linkB = b?.takeIf { links }?.linkName,
+        owner = entry?.let { "${it.uid}:${it.gid}" },
     )
 }
+
+/** The [FileDiffEntry.changed] attribute of a directory that stands for the changes below it. */
+internal const val CHILDREN_CHANGED: String = "children"
 
 /** The config fields in which [a] and [b] differ; environment variables and labels per key. */
 internal fun diffMetadata(a: ImageConfig, b: ImageConfig): List<MetadataChange> = buildList {

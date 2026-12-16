@@ -163,6 +163,31 @@ class McpDiffToolTest {
         appFiles.str("path") shouldBe "/app"
         appFiles.containsKey("modified").shouldBeFalse()
         obj(appFiles["removed"]).str("count") shouldBe "1"
+
+        // depth 1: each top-level directory stands for the changes below it
+        val shallow = client.callTool(
+            "diff",
+            args {
+                put("types", "files")
+                put("depth", 1)
+            },
+        )
+        withClue(shallow.text) { shallow.isError.shouldBeFalse() }
+        val shallowFiles = obj(shallow.structured["files"])
+        obj(shallowFiles["added"]).str("count") shouldBe "4"
+        val modified = obj(shallowFiles["modified"]).getValue("paths").jsonArray.map(::obj)
+        modified.map { it.str("path") } shouldContainExactly listOf("/app/", "/usr/", "/etc/")
+        modified[0].str("entries") shouldBe "5"
+        modified[0].getValue("changed").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("children")
+        obj(shallowFiles["added"]).getValue("paths").jsonArray.size shouldBe 0
+        client.callTool("diff", args { put("depth", 1) }).structured.str("error") shouldBe "usage_error"
+        client.callTool(
+            "diff",
+            args {
+                put("types", "files")
+                put("depth", 0)
+            },
+        ).isError.shouldBeTrue()
     }
 
     @Test

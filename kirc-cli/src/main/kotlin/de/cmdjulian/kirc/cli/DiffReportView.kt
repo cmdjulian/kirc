@@ -27,10 +27,15 @@ private const val VALUE_CAP = 36
 /**
  * The report of `kirc diff`: the two images (`A` and `B`), then one section per compared type in the arrow style
  * `field  A → B`, with `+` (only in B, green), `−` (only in A, red) and `~`/`↑`/`↓` (changed, yellow) markers. At
- * most [limit] rows per section (0: all), the rest counted. Each `file=PATH` gets a section with its unified diff. Strings an image
- * supplied are sanitized.
+ * most [limit] rows per section (0: all), the rest counted. The file changes are drawn as a tree ([tree]). Each
+ * `file=PATH` gets a section with its unified diff. Strings an image supplied are sanitized.
  */
-internal fun renderDiff(report: DiffReport, view: ReportView = ReportView(), limit: Int = DEFAULT_DIFF_ROWS): String {
+internal fun renderDiff(
+    report: DiffReport,
+    view: ReportView = ReportView(),
+    limit: Int = DEFAULT_DIFF_ROWS,
+    tree: FileTreeOptions = FileTreeOptions(),
+): String {
     images(report, view)
     if (report.identical) {
         view.line()
@@ -43,7 +48,7 @@ internal fun renderDiff(report: DiffReport, view: ReportView = ReportView(), lim
     report.history?.let { historySection(it, view, rows) }
     report.layers?.let { layersSection(it, view, rows) }
     report.packages?.let { packagesSection(it, view, rows) }
-    report.files?.let { filesSection(it, view, rows) }
+    report.files?.let { filesSection(it, view, rows, tree) }
     report.fileDiffs?.forEach { renderFileDiff(report, it, view) }
     return view.text()
 }
@@ -120,12 +125,29 @@ private fun sizeSection(size: SizeDiff, view: ReportView) {
     val rows = mutableListOf(sizeRow("compressed", size.compressedA, size.compressedB, ""))
     val uncompressedA = size.uncompressedA
     val uncompressedB = size.uncompressedB
-    if (uncompressedA != null && uncompressedB != null) {
-        rows += sizeRow("uncompressed", uncompressedA, uncompressedB, if (size.uncompressedExact) "" else "~")
+    val prefix = if (size.uncompressedExact) "" else "~"
+    val complete = size.unknownLayersA == 0 && size.unknownLayersB == 0
+    if (uncompressedA != null && uncompressedB != null && complete) {
+        rows += sizeRow("uncompressed", uncompressedA, uncompressedB, prefix)
     } else {
-        rows += listOf(Cell("uncompressed"), Cell("unknown (a layer's blob does not tell its size)", { gray(it) }))
+        // a partial sum: no delta, which would compare different layers
+        rows += listOf(
+            Cell("uncompressed"),
+            Cell(uncompressedA?.let { prefix + ProgressRenderer.formatBytes(it) } ?: "unknown", right = true),
+            Cell(ARROW, { gray(it) }),
+            Cell(uncompressedB?.let { prefix + ProgressRenderer.formatBytes(it) } ?: "unknown", right = true),
+            Cell(unknownLayersNote(size), { gray(it) }),
+        )
     }
     view.rows(rows)
+}
+
+/** `(1 layer of A, 2 layers of B unknown: range request failed)`: the layers the uncompressed sizes leave out. */
+private fun unknownLayersNote(size: SizeDiff): String {
+    fun layers(count: Int, image: String) = count.takeIf { it > 0 }?.let { "$it ${if (it == 1) "layer" else "layers"} of $image" }
+    val parts = listOfNotNull(layers(size.unknownLayersA, "A"), layers(size.unknownLayersB, "B"))
+    val what = if (parts.isEmpty()) "a layer" else parts.joinToString(", ")
+    return "($what unknown${size.unknownReason?.let { ": ${clean(it)}" }.orEmpty()})"
 }
 
 private fun sizeRow(label: String, a: Long, b: Long, prefix: String): List<Cell> {
@@ -276,21 +298,19 @@ private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: Row
 private fun osTypes(removed: List<PackageVersion>): String =
     removed.map { it.type }.filter(::isOsPackageType).distinct().sorted().joinToString("/")
 
-private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit) {
+/**
+ * The file changes as a tree: marker, `├── `/`└── ` connectors and name, size (`old → new` and the delta of a modified
+ * path; a directory's totals), owner, then what else changed.
+ */
+private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit, tree: FileTreeOptions) {
     view.section("Files  +${files.added} −${files.removed} ~${files.modified} · ${sizeChange(files.sizeA, files.sizeB)}")
-    if (files.entries.isEmpty()) {
+    val drawn = fileTreeRows(tree.entries ?: files.entries, tree.sort, tree.depth)
+    if (drawn.isEmpty()) {
         view.line(gray("no differences"))
     } else {
-        val shown = limit.take(files.entries)
-        view.rows(
-            shown.map { entry ->
-                listOf(
-                    marker(changeMarker(entry.change), changeStyle(entry.change)),
-                    Cell(clean(entry.path) + entriesSuffix(entry), changeStyle(entry.change), cap = NAME_CAP + NAME_CAP / 2),
-                    Cell(fileDetail(entry)),
-                )
-            } + listOf(moreRow(files.entries.size, shown.size)).filter { it.isNotEmpty() },
-        )
+        val shown = limit.take(drawn)
+        val owners = shown.any { !it.entry.owner.isNullOrEmpty() || "owner" in it.entry.changed }
+        view.rows(shown.map { treeRow(it, owners) } + listOf(moreRow(drawn.size, shown.size)).filter { it.isNotEmpty() })
     }
     if (files.mtimeOnly >
         0
@@ -301,31 +321,64 @@ private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit) {
     }
 }
 
-private fun fileDetail(entry: FileDiffEntry): String = when (entry.change) {
-    FileChange.ADDED -> ProgressRenderer.formatBytes(entry.sizeB ?: 0)
-
-    FileChange.REMOVED -> ProgressRenderer.formatBytes(entry.sizeA ?: 0)
-
-    else -> buildList {
-        if ("size" in entry.changed) {
-            add(
-                "${ProgressRenderer.formatBytes(entry.sizeA ?: 0)} $ARROW ${ProgressRenderer.formatBytes(entry.sizeB ?: 0)}  ${signedBytes(
-                    entry.delta,
-                )}",
-            )
-        }
-        entry.changed.filter { it != "size" }.forEach { attribute ->
-            add(
-                when (attribute) {
-                    "mode" -> "mode ${entry.modeA} $ARROW ${entry.modeB}"
-                    "owner" -> "owner ${entry.ownerA} $ARROW ${entry.ownerB}"
-                    "link" -> "link ${entry.linkA?.let(::clean) ?: NONE} $ARROW ${entry.linkB?.let(::clean) ?: NONE}"
-                    else -> attribute
-                },
-            )
-        }
-    }.joinToString(" · ")
+/** A line of the tree; the owner column only when [owners] (an older report has none). */
+private fun treeRow(row: FileTreeRow, owners: Boolean): List<Cell> {
+    val entry = row.entry
+    val style = changeStyle(entry.change)
+    val prefix = row.prefix
+    val name = prefix + clean(row.name)
+    val owner = when {
+        "owner" in entry.changed -> "${entry.ownerA} $ARROW ${entry.ownerB}"
+        else -> entry.owner.orEmpty()
+    }
+    return listOfNotNull(
+        marker(changeMarker(entry.change), style),
+        Cell(name, { gray(it.take(prefix.length)) + style(it.drop(prefix.length)) }, cap = NAME_CAP + NAME_CAP / 2),
+        Cell(treeSize(entry), right = true),
+        Cell(
+            if (entry.change == FileChange.MODIFIED && entry.delta != 0L) signedBytes(entry.delta) else "",
+            deltaStyle(entry.delta),
+            right = true,
+        ),
+        Cell(owner, { gray(it) }).takeIf { owners },
+        Cell(treeDetail(entry, row.hidden), { gray(it) }),
+    )
 }
+
+/** The size of a tree line: an added or removed path's, `old → new` for a modified directory or a file of another size. */
+private fun treeSize(entry: FileDiffEntry): String = when {
+    entry.change == FileChange.ADDED -> ProgressRenderer.formatBytes(entry.sizeB ?: 0)
+
+    entry.change == FileChange.REMOVED -> ProgressRenderer.formatBytes(entry.sizeA ?: 0)
+
+    entry.type == "dir" || "size" in entry.changed ->
+        "${ProgressRenderer.formatBytes(entry.sizeA ?: 0)} $ARROW ${ProgressRenderer.formatBytes(entry.sizeB ?: 0)}"
+
+    entry.type == "file" -> ProgressRenderer.formatBytes(entry.sizeB ?: entry.sizeA ?: 0)
+
+    else -> ""
+}
+
+/** What else changed in a tree line (mode, link, type, content) and the changed paths below it that are not drawn. */
+private fun treeDetail(entry: FileDiffEntry, hidden: Int): String = buildList {
+    entry.changed.filter { it != "size" && it != "owner" && it != CHILDREN_CHANGED }.forEach { attribute ->
+        add(
+            when (attribute) {
+                "mode" -> "mode ${entry.modeA} $ARROW ${entry.modeB}"
+                "link" -> "link ${entry.linkA?.let(::clean) ?: NONE} $ARROW ${entry.linkB?.let(::clean) ?: NONE}"
+                else -> attribute
+            },
+        )
+    }
+    if (hidden > 0) {
+        add(
+            when (entry.change) {
+                FileChange.MODIFIED -> "$hidden ${if (hidden == 1) "change" else "changes"} below"
+                else -> "$hidden ${if (hidden == 1) "entry" else "entries"}"
+            },
+        )
+    }
+}.joinToString(" · ")
 
 /** `file=PATH`: a unified diff with `---`/`+++` lines naming image, size and layer, or size and SHA-256 of a binary file. */
 private fun renderFileDiff(report: DiffReport, file: FileDiff, view: ReportView) {
@@ -435,10 +488,6 @@ private fun changeStyle(change: FileChange): (String) -> String = when (change) 
     FileChange.MODIFIED -> { text -> yellow(text) }
     FileChange.UNCHANGED -> { text -> gray(text) }
 }
-
-/** `  (5 entries)` after a directory added or removed as a whole: the paths below it. */
-private fun entriesSuffix(entry: FileDiffEntry): String =
-    entry.entries?.let { "  (${it - 1} ${if (it - 1 == 1) "entry" else "entries"})" }.orEmpty()
 
 private fun ellipsize(text: String, max: Int): String = if (text.length <= max) text else text.take(max - 1) + "…"
 

@@ -4,7 +4,9 @@ import com.github.ajalt.clikt.command.parse
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -37,7 +39,10 @@ class DiffCommandTest {
         report.types shouldContainExactly listOf("size", "metadata", "packages")
         report.imageA.name shouldBe imageA
         report.imageA.platform shouldBe "linux/amd64"
-        report.size.shouldNotBeNull().uncompressedExact shouldBe false
+        // the packages read every layer: the uncompressed sizes are the layer tars, counted
+        report.size.shouldNotBeNull().uncompressedExact shouldBe true
+        report.size.shouldNotBeNull().uncompressedA shouldBe IMAGE_A.layers.sumOf { it.size.toLong() }
+        report.size.shouldNotBeNull().uncompressedB shouldBe IMAGE_B.layers.sumOf { it.size.toLong() }
         report.packages.shouldNotBeNull().packagesA shouldBe 0
         report.files.shouldBeNull()
 
@@ -46,7 +51,16 @@ class DiffCommandTest {
         full.types shouldContainExactly listOf("size", "metadata", "history", "layers", "packages", "files")
         full.files.shouldNotBeNull().added shouldBe 4
         full.size.shouldNotBeNull().uncompressedExact shouldBe true
-        full.size.shouldNotBeNull().uncompressedB shouldBe full.files.shouldNotBeNull().sizeB
+        full.size.shouldNotBeNull().uncompressedB shouldBe IMAGE_B.layers.sumOf { it.size.toLong() }
+        full.files.shouldNotBeNull().entries.map { it.path } shouldContain "/app/data/"
+        full.files.shouldNotBeNull().entries.map { it.path } shouldNotContain "/app/data/one"
+
+        val (_, estimated) = kirc("diff", "--json", "-t", "size", imageA, imageB)
+        CliJson.decodeFromString(DiffReport.serializer(), estimated).size.shouldNotBeNull().let {
+            it.uncompressedExact shouldBe false
+            it.uncompressedA shouldBe IMAGE_A.layers.sumOf { layer -> layer.size.toLong() }
+            it.unknownLayersA shouldBe 0
+        }
         full.layers.shouldNotBeNull().shared shouldBe 1
         full.history.shouldNotBeNull().added shouldBe 1
     }
@@ -69,13 +83,23 @@ class DiffCommandTest {
         out shouldContain "══ Packages  0 changed · 0 added · 0 removed"
         out shouldContain "no packages detected"
         out shouldContain "══ Files  +4 −4 ~3"
-        out shouldContain "+ /app/data/  (2 entries)"
-        out shouldContain "− /usr/share/doc/  (2 entries)"
+        // a tree, every changed path drawn
+        out shouldContain Regex("""\+ │   ├── data/ +3 B +0:0""")
+        out shouldContain Regex("""\+ │   │   ├── two +2 B +0:0""")
+        out shouldContain Regex("""− │   │   └── doc/ +10 B +0:0""")
         out shouldContain "mode -rw-r--r-- → -rw-------"
         out shouldContain "link tool → other"
         out shouldContain "1 file differs in the modification time only"
         // --sort size: the largest change first
-        out.indexOf("/usr/share/doc/") shouldBeLessThan out.indexOf("/etc/passwd")
+        out.indexOf("usr/") shouldBeLessThan out.indexOf("etc/")
+
+        val (_, shallow) = kirc("diff", "-t", "files", "--depth", "1", imageA, imageB)
+        shallow shouldContain Regex("""~ ├── app/ .* 5 changes below""")
+        shallow shouldNotContain "data/"
+        val (_, capped) = kirc("diff", "-t", "files", "--limit", "2", imageA, imageB)
+        capped shouldContain "├── app/"
+        capped shouldContain "… 14 more  (--limit 0 for all, --json for tooling)"
+        kirc("diff", "-t", "files", "--depth", "-1", imageA, imageB).first shouldBe 2
     }
 
     @Test
