@@ -21,7 +21,7 @@ sonarqube = "7.6.0.18749"
 # and positional [a, b] destructuring); 1.8.0 (Kotlin 2.2 PSI) fails to parse the sources. See ktlint in build.gradle.kts.
 ktlint = "2.0.0"
 clikt = "5.2.1"
-owasp-dependencycheck = "13.0.0"
+owasp-dependencycheck = "13.1.0"
 test-logger = "4.0.0"
 git-properties = "4.0.2"
 detekt = "2.0.0-alpha.8"
