@@ -230,6 +230,16 @@ class TerminalProgressTest {
     }
 
     @Test
+    fun `a terminal of unknown width clips nothing`() {
+        val out = ByteArrayOutputStream()
+        view(out, width = 0, blankLineAfter = false).use {
+            it.step("Resolving app:1")
+            it.step("Listing the tags")
+        }
+        screen(out) shouldContainExactly listOf("✔ Resolving app:1 (0.0s)", "✔ Listing the tags (0.0s)")
+    }
+
+    @Test
     fun `step texts are sanitized`() {
         val out = ByteArrayOutputStream()
         view(out, blankLineAfter = false).use { it.step("Resolving evil\u001B[2J\nimage") }

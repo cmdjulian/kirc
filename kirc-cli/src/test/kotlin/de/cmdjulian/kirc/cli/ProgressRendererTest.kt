@@ -83,5 +83,6 @@ class ProgressRendererTest {
     fun `lines are clipped by code points`() {
         ProgressRenderer.clip("✔ abcdef", 4) shouldBe "✔ ab"
         ProgressRenderer.clip("short", 10) shouldBe "short"
+        ProgressRenderer.clip("short", -1) shouldBe ""
     }
 }

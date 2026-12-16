@@ -205,7 +205,7 @@ if command -v script > /dev/null; then
   script -q -e -c "\"$kirc\" inspect \"$R2/smoke/app:1\"" /dev/null > "$work/inspect-tty.txt"
   expect "Image Details" "$work/inspect-tty.txt"
   # on a terminal the steps are shown on stderr, finished as a checklist
-  expect "✔ Resolving $R2/smoke/app:1" "$work/inspect-tty.txt"
+  expect "Resolving $R2/smoke/app:1 .*([0-9.]*s)" "$work/inspect-tty.txt"
 fi
 "$kirc" inspect "$R2/smoke/app:1" > "$work/inspect-table.txt"
 expect "Image Details" "$work/inspect-table.txt"
@@ -238,7 +238,7 @@ step "copy registry -> oci layout"
 if command -v script > /dev/null; then
   # on a terminal the layers get bars that collapse into one line when done
   script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
-  expect "✔ Copying 1 layer · " "$work/pull-tty.txt"
+  expect "Copying 1 layer · .*([0-9.]*s)" "$work/pull-tty.txt"
 fi
 
 step "dive (--ci, --json, registry & oci layout)"

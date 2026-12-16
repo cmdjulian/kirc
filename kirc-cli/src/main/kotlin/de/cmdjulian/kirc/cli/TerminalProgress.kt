@@ -203,7 +203,8 @@ internal class TerminalProgress(
         val step = current ?: return
         current = null
         val text = step.transfer?.doneText() ?: step.text
-        val line = ProgressRenderer.clip("$mark $text", maxColumns() + mark.length - 1)
+        // the mark is one column wide but longer with its colour; an unknown width (Int.MAX_VALUE) must not overflow
+        val line = ProgressRenderer.clip("$mark $text", maxColumns().let { if (it == Int.MAX_VALUE) it else it + mark.length - 1 })
         out.print("$SYNC_START${moveToTop()}$line ${gray("(${elapsed(step)})")}$CLEAR_TO_END_OF_LINE\n$CLEAR_TO_END_OF_SCREEN$SYNC_END")
         out.flush()
         drawnLines = 0

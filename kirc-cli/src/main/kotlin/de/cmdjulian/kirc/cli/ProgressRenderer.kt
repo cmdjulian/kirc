@@ -121,8 +121,11 @@ internal class ProgressRenderer {
         }
 
         /** [line] cut to at most [maxColumns] code points (every character the renderer prints is one column wide). */
-        internal fun clip(line: String, maxColumns: Int): String =
-            if (line.codePointCount(0, line.length) <= maxColumns) line else line.substring(0, line.offsetByCodePoints(0, maxColumns))
+        internal fun clip(line: String, maxColumns: Int): String = when {
+            line.codePointCount(0, line.length) <= maxColumns -> line
+            maxColumns <= 0 -> ""
+            else -> line.substring(0, line.offsetByCodePoints(0, maxColumns))
+        }
 
         private val sizeTerminal: Terminal? by lazy { runCatching { Terminal() }.getOrNull() }
 
