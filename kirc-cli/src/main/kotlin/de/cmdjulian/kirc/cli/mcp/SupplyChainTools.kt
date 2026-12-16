@@ -1,0 +1,458 @@
+package de.cmdjulian.kirc.cli.mcp
+
+import de.cmdjulian.kirc.cli.service.DEFAULT_MCP_CAT_BYTES
+import de.cmdjulian.kirc.cli.service.FsCatRequest
+import de.cmdjulian.kirc.cli.service.FsLsRequest
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
+import de.cmdjulian.kirc.cli.service.ProvenanceRequest
+import de.cmdjulian.kirc.cli.service.ProvenanceSummary
+import de.cmdjulian.kirc.cli.service.SbomRequest
+import de.cmdjulian.kirc.cli.service.SbomResult
+import de.cmdjulian.kirc.cli.service.ScanRequest
+import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.VerifyRequest
+import de.cmdjulian.kirc.cli.service.imageProvenance
+import de.cmdjulian.kirc.cli.service.imageSbom
+import de.cmdjulian.kirc.cli.service.line
+import de.cmdjulian.kirc.cli.service.listImageFiles
+import de.cmdjulian.kirc.cli.service.readImageFile
+import de.cmdjulian.kirc.cli.service.scanImage
+import de.cmdjulian.kirc.cli.service.summaryLine
+import de.cmdjulian.kirc.cli.service.verifyImageSignatures
+import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
+import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
+import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
+import de.cmdjulian.kirc.cli.supplychain.osv.Severity
+import de.cmdjulian.kirc.cli.supplychain.osv.SeverityCounts
+import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
+import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
+import io.modelcontextprotocol.kotlin.sdk.types.Tool
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.util.Base64
+
+/** Default number of paths `fs_ls` returns. */
+private const val DEFAULT_LS_ENTRIES = 200
+
+/** Default number of packages `sbom` returns. */
+private const val DEFAULT_SBOM_PACKAGES = 200
+
+/** Default number of vulnerabilities `scan` returns. */
+private const val DEFAULT_SCAN_FINDINGS = 50
+
+private const val IMAGE_DESCRIPTION = "Image: registry reference (alpine:3.21, ghcr.io/org/app:v1, repo@sha256:...), archive path, " +
+    "oci:<dir>[:tag] or docker-daemon:<name>"
+private const val PLATFORM_DESCRIPTION = "os/arch[/variant] of a multi-platform image (default: this machine's), e.g. linux/arm64"
+private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the base layer, as inspect lists them), -N from the " +
+    "top (-1 is the top layer), or a layer digest prefix. Default: the final filesystem"
+
+/**
+ * The tools that interpret an image's content: its filesystem (`fs_ls`, `fs_cat`), packages (`sbom`), known
+ * vulnerabilities (`scan`), build provenance (`provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
+ * OSV API to scan with (`KIRC_OSV_URL`, default the public API); tests replace it.
+ */
+internal class SupplyChainTools(private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) }) {
+    /** The tools, in the order `tools/list` shows them. */
+    fun tools(): List<KircTool> = listOf(fsLsTool(), fsCatTool(), sbomTool(), scanTool(), provenanceTool(), verifyTool())
+
+    private fun fsLsTool() = KircTool(
+        Tool(
+            name = "fs_ls",
+            title = "List files of an image",
+            description = """
+                Lists paths of an image's filesystem without pulling or running it, one line each: mode, size, path and
+                symlink target. 'glob' is a directory (default /) or a glob: * within a directory, ** any depth, ?
+                one character; a glob without / matches file names anywhere (e.g. '*.jar'). Examples: '/etc' lists
+                /etc, '/etc/**/*.conf' finds config files, '/usr/lib/jvm/*' lists the installed JDKs. Symlinked
+                directories are resolved. Layers are read top-down, only as far as needed. 'layer' lists what one
+                layer adds. For file contents use fs_cat.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("glob", "Directory or glob to list (default: /)")
+                string("layer", LAYER_DESCRIPTION)
+                integer("limit", "Return at most this many paths", minimum = 1, default = DEFAULT_LS_ENTRIES.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("List files of an image"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = FsLsRequest(
+            image = args.requiredString("image"),
+            glob = args.string("glob"),
+            layer = args.layer(),
+            limit = args.int("limit") ?: DEFAULT_LS_ENTRIES,
+            platform = args.string("platform"),
+            access = args.access(),
+        )
+        val output = listImageFiles(request)
+        val structured = buildJsonObject {
+            put("image", output.image)
+            put("platform", output.platform)
+            put("glob", output.glob)
+            output.resolvedGlob?.let { put("resolvedGlob", it) }
+            output.layer?.let { put("layer", it) }
+            put("count", output.entries.size)
+            put("truncated", output.truncated)
+            putJsonArray("files") { output.entries.forEach { add(it.line()) } }
+        }
+        val more = if (output.truncated) ", more not shown (raise limit)" else ""
+        ToolOutcome("${output.entries.size} paths match ${output.glob} in ${output.image} (${output.platform})$more", structured)
+    }
+
+    private fun fsCatTool() = KircTool(
+        Tool(
+            name = "fs_cat",
+            title = "Read a file of an image",
+            description = """
+                Reads one file of an image without pulling or running it, following symlinks (also of parent
+                directories, e.g. /usr/lib/jvm/default-jvm/release). Text files come back as text, binary files as
+                base64; at most maxBytes (default 64 KiB), 'truncated' says if there is more. Answers questions such as
+                which users exist (/etc/passwd, plus inspect's user field for the user the image runs as), which OS
+                (/etc/os-release) or which Java version (/usr/lib/jvm/default-jvm/release, or 'release' of the JDK
+                fs_ls finds). 'layer' reads the file as one layer wrote it. A directory fails with a hint to fs_ls.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("path", "Absolute path of the file, e.g. /etc/os-release", required = true)
+                string("layer", LAYER_DESCRIPTION)
+                integer("maxBytes", "Return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Read a file of an image"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = FsCatRequest(
+            image = args.requiredString("image"),
+            path = args.requiredString("path"),
+            layer = args.layer(),
+            maxBytes = args.int("maxBytes") ?: DEFAULT_MCP_CAT_BYTES,
+            platform = args.string("platform"),
+            access = args.access(),
+        )
+        val result = readImageFile(request)
+        val encoding = if (result.isText) "text" else "base64"
+        val structured = buildJsonObject {
+            put("image", result.image)
+            put("platform", result.platform)
+            put("path", result.path)
+            if (result.resolvedPath != result.path) put("resolvedPath", result.resolvedPath)
+            put("size", result.size)
+            put("mode", result.mode)
+            put("layer", result.layer)
+            put("layerDigest", result.layerDigest)
+            put("truncated", result.truncated)
+            put("encoding", encoding)
+            put("content", if (result.isText) result.bytes.decodeToString() else Base64.getEncoder().encodeToString(result.bytes))
+        }
+        val via = if (result.resolvedPath != result.path) " -> ${result.resolvedPath}" else ""
+        val truncated = if (result.truncated) ", truncated to ${result.bytes.size}" else ""
+        ToolOutcome("${result.path}$via: ${result.size} bytes ($encoding$truncated), layer ${result.layer}", structured)
+    }
+
+    private fun sbomTool() = KircTool(
+        Tool(
+            name = "sbom",
+            title = "List the packages of an image",
+            description = """
+                The packages of an image (OS packages apk/deb/rpm, Java, npm, Python, Go modules): the input for 'does
+                the image contain X' and 'which version of X'. Uses the SBOM attached to the image (BuildKit
+                attestation, OCI referrer, verified cosign attestation) or generates one from the layers (generate=true
+                forces that); the result names its source. Returns the counts per package type and the packages as
+                'type name version' lines, capped by limit; 'package' returns only the packages named like it (exact
+                matches first). For known vulnerabilities use scan.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("package", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
+                boolean("generate", "Generate the SBOM from the layers even if one is attached")
+                integer("limit", "Return at most this many packages", minimum = 0, default = DEFAULT_SBOM_PACKAGES.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("List the packages of an image"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = SbomRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            access = args.access(),
+            generate = args.boolean("generate"),
+            packageName = args.string("package"),
+        )
+        val limit = args.int("limit") ?: DEFAULT_SBOM_PACKAGES
+        val result = imageSbom(request)
+        ToolOutcome(sbomSummary(result), sbomStructured(result, limit))
+    }
+
+    private fun scanTool() = KircTool(
+        Tool(
+            name = "scan",
+            title = "Scan an image for vulnerabilities",
+            description = """
+                The one call to answer 'does image X have known vulnerabilities' and 'is image X affected by CVE-Y':
+                takes the image's SBOM (attached or generated from the layers, see sbom) and checks every package
+                against OSV (osv.dev). Without 'cve': the vulnerabilities, most severe first (capped by limit), with
+                severity, score, affected package and the fixed versions; filter with severity, fixable and package.
+                With 'cve' (a CVE, GHSA or distribution id): whether the image is affected, by which package and
+                version, and the fixed version. Needs network access to OSV.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                string("cve", "Check only this vulnerability id, e.g. CVE-2024-6119")
+                enum("severity", "Only vulnerabilities at least this severe", listOf("critical", "high", "medium", "low"))
+                boolean("fixable", "Only vulnerabilities with a fixed version")
+                string("package", "Only the packages with this name, e.g. openssl")
+                boolean("generate", "Scan an SBOM generated from the layers even if one is attached")
+                integer("limit", "Return at most this many vulnerabilities", minimum = 0, default = DEFAULT_SCAN_FINDINGS.toLong())
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Scan an image for vulnerabilities"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = ScanRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            access = args.access(),
+            generate = args.boolean("generate"),
+            cve = args.string("cve"),
+            minSeverity = args.choice("severity", SEVERITIES) ?: Severity.UNKNOWN,
+            fixableOnly = args.boolean("fixable"),
+            packageName = args.string("package"),
+            osvUrl = osvUrl(),
+        )
+        val limit = args.int("limit") ?: DEFAULT_SCAN_FINDINGS
+        when (val result = scanImage(request)) {
+            is ScanResult.Full -> ToolOutcome(result.report.summaryLine(result.image), scanStructured(result, limit))
+            is ScanResult.Cve -> ToolOutcome(result.report.message, cveStructured(result))
+        }
+    }
+
+    private fun provenanceTool() = KircTool(
+        Tool(
+            name = "provenance",
+            title = "Show how an image was built",
+            description = """
+                How an image was built, from its SLSA provenance (BuildKit attestation, OCI referrer or verified cosign
+                attestation; v0.2 and v1): builder, build type, source repository, ref and commit, Dockerfile or
+                workflow, frontend, build args, build times, reproducible flag, and the materials. For every base image
+                among the materials it checks whether the tag still points to the digest the image was built from
+                ('updated' means a rebuild would pick up a newer base; noCheckBase skips these lookups).
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", IMAGE_DESCRIPTION, required = true)
+                boolean("noCheckBase", "Do not look up the base images' tags")
+                string("platform", PLATFORM_DESCRIPTION)
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Show how an image was built"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = ProvenanceRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            access = args.access(),
+            checkBase = !args.boolean("noCheckBase"),
+        )
+        val summary = imageProvenance(request)
+        ToolOutcome(provenanceSummaryLine(summary), encode(ProvenanceSummary.serializer(), summary))
+    }
+
+    private fun verifyTool() = KircTool(
+        Tool(
+            name = "verify",
+            title = "Verify an image's signatures",
+            description = """
+                The one call to answer 'is this image signed and verified?': finds the cosign signatures and
+                attestations of a registry image (sha256-<hex>.sig/.att tags and Sigstore bundle referrers) and
+                verifies them against Sigstore's public-good trusted root (Fulcio certificate, Rekor entry). status is
+                unsigned, signed-unverified, verified (valid, signer not pinned: check the identity shown) or
+                verified-identity (matches the given key, or identity and issuer). Pin a signer with key (a PEM file),
+                or with certificateIdentity(Regexp) plus certificateOidcIssuer(Regexp). Registry images only.
+            """.trimIndent().replace('\n', ' '),
+            inputSchema = toolSchema {
+                string("image", "Registry image reference, e.g. cgr.dev/chainguard/static:latest", required = true)
+                string("key", "Path of a PEM public key (cosign.pub) the signatures must verify with")
+                string("certificateIdentity", "Exact signer identity (certificate SAN) of a keyless signature")
+                string("certificateIdentityRegexp", "Regular expression the signer identity must match")
+                string("certificateOidcIssuer", "Exact OIDC issuer, e.g. https://token.actions.githubusercontent.com")
+                string("certificateOidcIssuerRegexp", "Regular expression the OIDC issuer must match")
+                string("trustedRoot", "Path of a Sigstore trusted_root.json (default: the embedded public-good root)")
+                boolean("insecureIgnoreTlog", "Accept signatures without a Rekor transparency log entry")
+                string("platform", "os/arch[/variant]: verify that platform's manifest (default: the digest the reference names)")
+                registryOptions()
+            },
+            annotations = readOnlyAnnotations("Verify an image's signatures"),
+        ),
+        readOnly = true,
+    ) { args, _ ->
+        val request = VerifyRequest(
+            image = args.requiredString("image"),
+            platform = args.string("platform"),
+            access = args.access(),
+            keyFile = args.readablePath("key"),
+            identity = args.string("certificateIdentity"),
+            identityRegexp = args.string("certificateIdentityRegexp"),
+            issuer = args.string("certificateOidcIssuer"),
+            issuerRegexp = args.string("certificateOidcIssuerRegexp"),
+            trustedRootFile = args.readablePath("trustedRoot"),
+            ignoreTransparencyLog = args.boolean("insecureIgnoreTlog"),
+        )
+        val report = verifyImageSignatures(request)
+        ToolOutcome(report.summary, Json.parseToJsonElement(report.toJson()).jsonObject)
+    }
+}
+
+private val SEVERITIES: Map<String, Severity> =
+    listOf(Severity.CRITICAL, Severity.HIGH, Severity.MEDIUM, Severity.LOW).associateBy { it.label }
+
+/** The `layer` argument: a layer number (as a JSON number or string) or a digest prefix. */
+private fun McpArguments.layer(): String? = try {
+    string("layer")
+} catch (_: InvalidRequestException) {
+    int("layer")?.toString()
+}
+
+private fun SbomPackage.compactLine(): String =
+    "$type ${namespace?.let { "$it:" }.orEmpty()}$name ${version ?: "?"}" + location?.let { "  $it" }.orEmpty()
+
+private fun OsRelease.label(): String = prettyName ?: listOfNotNull(id, versionId).joinToString(" ")
+
+private fun sbomSummary(result: SbomResult): String {
+    val document = result.document
+    val os = document.os?.let { "; os ${it.label()}" }.orEmpty()
+    val search = result.search ?: return "${document.packages.size} packages in ${result.image} (${result.platform}) from " +
+        "${result.source.kind}$os"
+    val matches = search.exact + search.partial
+    if (matches.isEmpty()) return "no package named like '${search.query}' among ${document.packages.size} packages of ${result.image}$os"
+    val shown = matches.take(SUMMARY_MATCHES).joinToString { "${it.name} ${it.version ?: "?"} (${it.type})" }
+    return "'${search.query}': ${search.exact.size} exact and ${search.partial.size} partial matches: $shown" +
+        (if (matches.size > SUMMARY_MATCHES) ", ..." else "") + os
+}
+
+private const val SUMMARY_MATCHES = 5
+
+private fun sbomStructured(result: SbomResult, limit: Int): JsonObject {
+    val document = result.document
+    return buildJsonObject {
+        put("image", result.image)
+        put("platform", result.platform)
+        put("source", sourceJson(result.source))
+        document.os?.let { put("os", it.label()) }
+        put("packageCount", document.packages.size)
+        putJsonObject("byType") {
+            document.packages.groupingBy { it.type }.eachCount().toSortedMap().forEach { (type, count) -> put(type, count) }
+        }
+        val search = result.search
+        if (search != null) {
+            put("query", search.query)
+            putJsonArray("exact") { search.exact.take(limit).forEach { add(it.compactLine()) } }
+            putJsonArray("partial") { search.partial.take((limit - search.exact.size).coerceAtLeast(0)).forEach { add(it.compactLine()) } }
+            put("truncated", search.exact.size + search.partial.size > limit)
+        } else {
+            val sorted = document.packages.sortedWith(compareBy({ it.type }, { it.namespace.orEmpty() }, { it.name }))
+            putJsonArray("packages") { sorted.take(limit).forEach { add(it.compactLine()) } }
+            put("truncated", sorted.size > limit)
+        }
+        if (document.notes.isNotEmpty()) putJsonArray("notes") { document.notes.forEach { add(it) } }
+    }
+}
+
+private fun sourceJson(source: ScanSource): JsonObject = buildJsonObject {
+    put("kind", source.kind)
+    put("description", source.description)
+}
+
+private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
+    val report: ScanReport = result.report
+    return buildJsonObject {
+        put("image", result.image)
+        put("platform", result.platform)
+        put("source", sourceJson(report.source))
+        report.os?.let { put("os", it.label()) }
+        put("counts", encode(SeverityCounts.serializer(), report.counts))
+        put("scannedPackages", report.scannedPackages)
+        if (report.unscannedPackages > 0) {
+            putJsonArray("unscanned") { report.unscanned.forEach { add("${it.count} packages: ${it.reason}") } }
+        }
+        putJsonArray("findings") {
+            for (finding in report.findings.take(limit)) {
+                addJsonObject {
+                    put("id", finding.id)
+                    put("severity", finding.severity.label)
+                    finding.score?.let { put("score", it) }
+                    finding.aliases.firstOrNull { it.startsWith("CVE-") && it != finding.id }?.let { put("cve", it) }
+                    finding.summary?.let { put("summary", it) }
+                    putJsonArray("packages") {
+                        for (pkg in finding.packages) {
+                            val fixed = if (pkg.fixedVersions.isEmpty()) " (no fix)" else " -> ${pkg.fixedVersions.joinToString(" / ")}"
+                            add("${pkg.name} ${pkg.version}$fixed")
+                        }
+                    }
+                }
+            }
+        }
+        put("truncated", report.findings.size > limit)
+        if (report.notes.isNotEmpty()) putJsonArray("notes") { report.notes.forEach { add(it) } }
+    }
+}
+
+private fun cveStructured(result: ScanResult.Cve): JsonObject {
+    val report: CveCheckReport = result.report
+    return buildJsonObject {
+        put("image", result.image)
+        put("platform", result.platform)
+        put("id", report.id)
+        put("affected", report.candidates.any { it.affected })
+        put("notPresent", report.notPresent)
+        put("message", report.message)
+        report.summary?.let { put("summary", it) }
+        if (report.aliases.isNotEmpty()) putJsonArray("aliases") { report.aliases.forEach { add(it) } }
+        putJsonArray("packages") {
+            for (candidate in report.candidates) {
+                addJsonObject {
+                    put("name", candidate.pkg.name)
+                    put("version", candidate.version)
+                    put("ecosystem", candidate.queried.ecosystem)
+                    put("affected", candidate.affected)
+                    if (candidate.fixedVersions.isNotEmpty()) putJsonArray("fixedVersions") { candidate.fixedVersions.forEach { add(it) } }
+                }
+            }
+        }
+        put("source", sourceJson(result.source))
+        if (report.notes.isNotEmpty()) putJsonArray("notes") { report.notes.forEach { add(it) } }
+    }
+}
+
+private fun provenanceSummaryLine(summary: ProvenanceSummary): String = buildString {
+    append(summary.image).append(" (").append(summary.platform).append(")")
+    summary.builderId?.let { append(": built by ").append(it) }
+    summary.sourceRepository?.let { repository ->
+        append(" from ").append(repository)
+        summary.sourceCommit?.let { append("@").append(it.take(COMMIT_PREFIX)) }
+    }
+    summary.entryPoint?.let { append(" (").append(it).append(")") }
+    val bases = summary.materials.filter { it.image != null }
+    if (bases.isNotEmpty()) {
+        append("; base images: ")
+        append(bases.joinToString { base -> base.image + (base.baseImage?.let { " ${it.status}" }.orEmpty()) })
+    }
+}
+
+private const val COMMIT_PREFIX = 12

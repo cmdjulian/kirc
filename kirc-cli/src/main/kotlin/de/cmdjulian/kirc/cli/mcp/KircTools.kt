@@ -94,6 +94,7 @@ internal class KircTools(
     private val connectDaemon: () -> SuspendingDockerDaemon = { SuspendingDockerDaemon.connect() },
     private val copy: CopyOperation = CopyOperation(connectDaemon),
     private val mutate: MutateOperation = MutateOperation(),
+    supplyChain: SupplyChainTools = SupplyChainTools(),
 ) {
     /** All tools; with [readOnly] only those that never change a registry, a daemon or a local file. */
     fun tools(readOnly: Boolean): List<KircTool> = all.filter { !readOnly || it.readOnly }
@@ -110,7 +111,7 @@ internal class KircTools(
         deleteTool(),
         mutateTool(),
         indexCreateTool(),
-    )
+    ) + supplyChain.tools()
 
     private fun versionTool() = KircTool(
         Tool(

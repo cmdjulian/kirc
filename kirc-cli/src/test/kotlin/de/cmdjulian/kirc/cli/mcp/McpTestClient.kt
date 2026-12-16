@@ -6,7 +6,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -57,11 +60,13 @@ internal class McpTestClient : AutoCloseable {
         }
     }
 
+    private val servers: MutableList<Job> = Collections.synchronizedList(ArrayList())
+
     /** Serves [server] on the pipes. */
     fun start(server: Server): Job = scope.launch {
         serveMcp(server, serverInput, serverOutput)
         serverOutput.close()
-    }
+    }.also(servers::add)
 
     /** Sends [message] as one line. */
     fun send(message: JsonObject) {
@@ -157,6 +162,8 @@ internal class McpTestClient : AutoCloseable {
     override fun close() {
         val _ = runCatching { writer.close() }
         scope.cancel()
+        // serveMcp releases the process-wide StdioPolicy when it ends: wait, so it cannot release the next test's server
+        runBlocking { withTimeoutOrNull(TimeUnit.SECONDS.toMillis(10)) { servers.toList().joinAll() } }
         val _ = runCatching { serverOutput.close() }
         reader.join(TimeUnit.SECONDS.toMillis(10))
     }
