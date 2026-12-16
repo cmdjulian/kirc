@@ -7,10 +7,12 @@ import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.optionalValue
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.AppendedLayer
 import de.cmdjulian.kirc.cli.service.MutateOperation
 import de.cmdjulian.kirc.cli.service.MutateRequest
+import de.cmdjulian.kirc.cli.service.STRIP_ALL
 import de.cmdjulian.kirc.cli.service.prepareAppendedLayer
 import java.nio.file.Path
 
@@ -35,12 +37,26 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
         "--strip-inline-cache",
         help = "Remove the BuildKit inline cache (--cache-to type=inline) from the config",
     ).flag()
+    private val removeLabels: List<String> by option("--remove-label", help = "Remove label KEY (repeatable)").multiple()
+    private val removeEnv: List<String> by option("--remove-env", help = "Remove env VAR (repeatable)").multiple()
+    private val removeAnnotations: List<String> by option("--remove-annotation", help = "Remove manifest annotation KEY (repeatable)")
+        .multiple()
+    private val stripAttestations: String? by option(
+        "--strip-attestations",
+        metavar = "TYPE",
+        help = "Remove the BuildKit attestations of an index: all (default), or only =sbom or =provenance",
+    ).optionalValue(STRIP_ALL, acceptsUnattachedValue = false)
+    private val removePlatforms: List<String> by option(
+        "--remove-platform",
+        metavar = "PLATFORM",
+        help = "Remove an os/arch[/variant] image and its attestations from an index (repeatable)",
+    ).multiple()
     private val tag: String? by option("-t", "--tag", help = "Destination reference (defaults to overwriting IMAGE)")
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be mutated without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
 
-    override fun help(context: Context): String = "Change an image's config, labels or layers."
+    override fun help(context: Context): String = "Change an image: config, labels, layers, attestations or platforms."
 
     override suspend fun run() {
         val isJson = json || globalConfig().json
@@ -55,6 +71,11 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             cmd = cmd?.split(','),
             appendLayers = appendLayers,
             stripInlineCache = stripInlineCache,
+            removeLabels = removeLabels,
+            removeEnv = removeEnv,
+            removeAnnotations = removeAnnotations,
+            stripAttestations = stripAttestations,
+            removePlatforms = removePlatforms,
             auth = auth.settings(),
             srcAuth = srcAuth.settings(),
             destAuth = destAuth.settings(),

@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.cli.MutateOutput
 import de.cmdjulian.kirc.cli.checkingInterrupts
+import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.parseRef
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.client.BlobSource
@@ -31,7 +32,10 @@ import java.util.zip.GZIPOutputStream
 /**
  * Mutates [image] and pushes the result to [tag] (default: [image] itself): sets [labels], [env] (`KEY=VALUE` each),
  * manifest [annotations], [entrypoint] and [cmd], appends the tar or tar.gz [appendLayers] and, with
- * [stripInlineCache], removes the BuildKit inline cache from the config. Other config fields stay as they are.
+ * [stripInlineCache], removes the BuildKit inline cache from the config; [removeLabels], [removeEnv] (names) and
+ * [removeAnnotations] remove those. Other config fields stay as they are. On an image index, [stripAttestations]
+ * ([STRIP_ALL], `sbom` or `provenance`) removes the BuildKit attestations of every platform and [removePlatforms] removes
+ * platform images with their attestations.
  * [platform] selects the platform image of a multi-platform tag. Credentials as for [IndexCreateRequest].
  */
 internal data class MutateRequest(
@@ -45,6 +49,11 @@ internal data class MutateRequest(
     val cmd: List<String>? = null,
     val appendLayers: List<Path> = emptyList(),
     val stripInlineCache: Boolean = false,
+    val removeLabels: List<String> = emptyList(),
+    val removeEnv: List<String> = emptyList(),
+    val removeAnnotations: List<String> = emptyList(),
+    val stripAttestations: String? = null,
+    val removePlatforms: List<String> = emptyList(),
     val auth: AuthSettings = AuthSettings(),
     val srcAuth: AuthSettings = AuthSettings(),
     val destAuth: AuthSettings = AuthSettings(),
@@ -65,6 +74,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         val parsedLabels = parseKeyValues(request.labels)
         val parsedAnnotations = parseKeyValues(request.annotations)
         mergeEnv(emptyList(), request.env)
+        validateRemovals(request, parsedLabels, parsedAnnotations)
         request.appendLayers.forEach { file ->
             // like the CLI's path checks: a pipe (`<(...)`) is fine, a directory is not
             StdioPolicy.checkReadable(file)
@@ -94,15 +104,13 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         private val src: ImageReference,
         private val dest: ImageReference,
     ) {
+        private var indexSummary: IndexEditSummary = IndexEditSummary()
+
         suspend fun run(selected: Platform?, parsedLabels: Map<String, String>, parsedAnnotations: Map<String, String>): MutateResult {
+            if (request.changesIndexOnly()) return runOnIndex()
             val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
-            if (src.repositoryRef != dest.repositoryRef) {
-                srcClient.images().copy(
-                    src.withDigest(resolved.digest),
-                    dest.repositoryRef.withDigest(resolved.digest),
-                    destinationClient = client,
-                )
-            }
+            if (resolved.index == null && request.changesIndex()) throw indexRequired()
+            copyToDestination(resolved.digest)
 
             resolved.index?.let { checkDirectEntry(it.parsed as ImageIndex, resolved.manifestDigest) }
             val oldConfig = resolved.config.parsed
@@ -123,9 +131,12 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 }
             }
 
+            val removedEnv = request.removeEnv.toSet()
             val edit = ConfigEdit(
-                labels = (oldContainer.labels + parsedLabels).takeIf { parsedLabels.isNotEmpty() },
-                env = mergeEnv(oldContainer.env, request.env).takeIf { request.env.isNotEmpty() },
+                labels = (oldContainer.labels + parsedLabels - request.removeLabels.toSet())
+                    .takeIf { parsedLabels.isNotEmpty() || request.removeLabels.isNotEmpty() },
+                env = mergeEnv(oldContainer.env, request.env).filterNot { it.substringBefore('=') in removedEnv }
+                    .takeIf { request.env.isNotEmpty() || removedEnv.isNotEmpty() },
                 entrypoint = request.entrypoint,
                 cmd = request.cmd,
                 diffIds = diffIds.takeIf { request.appendLayers.isNotEmpty() },
@@ -135,9 +146,86 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
                 layers = layers,
-                annotations = manifest.annotations + parsedAnnotations,
+                annotations = manifest.annotations + parsedAnnotations - request.removeAnnotations.toSet(),
             )
             return pushMutatedManifest(resolved, newManifest)
+        }
+
+        private fun indexRequired() = InvalidRequestException(
+            "--strip-attestations and --remove-platform change an image index; ${request.image} is a single-platform image",
+        )
+
+        private suspend fun copyToDestination(digest: Digest) {
+            if (src.repositoryRef != dest.repositoryRef) {
+                srcClient.images().copy(src.withDigest(digest), dest.repositoryRef.withDigest(digest), destinationClient = client)
+            }
+        }
+
+        /** Only index changes: the platform images stay as they are, the index loses entries. */
+        private suspend fun runOnIndex(): MutateResult {
+            val root = srcClient.manifest(src)
+            val index = root.parsed as? ImageIndex ?: throw indexRequired()
+            copyToDestination(root.digest)
+            val newIndex = editIndex(index)
+            val bytes = newIndex.encode()
+            val target = pushTarget(dest, bytes)
+            val pushed = client.putManifest(target, bytes, newIndex.mediaType ?: root.mediaType)
+            val output =
+                indexSummary.into(MutateOutput(source = src.toString(), destination = target.toString(), digest = pushed.digest.toString()))
+            return MutateResult(output, printable(target, pushed.digest) + indexSummary.text())
+        }
+
+        /** [index] without the removed platforms and the stripped attestations, see [MutateRequest]. */
+        private suspend fun editIndex(index: ImageIndex): ImageIndex {
+            var entries = index.manifests
+            if (request.removePlatforms.isNotEmpty()) {
+                val removals = request.removePlatforms.map(::parsePlatform)
+                val removed = entries.filter { entry -> entry.platform?.let { p -> removals.any { it.matches(p) } } == true }
+                removals.firstOrNull { removal -> removed.none { it.platform?.let(removal::matches) == true } }?.let {
+                    throw OperationFailedException("${request.image} has no $it image to remove")
+                }
+                val removedDigests = removed.map { it.digest.toString() }.toSet()
+                entries = entries.filterNot { it in removed || it.annotations[Annotations.DOCKER_REFERENCE_DIGEST] in removedDigests }
+                if (entries.none { it.annotations[REFERENCE_TYPE_ANNOTATION] == null }) {
+                    throw OperationFailedException(
+                        "removing ${request.removePlatforms.joinToString()} would leave ${request.image} without an image",
+                    )
+                }
+                indexSummary = indexSummary.copy(removedPlatforms = removed.mapNotNull { it.platform?.toString() })
+            }
+            request.stripAttestations?.let { type -> entries = stripAttestations(entries, type.takeUnless { it == STRIP_ALL }) }
+            return index.copy(manifests = entries)
+        }
+
+        /** [entries] without their BuildKit attestations, or only without the attestation layers of [type]. */
+        private suspend fun stripAttestations(entries: List<Descriptor>, type: String?): List<Descriptor> {
+            var stripped = 0
+            val kept = entries.mapNotNull { entry ->
+                if (entry.annotations[REFERENCE_TYPE_ANNOTATION] != ATTESTATION_MANIFEST) return@mapNotNull entry
+                if (type == null) {
+                    stripped++
+                    return@mapNotNull null
+                }
+                val manifest =
+                    client.manifest(dest.repositoryRef.withDigest(entry.digest)).parsed as? ImageManifest ?: return@mapNotNull entry
+                val layers =
+                    manifest.layers.filterNot { classifyAttestation(it.annotations[PREDICATE_TYPE_ANNOTATION], it.mediaType, null) == type }
+                when {
+                    layers.size == manifest.layers.size -> entry
+
+                    layers.isEmpty() -> null.also { stripped++ }
+
+                    else -> {
+                        val bytes = manifest.copy(layers = layers).encode()
+                        val mediaType = manifest.mediaType ?: MediaTypes.OCI_MANIFEST
+                        val pushed = client.putManifest(dest.repositoryRef.withDigest(Digest.of(bytes)), bytes, mediaType)
+                        stripped++
+                        entry.copy(digest = pushed.digest, size = pushed.size)
+                    }
+                }
+            }
+            indexSummary = indexSummary.copy(strippedAttestations = stripped)
+            return kept
         }
 
         private suspend fun pushMutatedManifest(resolved: ResolvedImage, newManifest: ImageManifest): MutateResult {
@@ -153,10 +241,12 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             // A multi-platform tag: push the mutated platform image by digest and point dest to a new index in which
             // only that platform's entry is replaced, so the other platforms stay reachable.
             val pushedManifest = client.putManifest(dest.repositoryRef.withDigest(Digest.of(manifestBytes)), manifestBytes, mediaType)
-            val newIndex = replacePlatformEntry(
-                index.parsed as ImageIndex,
-                resolved.manifestDigest,
-                Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+            val newIndex = editIndex(
+                replacePlatformEntry(
+                    index.parsed as ImageIndex,
+                    resolved.manifestDigest,
+                    Descriptor(mediaType, pushedManifest.digest, pushedManifest.size),
+                ),
             )
             val indexMediaType = newIndex.mediaType ?: index.mediaType
             val indexBytes = newIndex.encode()
@@ -169,7 +259,10 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 platform = resolved.platform.toString(),
                 platformDigest = pushedManifest.digest.toString(),
             )
-            return MutateResult(output, "${printable(target, pushed.digest)} (${resolved.platform} -> ${pushedManifest.digest})")
+            return MutateResult(
+                indexSummary.into(output),
+                "${printable(target, pushed.digest)} (${resolved.platform} -> ${pushedManifest.digest})" + indexSummary.text(),
+            )
         }
     }
 
@@ -187,6 +280,54 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             throw e
         }
     }
+}
+
+/** What `--strip-attestations` takes: every attestation. */
+internal const val STRIP_ALL = "all"
+
+/** The values of `--strip-attestations`. */
+internal val STRIP_TYPES = listOf(STRIP_ALL, "sbom", "provenance")
+
+private const val ATTESTATION_MANIFEST = "attestation-manifest"
+
+/** Whether [request] changes the platform image (its config, layers or annotations). */
+private fun MutateRequest.changesImage(): Boolean =
+    labels.isNotEmpty() || env.isNotEmpty() || annotations.isNotEmpty() || entrypoint != null || cmd != null ||
+        appendLayers.isNotEmpty() || stripInlineCache || removeLabels.isNotEmpty() || removeEnv.isNotEmpty() ||
+        removeAnnotations.isNotEmpty()
+
+/** Whether [request] changes the image index (its entries). */
+private fun MutateRequest.changesIndex(): Boolean = stripAttestations != null || removePlatforms.isNotEmpty()
+
+private fun MutateRequest.changesIndexOnly(): Boolean = changesIndex() && !changesImage()
+
+private fun validateRemovals(request: MutateRequest, labels: Map<String, String>, annotations: Map<String, String>) {
+    request.stripAttestations?.let {
+        if (it !in STRIP_TYPES) throw InvalidRequestException("--strip-attestations takes ${STRIP_TYPES.joinToString("|")}, got $it")
+    }
+    request.removePlatforms.forEach(::parsePlatform)
+    val env = request.env.map { it.substringBefore('=') }.toSet()
+    listOf(
+        "label" to (labels.keys intersect request.removeLabels.toSet()),
+        "env" to (env intersect request.removeEnv.toSet()),
+        "annotation" to (annotations.keys intersect request.removeAnnotations.toSet()),
+    ).firstOrNull { (_, both) -> both.isNotEmpty() }?.let { (what, both) ->
+        throw InvalidRequestException("--$what and --remove-$what both name ${both.joinToString()}")
+    }
+}
+
+/** Whether [platform] is this one: same OS and architecture, and the same variant when this names one. */
+private fun Platform.matches(platform: Platform): Boolean =
+    os == platform.os && architecture == platform.architecture && (variant == null || variant == platform.variant)
+
+/** What the index changes of a mutation removed, for the receipt and the summary. */
+private data class IndexEditSummary(val strippedAttestations: Int? = null, val removedPlatforms: List<String> = emptyList()) {
+    fun into(output: MutateOutput) = output.copy(strippedAttestations = strippedAttestations, removedPlatforms = removedPlatforms)
+
+    fun text(): String = buildList {
+        strippedAttestations?.let { add("$it attestation ${if (it == 1) "manifest" else "manifests"} stripped") }
+        if (removedPlatforms.isNotEmpty()) add("removed ${removedPlatforms.joinToString()}")
+    }.joinToString("; ").let { if (it.isEmpty()) "" else " ($it)" }
 }
 
 /**

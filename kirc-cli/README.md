@@ -112,6 +112,8 @@ kirc artifact push ghcr.io/org/bundle:1 a.yaml:application/yaml b.txt   # files 
 kirc artifact rm ghcr.io/org/app@sha256:...          # delete an attached artifact (not BuildKit attestations)
 kirc artifact cache ghcr.io/org/app:buildcache       # a BuildKit cache, or the inline cache of an image
 kirc mutate --strip-inline-cache ghcr.io/org/app:1.0  # drop the inline cache from the config
+kirc mutate --strip-attestations=sbom ghcr.io/org/app:1.0   # drop BuildKit SBOMs (all: no value)
+kirc mutate --remove-platform linux/arm64 --remove-label org.example ghcr.io/org/app:1.0
 kirc artifact sbom ghcr.io/org/app:1.0 openssl       # the attached SBOM (fails if none: use analyze packages)
 kirc artifact sbom ghcr.io/org/app:1.0 --format cyclonedx > sbom.json
 kirc scan alpine:3.21 --severity high --fail-on critical   # known vulnerabilities (OSV)
@@ -190,7 +192,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `copy` | Copies images between any two transports (below), with platform selection, `--dry-run`, `--json` receipt, and parallel blob transfers |
 | `sync` | Mirrors all tags of a repository, optionally filtered by tag regex (`--dry-run`, `--json`) |
 | `tag` | Adds a tag to an existing image without pulling it (`--dry-run`, `--json`) |
-| `mutate` | Sets labels, env, annotations, entrypoint and cmd, appends layers and strips the BuildKit inline cache (`--strip-inline-cache`); keeps every other config field; pushes a new image digest (`--dry-run`, `--json`) |
+| `mutate` | Sets labels, env, annotations, entrypoint and cmd, appends layers; removes labels, env, annotations (`--remove-label/-env/-annotation`), the BuildKit inline cache (`--strip-inline-cache`), BuildKit attestations (`--strip-attestations[=sbom|provenance]`) and platforms (`--remove-platform`); keeps every other config field; pushes a new image digest (`--dry-run`, `--json`) |
 | `index create` | Builds a multi-platform OCI index from images and indexes; multi-platform sources contribute all their manifests, `--platform` selects some, a platform may come from one source only (`--dry-run`, `--json`) |
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`) |
 | `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |

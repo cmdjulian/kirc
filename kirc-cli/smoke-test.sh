@@ -164,6 +164,15 @@ expect '"manifestsCount": 2' "$work/index.json"
 expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
+"$kirc" mutate --json --remove-platform linux/arm64 -t "$R2/smoke/app:idx-amd64" "$R2/smoke/app:idx" > "$work/remove-platform.json"
+expect '"linux/arm64"' "$work/remove-platform.json"
+"$kirc" inspect --raw "$R2/smoke/app:idx-amd64" > "$work/idx-amd64.json"
+grep -q '"arm64"' "$work/idx-amd64.json" && fail "mutate --remove-platform kept the arm64 image"
+expect_code 2 "$kirc" mutate --strip-attestations "$R2/smoke/app:1"
+"$kirc" mutate --remove-label org.example --remove-env FOO -t "$R3/smoke/app:unlabelled" "$R3/smoke/app:mutated" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:unlabelled" > "$work/unlabelled-cfg.json"
+grep -q 'org.example' "$work/unlabelled-cfg.json" && fail "mutate --remove-label kept the label"
+grep -q 'FOO=bar' "$work/unlabelled-cfg.json" && fail "mutate --remove-env kept the variable"
 
 step "diff (report, -t file=PATH, --json, registry & oci layout)"
 "$kirc" diff --quiet "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff.txt"
@@ -530,6 +539,36 @@ expect '"User":"app"' "$work/cached-stripped.json"
 "$kirc" artifact cache "$R3/smoke/cached:buildcache" > "$work/cache-registry.txt"
 expect "BuildKit registry cache" "$work/cache-registry.txt"
 expect "2026-12-01 10:00:00" "$work/cache-registry.txt"
+
+step "BuildKit attestations: artifact list, artifact rm refused, mutate --strip-attestations"
+attested="$work/attested"
+mkdir -p "$attested/blobs/sha256"
+cp "$sc"/blobs/sha256/* "$attested/blobs/sha256/"
+cp "$work/sc-spdx.json" "$attested/blobs/sha256/$(sha "$work/sc-spdx.json")"
+echo '{}' > "$work/att-config.json"
+cp "$work/att-config.json" "$attested/blobs/sha256/$(sha "$work/att-config.json")"
+sc_manifest=$(sha "$work/sc-manifest.json")
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"sha256:%s","size":%d},"layers":[{"mediaType":"application/vnd.in-toto+json","digest":"sha256:%s","size":%d,"annotations":{"in-toto.io/predicate-type":"https://spdx.dev/Document"}}]}' \
+  "$(sha "$work/att-config.json")" "$(stat -c %s "$work/att-config.json")" "$(sha "$work/sc-spdx.json")" "$(stat -c %s "$work/sc-spdx.json")" > "$work/att-manifest.json"
+att_manifest=$(sha "$work/att-manifest.json")
+cp "$work/att-manifest.json" "$attested/blobs/sha256/$att_manifest"
+cp "$sc/oci-layout" "$attested/oci-layout"
+printf '{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"platform":{"os":"linux","architecture":"amd64"}},{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%s","size":%d,"platform":{"os":"unknown","architecture":"unknown"},"annotations":{"vnd.docker.reference.type":"attestation-manifest","vnd.docker.reference.digest":"sha256:%s"}}]}' \
+  "$sc_manifest" "$(stat -c %s "$work/sc-manifest.json")" "$att_manifest" "$(stat -c %s "$work/att-manifest.json")" "$sc_manifest" > "$work/att-index.json"
+att_index=$(sha "$work/att-index.json")
+cp "$work/att-index.json" "$attested/blobs/sha256/$att_index"
+printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"sha256:%s","size":%d}]}' \
+  "$att_index" "$(stat -c %s "$work/att-index.json")" > "$attested/index.json"
+"$kirc" copy -q --all "oci:$attested" "$R3/smoke/attested:1"
+"$kirc" artifact list --platform linux/amd64 "$R3/smoke/attested:1" > "$work/attested-list.txt"
+expect "BuildKit index" "$work/attested-list.txt"
+expect_code 1 "$kirc" artifact rm "$R3/smoke/attested@sha256:$att_manifest"
+"$kirc" artifact rm "$R3/smoke/attested@sha256:$att_manifest" 2> "$work/attested-rm.err" > /dev/null || true
+expect "hint: kirc mutate --strip-attestations" "$work/attested-rm.err"
+"$kirc" mutate --strip-attestations=sbom "$R3/smoke/attested:1" > "$work/strip.txt"
+expect "1 attestation manifest stripped" "$work/strip.txt"
+"$kirc" artifact list --platform linux/amd64 "$R3/smoke/attested:1" > "$work/stripped-list.txt"
+expect "nothing attached" "$work/stripped-list.txt"
 
 step "verify (unsigned registry image, local images refused)"
 expect_code 1 "$kirc" verify "$R3/smoke/sc:1"

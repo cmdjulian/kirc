@@ -85,8 +85,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   trailer, the zstd frame header) with a range request, without downloading layers; eStargz and zstd:chunked layers
   stay unknown
 - `kirc inspect` reads OCI layouts (`oci:`) and the Docker daemon (`docker-daemon:`), not only registries and archives
-- `kirc mutate --strip-inline-cache` removes the BuildKit inline cache from an image's config (MCP `mutate`
-  `stripInlineCache`)
+- `kirc mutate` removes what it can set and what changes the image digest: `--remove-label`, `--remove-env`,
+  `--remove-annotation`, `--strip-inline-cache` (the BuildKit inline cache in the config), `--strip-attestations`
+  (the BuildKit attestations of every platform of an index; `=sbom` or `=provenance` keeps the other kind) and
+  `--remove-platform` (a platform image and its attestations). The receipt names `strippedAttestations` and
+  `removedPlatforms`; MCP `mutate` takes `removeLabels`, `removeEnv`, `removeAnnotations`, `stripInlineCache`,
+  `stripAttestations` and `removePlatforms`
 - `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
   names the version tags of `latest`
 
