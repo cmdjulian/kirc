@@ -165,16 +165,24 @@ expect '"manifestsCount": 1' "$work/index-dedup.json"
 "$kirc" index create --dry-run --json "$R2/smoke/app:idx2" "$R2/smoke/app:1" > "$work/index-dry.json"
 expect '"dryRun": true' "$work/index-dry.json"
 
-step "diff (plain, --json, registry & oci layout)"
+step "diff (report, --file, --json, registry & oci layout)"
 "$kirc" diff --quiet "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff.txt"
-expect "══ Metadata (" "$work/diff.txt"
+expect "══ Size" "$work/diff.txt"
+expect "══ Metadata  [0-9]* changed" "$work/diff.txt"
 expect "labels.org.example" "$work/diff.txt"
 expect "env.FOO" "$work/diff.txt"
-expect "Shared *1 layers" "$work/diff.txt"
+expect "══ Packages" "$work/diff.txt"
+"$kirc" diff --quiet -t layers,history,files --sort size "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-layers.txt"
+expect "══ Layers  1 shared" "$work/diff-layers.txt"
+expect "══ Files  +0 −0 ~0" "$work/diff-layers.txt"
+"$kirc" diff --quiet --file /hello.txt "$R2/smoke/app:1" "$R3/smoke/app:mutated" > "$work/diff-file.txt"
+expect "^--- A " "$work/diff-file.txt"
+expect "identical content" "$work/diff-file.txt"
+expect_code 2 "$kirc" diff --file /hello.txt -t files "$R2/smoke/app:1" "$R3/smoke/app:mutated"
 "$kirc" diff --json --type metadata,files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
 expect '"identical": false' "$work/diff.json"
 expect '"files": {' "$work/diff.json"
-"$kirc" diff --json "$R2/smoke/app:1" "oci:$layout" > "$work/diff-same.json"
+"$kirc" diff --json -t all "$R2/smoke/app:1" "oci:$layout" > "$work/diff-same.json"
 expect '"identical": true' "$work/diff-same.json"
 
 step "inspect (table, --json, --raw, --config)"
@@ -542,7 +550,7 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
   '{"name":"copy","arguments":{"source":"'"$R2"'/smoke/app:1","destination":"oci:'"$work"'/mcp-layout:1"},"_meta":{"progressToken":"smoke"}}' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
-  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated"}}' \
+  '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages"]}}' \
   '{"name":"analyze","arguments":{"image":"'"$R3"'/smoke/sc:1","type":"files","glob":"/etc/**/*.conf"}}' \
   '{"name":"analyze","arguments":{"image":"oci:'"$sc"'","file":"/app/data.bin"}}' \
   '{"name":"analyze","arguments":{"image":"oci:'"$sc"'"}}' \

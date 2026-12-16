@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withPermit
  * - gzip ends with ISIZE, the input size modulo 2^32 (RFC 1952), read from the last 4 bytes ([tail]). That is exact for
  *   one gzip member, which docker, buildkit, pigz and kirc write; layers above 4 GiB wrap, so the smallest value not
  *   below the compressed size is taken (tar layers hardly ever grow when compressed). eStargz layers (several members)
- *   have no single ISIZE and stay unknown;
+ *   have no single ISIZE and stay unknown, as do other multi-member layers whose last ISIZE is below the blob size;
  * - zstd frames may name their content size in the frame header ([head], first 18 bytes). zstd:chunked layers (many
  *   frames) stay unknown, like any frame without a content size.
  *
@@ -78,6 +78,9 @@ internal fun gzipSize(compressedSize: Long, trailer: ByteArray): Long? {
     val minimum = compressedSize - GZIP_OVERHEAD - compressedSize / EXPANSION_SLACK_DIVISOR
     var size = isize
     while (size < minimum) size += WRAP
+    // more than deflate can expand the blob to: no wrapped size but the ISIZE of the last of several members (apko
+    // writes such layers), which tells nothing about the whole
+    if (size > compressedSize * MAX_DEFLATE_RATIO) return null
     return size
 }
 
@@ -108,6 +111,9 @@ private const val GZIP_TRAILER_ISIZE = 4
 private const val GZIP_OVERHEAD = 18L // header and trailer of a gzip member
 private const val EXPANSION_SLACK_DIVISOR = 1000L
 private const val WRAP = 1L shl 32
+
+/** Deflate expands its input by at most about 1032:1. */
+private const val MAX_DEFLATE_RATIO = 1032L
 private const val BYTE = 0xFFL
 private const val ZSTD_MAGIC = 0xFD2FB528L
 private const val MIN_ZSTD_HEADER = 6

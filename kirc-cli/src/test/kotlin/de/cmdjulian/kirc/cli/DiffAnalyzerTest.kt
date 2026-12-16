@@ -3,16 +3,12 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.cli.service.DiffSide
 import de.cmdjulian.kirc.cli.service.DiffType
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
-import de.cmdjulian.kirc.cli.service.LayerReader
 import de.cmdjulian.kirc.cli.service.compareImages
 import de.cmdjulian.kirc.model.ContainerConfig
-import de.cmdjulian.kirc.model.Descriptor
-import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Healthcheck
 import de.cmdjulian.kirc.model.History
 import de.cmdjulian.kirc.model.ImageConfig
 import de.cmdjulian.kirc.model.ImageManifest
-import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
@@ -203,20 +199,23 @@ class DiffAnalyzerTest {
     }
 
     @Test
-    fun `layers are compared by digest with their commands`() {
+    fun `layers are compared by digest and side by side by position`() {
         val (manifestA, configA) = parsed(IMAGE_A)
         val (manifestB, configB) = parsed(IMAGE_B.copy(layers = IMAGE_B.layers + tarOf(file("extra"))))
         val layers = diffLayers(manifestA, configA, manifestB, configB)
         layers.shared shouldBe 1
         layers.onlyA shouldBe 1
         layers.onlyB shouldBe 2
-        layers.rows.map { it.presence } shouldContainExactly
-            listOf(LayerPresence.SHARED, LayerPresence.ONLY_A, LayerPresence.ONLY_B, LayerPresence.ONLY_B)
-        layers.rows[0].indexA shouldBe 1
-        layers.rows[0].indexB shouldBe 1
-        layers.rows[1].command shouldBe "COPY app"
-        layers.rows[3].indexB shouldBe 3
-        layers.rows[3].command shouldBe "(layer 2)"
+        // side by side by position: the shared base, the changed app layer, a layer only B has
+        layers.rows.map { it.change } shouldContainExactly listOf(FileChange.UNCHANGED, FileChange.MODIFIED, FileChange.ADDED)
+        layers.rows.map { it.index } shouldContainExactly listOf(1, 2, 3)
+        layers.rows[0].digestA shouldBe layers.rows[0].digestB
+        layers.rows[1].commandA shouldBe "COPY app"
+        layers.rows[1].commandB shouldBe "COPY app"
+        layers.rows[2].digestA.shouldBeNull()
+        layers.rows[2].sizeB shouldBe manifestB.layers[2].size
+        layers.rows[2].commandB shouldBe "(layer 2)"
+        diffLayers(manifestB, configB, manifestA, configA).rows.last().change shouldBe FileChange.REMOVED
         layers.delta shouldBe layers.sizeB - layers.sizeA
         layers.sharedBytes shouldBe manifestA.layers[0].size
     }
@@ -251,10 +250,10 @@ class DiffAnalyzerTest {
         val reads = AtomicInteger()
         val a = side("a", IMAGE_A, reads)
         val b = side("b", IMAGE_B, reads)
-        val diff = compareImages(a, b, DiffType.ALL)
+        val diff = compareImages(a, b, DiffType.ALL - DiffType.PACKAGES - DiffType.SIZE)
         reads.get() shouldBe 3
         diff.report.identical shouldBe false
-        diff.report.types shouldContainExactly listOf("metadata", "layers", "history", "files")
+        diff.report.types shouldContainExactly listOf("metadata", "history", "layers", "files")
         diff.report.files.shouldNotBeNull().added shouldBe 4
         diff.report.metadata.shouldNotBeNull().map { it.field } shouldContainExactly listOf("user", "env.NEW", "env.OLD", "labels.version")
         diff.report.history.shouldNotBeNull().added shouldBe 1
@@ -272,7 +271,10 @@ class DiffAnalyzerTest {
 
         val metadataOnly = compareImages(side("a", IMAGE_A, reads), side("b", IMAGE_B, reads), DiffType.WITHOUT_LAYERS)
         metadataOnly.report.files.shouldBeNull()
+        metadataOnly.report.packages.shouldBeNull()
         metadataOnly.report.layers.shouldNotBeNull().shared shouldBe 1
+        // the size estimate reads only the gzip trailers
+        metadataOnly.report.size.shouldNotBeNull().uncompressedA shouldBe IMAGE_A.layers.sumOf { it.size.toLong() }
         reads.get() shouldBe 0
     }
 
@@ -281,7 +283,9 @@ class DiffAnalyzerTest {
         DiffType.parse(listOf("files,metadata")) shouldBe setOf(DiffType.FILES, DiffType.METADATA)
         DiffType.parse(listOf("layers", "all")) shouldBe DiffType.ALL
         DiffType.parse(emptyList()).shouldBeEmpty()
-        shouldThrow<InvalidRequestException> { DiffType.parse(listOf("packages")) }
+        DiffType.parse(listOf("size,packages")) shouldBe setOf(DiffType.SIZE, DiffType.PACKAGES)
+        shouldThrow<InvalidRequestException> { DiffType.parse(listOf("tags")) }
+        DiffType.DEFAULT shouldBe setOf(DiffType.SIZE, DiffType.METADATA, DiffType.PACKAGES)
     }
 
     private fun parsed(image: TestImage): Pair<ImageManifest, ImageConfig> {
@@ -289,18 +293,6 @@ class DiffAnalyzerTest {
         return ImageManifest.parse(manifest) to ImageConfig.parse(config)
     }
 
-    /** A side of [image] whose reader counts each layer read in [reads]. */
-    private fun side(name: String, image: TestImage, reads: AtomicInteger): DiffSide {
-        val (manifestBytes, configBytes, blobs) = encodeImage(image)
-        val manifest = ImageManifest.parse(manifestBytes)
-        val byDigest = blobs.associateBy { Digest.of(it) }
-        val reader = LayerReader { layers, store ->
-            for (layer in layers) {
-                reads.incrementAndGet()
-                store(layer.digest, readLayerTar(ByteArrayInputStream(byDigest.getValue(layer.digest)), DiveLimits()))
-            }
-        }
-        val descriptor = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifestBytes), manifestBytes.size.toLong())
-        return DiffSide(name, descriptor, manifest, ImageConfig.parse(configBytes), reader)
-    }
+    /** A side of [image] whose blobs count each whole layer read in [reads]. */
+    private fun side(name: String, image: TestImage, reads: AtomicInteger): DiffSide = testDiffSide(name, image) { reads.incrementAndGet() }
 }

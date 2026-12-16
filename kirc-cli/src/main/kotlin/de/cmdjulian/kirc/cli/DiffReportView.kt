@@ -1,193 +1,432 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
+import java.util.Locale
+import kotlin.math.abs
+
+/** The rows per section `diff` lists by default. */
+internal const val DEFAULT_DIFF_ROWS: Int = 30
 
 private const val SHORT_DIGEST = 12
+private const val SHORT_SHA = 16
+private const val PERCENT = 100.0
+private const val ARROW = "→"
+private const val MORE_HINT = "(--limit 0 for all, --json for tooling)"
+private const val TAB_WIDTH = 8
+
+/** Longer field names, package names and values do not widen their column. */
+private const val FIELD_CAP = 28
+private const val NAME_CAP = 40
+private const val VALUE_CAP = 36
 
 /**
- * The report of `diff --plain` (and of a diff whose stdout is no terminal), one section per compared type like
- * container-diff: the two images side by side, then metadata, layers, history and files, with `+` (only in B, green),
- * `−` (only in A, red) and `~` (changed, yellow) markers; image strings sanitized.
+ * The report of `kirc diff`: the two images (`A` and `B`), then one section per compared type in the arrow style
+ * `field  A → B`, with `+` (only in B, green), `−` (only in A, red) and `~`/`↑`/`↓` (changed, yellow) markers. At
+ * most [limit] rows per section (0: all), the rest counted. `--file` prints a unified diff instead. Strings an image
+ * supplied are sanitized.
  */
-internal fun renderDiff(report: DiffReport, view: ReportView = ReportView()): String {
-    view.section("Images")
-    view.table(
-        listOf(
-            TableColumn("", whole = true, style = { bold(it) }),
-            TableColumn("Image", style = { bold(it) }),
-            TableColumn("Platform", whole = true),
-            TableColumn("Layers", whole = true),
-            TableColumn("Size", whole = true),
-            TableColumn("Digest", whole = true, style = { gray(it) }),
-        ),
-        listOf("A" to report.imageA, "B" to report.imageB).map { (label, info) ->
-            listOf(
-                label,
-                clean(info.name),
-                clean(info.platform),
-                info.layers.toString(),
-                ProgressRenderer.formatBytes(info.compressedSizeBytes),
-                info.digest.removePrefix("sha256:").take(SHORT_DIGEST),
-            )
-        },
-    ) { row, column, text -> if (column == 0) (if (row == 0) red(text) else green(text)) else text }
+internal fun renderDiff(report: DiffReport, view: ReportView = ReportView(), limit: Int = DEFAULT_DIFF_ROWS): String {
+    val file = report.file
+    if (file != null) {
+        renderFileDiff(report, file, view)
+        return view.text()
+    }
+    images(report, view)
     if (report.identical) {
         view.line()
         view.line(bold(green("✔ The images are identical (same manifest digest)")))
         return view.text()
     }
-    report.metadata?.let { metadataSection(it, view) }
-    report.layers?.let { layersSection(it, view) }
-    report.history?.let { historySection(it, view) }
-    report.files?.let { filesSection(it, view) }
+    val rows = RowLimit(limit)
+    report.size?.let { sizeSection(it, view) }
+    report.metadata?.let { metadataSection(it, view, rows) }
+    report.history?.let { historySection(it, view, rows) }
+    report.layers?.let { layersSection(it, view, rows) }
+    report.packages?.let { packagesSection(it, view, rows) }
+    report.files?.let { filesSection(it, view, rows) }
     return view.text()
 }
 
-private fun metadataSection(changes: List<MetadataChange>, view: ReportView) {
-    view.section("Metadata (${changes.size} changed)")
-    if (changes.isEmpty()) {
+/** At most [limit] rows of a list (0: all). */
+private class RowLimit(private val limit: Int) {
+    fun <T> take(items: List<T>): List<T> = if (limit <= 0) items else items.take(limit)
+}
+
+/**
+ * A cell of an aligned row: its plain [text], how it is styled, whether it aligns right, and the [gap] after it. A text
+ * longer than [cap] does not widen its column (the rest of its row shifts instead).
+ */
+private class Cell(
+    val text: String,
+    val style: (String) -> String = { it },
+    val right: Boolean = false,
+    val gap: String = "  ",
+    val cap: Int = Int.MAX_VALUE,
+)
+
+/** A change marker (`+`, `−`, `~`, ...) in [style], one space before the next cell. */
+private fun marker(text: String, style: (String) -> String) = Cell(text, style, gap = " ")
+
+/**
+ * Lines whose cells are padded to the widest cell of their column (the last cell is not padded); one-cell rows span
+ * all columns, empty rows are left out.
+ */
+private fun ReportView.rows(rows: List<List<Cell>>) {
+    val aligned = rows.filter { it.size > 1 }
+    val widths = IntArray(aligned.maxOfOrNull { it.size } ?: 0) { column ->
+        aligned.filter { column < it.lastIndex && it[column].text.length <= it[column].cap }.maxOfOrNull { it[column].text.length } ?: 0
+    }
+    for (row in rows.filter { it.isNotEmpty() }) {
+        val text = StringBuilder()
+        row.forEachIndexed { column, cell ->
+            val padded = when {
+                column == row.lastIndex -> cell.text
+                cell.right -> cell.text.padStart(widths[column])
+                else -> cell.text.padEnd(widths[column])
+            }
+            text.append(cell.style(padded))
+            if (column < row.lastIndex) text.append(cell.gap)
+        }
+        line(text.toString())
+    }
+}
+
+/** `… 8 more removed (--limit 0 for all, --json for tooling)`, when [shown] of [total] were listed. */
+private fun moreRow(total: Int, shown: Int, what: String = ""): List<Cell> = if (total >
+    shown
+) {
+    listOf(Cell("… ${total - shown} more${if (what.isEmpty()) "" else " $what"}  $MORE_HINT", { gray(it) }))
+} else {
+    emptyList()
+}
+
+private fun images(report: DiffReport, view: ReportView) {
+    view.rows(
+        listOf("A" to report.imageA, "B" to report.imageB).map { (label, info) ->
+            val layers = "${info.layers} ${if (info.layers == 1) "layer" else "layers"}"
+            listOf(
+                Cell(label, { bold(if (label == "A") red(it) else green(it)) }),
+                Cell(clean(info.name), { bold(it) }),
+                Cell("${clean(info.platform)} · $layers · ${ProgressRenderer.formatBytes(info.compressedSizeBytes)}"),
+                Cell(info.digest.removePrefix("sha256:").take(SHORT_DIGEST), { gray(it) }),
+            )
+        },
+    )
+}
+
+private fun sizeSection(size: SizeDiff, view: ReportView) {
+    view.section("Size")
+    val rows = mutableListOf(sizeRow("compressed", size.compressedA, size.compressedB, ""))
+    val uncompressedA = size.uncompressedA
+    val uncompressedB = size.uncompressedB
+    if (uncompressedA != null && uncompressedB != null) {
+        rows += sizeRow("uncompressed", uncompressedA, uncompressedB, if (size.uncompressedExact) "" else "~")
+    } else {
+        rows += listOf(Cell("uncompressed"), Cell("unknown (a layer's blob does not tell its size)", { gray(it) }))
+    }
+    view.rows(rows)
+}
+
+private fun sizeRow(label: String, a: Long, b: Long, prefix: String): List<Cell> {
+    val delta = b - a
+    val sign = if (delta < 0) "−" else "+"
+    val percent = if (a > 0) "($sign%.1f%%)".format(Locale.ROOT, abs(delta) * PERCENT / a) else ""
+    return listOf(
+        Cell(label),
+        Cell(prefix + ProgressRenderer.formatBytes(a), right = true),
+        Cell(ARROW, { gray(it) }),
+        Cell(prefix + ProgressRenderer.formatBytes(b), right = true),
+        Cell(signedBytes(delta), deltaStyle(delta), right = true),
+        Cell(percent, deltaStyle(delta)),
+    )
+}
+
+private fun metadataSection(changes: List<MetadataChange>, view: ReportView, limit: RowLimit) {
+    view.section("Metadata  ${changes.size} changed")
+    if (changes.isEmpty()) return view.line(gray("no differences"))
+    val shown = limit.take(changes)
+    val fieldWidth = shown.maxOf { clean(it.field).length }
+    val rows = ArrayList<List<Cell>>()
+    for (change in shown) {
+        val (sign, style) = when {
+            change.a == null -> "+" to green
+            change.b == null -> "−" to red
+            else -> "~" to yellow
+        }
+        val field = clean(change.field)
+        val a = change.a?.let(::clean).orEmpty()
+        val b = change.b?.let(::clean).orEmpty()
+        val arrow = if (change.a != null && change.b != null) ARROW else ""
+        // marker, field, A, arrow, B and their gaps
+        if (2 + fieldWidth + 2 + a.length + 2 + arrow.length + 2 + b.length <= view.width) {
+            rows += listOf(
+                marker(sign) { style(it) },
+                Cell(field, { bold(it) }, cap = FIELD_CAP),
+                Cell(a, cap = VALUE_CAP),
+                Cell(arrow, { gray(it) }),
+                Cell(b),
+            )
+        } else {
+            // too long for one line: the values below the field
+            rows += listOf(marker(sign) { style(it) }, Cell(field, { bold(it) }))
+            if (change.a != null) rows += listOf(Cell("  ${if (change.b != null) "A" else " "} $a", { red(it) }))
+            if (change.b != null) rows += listOf(Cell("  ${if (change.a != null) "B" else " "} $b", { green(it) }))
+        }
+    }
+    rows += moreRow(changes.size, shown.size)
+    view.rows(rows)
+}
+
+private fun historySection(history: HistoryDiff, view: ReportView, limit: RowLimit) {
+    view.section("History  −${history.removed} +${history.added}")
+    val changed = history.steps.filter { it.change != FileChange.UNCHANGED }
+    if (changed.isEmpty()) return view.line(gray("no differences (${history.stepsA} steps)"))
+    val shown = limit.take(changed)
+    val commandWidth = (view.width - 12).coerceAtLeast(MIN_COMMAND_WIDTH)
+    view.rows(
+        shown.map { step ->
+            val index = if (step.change == FileChange.ADDED) step.indexB else step.indexA
+            listOf(
+                marker(changeMarker(step.change), changeStyle(step.change)),
+                Cell("#$index", { gray(it) }, right = true),
+                Cell(ellipsize(clean(step.command), commandWidth), changeStyle(step.change)),
+            )
+        } + listOf(moreRow(changed.size, shown.size)).filter { it.isNotEmpty() },
+    )
+}
+
+private const val MIN_COMMAND_WIDTH = 20
+
+private fun layersSection(layers: LayersDiff, view: ReportView, limit: RowLimit) {
+    view.section("Layers  ${layers.shared} shared · −${layers.onlyA} +${layers.onlyB}")
+    if (layers.rows.isEmpty()) return view.line(gray("no layers"))
+    val shown = limit.take(layers.rows)
+    fun side(digest: String?, size: Long?) =
+        digest?.let { "${it.removePrefix("sha256:").take(SHORT_DIGEST)} ${ProgressRenderer.formatBytes(size ?: 0)}" }.orEmpty()
+    val fixed = 2 + 4 + 2 * (SHORT_DIGEST + 12) + 8
+    val commandWidth = (view.width - fixed).coerceAtLeast(MIN_COMMAND_WIDTH)
+    view.rows(
+        shown.map { row ->
+            val style = when (row.change) {
+                FileChange.UNCHANGED -> { text: String -> gray(text) }
+                else -> changeStyle(row.change)
+            }
+            listOf(
+                marker(if (row.change == FileChange.UNCHANGED) "=" else changeMarker(row.change), style),
+                Cell("#${row.index}", { gray(it) }, right = true),
+                Cell(side(row.digestA, row.sizeA)),
+                Cell(if (row.change == FileChange.MODIFIED) ARROW else "", { gray(it) }),
+                Cell(if (row.change == FileChange.UNCHANGED) "" else side(row.digestB, row.sizeB)),
+                Cell(ellipsize(clean(row.commandB ?: row.commandA.orEmpty()), commandWidth), style),
+            )
+        } + listOf(moreRow(layers.rows.size, shown.size)).filter { it.isNotEmpty() },
+    )
+}
+
+private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: RowLimit) {
+    view.section("Packages  ${packages.changed.size} changed · ${packages.added.size} added · ${packages.removed.size} removed")
+    val rows = ArrayList<List<Cell>>()
+    if (packages.osA != packages.osB) {
+        val removedOs = packages.removed.count { isOsPackageType(it.type) }
+        val note = if (packages.osB == null && removedOs > 0) "  ($removedOs ${osTypes(packages.removed)} packages removed)" else ""
+        val os = "${packages.osA?.let(::clean) ?: "none"} $ARROW ${packages.osB?.let(::clean) ?: "none"}$note"
+        rows += listOf(Cell("${bold("OS")}  $os"))
+    }
+    val changed = limit.take(packages.changed)
+    for (change in changed) {
+        val sign = when (change.direction) {
+            VersionChange.UPGRADED -> "↑"
+            VersionChange.DOWNGRADED -> "↓"
+            VersionChange.CHANGED -> "~"
+        }
+        rows += listOf(
+            marker(sign) { yellow(it) },
+            Cell(clean(change.type), { gray(it) }),
+            Cell(clean(change.name), cap = NAME_CAP),
+            Cell(clean(change.a), right = true, cap = VALUE_CAP),
+            Cell(ARROW, { gray(it) }),
+            Cell(clean(change.b)),
+        )
+    }
+    rows += moreRow(packages.changed.size, changed.size, "changed")
+    for ((list, sign) in listOf(packages.added to "+", packages.removed to "−")) {
+        val shown = limit.take(list)
+        val style: (String) -> String = if (sign == "+") { text -> green(text) } else { text -> red(text) }
+        for (pkg in shown) {
+            rows +=
+                listOf(
+                    marker(sign, style),
+                    Cell(clean(pkg.type), { gray(it) }),
+                    Cell(clean(pkg.name), cap = NAME_CAP),
+                    Cell(clean(pkg.version)),
+                )
+        }
+        rows += moreRow(list.size, shown.size, if (sign == "+") "added" else "removed")
+    }
+    rows.removeAll { it.isEmpty() }
+    when {
+        rows.isNotEmpty() -> view.rows(rows)
+        packages.packagesA + packages.packagesB == 0 -> view.line(gray("no packages detected"))
+        else -> view.line(gray("no differences (${packages.packagesB} packages)"))
+    }
+    for (note in packages.notes) view.line(gray("! ${clean(note)}"))
+}
+
+private fun osTypes(removed: List<PackageVersion>): String =
+    removed.map { it.type }.filter(::isOsPackageType).distinct().sorted().joinToString("/")
+
+private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit) {
+    view.section("Files  +${files.added} −${files.removed} ~${files.modified} · ${sizeChange(files.sizeA, files.sizeB)}")
+    if (files.entries.isEmpty()) {
         view.line(gray("no differences"))
+    } else {
+        val shown = limit.take(files.entries)
+        view.rows(
+            shown.map { entry ->
+                listOf(
+                    marker(changeMarker(entry.change), changeStyle(entry.change)),
+                    Cell(clean(entry.path) + entriesSuffix(entry), changeStyle(entry.change), cap = NAME_CAP + NAME_CAP / 2),
+                    Cell(fileDetail(entry)),
+                )
+            } + listOf(moreRow(files.entries.size, shown.size)).filter { it.isNotEmpty() },
+        )
+    }
+    if (files.mtimeOnly >
+        0
+    ) {
+        view.line(
+            gray("${files.mtimeOnly} ${if (files.mtimeOnly == 1) "file differs" else "files differ"} in the modification time only"),
+        )
+    }
+}
+
+private fun fileDetail(entry: FileDiffEntry): String = when (entry.change) {
+    FileChange.ADDED -> ProgressRenderer.formatBytes(entry.sizeB ?: 0)
+
+    FileChange.REMOVED -> ProgressRenderer.formatBytes(entry.sizeA ?: 0)
+
+    else -> buildList {
+        if ("size" in entry.changed) {
+            add(
+                "${ProgressRenderer.formatBytes(entry.sizeA ?: 0)} $ARROW ${ProgressRenderer.formatBytes(entry.sizeB ?: 0)}  ${signedBytes(
+                    entry.delta,
+                )}",
+            )
+        }
+        entry.changed.filter { it != "size" }.forEach { attribute ->
+            add(
+                when (attribute) {
+                    "mode" -> "mode ${entry.modeA} $ARROW ${entry.modeB}"
+                    "owner" -> "owner ${entry.ownerA} $ARROW ${entry.ownerB}"
+                    "link" -> "link ${entry.linkA?.let(::clean) ?: NONE} $ARROW ${entry.linkB?.let(::clean) ?: NONE}"
+                    else -> attribute
+                },
+            )
+        }
+    }.joinToString(" · ")
+}
+
+/** `--file`: a unified diff with `---`/`+++` lines naming image, size and layer, or size and SHA-256 of a binary file. */
+private fun renderFileDiff(report: DiffReport, file: FileDiff, view: ReportView) {
+    if (report.identical) {
+        view.line(bold(green("✔ The images are identical (same manifest digest)")), indent = false)
         return
     }
-    val fields = changes.map { clean(it.field) }
-    // field names stay on one line unless they would take more than two fifths of the width
-    val wholeField = (fields.maxOfOrNull { it.length } ?: 0) <= view.width * 2 / 5
-    view.table(
-        listOf(TableColumn("Field", whole = wholeField, style = { bold(it) }), TableColumn("A"), TableColumn("B")),
-        changes.map { listOf(clean(it.field), it.a?.let(::clean) ?: NONE, it.b?.let(::clean) ?: NONE) },
-    ) { _, column, text ->
-        when {
-            column == 0 -> text
-            text == NONE -> gray(text)
-            column == 1 -> red(text)
-            else -> green(text)
+    view.line(bold(red(fileHeader("---", "A", report.imageA, file.a, file.missingA))), indent = false)
+    view.line(bold(green(fileHeader("+++", "B", report.imageB, file.b, file.missingB))), indent = false)
+    val diff = file.diff
+    when {
+        file.change == FileChange.UNCHANGED -> view.line(
+            gray("identical content (sha256 ${file.a?.sha256?.take(SHORT_SHA)}…)"),
+            indent = false,
+        )
+
+        diff != null -> for (line in diff) {
+            val text = clean(expandTabs(line), keepSpaces = true)
+            view.line(
+                when {
+                    line.startsWith("@@") -> cyan(text)
+                    line.startsWith("+") -> green(text)
+                    line.startsWith("-") -> red(text)
+                    line.startsWith("\\") -> gray(text)
+                    else -> text
+                },
+                indent = false,
+            )
+        }
+
+        else -> {
+            view.line(
+                gray(if (file.tooLarge) "larger than 1 MiB, compared by size and SHA-256" else "binary file, compared by size and SHA-256"),
+                indent = false,
+            )
+            view.rows(
+                listOf(
+                    listOf(
+                        Cell("size"),
+                        Cell(file.a?.let { ProgressRenderer.formatBytes(it.size) } ?: NONE),
+                        Cell(ARROW, { gray(it) }),
+                        Cell(file.b?.let { ProgressRenderer.formatBytes(it.size) } ?: NONE),
+                    ),
+                    listOf(
+                        Cell("sha256"),
+                        Cell(file.a?.sha256?.take(SHORT_SHA) ?: NONE),
+                        Cell(ARROW, { gray(it) }),
+                        Cell(file.b?.sha256?.take(SHORT_SHA) ?: NONE),
+                    ),
+                ),
+            )
         }
     }
 }
 
-private fun layersSection(layers: LayersDiff, view: ReportView) {
-    view.section("Layers (−${layers.onlyA} +${layers.onlyB}, ${layers.shared} shared)")
-    view.keyValues(
-        listOf(
-            "Size" to sizeText(layers.sizeA, layers.sizeB),
-            "Shared" to "${layers.shared} layers (${ProgressRenderer.formatBytes(layers.sharedBytes)})",
-        ),
-    )
-    if (layers.rows.isEmpty()) return
-    view.line()
-    view.table(
-        listOf(
-            TableColumn("", whole = true),
-            TableColumn("A", whole = true, style = { gray(it) }),
-            TableColumn("B", whole = true, style = { gray(it) }),
-            TableColumn("Digest", whole = true, style = { gray(it) }),
-            TableColumn("Size", whole = true),
-            TableColumn("Created by"),
-        ),
-        layers.rows.map { row ->
-            listOf(
-                presenceMarker(row.presence),
-                row.indexA?.toString().orEmpty(),
-                row.indexB?.toString().orEmpty(),
-                row.digest.removePrefix("sha256:").take(SHORT_DIGEST),
-                ProgressRenderer.formatBytes(row.sizeBytes),
-                clean(row.command),
-            )
-        },
-    ) { row, column, text -> if (column == 0 || column == 5) presenceStyle(layers.rows[row].presence)(text) else text }
-}
-
-private fun historySection(history: HistoryDiff, view: ReportView) {
-    view.section("History (−${history.removed} +${history.added})")
-    if (history.added == 0 && history.removed == 0) {
-        view.line(gray("no differences (${history.stepsA} steps)"))
-        return
+private fun fileHeader(prefix: String, label: String, image: DiffImageInfo, version: FileVersion?, missing: String?): String {
+    val detail = if (version == null) {
+        "(missing: ${clean(missing ?: "no such file")})"
+    } else {
+        listOfNotNull(
+            ProgressRenderer.formatBytes(version.size),
+            "layer ${version.layer}",
+            version.resolvedPath?.let { "via ${clean(it)}" },
+        ).joinToString(" · ")
     }
-    view.table(
-        listOf(TableColumn("", whole = true), TableColumn("Step")),
-        history.steps.map { listOf(changeMarker(it.change), clean(it.command)) },
-    ) { row, _, text -> changeStyle(history.steps[row].change)(text) }
+    return "$prefix $label  ${clean(image.name)}   $detail"
 }
 
-private fun filesSection(files: FilesDiff, view: ReportView) {
-    view.section("Files")
-    val counts = buildList {
-        add(green("${files.added} added"))
-        add(red("${files.removed} removed"))
-        add(yellow("${files.modified} modified"))
-        if (files.mtimeOnly > 0) add(gray("${files.mtimeOnly} with a new mtime only"))
-    }.joinToString(" ${gray("·")} ")
-    view.keyValues(listOf("Size" to sizeText(files.sizeA, files.sizeB), "Changes" to counts))
-    // the counts are paths; the rows roll a directory added or removed as a whole up into one row
-    fileGroup(view, "Added to B (${files.added})", files.entries.filter { it.change == FileChange.ADDED }, FileChange.ADDED)
-    fileGroup(view, "Removed from A (${files.removed})", files.entries.filter { it.change == FileChange.REMOVED }, FileChange.REMOVED)
-    val modified = files.entries.filter { it.change == FileChange.MODIFIED }
-    view.section("Changed (${files.modified})")
-    if (modified.isEmpty()) {
-        view.line(gray("none"))
-        return
+private fun expandTabs(line: String): String {
+    if ('\t' !in line) return line
+    val out = StringBuilder()
+    for (c in line) {
+        if (c == '\t') {
+            // the first character is the diff marker, tab stops count from the content
+            do out.append(' ') while ((out.length - 1) % TAB_WIDTH != 0)
+        } else {
+            out.append(c)
+        }
     }
-    view.table(
-        listOf(
-            TableColumn("", whole = true, style = { yellow(it) }),
-            TableColumn("Path"),
-            TableColumn("Size A", whole = true),
-            TableColumn("Size B", whole = true),
-            TableColumn("Δ", whole = true),
-            TableColumn("What changed", secondary = true, style = { gray(it) }),
-        ),
-        modified.map {
-            listOf(
-                "~",
-                clean(it.path),
-                ProgressRenderer.formatBytes(it.sizeA ?: 0),
-                ProgressRenderer.formatBytes(it.sizeB ?: 0),
-                signedBytes(it.delta),
-                modifiedDetail(it),
-            )
-        },
-    ) { row, column, text -> if (column == 4) deltaStyle(modified[row].delta)(text) else text }
+    return out.toString()
 }
 
-private fun fileGroup(view: ReportView, title: String, entries: List<FileDiffEntry>, change: FileChange) {
-    view.section(title)
-    if (entries.isEmpty()) {
-        view.line(gray("none"))
-        return
-    }
-    view.table(
-        listOf(TableColumn("", whole = true), TableColumn("Path"), TableColumn("Size", whole = true)),
-        entries.map { entry ->
-            val size = if (change == FileChange.ADDED) entry.sizeB else entry.sizeA
-            listOf(changeMarker(change), clean(entry.path) + entriesSuffix(entry), ProgressRenderer.formatBytes(size ?: 0))
-        },
-    ) { _, column, text -> if (column == 2) text else changeStyle(change)(text) }
-}
+/** `15.4 MiB → 17.1 MiB (+1.6 MiB)`. */
+internal fun sizeChange(a: Long, b: Long): String =
+    "${ProgressRenderer.formatBytes(a)} $ARROW ${ProgressRenderer.formatBytes(b)} (${signedBytes(b - a)})"
 
-/** `15.4 MiB → 17.1 MiB (+1.6 MiB)`, the change red when it grew, green when it shrank. */
-private fun sizeText(a: Long, b: Long): String =
-    "${ProgressRenderer.formatBytes(a)} → ${ProgressRenderer.formatBytes(b)} ${deltaStyle(b - a)("(${signedBytes(b - a)})")}"
+/** [delta] as a readable size with its sign; `±0 B` for none. */
+internal fun signedBytes(delta: Long): String = when {
+    delta > 0 -> "+${ProgressRenderer.formatBytes(delta)}"
+    delta < 0 -> "−${ProgressRenderer.formatBytes(-delta)}"
+    else -> "±0 B"
+}
 
 private fun deltaStyle(delta: Long): (String) -> String = when {
     delta > 0 -> { text -> red(text) }
     delta < 0 -> { text -> green(text) }
     else -> { text -> gray(text) }
-}
-
-private fun presenceMarker(presence: LayerPresence): String = when (presence) {
-    LayerPresence.SHARED -> "="
-    LayerPresence.ONLY_A -> "−"
-    LayerPresence.ONLY_B -> "+"
-}
-
-private fun presenceStyle(presence: LayerPresence): (String) -> String = when (presence) {
-    LayerPresence.SHARED -> { text -> gray(text) }
-    LayerPresence.ONLY_A -> { text -> red(text) }
-    LayerPresence.ONLY_B -> { text -> green(text) }
 }
 
 private fun changeMarker(change: FileChange): String = when (change) {
@@ -204,19 +443,12 @@ private fun changeStyle(change: FileChange): (String) -> String = when (change) 
     FileChange.UNCHANGED -> { text -> gray(text) }
 }
 
-/** ` (5 entries)` after a directory rolled up into one row: the paths below it. */
+/** `  (5 entries)` after a directory added or removed as a whole: the paths below it. */
 private fun entriesSuffix(entry: FileDiffEntry): String =
-    entry.entries?.let { " (${it - 1} ${if (it - 1 == 1) "entry" else "entries"})" }.orEmpty()
+    entry.entries?.let { "  (${it - 1} ${if (it - 1 == 1) "entry" else "entries"})" }.orEmpty()
 
-private fun modifiedDetail(entry: FileDiffEntry): String = entry.changed.joinToString(", ") { attribute ->
-    when (attribute) {
-        "mode" -> "mode ${entry.modeA} → ${entry.modeB}"
-        "owner" -> "owner ${entry.ownerA} → ${entry.ownerB}"
-        "link" -> "link ${entry.linkA?.let(::clean) ?: NONE} → ${entry.linkB?.let(::clean) ?: NONE}"
-        else -> attribute
-    }
-}
+private fun ellipsize(text: String, max: Int): String = if (text.length <= max) text else text.take(max - 1) + "…"
 
 private const val NONE = "(none)"
 
-private fun clean(text: String): String = sanitizeForTerminal(text, whitespaceAsSpace = true)
+private fun clean(text: String, keepSpaces: Boolean = false): String = sanitizeForTerminal(text, whitespaceAsSpace = !keepSpaces)

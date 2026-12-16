@@ -9,13 +9,15 @@ import de.cmdjulian.kirc.model.MediaTypes
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.SortedMap
+import kotlin.math.abs
 
-/** The result of `kirc diff`: the [report] (what `--json` prints) and the merged file tree the explorer shows. */
+/** The result of `kirc diff`: the [report] (what `--json` prints) and the merged file tree (for a narrowed files diff). */
 internal class ImageDiff(val report: DiffReport, val fileTree: DiffNode?)
 
 /**
- * Everything `kirc diff` found. A section is `null` when its type was not requested; [files] is also `null` when the
- * images are [identical] (same manifest digest), as no layer is read then.
+ * Everything `kirc diff` found. A section is `null` when its type was not requested; [packages] and [files] are also
+ * `null` when the images are [identical] (same manifest digest), as no layer is read then. [file] is the diff of the
+ * one file `--file` asked for, with no [types].
  */
 @Serializable
 internal data class DiffReport(
@@ -23,11 +25,51 @@ internal data class DiffReport(
     val imageB: DiffImageInfo,
     val identical: Boolean,
     val types: List<String>,
+    val size: SizeDiff? = null,
     val metadata: List<MetadataChange>? = null,
-    val layers: LayersDiff? = null,
     val history: HistoryDiff? = null,
+    val layers: LayersDiff? = null,
+    val packages: PackagesDiff? = null,
     val files: FilesDiff? = null,
+    val file: FileDiff? = null,
 )
+
+/**
+ * The sizes of both images: compressed (the layer blobs) and uncompressed. The uncompressed sizes are the final
+ * filesystems' regular files when the files were compared ([uncompressedExact]), else the layer tars estimated from
+ * their blob headers (gzip ISIZE, zstd frame size); `null` when a layer has no such header (eStargz, zstd:chunked).
+ */
+@Serializable
+internal data class SizeDiff(
+    val compressedA: Long,
+    val compressedB: Long,
+    val uncompressedA: Long? = null,
+    val uncompressedB: Long? = null,
+    val uncompressedExact: Boolean = false,
+)
+
+/**
+ * One file compared (`diff --file`): [change] tells whether only B ([FileChange.ADDED]) or A has it, or whether its
+ * content differs. [a] and [b] describe it per image, [missingA] and [missingB] say why an image has no such file.
+ * [diff] holds the unified diff hunks of a text file; a [binary] file (NUL bytes or not UTF-8) or one [tooLarge] to
+ * compare line by line is compared by size and SHA-256 only.
+ */
+@Serializable
+internal data class FileDiff(
+    val path: String,
+    val change: FileChange,
+    val a: FileVersion? = null,
+    val b: FileVersion? = null,
+    val missingA: String? = null,
+    val missingB: String? = null,
+    val binary: Boolean = false,
+    val tooLarge: Boolean = false,
+    val diff: List<String>? = null,
+)
+
+/** A file in one image: its size, the SHA-256 of its content, the layer (1 = base) and the path it resolved to via links. */
+@Serializable
+internal data class FileVersion(val size: Long, val sha256: String? = null, val layer: Int, val resolvedPath: String? = null)
 
 /** One side of a diff: its name as given, the digest of the platform's manifest, platform and compressed size. */
 @Serializable
@@ -44,31 +86,27 @@ internal data class DiffImageInfo(
 @Serializable
 internal data class MetadataChange(val field: String, val a: String? = null, val b: String? = null)
 
-/** Whether a layer is in both images (by digest) or in one only. */
-@Serializable
-internal enum class LayerPresence {
-    @SerialName("shared")
-    SHARED,
-
-    @SerialName("onlyA")
-    ONLY_A,
-
-    @SerialName("onlyB")
-    ONLY_B,
-}
-
-/** A layer of either image: its digest, compressed size, position (1 = base) in A and in B, and the build command. */
+/**
+ * The layers at one position ([index], 1 = base) of both images side by side: digest, compressed size and build
+ * command of A's and B's layer. [change] is unchanged for the same digest, modified for different ones, removed when
+ * only A has a layer there and added when only B has one.
+ */
 @Serializable
 internal data class LayerDiffRow(
-    val digest: String,
-    val sizeBytes: Long,
-    val presence: LayerPresence,
-    val indexA: Int? = null,
-    val indexB: Int? = null,
-    val command: String,
+    val index: Int,
+    val change: FileChange,
+    val digestA: String? = null,
+    val sizeA: Long? = null,
+    val commandA: String? = null,
+    val digestB: String? = null,
+    val sizeB: Long? = null,
+    val commandB: String? = null,
 )
 
-/** The layers compared by digest: compressed sizes of A and B, the shared layers, and every layer as a row. */
+/**
+ * The layers compared: compressed sizes of A and B, the layers both have (by digest, at any position) and those only
+ * one has, and the layers side by side by position.
+ */
 @Serializable
 internal data class LayersDiff(
     val sizeA: Long,
@@ -327,6 +365,20 @@ internal fun summarizeFiles(root: DiffNode, prefix: String? = null): FilesDiff {
     )
 }
 
+/** How `diff` orders the file changes: by path, or by the size of the change (largest first). */
+internal enum class DiffSort(val id: String) {
+    NAME("name"),
+    SIZE("size"),
+}
+
+/** [this] with its entries ordered by [sort]. */
+internal fun FilesDiff.sortedBy(sort: DiffSort): FilesDiff = copy(
+    entries = when (sort) {
+        DiffSort.NAME -> entries.sortedBy { it.path }
+        DiffSort.SIZE -> entries.sortedWith(compareByDescending<FileDiffEntry> { abs(it.delta) }.thenBy { it.path })
+    },
+)
+
 /** The display path of [node]: `/` and its path, directories end with `/`. */
 internal fun displayPath(node: DiffNode): String = if (node.isDir && node.path.isNotEmpty()) "/${node.path}/" else "/${node.path}"
 
@@ -398,44 +450,46 @@ private fun healthcheckText(check: Healthcheck): String = buildString {
 private const val NANOS_PER_SECOND = 1_000_000_000L
 
 /**
- * The layers of the images [manifestA] and [manifestB] (with their configs [configA] and [configB] for the commands)
- * compared by digest: A's layers in order, each marked shared or only in A, then the layers only in B.
+ * The layers of the images [manifestA] and [manifestB] (with their configs [configA] and [configB] for the commands):
+ * by digest for the counts, side by side by position for the rows.
  */
 internal fun diffLayers(manifestA: ImageManifest, configA: ImageConfig, manifestB: ImageManifest, configB: ImageConfig): LayersDiff {
     val commandsA = nonEmptyCommands(configA)
     val commandsB = nonEmptyCommands(configB)
-    val positionsB = HashMap<String, Int>()
-    manifestB.layers.forEachIndexed { index, layer -> positionsB.putIfAbsent(layer.digest.toString(), index) }
-    val digestsA = manifestA.layers.mapTo(HashSet()) { it.digest.toString() }
-    val rows = ArrayList<LayerDiffRow>()
-    manifestA.layers.forEachIndexed { index, layer ->
-        val indexB = positionsB[layer.digest.toString()]
-        rows += LayerDiffRow(
-            digest = layer.digest.toString(),
-            sizeBytes = layer.size,
-            presence = if (indexB != null) LayerPresence.SHARED else LayerPresence.ONLY_A,
-            indexA = index + 1,
-            indexB = indexB?.plus(1),
-            command = layerCommand(layer, commandsA, index),
+    val layersA = manifestA.layers
+    val layersB = manifestB.layers
+    val rows = (0 until maxOf(layersA.size, layersB.size)).map { index ->
+        val a = layersA.getOrNull(index)
+        val b = layersB.getOrNull(index)
+        LayerDiffRow(
+            index = index + 1,
+            change = when {
+                a == null -> FileChange.ADDED
+                b == null -> FileChange.REMOVED
+                a.digest == b.digest -> FileChange.UNCHANGED
+                else -> FileChange.MODIFIED
+            },
+            digestA = a?.digest?.toString(),
+            sizeA = a?.size,
+            commandA = a?.let { layerCommand(it, commandsA, index) },
+            digestB = b?.digest?.toString(),
+            sizeB = b?.size,
+            commandB = b?.let { layerCommand(it, commandsB, index) },
         )
     }
-    manifestB.layers.forEachIndexed { index, layer ->
-        if (layer.digest.toString() !in digestsA) {
-            val command = layerCommand(layer, commandsB, index)
-            rows += LayerDiffRow(layer.digest.toString(), layer.size, LayerPresence.ONLY_B, indexB = index + 1, command = command)
-        }
-    }
-    val sizeA = manifestA.layers.sumOf { it.size }
-    val sizeB = manifestB.layers.sumOf { it.size }
-    val shared = rows.filter { it.presence == LayerPresence.SHARED }
+    val digestsA = layersA.associateBy { it.digest }
+    val digestsB = layersB.associateBy { it.digest }
+    val shared = digestsA.filterKeys { it in digestsB }
+    val sizeA = layersA.sumOf { it.size }
+    val sizeB = layersB.sumOf { it.size }
     return LayersDiff(
         sizeA = sizeA,
         sizeB = sizeB,
         delta = sizeB - sizeA,
         shared = shared.size,
-        sharedBytes = shared.sumOf { it.sizeBytes },
-        onlyA = rows.count { it.presence == LayerPresence.ONLY_A },
-        onlyB = rows.count { it.presence == LayerPresence.ONLY_B },
+        sharedBytes = shared.values.sumOf { it.size },
+        onlyA = digestsA.keys.count { it !in digestsB },
+        onlyB = digestsB.keys.count { it !in digestsA },
         rows = rows,
     )
 }

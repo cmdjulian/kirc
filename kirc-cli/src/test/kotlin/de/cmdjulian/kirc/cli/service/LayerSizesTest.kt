@@ -41,6 +41,12 @@ class LayerSizesTest {
     }
 
     @Test
+    fun `a small ISIZE of a small multi-member gzip layer is no wrapped size`() {
+        // apko: 486444 bytes of blob, the last member holding 189440 bytes; 4 GiB more is beyond any deflate ratio
+        gzipSize(486_444, byteArrayOf(0x00, 0xE4.toByte(), 0x02, 0x00)).shouldBeNull()
+    }
+
+    @Test
     fun `eStargz and zstd chunked layers have no single size`() {
         val blob = gzip("x".encodeToByteArray())
         estimate(

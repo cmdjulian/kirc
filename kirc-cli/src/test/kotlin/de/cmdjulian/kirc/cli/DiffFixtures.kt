@@ -1,5 +1,9 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.rendering.AnsiLevel
+import com.github.ajalt.mordant.terminal.Terminal
+import de.cmdjulian.kirc.cli.service.DiffSide
+import de.cmdjulian.kirc.cli.service.LayerBlobs
 import de.cmdjulian.kirc.model.ContainerConfig
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -10,7 +14,10 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.RootFs
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Date
@@ -118,6 +125,31 @@ internal fun writeDiffLayout(layout: Path, images: Map<String, TestImage>): Path
     return layout
 }
 
+/**
+ * A [DiffSide] of [image] read from memory; [onOpen] is called for each whole layer blob opened (ranges are not counted).
+ * Blobs not of the image fail as missing.
+ */
+internal fun testDiffSide(name: String, image: TestImage, onOpen: (Descriptor) -> Unit = {}): DiffSide {
+    val (manifestBytes, configBytes, blobs) = encodeImage(image)
+    val manifest = ImageManifest.parse(manifestBytes)
+    val byDigest = blobs.associateBy { Digest.of(it) }
+    val layerBlobs = object : LayerBlobs {
+        private fun bytes(layer: Descriptor) = byDigest[layer.digest] ?: throw IOException("missing blob ${layer.digest}")
+
+        override fun open(layer: Descriptor): InputStream {
+            onOpen(layer)
+            return ByteArrayInputStream(bytes(layer))
+        }
+
+        override fun range(layer: Descriptor, offset: Long, length: Int): ByteArray {
+            val bytes = bytes(layer)
+            return bytes.copyOfRange(offset.toInt(), minOf(bytes.size, offset.toInt() + length))
+        }
+    }
+    val descriptor = Descriptor(MediaTypes.OCI_MANIFEST, Digest.of(manifestBytes), manifestBytes.size.toLong())
+    return DiffSide(name, descriptor, manifest, ImageConfig.parse(configBytes), layerBlobs)
+}
+
 /** A base layer both test images share. */
 internal val BASE_LAYER: ByteArray = tarOf(
     dir("etc"),
@@ -158,4 +190,37 @@ internal val IMAGE_B = TestImage(
     config = ContainerConfig(user = "app", env = listOf("PATH=/usr/bin", "NEW=2"), labels = mapOf("version" to "2"), cmd = listOf("run")),
     commands = listOf("ADD base", "COPY app"),
     emptySteps = listOf("USER app"),
+)
+
+/** A terminal without colors of [width] columns, for rendering reports in tests. */
+internal fun testTerminal(width: Int = 100): Terminal =
+    Terminal(ansiLevel = AnsiLevel.NONE, width = width, height = 40, interactive = false)
+
+/** An apk database of [packages] (name to version). */
+internal fun apkDatabase(vararg packages: Pair<String, String>): TarItem =
+    file("lib/apk/db/installed", packages.joinToString("") { (name, version) -> "P:$name\nV:$version\nA:x86_64\n\n" })
+
+/** Image A of the package diffs: Alpine with three apk packages and an npm module. */
+internal val PACKAGES_A = TestImage(
+    layers = listOf(
+        tarOf(
+            file("etc/os-release", "ID=alpine\nVERSION_ID=3.20.0\nPRETTY_NAME=\"Alpine Linux v3.20\"\n"),
+            apkDatabase("musl" to "1.2.4-r2", "busybox" to "1.36.1-r29", "tzdata" to "2024a-r0"),
+            file("app/node_modules/left-pad/package.json", """{"name":"left-pad","version":"1.3.0"}"""),
+        ),
+    ),
+    commands = listOf("ADD alpine"),
+)
+
+/** Image B: musl upgraded, busybox downgraded, tzdata removed, an npm module added. */
+internal val PACKAGES_B = TestImage(
+    layers = listOf(
+        tarOf(
+            file("etc/os-release", "ID=alpine\nVERSION_ID=3.21.0\nPRETTY_NAME=\"Alpine Linux v3.21\"\n"),
+            apkDatabase("musl" to "1.2.5-r0", "busybox" to "1.36.1-r2"),
+            file("app/node_modules/left-pad/package.json", """{"name":"left-pad","version":"1.3.0"}"""),
+            file("app/node_modules/is-odd/package.json", """{"name":"is-odd","version":"3.0.1"}"""),
+        ),
+    ),
+    commands = listOf("ADD alpine"),
 )

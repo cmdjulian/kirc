@@ -18,7 +18,7 @@ class CliHelpTest {
 
     @Test
     fun `the tables in the command help render as tables, not as raw Markdown`(): Unit = runBlocking {
-        for (command in listOf("inspect", "dive", "diff", "copy")) {
+        for (command in listOf("inspect", "dive", "copy")) {
             val help = help(command)
 
             help shouldContain "Locations"
@@ -26,6 +26,7 @@ class CliHelpTest {
             help shouldNotContain "|---"
             help shouldNotContain "| Prefix / Syntax |"
         }
+        help("diff") shouldNotContain "|---"
         help("delete") shouldNotContain "|---"
         help("sync") shouldNotContain "|---"
         help("ls") shouldNotContain "|---"

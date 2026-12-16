@@ -2,6 +2,8 @@ package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.IMAGE_A
 import de.cmdjulian.kirc.cli.IMAGE_B
+import de.cmdjulian.kirc.cli.PACKAGES_A
+import de.cmdjulian.kirc.cli.PACKAGES_B
 import de.cmdjulian.kirc.cli.writeDiffLayout
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
@@ -42,21 +44,79 @@ class McpDiffToolTest {
     }
 
     @Test
-    fun `by default diff compares metadata, layers and history without the files`(): Unit = client { client ->
+    fun `by default diff compares size, metadata, history and layers without reading whole layers`(): Unit = client { client ->
         val result = client.callTool("diff", args { })
         withClue(result.text) { result.isError.shouldBeFalse() }
         val structured = result.structured
-        structured.getValue("types").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("metadata", "layers", "history")
+        structured.getValue("types").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
+            listOf("size", "metadata", "history", "layers")
         structured.containsKey("files").shouldBeFalse()
+        structured.containsKey("packages").shouldBeFalse()
         structured.containsKey("identical").shouldBeFalse()
-        structured.getValue("metadata").jsonArray.size shouldBe 4
+        obj(structured["size"]).containsKey("uncompressedA").shouldBeTrue()
+        val metadata = obj(structured["metadata"])
+        metadata.str("count") shouldBe "4"
+        metadata.getValue("changes").jsonArray.size shouldBe 4
         val layers = obj(structured["layers"])
         layers.str("shared") shouldBe "1"
-        obj(layers.getValue("onlyA").jsonArray[0]).str("command") shouldBe "COPY app"
+        layers.str("onlyA") shouldBe "1"
+        obj(layers.getValue("changed").jsonArray[0]).let {
+            it.str("index") shouldBe "2"
+            it.str("change") shouldBe "modified"
+            it.str("command") shouldBe "COPY app"
+        }
         obj(obj(structured["history"]).getValue("added").jsonArray[0]).str("command") shouldBe "USER app"
         obj(structured["a"]).str("platform") shouldBe "linux/amd64"
-        result.text.lines().first() shouldContain "4 metadata changes, layers 1 shared, 1 only A, 1 only B"
+        result.text.lines().first() shouldContain "4 metadata changes"
+        result.text.lines().first() shouldContain "layers 1 shared, 1 only A, 1 only B"
         result.text.lines().first() shouldContain "history +1 -0"
+    }
+
+    @Test
+    fun `packages are counted first, the lists capped`(): Unit = client { client ->
+        val packages = writeDiffLayout(dir.resolve("packages"), mapOf("a" to PACKAGES_A, "b" to PACKAGES_B))
+        val result = client.callTool(
+            "diff",
+            buildJsonObject {
+                put("imageA", "oci:$packages:a")
+                put("imageB", "oci:$packages:b")
+                put("types", "packages")
+                put("limit", 1)
+            },
+        )
+        withClue(result.text) { result.isError.shouldBeFalse() }
+        val section = obj(result.structured["packages"])
+        section.str("osA") shouldBe "Alpine Linux v3.20"
+        section.str("upgraded") shouldBe "1"
+        section.str("downgraded") shouldBe "1"
+        section.str("changedCount") shouldBe "2"
+        section.getValue("changed").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
+            listOf("apk busybox 1.36.1-r29 → 1.36.1-r2 ↓")
+        section.getValue("added").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("npm is-odd 3.0.1")
+        section.str("truncated") shouldBe "1"
+        result.text shouldContain "packages 2 changed (1 up, 1 down), 1 added, 1 removed"
+    }
+
+    @Test
+    fun `file returns a unified diff and excludes types`(): Unit = client { client ->
+        val result = client.callTool("diff", args { put("file", "/usr/bin/tool") })
+        withClue(result.text) { result.isError.shouldBeFalse() }
+        val file = obj(result.structured["file"])
+        file.str("change") shouldBe "modified"
+        file.str("diff") shouldBe "@@ -1 +1 @@\n-tool-v1\n\\ No newline at end of file\n+tool-v2-longer\n\\ No newline at end of file"
+        obj(file["b"]).str("layer") shouldBe "2"
+        result.text shouldContain "/usr/bin/tool differs"
+
+        val added = client.callTool("diff", args { put("file", "/app/new.txt") })
+        added.text shouldContain "only in B"
+        client.callTool("diff", args { put("file", "/nothing") }).isError.shouldBeTrue()
+        client.callTool(
+            "diff",
+            args {
+                put("file", "/etc/passwd")
+                put("types", "files")
+            },
+        ).structured.str("error") shouldBe "usage_error"
     }
 
     @Test
@@ -118,7 +178,7 @@ class McpDiffToolTest {
         pathOnly.isError.shouldBeTrue()
         pathOnly.structured.str("error") shouldBe "usage_error"
 
-        client.callTool("diff", args { put("types", "packages") }).structured.str("error") shouldBe "usage_error"
+        client.callTool("diff", args { put("types", "tags") }).structured.str("error") shouldBe "usage_error"
         client.callTool("diff", args { put("limit", 0) }).isError.shouldBeTrue()
     }
 }

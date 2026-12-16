@@ -1,11 +1,11 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
-import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeLessThan
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -29,56 +29,108 @@ class DiffCommandTest {
     private val imageB get() = "oci:$layout:b"
 
     @Test
-    fun `--json prints the report of all types`(): Unit = runBlocking {
+    fun `--json prints the report of the default types, -t all of every type`(): Unit = runBlocking {
         val (code, out) = kirc("diff", "--json", imageA, imageB)
         code shouldBe 0
         val report = CliJson.decodeFromString(DiffReport.serializer(), out)
         report.identical shouldBe false
-        report.types shouldContainExactly listOf("metadata", "layers", "history", "files")
+        report.types shouldContainExactly listOf("size", "metadata", "packages")
         report.imageA.name shouldBe imageA
         report.imageA.platform shouldBe "linux/amd64"
-        report.files.shouldNotBeNull().added shouldBe 4
-        report.layers.shouldNotBeNull().shared shouldBe 1
-        report.history.shouldNotBeNull().added shouldBe 1
+        report.size.shouldNotBeNull().uncompressedExact shouldBe false
+        report.packages.shouldNotBeNull().packagesA shouldBe 0
+        report.files.shouldBeNull()
+
+        val (_, all) = kirc("diff", "--json", "-t", "all", imageA, imageB)
+        val full = CliJson.decodeFromString(DiffReport.serializer(), all)
+        full.types shouldContainExactly listOf("size", "metadata", "history", "layers", "packages", "files")
+        full.files.shouldNotBeNull().added shouldBe 4
+        full.size.shouldNotBeNull().uncompressedExact shouldBe true
+        full.size.shouldNotBeNull().uncompressedB shouldBe full.files.shouldNotBeNull().sizeB
+        full.layers.shouldNotBeNull().shared shouldBe 1
+        full.history.shouldNotBeNull().added shouldBe 1
     }
 
     @Test
-    fun `without a terminal the report lists every section like container-diff`(): Unit = runBlocking {
-        val (code, raw) = kirc("diff", imageA, imageB)
+    fun `the report lists every section in the arrow style`(): Unit = runBlocking {
+        val (code, out) = kirc("diff", "-t", "all", "--sort", "size", imageA, imageB)
         code shouldBe 0
-        // table cells wrap at the 80 columns of a pipe; compare the text with the wrapping undone
-        val out = raw.replace(Regex("\\s+"), " ")
-        out shouldContain "══ Images"
-        out shouldContain "linux/amd64 2"
-        out shouldContain "══ Metadata ("
-        out shouldContain "env.OLD"
-        out shouldContain "(none)"
-        out shouldContain "══ Layers (−1 +1, 1 shared)"
-        out shouldContain "Shared 1 layers"
-        out shouldContain "COPY app"
-        out shouldContain "══ History ("
-        out shouldContain "+ USER app"
-        out shouldContain "══ Files"
-        out shouldContain "══ Added to B ("
-        out shouldContain "/app/data/ (2 entries)"
-        out shouldContain "══ Removed from A ("
-        out shouldContain "/usr/share/doc/ (2 entries)"
-        out shouldContain "══ Changed ("
+        out shouldContain "A  oci:"
+        out shouldContain "linux/amd64 · 2 layers"
+        out shouldContain "══ Size"
+        out shouldContain "compressed"
+        out shouldContain "══ Metadata  4 changed"
+        out shouldContain "~ user"
+        out shouldContain "root  →  app"
+        out shouldContain "− env.OLD"
+        out shouldContain "══ History  −0 +1"
+        out shouldContain "USER app"
+        out shouldContain "══ Layers  1 shared · −1 +1"
+        out shouldContain "══ Packages  0 changed · 0 added · 0 removed"
+        out shouldContain "no packages detected"
+        out shouldContain "══ Files  +4 −4 ~3"
+        out shouldContain "+ /app/data/  (2 entries)"
+        out shouldContain "− /usr/share/doc/  (2 entries)"
         out shouldContain "mode -rw-r--r-- → -rw-------"
         out shouldContain "link tool → other"
-        out shouldContain "1 with a new mtime only"
+        out shouldContain "1 file differs in the modification time only"
+        // --sort size: the largest change first
+        out.indexOf("/usr/share/doc/") shouldBeLessThan out.indexOf("/etc/passwd")
     }
 
     @Test
-    fun `--type narrows the comparison and an unknown type is a usage error`(): Unit = runBlocking {
-        val (code, out) = kirc("diff", "--plain", "-t", "metadata,history", imageA, imageB)
+    fun `packages are detected from the layers`(): Unit = runBlocking {
+        val packages = writeDiffLayout(dir.resolve("packages"), mapOf("a" to PACKAGES_A, "b" to PACKAGES_B))
+        val (code, out) = kirc("diff", "oci:$packages:a", "oci:$packages:b")
+        withClue(out) { code shouldBe 0 }
+        out shouldContain "══ Packages  2 changed · 1 added · 1 removed"
+        out shouldContain "OS  Alpine Linux v3.20 → Alpine Linux v3.21"
+        out shouldContain "↑ apk  musl"
+        out shouldContain "1.2.4-r2  →  1.2.5-r0"
+        out shouldContain "↓ apk  busybox"
+        out shouldContain "+ npm  is-odd"
+        out shouldContain "− apk  tzdata"
+
+        val (_, json) = kirc("diff", "--json", "-t", "packages,files", "oci:$packages:a", "oci:$packages:b")
+        val report = CliJson.decodeFromString(DiffReport.serializer(), json)
+        report.packages.shouldNotBeNull().changed.map { it.direction } shouldContainExactly
+            listOf(VersionChange.DOWNGRADED, VersionChange.UPGRADED)
+        report.files.shouldNotBeNull().modified shouldBe 2
+    }
+
+    @Test
+    fun `--file prints a unified diff and excludes --type`(): Unit = runBlocking {
+        val (code, out) = kirc("diff", "--file", "/usr/bin/tool", imageA, imageB)
+        withClue(out) { code shouldBe 0 }
+        out shouldContain "--- A  $imageA   7 B · layer 1"
+        out shouldContain "+++ B  $imageB   14 B · layer 2"
+        out shouldContain "@@ -1 +1 @@"
+        out shouldContain "-tool-v1"
+        out shouldContain "+tool-v2-longer"
+
+        val (_, json) = kirc("diff", "--json", "--file", "/app/new.txt", imageA, imageB)
+        val file = CliJson.decodeFromString(DiffReport.serializer(), json).file.shouldNotBeNull()
+        file.change shouldBe FileChange.ADDED
+        file.diff shouldBe listOf("@@ -0,0 +1 @@", "+new file", "\\ No newline at end of file")
+
+        kirc("diff", "--file", "/etc", "-t", "files", imageA, imageB).first shouldBe 2
+        kirc("diff", "--file", "/missing", imageA, imageB).first shouldBe 1
+    }
+
+    @Test
+    fun `--type narrows the comparison, --limit caps the rows and bad values are usage errors`(): Unit = runBlocking {
+        val (code, out) = kirc("diff", "-t", "metadata,history", "--limit", "1", imageA, imageB)
         code shouldBe 0
-        out shouldContain "══ Metadata ("
+        out shouldContain "══ Metadata  4 changed"
+        out shouldContain "… 3 more  (--limit 0 for all, --json for tooling)"
         out shouldNotContain "══ Layers"
         out shouldNotContain "══ Files"
+        out shouldNotContain "══ Size"
 
-        kirc("diff", "--type", "packages", imageA, imageB).first shouldBe 2
-        kirc("diff", "--plain", "--json", imageA, imageB).first shouldBe 2
+        kirc("diff", "--type", "tags", imageA, imageB).first shouldBe 2
+        kirc("diff", "--limit", "-1", imageA, imageB).first shouldBe 2
+        kirc("diff", "--sort", "date", imageA, imageB).first shouldBe 2
+        kirc("diff", "--plain", imageA, imageB).first shouldBe 2
         kirc("diff", "--parallelism", "0", imageA, imageB).first shouldBe 2
     }
 
@@ -87,30 +139,17 @@ class DiffCommandTest {
         val (code, out) = kirc("diff", imageA, imageA)
         code shouldBe 0
         out shouldContain "The images are identical"
-        val (_, json) = kirc("diff", "--json", imageA, imageA)
-        CliJson.decodeFromString(DiffReport.serializer(), json).files.shouldBeNull()
+        val (_, json) = kirc("diff", "--json", "-t", "all", imageA, imageA)
+        val report = CliJson.decodeFromString(DiffReport.serializer(), json)
+        report.files.shouldBeNull()
+        report.packages.shouldBeNull()
     }
 
     @Test
     fun `the entry limit fails the diff`(): Unit = runBlocking {
-        kirc("diff", "--max-entries", "3", imageA, imageB).first shouldBe 1
-        val error = shouldThrow<CliExecutionError> { DiffCommand().parse(listOf("--max-entries", "3", imageA, imageB)) }
+        kirc("diff", "-t", "files", "--max-entries", "3", imageA, imageB).first shouldBe 1
+        val error = shouldThrow<CliExecutionError> { DiffCommand().parse(listOf("-t", "files", "--max-entries", "3", imageA, imageB)) }
         error.message shouldContain "--max-entries"
-    }
-
-    @Test
-    fun `on a terminal the explorer gets the diff`(): Unit = runBlocking {
-        var explored: ImageDiff? = null
-        val command =
-            DiffCommand(progressRenderer = { ProgressRenderer(true) }, interactiveTerminal = { true }, explore = { explored = it })
-        captureStdout { command.parse(listOf(imageA, imageB)) }
-        explored.shouldNotBeNull().fileTree.shouldNotBeNull()
-
-        explored = null
-        val plain = DiffCommand(interactiveTerminal = { true }, explore = { explored = it })
-        captureStdout { plain.parse(listOf("--ci", "-q", imageA, imageB)) } shouldContain "══ Files"
-        explored.shouldBeNull()
-        shouldThrow<UsageError> { DiffCommand().parse(listOf("--ci", "--json", imageA, imageB)) }
     }
 
     @Test
@@ -119,11 +158,19 @@ class DiffCommandTest {
         val archiveA = dir.resolve("a.tar")
         kirc("copy", "-q", imageB, "dir:$dirB").first shouldBe 0
         kirc("copy", "-q", imageA, archiveA.toString()).first shouldBe 0
-        val (code, out) = kirc("diff", "--json", archiveA.toString(), "dir:$dirB")
+        val (code, out) = kirc("diff", "--json", "-t", "all", archiveA.toString(), "dir:$dirB")
         withClue(out) { code shouldBe 0 }
         val report = CliJson.decodeFromString(DiffReport.serializer(), out)
         report.files.shouldNotBeNull().removed shouldBe 4
         report.metadata.shouldNotBeNull().map { it.field } shouldContainExactly listOf("user", "env.NEW", "env.OLD", "labels.version")
+        report.size.shouldNotBeNull().uncompressedExact shouldBe true
+        report.packages.shouldNotBeNull().packagesA shouldBe 0
+
+        val (fileCode, fileOut) = kirc("diff", "--file", "/usr/bin/tool", archiveA.toString(), "dir:$dirB")
+        withClue(fileOut) { fileCode shouldBe 0 }
+        fileOut shouldContain "+tool-v2-longer"
+        val (_, sizes) = kirc("diff", "--json", "-t", "size", archiveA.toString(), "dir:$dirB")
+        CliJson.decodeFromString(DiffReport.serializer(), sizes).size.shouldNotBeNull().uncompressedA.shouldNotBeNull()
     }
 
     @Test
@@ -140,10 +187,12 @@ class DiffCommandTest {
                 progressRenderer = { quiet -> ProgressRenderer(quiet, console = false, out = PrintStream(progress, true, Charsets.UTF_8)) },
             )
             val out = captureStdout {
-                command.parse(listOf("--json", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"))
+                command.parse(listOf("--json", "-t", "all", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"))
             }
             val report = CliJson.decodeFromString(DiffReport.serializer(), out)
             report.files.shouldNotBeNull().modified shouldBe 3
+            report.packages.shouldNotBeNull()
+            report.size.shouldNotBeNull().compressedA shouldBe report.imageA.compressedSizeBytes
             report.imageB.digest shouldContain "sha256:"
 
             val plain =
@@ -152,7 +201,22 @@ class DiffCommandTest {
                         ProgressRenderer(quiet, console = false, out = PrintStream(progress, true, Charsets.UTF_8))
                     },
                 )
-            captureStdout { plain.parse(listOf("--plain", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b")) }
+            val text = captureStdout {
+                plain.parse(listOf("-t", "size,files", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"))
+            }
+            text shouldContain "══ Files"
+            val estimate = captureStdout {
+                DiffCommand().parse(
+                    listOf("-q", "-t", "size", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"),
+                )
+            }
+            estimate shouldContain "uncompressed  ~"
+            val fileDiff = captureStdout {
+                DiffCommand().parse(
+                    listOf("-q", "--file", "/etc/passwd", "--insecure", "${registry.authority}/$REPO:a", "${registry.authority}/$REPO:b"),
+                )
+            }
+            fileDiff shouldContain "--- A"
             progress.toString(Charsets.UTF_8) shouldContain "read layer"
         }
     }
@@ -168,11 +232,16 @@ class DiffCommandTest {
     }
 
     @Test
-    fun `kirc diff --help names the types and the locations`(): Unit = runBlocking {
+    fun `kirc diff --help is one sentence with examples, the guard flags hidden`(): Unit = runBlocking {
         val (code, out) = kirc("diff", "--help")
         code shouldBe 0
-        out shouldContain "docker-daemon:"
+        out shouldContain "Compare two images."
+        out shouldContain "kirc diff app:1.0 app:1.1 --file /etc/passwd    Unified diff of one file"
         out shouldContain "--type"
+        out shouldContain "--limit"
+        out shouldNotContain "--max-entries"
+        out shouldNotContain "--max-path-length"
+        out shouldNotContain "--plain"
     }
 
     private suspend fun kirc(vararg args: String): Pair<Int, String> {
