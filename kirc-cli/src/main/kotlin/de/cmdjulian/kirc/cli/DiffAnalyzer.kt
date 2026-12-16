@@ -113,8 +113,8 @@ internal data class HistoryDiff(val stepsA: Int, val stepsB: Int, val added: Int
 
 /**
  * The final filesystems compared. Counts are per path, [entries] roll up an added or removed directory into one entry.
- * Sizes are uncompressed bytes of regular files; [mtimeOnly] counts files that differ in their modification time only
- * (not counted as modified).
+ * Sizes are uncompressed bytes of regular files. A file is modified when its type, size, content (SHA-256), mode,
+ * owner or link target differ; [mtimeOnly] counts files that differ in their modification time only (not modified).
  */
 @Serializable
 internal data class FilesDiff(
@@ -193,14 +193,18 @@ internal fun entryType(entry: TarFileEntry?): String = when {
 
 private const val PERMISSION_BITS = 0b111_111_111_111
 
-/** The attributes in which [a] and [b] differ: `type`, `size`, `mode`, `owner`, `link`. */
+/** The attributes in which [a] and [b] differ: `type`, `size`, `content` (same size), `mode`, `owner`, `link`. */
 internal fun changedAttributes(a: TarFileEntry, b: TarFileEntry): List<String> = buildList {
     if (entryType(a) != entryType(b)) add("type")
     if (!a.isDir && !b.isDir && a.size != b.size) add("size")
+    if (a.size == b.size && contentDiffers(a.contentDigest, b.contentDigest)) add("content")
     if (a.mode and PERMISSION_BITS != b.mode and PERMISSION_BITS) add("mode")
     if (a.uid != b.uid || a.gid != b.gid) add("owner")
     if (a.linkName != b.linkName) add("link")
 }
+
+/** Whether both content digests are known and differ. */
+private fun contentDiffers(a: String?, b: String?): Boolean = a != null && b != null && a != b
 
 /** Builds the merged file tree of the final filesystems [filesA] and [filesB] (normalized path to entry) and rolls it up. */
 internal fun buildFileDiffTree(filesA: SortedMap<String, TarFileEntry>, filesB: SortedMap<String, TarFileEntry>): DiffNode {

@@ -36,6 +36,7 @@ import java.io.FilterInputStream
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.TreeMap
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -64,6 +65,8 @@ internal data class TarFileEntry(
     val linkName: String? = null,
     /** The modification time in seconds since the epoch (0 if the tar entry has none). */
     val mtime: Long = 0L,
+    /** The SHA-256 of a regular file's content, only when the layer was read with content hashes (diff). */
+    val contentDigest: String? = null,
 )
 
 /** Node in a layer's filesystem tree snapshot. */
@@ -309,6 +312,7 @@ internal fun readTarEntries(
     input: InputStream,
     limits: DiveLimits = DiveLimits(),
     maxEntries: Long = limits.maxEntries,
+    hashContent: Boolean = false,
 ): List<TarFileEntry> {
     val entries = ArrayList<TarFileEntry>()
     var skipped = 0
@@ -351,6 +355,7 @@ internal fun readTarEntries(
                 isSymlink = isSymlink,
                 linkName = linkName,
                 mtime = entry.lastModifiedTime?.to(TimeUnit.SECONDS) ?: 0L,
+                contentDigest = if (hashContent && entry.isFile && !entry.isLink) sha256Hex(tar) else null,
             )
         }
     }
@@ -818,12 +823,26 @@ private fun readLayerEntries(raw: DigestingInputStream, limits: DiveLimits): Lis
  * The entries of the layer tar [raw] (plain, gzip or zstd), charged against [limits]. [raw] is left open (the caller
  * closes and verifies it); the rest of the decompressed stream after the end-of-archive marker is not read.
  */
-internal fun readLayerTar(raw: InputStream, limits: DiveLimits): List<TarFileEntry> {
+internal fun readLayerTar(raw: InputStream, limits: DiveLimits, hashContent: Boolean = false): List<TarFileEntry> {
     val unclosable = object : FilterInputStream(raw.checkingInterrupts()) {
         override fun close() = Unit
     }
-    return decompressLayerStream(unclosable).use { readTarEntries(it, limits) }
+    return decompressLayerStream(unclosable).use { readTarEntries(it, limits, hashContent = hashContent) }
 }
+
+/** The SHA-256 (hex) of the rest of the current tar entry's content in [input]. */
+private fun sha256Hex(input: InputStream): String {
+    val digest = MessageDigest.getInstance("SHA-256")
+    val buffer = ByteArray(HASH_BUFFER_SIZE)
+    while (true) {
+        val read = input.read(buffer)
+        if (read < 0) break
+        digest.update(buffer, 0, read)
+    }
+    return digest.digest().toHexString()
+}
+
+private const val HASH_BUFFER_SIZE = 64 * 1024
 
 /**
  * The final filesystem of an image whose layers hold [layers] (base first): every path that exists after all layers

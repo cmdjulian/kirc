@@ -161,6 +161,11 @@ class VerifyCommandTest {
             verificationPolicy(VerifyRequest("x", keyFile = key, identity = "a", issuer = "b"))
         }.message shouldContain "cannot be combined"
         trustedRoot(null) shouldBe trustedRoot(null)
+        // an empty regex would match every signer: it pins nothing, so an issuer alone is incomplete
+        shouldThrow<InvalidRequestException> {
+            verificationPolicy(VerifyRequest("x", identityRegexp = "", issuer = "https://token.actions.githubusercontent.com"))
+        }.message shouldContain "both"
+        verificationPolicy(VerifyRequest("x", identityRegexp = "", issuerRegexp = "")).isPinned.shouldBeFalse()
     }
 
     /** The fixture's cosign public key as a file (a native image has resources, but no resource files). */

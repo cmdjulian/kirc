@@ -9,11 +9,14 @@ import de.cmdjulian.kirc.image.ImageSource
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageConfig
+import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
+import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldStartWith
@@ -31,15 +34,23 @@ import java.util.Base64
 /** Attestations attached with cosign (`.att` tags) are found and only used when they verify. */
 @Timeout(120)
 class AttestationDiscoveryTest {
-    /** The image [digest] of a registry, without reading its manifest (the fixtures hold the signatures only). */
-    private fun registryImage(client: RegistryClient, reference: ImageReference, digest: Digest): OpenedImage {
+    /**
+     * The image [digest] of a registry, without reading its manifest (the fixtures hold the signatures only). With
+     * [platform], [digest] is an (empty) index and [platform] the manifest selected from it.
+     */
+    private fun registryImage(client: RegistryClient, reference: ImageReference, digest: Digest, platform: Digest? = null): OpenedImage {
         val config = ImageConfig(architecture = "amd64", os = "linux")
-        val descriptor = Descriptor(MediaTypes.OCI_MANIFEST, digest, 1)
+        val root = Descriptor(if (platform == null) MediaTypes.OCI_MANIFEST else MediaTypes.OCI_INDEX, digest, 1)
+        val descriptor = if (platform == null) root else Descriptor(MediaTypes.OCI_MANIFEST, platform, 1)
         val content = object : ImageContent {
             override val source: ImageSource = object : ImageSource {
-                override fun root(): Descriptor = descriptor
+                override fun root(): Descriptor = root
 
-                override fun manifest(descriptor: Descriptor): ByteArray = throw IOException("no manifest")
+                override fun manifest(descriptor: Descriptor): ByteArray = if (platform != null && descriptor == root) {
+                    ImageIndex(MediaTypes.OCI_INDEX, emptyList()).encode()
+                } else {
+                    throw IOException("no manifest")
+                }
 
                 override fun blob(descriptor: Descriptor): BlobSource = throw IOException("no blob")
             }
@@ -49,15 +60,15 @@ class AttestationDiscoveryTest {
             override fun close() = Unit
         }
         val manifest = ImageManifest(MediaTypes.OCI_MANIFEST, Descriptor(MediaTypes.OCI_CONFIG, digest, 2), emptyList())
-        return OpenedImage(reference.toString(), descriptor, descriptor, manifest, config, RegistryImage(client, reference), content)
+        return OpenedImage(reference.toString(), root, descriptor, manifest, config, RegistryImage(client, reference), content)
     }
 
-    private fun <T> withChainguard(block: (OpenedImage) -> T): T {
+    private fun <T> withChainguard(platform: Digest? = null, block: (OpenedImage) -> T): T {
         val fixture = SigstoreFixture.CHAINGUARD
         return MiniRegistry().use { registry ->
             SigstoreFixture.client().use { client ->
                 val repository = fixture.serve(registry, client)
-                block(registryImage(client, repository.withDigest(fixture.digest), fixture.digest))
+                block(registryImage(client, repository.withDigest(fixture.digest), fixture.digest, platform))
             }
         }
     }
@@ -73,6 +84,17 @@ class AttestationDiscoveryTest {
         sbom.description shouldContain "(https://spdx.dev/Document) signed by https://github.com/chainguard-images/images"
         // the index's SBOM: it lists the platform images, no packages
         parseSbom(unwrapBundle(sbom.document), sbom.description).format shouldBe "spdx-2.3"
+    }
+
+    @Test
+    fun `an index's SBOM is not taken for one of its platforms, its provenance is`() {
+        val platform = Digest.parse("sha256:" + "ab".repeat(32))
+
+        withChainguard(platform) { image ->
+            image.index.shouldNotBeNull()
+            findAttestations(image, AttestationKind.SBOM, ArrayList()).toList().shouldBeEmpty()
+            findAttestations(image, AttestationKind.PROVENANCE, ArrayList()).toList() shouldHaveSize 1
+        }
     }
 
     @Test

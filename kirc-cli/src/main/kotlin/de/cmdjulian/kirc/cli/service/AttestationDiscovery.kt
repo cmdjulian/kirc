@@ -84,8 +84,16 @@ internal fun findAttestations(image: OpenedImage, kind: AttestationKind, notes: 
         }
     }
 
-/** The digests attestations may name as their subject: the selected manifest, then the index (if any). */
-private fun subjects(image: OpenedImage): List<Digest> = listOf(image.manifestDescriptor.digest, image.root.digest).distinct()
+/**
+ * The digests attestations of [kind] may name as their subject: the selected manifest, then the index (if any). An SBOM
+ * attached to a multi-platform index may describe any of its platforms, so for SBOMs only the platform's own manifest
+ * counts there (an SBOM is then generated rather than another platform's packages scanned).
+ */
+private fun subjects(image: OpenedImage, kind: AttestationKind): List<Digest> = if (kind == AttestationKind.SBOM && image.index != null) {
+    listOf(image.manifestDescriptor.digest)
+} else {
+    listOf(image.manifestDescriptor.digest, image.root.digest).distinct()
+}
 
 private fun buildKitAttestations(image: OpenedImage, kind: AttestationKind, notes: MutableList<String>): Sequence<FoundAttestation> =
     sequence {
@@ -118,7 +126,7 @@ private fun referrerAttestations(image: OpenedImage, kind: AttestationKind, note
         val registry = image.registry ?: return@sequence
         val repository = registry.reference.repositoryRef
         val seen = HashSet<Digest>()
-        for (subject in subjects(image)) {
+        for (subject in subjects(image, kind)) {
             val referrers = readOrNote(notes, "the referrers of $subject") { registry.client.referrers(repository, subject) } ?: continue
             for (referrer in referrers) {
                 if (!seen.add(referrer.digest)) continue
@@ -149,7 +157,7 @@ private fun referrerAttestations(image: OpenedImage, kind: AttestationKind, note
 private fun cosignAttestations(image: OpenedImage, kind: AttestationKind, notes: MutableList<String>): Sequence<FoundAttestation> =
     sequence {
         val registry = image.registry ?: return@sequence
-        for (subject in subjects(image)) {
+        for (subject in subjects(image, kind)) {
             val report = readOrNote(notes, "the cosign attestations of $subject") {
                 verifyImage(registry.client, registry.reference.repositoryRef, subject)
             } ?: continue

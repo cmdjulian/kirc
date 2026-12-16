@@ -235,7 +235,7 @@ private class DiffSession(
                     async {
                         gate.withPermit {
                             val entries = client.blob(reference.repositoryRef, layer.digest) { input ->
-                                readLayerTar(input, limits).also { input.transferTo(OutputStream.nullOutputStream()) }
+                                readLayerTar(input, limits, hashContent = true).also { input.transferTo(OutputStream.nullOutputStream()) }
                             }
                             store(layer.digest, entries)
                             progress.message("read layer ${layer.digest.hex.take(SHORT_HEX)} (${ProgressRenderer.formatBytes(layer.size)})")
@@ -257,7 +257,7 @@ private class DiffSession(
             ImageConfig.parse(configBytes ?: throw OperationFailedException("the image has no config blob ${manifest.config.digest}"))
         val reader = LayerReader { layers, store ->
             copyBlobs(source, reference, filter, layers.mapTo(HashSet()) { it.digest }) { descriptor, input ->
-                store(descriptor.digest, readLayerTar(input, limits))
+                store(descriptor.digest, readLayerTar(input, limits, hashContent = true))
             }
         }
         return DiffSide(name, manifestDescriptor, manifest, config, reader)

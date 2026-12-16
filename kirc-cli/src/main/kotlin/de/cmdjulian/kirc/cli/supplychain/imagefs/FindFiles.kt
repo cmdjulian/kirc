@@ -30,7 +30,10 @@ internal data class FindFilesResult(
      * under the requested directories. Null when nothing was resolved.
      */
     val resolvedGlob: String? = null,
-    /** The matches, sorted by path, at most `maxResults` of them. */
+    /**
+     * The matches, sorted by path, at most `maxResults` of them. When `truncated`, these are the first matches the
+     * top-down walk found, not the first paths in sort order.
+     */
     val matches: List<FoundFile>,
     /** Whether more paths matched than were returned. */
     val truncated: Boolean,

@@ -122,9 +122,13 @@ internal fun cosignLayerMaterial(kind: SignatureKind, layer: Descriptor, blob: B
             ?: throw SigstoreException("RFC 3161 timestamp annotation without SignedRFC3161Timestamp")
         listOf(base64(token, "RFC 3161 timestamp"))
     }.orEmpty()
-    val predicateType = annotations[Cosign.PREDICATE_TYPE] ?: (content as? SignedContent.Envelope)?.let(::statementPredicateType)
+    val statementType = (content as? SignedContent.Envelope)?.let(::statementPredicateType)
+    val predicateType = annotations[Cosign.PREDICATE_TYPE] ?: statementType
+    // an in-toto statement signs a claim, not the image, even when it sits under the .sig tag; the kind comes from the
+    // signed statement itself (an annotation is not signed), like the bundle path does
+    val effectiveKind = if (content is SignedContent.Envelope && statementType != COSIGN_SIGN_PREDICATE) SignatureKind.ATTESTATION else kind
     return SignatureMaterial(
-        kind,
+        effectiveKind,
         SignatureSource.COSIGN_TAG,
         layer.digest.toString(),
         content,

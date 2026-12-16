@@ -57,9 +57,9 @@ internal fun verificationPolicy(request: VerifyRequest): VerificationPolicy {
         VerificationPolicy(
             publicKey = key,
             identity = request.identity?.takeIf { it.isNotEmpty() },
-            identityRegex = request.identityRegexp?.let(::Regex),
+            identityRegex = request.identityRegexp?.takeIf { it.isNotEmpty() }?.let(::Regex),
             issuer = request.issuer?.takeIf { it.isNotEmpty() },
-            issuerRegex = request.issuerRegexp?.let(::Regex),
+            issuerRegex = request.issuerRegexp?.takeIf { it.isNotEmpty() }?.let(::Regex),
             requireTransparencyLog = !request.ignoreTransparencyLog,
         )
     } catch (e: PatternSyntaxException) {

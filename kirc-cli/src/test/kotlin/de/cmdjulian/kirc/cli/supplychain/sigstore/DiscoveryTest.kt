@@ -57,6 +57,21 @@ class DiscoveryTest {
     }
 
     @Test
+    fun `an attestation moved under the signature tag is still an attestation, not a signature`() {
+        val fixture = SigstoreFixture.CHAINGUARD
+        // someone with write access copies the (validly signed) attestations into the .sig tag of an unsigned image
+        fixture.manifests[fixture.cosignTag(".sig")] = fixture.manifests.getValue(fixture.cosignTag(".att"))
+        fixture.manifests.remove(fixture.cosignTag(".att"))
+
+        val report = verify(fixture)
+
+        report.verified shouldBe false
+        report.status shouldBe VerificationStatus.UNSIGNED
+        report.signatures shouldBe emptyList()
+        report.attestations shouldHaveSize 3
+    }
+
+    @Test
     fun `the suspending variant verifies on the blocking client`() {
         val fixture = SigstoreFixture.CHAINGUARD
         MiniRegistry().use { registry ->

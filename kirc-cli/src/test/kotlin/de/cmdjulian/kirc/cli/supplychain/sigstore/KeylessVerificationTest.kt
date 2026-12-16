@@ -275,6 +275,17 @@ class KeylessVerificationTest {
     }
 
     @Test
+    fun `a certificate without the code signing usage is no signing certificate`() {
+        val root = TrustedRoot.embedded()
+        // a Fulcio CA certificate chains to the trusted root but carries no code signing extended key usage
+        val ca = root.certificateAuthorities.last().root
+
+        val error = shouldThrow<SigstoreException> { verifyFulcioCertificate(ca, root, Instant.parse("2026-12-16T01:30:54Z")) }
+
+        error.message shouldBe "certificate is not a code signing certificate"
+    }
+
+    @Test
     fun `a certificate authority outside its validity window is not trusted`() {
         val embedded = String(TrustedRoot::class.java.getResourceAsStream(TrustedRoot.EMBEDDED_RESOURCE)!!.readAllBytes())
         // end the current Fulcio CA's window before the signing time

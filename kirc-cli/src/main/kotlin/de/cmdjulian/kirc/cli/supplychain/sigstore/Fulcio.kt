@@ -91,7 +91,8 @@ internal fun workflowInfo(certificate: X509Certificate): WorkflowInfo? {
  */
 internal fun verifyFulcioCertificate(leaf: X509Certificate, root: TrustedRoot, time: Instant) {
     val usages = runCatching { leaf.extendedKeyUsage }.getOrNull()
-    if (usages != null && OID_CODE_SIGNING !in usages) throw SigstoreException("certificate is not a code signing certificate")
+    // Fulcio always sets the code signing usage; a leaf without it (or without the extension) is no signing certificate
+    if (usages == null || OID_CODE_SIGNING !in usages) throw SigstoreException("certificate is not a code signing certificate")
     val authorities = root.certificateAuthorities.filter { time in it.validFor }
     if (authorities.isEmpty()) throw SigstoreException("no trusted certificate authority is valid at the signing time $time")
     val failures = authorities.map { authority ->

@@ -129,6 +129,24 @@ class DiffAnalyzerTest {
     }
 
     @Test
+    fun `a same-size content change is a modification, not an mtime-only change`() {
+        fun hashed(tar: ByteArray) = readTarEntries(ByteArrayInputStream(tar), hashContent = true)
+        val a = finalFilesystem(listOf(hashed(tarOf(file("etc/ssh/sshd_config", "PermitRootLogin no", mtime = 1)))))
+        val b = finalFilesystem(listOf(hashed(tarOf(file("etc/ssh/sshd_config", "PermitRootLogin ok", mtime = 1)))))
+        val files = summarizeFiles(buildFileDiffTree(a, b))
+
+        files.modified shouldBe 1
+        files.mtimeOnly shouldBe 0
+        files.entries.single().path shouldBe "/etc/ssh/sshd_config"
+
+        val sameContent = finalFilesystem(listOf(hashed(tarOf(file("etc/ssh/sshd_config", "PermitRootLogin no", mtime = 2)))))
+        summarizeFiles(buildFileDiffTree(a, sameContent)).let {
+            it.modified shouldBe 0
+            it.mtimeOnly shouldBe 1
+        }
+    }
+
+    @Test
     fun `identical filesystems have no changes`() {
         val files = summarizeFiles(tree(IMAGE_A.layers, IMAGE_A.layers))
         files.entries.shouldBeEmpty()
