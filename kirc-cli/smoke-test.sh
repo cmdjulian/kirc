@@ -153,7 +153,7 @@ expect "Shared layers: 1" "$work/diff.txt"
 "$kirc" diff --json --type metadata,files "oci:$layout" "$R3/smoke/app:mutated" > "$work/diff.json"
 expect '"identical": false' "$work/diff.json"
 expect '"files": {' "$work/diff.json"
-"$kirc" diff --json "$R2/smoke/app:1" "oci:$work/pulled" > "$work/diff-same.json"
+"$kirc" diff --json "$R2/smoke/app:1" "oci:$layout" > "$work/diff-same.json"
 expect '"identical": true' "$work/diff-same.json"
 
 step "inspect (table, --json, --raw, --config)"
