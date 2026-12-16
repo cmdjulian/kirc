@@ -256,11 +256,10 @@ internal class KircTools(
             name = "dive",
             title = "Analyze image layers",
             description = """
-                Analyzes an image's layers like dive: per layer its size, the build command and the files it adds,
-                modifies and removes, plus the image efficiency and the paths that waste space (files overwritten or
-                deleted by later layers). Downloads all layers of one platform to a temp directory (removed afterwards),
-                so it takes a while for large images and reports progress. The image is a registry reference, an OCI
-                layout (oci:path), a dir: layout, an archive path or docker-daemon:name. Give thresholds to get a
+                Analyzes an image's layers like dive: per layer its uncompressed size, the build command and how many
+                files it adds, modifies and removes, plus the image efficiency and the paths that waste the most space.
+                Downloads ALL layers of one platform, so use it only for wasted space and efficiency: sizes come
+                cheaper from inspect, files from fs_cat/fs_ls, changes between images from diff. Thresholds give a
                 pass/fail verdict like 'kirc dive --ci'.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
