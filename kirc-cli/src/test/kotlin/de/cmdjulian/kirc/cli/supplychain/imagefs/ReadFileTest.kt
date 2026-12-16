@@ -41,7 +41,7 @@ class ReadFileTest {
 
         val result = readFile(layers.sources(), "etc/secret").shouldBeInstanceOf<ReadFileResult.NotFound>()
 
-        result.reason shouldContain "deleted in layer 1"
+        result.reason shouldContain "deleted in layer 2"
         result.layersOpened shouldBe 1
         layers[0].opens shouldBe 0
     }

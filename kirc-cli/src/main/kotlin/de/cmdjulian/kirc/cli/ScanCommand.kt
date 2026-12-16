@@ -1,0 +1,165 @@
+package de.cmdjulian.kirc.cli
+
+import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
+import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
+import com.github.ajalt.clikt.core.UsageError
+import com.github.ajalt.clikt.parameters.arguments.argument
+import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import com.github.ajalt.clikt.parameters.options.convert
+import com.github.ajalt.clikt.parameters.options.default
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
+import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
+import de.cmdjulian.kirc.cli.service.ScanRequest
+import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.failingFindings
+import de.cmdjulian.kirc.cli.service.scanImage
+import de.cmdjulian.kirc.cli.service.summaryLine
+import de.cmdjulian.kirc.cli.supplychain.osv.CompactJson
+import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
+import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
+import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
+import de.cmdjulian.kirc.cli.supplychain.osv.Severity
+import de.cmdjulian.kirc.cli.supplychain.osv.toJson
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+
+private const val SEVERITIES = "critical, high, medium, low"
+
+/** `kirc scan`: the known vulnerabilities of an image's packages, from OSV. */
+internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
+    private val auth by AuthOptions()
+    private val tls by TlsOptions()
+    private val platform by PlatformOptions("scan")
+    private val cve: String? by option(
+        "--cve",
+        help = "Check one vulnerability (CVE, GHSA or distribution id): is the image affected, by which package, fixed in which version",
+    )
+    private val severity: Severity by option("--severity", help = "Only vulnerabilities at least this severe ($SEVERITIES)")
+        .convert { parseSeverity(it) }
+        .default(Severity.UNKNOWN, defaultForHelp = "all")
+    private val fixable: Boolean by option("--fixable", help = "Only vulnerabilities with a fixed version").flag()
+    private val packageName: String? by option("--package", help = "Only the packages with this name, e.g. openssl")
+    private val failOn: Severity? by option(
+        "--fail-on",
+        help = "Exit with status 1 if a vulnerability at least this severe ($SEVERITIES) is found, for CI gates",
+    ).convert { parseSeverity(it) }
+    private val generate: Boolean by option("--generate", help = "Scan an SBOM generated from the layers, not the attached one").flag()
+    private val jsonOutput: Boolean by option("--json", help = "Output the report as JSON").flag()
+    private val osvUrl: String? by option(
+        "--osv-url",
+        hidden = true,
+        help = "Base URL of the OSV API (default: \$$OSV_URL_ENV or https://api.osv.dev)",
+    )
+    private val image: String by argument("IMAGE", help = "Image to scan")
+
+    override fun help(context: Context): String =
+        "Scan an image for known vulnerabilities with OSV (osv.dev), using its SBOM (see 'kirc sbom'). Exits 0 whatever " +
+            "is found, unless --fail-on is given."
+
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+
+    override suspend fun run() {
+        if (cve != null && failOn != null) throw UsageError("--fail-on applies to a full scan, not to --cve")
+        val _ = platform.selectedPlatform()
+        val request = ScanRequest(
+            image = image,
+            platform = platform.platforms.singleOrNull(),
+            access = registryAccess(auth, tls),
+            generate = generate,
+            cve = cve,
+            minSeverity = severity,
+            fixableOnly = fixable,
+            packageName = packageName,
+            // clikt-core reads no environment variables, so the override is read here
+            osvUrl = osvUrl ?: System.getenv(OSV_URL_ENV),
+        )
+        val json = jsonOutput || globalConfig().json
+        when (val result = usageErrors { scanImage(request) }) {
+            is ScanResult.Cve -> if (json) println(CliJson.encodeToString(JsonObject.serializer(), cveJson(result))) else printCve(result)
+
+            is ScanResult.Full -> {
+                if (json) {
+                    println(CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject))
+                } else {
+                    printReport(result.image, result.report)
+                }
+                val threshold = failOn ?: return
+                val failing = failingFindings(result.report, threshold)
+                if (failing.isNotEmpty()) {
+                    System.err.println("FAIL: ${failing.size} vulnerabilities at or above ${threshold.label}")
+                    throw ProgramResult(1)
+                }
+            }
+        }
+    }
+}
+
+@Suppress("SwallowedException") // the service failure carries the message; the user needs no stack trace
+private fun parseSeverity(value: String): Severity = try {
+    Severity.parse(value)
+} catch (e: IllegalArgumentException) {
+    throw UsageError(e.message.orEmpty())
+}
+
+private fun printReport(image: String, report: ScanReport) {
+    println("source: ${sanitizeForTerminal(describe(report.source))}")
+    println(sanitizeForTerminal(report.summaryLine(image)))
+    if (report.findings.isNotEmpty()) {
+        val rows = report.findings.flatMap { finding ->
+            finding.packages.map { pkg ->
+                listOf(
+                    finding.severity.label,
+                    finding.id,
+                    finding.score?.toString().orEmpty(),
+                    pkg.name,
+                    pkg.version,
+                    pkg.fixedVersions.joinToString(" / ").ifEmpty { "-" },
+                    finding.summary.orEmpty().take(SUMMARY_WIDTH),
+                )
+            }
+        }
+        printTable(listOf("SEVERITY", "ID", "SCORE", "PACKAGE", "VERSION", "FIXED IN", "SUMMARY"), rows)
+    }
+    for (group in report.unscanned) println("not scanned: ${group.count} packages: ${sanitizeForTerminal(group.reason)}")
+    for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
+}
+
+private fun printCve(result: ScanResult.Cve) {
+    val report = result.report
+    println("source: ${sanitizeForTerminal(describe(result.source))}")
+    println(sanitizeForTerminal(report.message))
+    report.summary?.let { println("summary: ${sanitizeForTerminal(it)}") }
+    for (candidate in report.candidates) {
+        val verdict = if (candidate.affected) "affected" else "not affected"
+        val fixed = if (candidate.fixedVersions.isEmpty()) "" else " (fixed in ${candidate.fixedVersions.joinToString(" / ")})"
+        println(sanitizeForTerminal("  ${candidate.pkg.name} ${candidate.version}: $verdict$fixed"))
+    }
+    for (skipped in report.unchecked) println(sanitizeForTerminal("  ${skipped.pkg.name}: not checked, ${skipped.reason}"))
+    for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
+}
+
+/** The `--json` output of `scan --cve`: the check report with the SBOM source. */
+internal fun cveJson(result: ScanResult.Cve): JsonObject {
+    val report = CompactJson.encodeToJsonElement(CveCheckReport.serializer(), result.report).jsonObject
+    return buildJsonObject {
+        put("image", JsonPrimitive(result.image))
+        put("affected", JsonPrimitive(result.report.candidates.any { it.affected }))
+        for ((key, value) in report) put(key, value)
+        put("source", CompactJson.encodeToJsonElement(ScanSource.serializer(), result.source))
+    }
+}
+
+private const val SUMMARY_WIDTH = 60
+
+/** Prints [rows] under [header] in columns two spaces apart, untrusted cells sanitized. */
+internal fun printTable(header: List<String>, rows: List<List<String>>) {
+    val cells = (listOf(header) + rows).map { row -> row.map { sanitizeForTerminal(it) } }
+    val widths = header.indices.map { i -> cells.maxOf { it[i].length } }
+    for (row in cells) {
+        println(row.mapIndexed { i, cell -> if (i == row.lastIndex) cell else cell.padEnd(widths[i]) }.joinToString("  ").trimEnd())
+    }
+}

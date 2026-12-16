@@ -126,4 +126,21 @@ class FindFilesTest {
         seen.sorted() shouldContainExactly listOf("a/link", "a/t", "a/x")
         contents shouldBe mapOf("a/x" to "upper", "a/link" to "target")
     }
+
+    @Test
+    fun `lists directories that only exist through the entries below them`() {
+        val layers = trackedLayers(
+            TarLayerBuilder().file("usr/lib/a.so", "a").file("gone/x", "x").dir("etc", mode = 0b111_000_000),
+            TarLayerBuilder().file("usr/share/doc/README", "r").whiteout("gone"),
+        )
+
+        val root = findFiles(layers.sources(), "/*")
+
+        root.paths() shouldContainExactly listOf("/etc", "/usr")
+        root.matches.map { it.type } shouldContainExactly listOf("directory", "directory")
+        root.matches[0].mode shouldBe "0700"
+        root.matches[1].mode shouldBe "0755"
+        root.matches[1].layerIndex shouldBe 1
+        findFiles(layers.sources(), "/usr/*").paths() shouldContainExactly listOf("/usr/lib", "/usr/share")
+    }
 }

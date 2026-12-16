@@ -1,0 +1,68 @@
+{
+  "_type": "https://in-toto.io/Statement/v0.1",
+  "predicateType": "https://slsa.dev/provenance/v1",
+  "subject": [
+    {
+      "name": "pkg:docker/{{REGISTRY}}/app@2.0?platform=linux%2Farm64",
+      "digest": { "sha256": "{{SUBJECT}}" }
+    }
+  ],
+  "predicate": {
+    "buildDefinition": {
+      "buildType": "https://github.com/moby/buildkit/blob/master/docs/attestations/slsa-definitions.md",
+      "externalParameters": {
+        "configSource": {
+          "uri": "https://github.com/example/app.git#v2.0.0",
+          "digest": { "sha1": "9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c" },
+          "path": "Dockerfile"
+        },
+        "request": {
+          "frontend": "dockerfile.v0",
+          "args": {
+            "build-arg:BUILDKIT_SBOM_SCAN_STAGE": "true",
+            "build-arg:JAVA_VERSION": "21",
+            "label:org.opencontainers.image.version": "2.0.0"
+          },
+          "locals": [ { "name": "context" }, { "name": "dockerfile" } ]
+        }
+      },
+      "internalParameters": {
+        "buildConfig": { "llbDefinition": [] },
+        "builderPlatform": "linux/amd64"
+      },
+      "resolvedDependencies": [
+        {
+          "uri": "pkg:docker/{{REGISTRY}}/base@3.20?platform=linux%2Farm64",
+          "digest": { "sha256": "{{BASE_DIGEST}}" }
+        },
+        {
+          "uri": "pkg:docker/{{REGISTRY}}/gone@1?platform=linux%2Farm64",
+          "digest": { "sha256": "{{OLD_DIGEST}}" }
+        },
+        {
+          "uri": "https://github.com/example/app.git#v2.0.0",
+          "digest": { "sha1": "9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c" }
+        }
+      ]
+    },
+    "runDetails": {
+      "builder": { "id": "" },
+      "metadata": {
+        "invocationID": "wxvtcgvrm0k1nrh4x2f2v1o5l",
+        "startedOn": "2026-12-01T10:00:00.5Z",
+        "finishedOn": "2026-12-01T10:03:30.25Z",
+        "buildkit_completeness": { "request": true, "resolvedDependencies": true },
+        "buildkit_hermetic": false,
+        "buildkit_reproducible": true,
+        "buildkit_metadata": {
+          "vcs": {
+            "localdir:context": ".",
+            "localdir:dockerfile": ".",
+            "revision": "9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c",
+            "source": "https://github.com/example/app"
+          }
+        }
+      }
+    }
+  }
+}

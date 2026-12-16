@@ -364,7 +364,7 @@ private class FinalFileReader(
         }
         outcome?.let { return it }
         deletedBy?.let { whiteout ->
-            return Outcome.Decided(ReadFileResult.NotFound(requested, "deleted in layer $index by the whiteout $whiteout", opened))
+            return Outcome.Decided(ReadFileResult.NotFound(requested, "deleted in layer ${index + 1} by the whiteout $whiteout", opened))
         }
         if (hiddenBelow) return Outcome.Decided(ReadFileResult.NotFound(requested, notFoundReason(target), opened))
         upperDirs += dirsHere

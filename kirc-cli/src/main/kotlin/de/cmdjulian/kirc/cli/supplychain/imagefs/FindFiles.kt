@@ -73,6 +73,8 @@ internal fun findFiles(
     val matcher = Glob(effectiveGlob)
     val mask = OverlayMask()
     val matches = HashMap<String, FoundFile>()
+    // the parent directories already visited, so each implicit directory is checked once
+    val seenDirs = HashSet<String>()
     var truncated = false
     var scanned = 0
     var seen = 0L
@@ -91,13 +93,16 @@ internal fun findFiles(
                 return@scanLayer true
             }
             changes.record(entry)
-            if (!matcher.matches(entry.path)) return@scanLayer true
-            val shownPath = if (resolvedPrefix != null && isBelow(entry.path, resolvedPrefix)) {
-                literal + entry.path.substring(resolvedPrefix.length)
-            } else {
-                entry.path
+            // a directory that only exists through the entries below it (no tar entry of its own) is listed too
+            for (dir in implicitDirectories(entry.path, seenDirs)) {
+                if (!matcher.matches(dir) || mask.hides(dir)) continue
+                val shown = shownPath(dir, literal, resolvedPrefix)
+                if (shown !in matches) matches[shown] = implicitDirectory(shown, index, layer.digest)
             }
-            matches[shownPath] = foundFile(entry, shownPath, index, layer.digest, fileSizes)
+            if (matcher.matches(entry.path)) {
+                val shown = shownPath(entry.path, literal, resolvedPrefix)
+                matches[shown] = foundFile(entry, shown, index, layer.digest, fileSizes)
+            }
             if (matches.size > maxResults) {
                 truncated = true
                 return@scanLayer false
@@ -117,6 +122,32 @@ internal fun findFiles(
         incomplete = !truncated && scanned < layers.size,
     )
 }
+
+/** The path a match at [path] is reported under: below the requested [literal] directory when it was resolved through symlinks. */
+private fun shownPath(path: String, literal: String?, resolvedPrefix: String?): String = if (literal != null && resolvedPrefix != null &&
+    isBelow(path, resolvedPrefix)
+) {
+    literal + path.substring(resolvedPrefix.length)
+} else {
+    path
+}
+
+/** The parent directories of [path] not yet in [seen] (which records them), nearest first. */
+private fun implicitDirectories(path: String, seen: MutableSet<String>): List<String> {
+    val dirs = ArrayList<String>()
+    var dir = parentOf(path)
+    while (dir.isNotEmpty() && seen.add(dir)) {
+        dirs += dir
+        dir = parentOf(dir)
+    }
+    return dirs
+}
+
+private const val IMPLICIT_DIR_MODE = 0b111_101_101
+
+/** A directory without a tar entry of its own, as tar extraction creates it (mode 0755). */
+private fun implicitDirectory(shownPath: String, index: Int, digest: String): FoundFile =
+    FoundFile("/$shownPath", "directory", 0, octalMode(IMPLICIT_DIR_MODE), null, index, digest)
 
 /** The directory [path] leads to after following symlinks, or null when it is no directory of the final filesystem. */
 private fun resolvedDirectory(layers: List<LayerSource>, path: String): String? =
