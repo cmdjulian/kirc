@@ -347,6 +347,8 @@ private fun treeRow(row: FileTreeRow, owners: Boolean): List<Cell> {
 
 /** The size of a tree line: an added or removed path's, `old → new` for a modified directory or a file of another size. */
 private fun treeSize(entry: FileDiffEntry): String = when {
+    entry.type != "file" && entry.type != "dir" -> ""
+
     entry.change == FileChange.ADDED -> ProgressRenderer.formatBytes(entry.sizeB ?: 0)
 
     entry.change == FileChange.REMOVED -> ProgressRenderer.formatBytes(entry.sizeA ?: 0)
@@ -361,6 +363,12 @@ private fun treeSize(entry: FileDiffEntry): String = when {
 
 /** What else changed in a tree line (mode, link, type, content) and the changed paths below it that are not drawn. */
 private fun treeDetail(entry: FileDiffEntry, hidden: Int): String = buildList {
+    val target = when (entry.change) {
+        FileChange.ADDED -> entry.linkB
+        FileChange.REMOVED -> entry.linkA
+        else -> null
+    }
+    target?.let { add("$ARROW ${clean(it)}") }
     entry.changed.filter { it != "size" && it != "owner" && it != CHILDREN_CHANGED }.forEach { attribute ->
         add(
             when (attribute) {

@@ -437,8 +437,8 @@ private fun DiffNode.toEntry(below: Int? = null): FileDiffEntry {
         modeB = b?.takeIf { modes }?.let { formatUnixMode(it.mode, it.isDir, it.isSymlink) },
         ownerA = a?.takeIf { owners }?.let { "${it.uid}:${it.gid}" },
         ownerB = b?.takeIf { owners }?.let { "${it.uid}:${it.gid}" },
-        linkA = a?.takeIf { links }?.linkName,
-        linkB = b?.takeIf { links }?.linkName,
+        linkA = a?.takeIf { links || change == FileChange.REMOVED }?.linkName,
+        linkB = b?.takeIf { links || change == FileChange.ADDED }?.linkName,
         owner = entry?.let { "${it.uid}:${it.gid}" },
     )
 }

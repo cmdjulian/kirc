@@ -53,7 +53,7 @@ kirc copy alpine:3.21 - | gzip | docker load             # Unix pipes, progress 
 kirc sync --src docker --dest docker ghcr.io/org/app mirror.example.com/app
 kirc mutate --label team=core registry.example.com/app:1.0
 kirc artifact push --subject registry.example.com/app:1.0 registry.example.com/app sbom.json:application/spdx+json
-kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files, -t file=PATH
+kirc diff app:1.0 app:1.1                                # what changed: size, metadata and packages; -t files (a tree, --depth), -t file=PATH
 kirc analyze packages alpine:3.21 openssl               # packages detected from the layers
 kirc analyze files alpine:3.21 /etc                     # files in the layers as a tree (--depth N, --sort size, --layer N)
 kirc analyze file alpine:3.21 /etc/os-release           # one file, read top-down; stops downloading once found

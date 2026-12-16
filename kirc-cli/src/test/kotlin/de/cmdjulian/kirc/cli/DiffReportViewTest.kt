@@ -183,6 +183,19 @@ class DiffReportViewTest {
     }
 
     @Test
+    fun `an added or removed symlink shows its target instead of a size`() {
+        val links = listOf(
+            FileDiffEntry("/bin/", FileChange.MODIFIED, "dir", 0, 0, 0),
+            FileDiffEntry("/bin/sh", FileChange.ADDED, "symlink", null, 0, 0, linkB = "busybox"),
+            FileDiffEntry("/bin/vi", FileChange.REMOVED, "symlink", 0, null, 0, linkA = "busybox"),
+        )
+        val text = render(report(files = files), tree = FileTreeOptions(entries = links))
+        text shouldContain Regex("sh\\s+→ busybox")
+        text shouldContain Regex("vi\\s+→ busybox")
+        text.lines().filter { "busybox" in it }.forEach { it shouldNotContain " B " }
+    }
+
+    @Test
     fun `layers side by side and the changed history steps`() {
         val layers = LayersDiff(
             sizeA = 30,

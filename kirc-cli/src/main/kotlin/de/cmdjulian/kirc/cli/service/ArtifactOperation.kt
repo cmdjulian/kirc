@@ -170,10 +170,10 @@ internal suspend fun openArtifact(reference: String, access: RegistryAccess): Op
 /** Summarizes the artifact of [request]: kind, files, config fields and annotations; reads the config only. */
 internal suspend fun showArtifact(request: ArtifactShowRequest, progress: OperationProgress = OperationProgress.None): ArtifactShowOutput {
     progress.step("Resolving ${request.reference}")
-    return openArtifact(request.reference, request.access).use { artifact -> runInterruptibly { showOf(request, artifact, progress) } }
+    return openArtifact(request.reference, request.access).use { artifact -> runInterruptibly { showOf(artifact, progress) } }
 }
 
-private fun showOf(request: ArtifactShowRequest, it: OpenedArtifact, progress: OperationProgress): ArtifactShowOutput {
+private fun showOf(it: OpenedArtifact, progress: OperationProgress): ArtifactShowOutput {
     val manifest = it.manifest
     val layerKinds =
         it.files.mapNotNull { file ->
