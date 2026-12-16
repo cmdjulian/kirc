@@ -68,7 +68,11 @@ internal class CachedRegistryTransfer(
         parallelism: Int,
     ): TransferResult {
         val options = exportOptions(format, compression, platforms, parallelism)
-        return runInterruptibly { ImageOperations.export(source, savedAs ?: reference, target, *options) }
+
+        // a handful of options, the library takes them as varargs only
+        @Suppress("SpreadOperator")
+        val result = runInterruptibly { ImageOperations.export(source, savedAs ?: reference, target, *options) }
+        return result
     }
 
     /** Exports the image as [savedAs] (default: its reference) into an archive written to [output]. */
@@ -82,7 +86,11 @@ internal class CachedRegistryTransfer(
         parallelism: Int,
     ): TransferResult {
         val options = exportOptions(format, compression, platforms, parallelism)
-        return runInterruptibly { ImageOperations.export(source, savedAs ?: reference, output, *options) }
+
+        // a handful of options, the library takes them as varargs only
+        @Suppress("SpreadOperator")
+        val result = runInterruptibly { ImageOperations.export(source, savedAs ?: reference, output, *options) }
+        return result
     }
 
     /** Loads the image into [daemon] as [savedAs]. */
@@ -99,7 +107,11 @@ internal class CachedRegistryTransfer(
             add(TransferOption.parallelism(parallelism))
             add(TransferOption.progress(listener))
         }.toTypedArray()
-        return runInterruptibly { daemon.blocking.load(source, savedAs, *options) }
+
+        // a handful of options, the library takes them as varargs only
+        @Suppress("SpreadOperator")
+        val result = runInterruptibly { daemon.blocking.load(source, savedAs, *options) }
+        return result
     }
 
     private fun exportOptions(format: ArchiveFormat, compression: Compression?, platforms: PlatformFilter, parallelism: Int) =
