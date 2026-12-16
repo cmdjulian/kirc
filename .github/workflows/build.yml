@@ -34,6 +34,7 @@ jobs:
       checks: write # test results check run
     env:
       KIRC_IT_REQUIRED: "true"
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
       # see the native job; the JVM steps all pass the same flags so later steps reuse what the earlier ones built
       CI_GRADLE_FLAGS: -Pkirc.ci.stable=true
     steps:
@@ -48,6 +49,15 @@ jobs:
       # Only main writes the cache (the setup-gradle default); pull requests and tags restore main's entries read-only.
       # A PR-scoped entry could only ever be restored by the same PR, yet counted against the repository's 10 GB cache
       # quota and pushed main's entries out (LRU eviction).
+      # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
+      # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secret
+      # (forks, Dependabot), which then pull anonymously.
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_READ_TOKEN != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: cmdjulian
+          password: ${{ env.DOCKERHUB_READ_TOKEN }}
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: ktlint
         # fails fast on formatting errors, before the long build
@@ -148,6 +158,7 @@ jobs:
       checks: write # test results check run
     env:
       KIRC_IT_REQUIRED: "true"
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
       # -Pkirc.ci.stable=true: a fixed version (0.0.0-ci) and no per-commit git.properties in the cache keys, so unchanged
       # modules restore FROM-CACHE on the next commit (build.gradle.kts). -PnativeMarch=haswell: a portable CPU level, as in
       # releases, so a binary restored from the cache never uses CPU features the current runner lacks (-march=native).
@@ -164,6 +175,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
           native-image-musl: true
+      # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
+      # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secret
+      # (forks, Dependabot), which then pull anonymously.
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_READ_TOKEN != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: cmdjulian
+          password: ${{ env.DOCKERHUB_READ_TOKEN }}
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Native tests
         # nativeTest runs the JVM tests first (to list the tests for the native image); the Docker parity tests run on
@@ -210,6 +230,7 @@ jobs:
       contents: read
     env:
       KIRC_IT_REQUIRED: "true"
+      DOCKERHUB_READ_TOKEN: ${{ secrets.DOCKERHUB_READ_TOKEN }}
       # as in the native job; -PquickBuild=true compiles the CLI with -Ob instead of -O3, which takes a fraction of the
       # time. On main too, so pull requests restore main's binary from the cache. Releases (release.yml) keep -O3.
       CI_GRADLE_FLAGS: -Pkirc.ci.stable=true -PnativeMarch=haswell -PnativeLibc=musl -PquickBuild=true
@@ -224,6 +245,15 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the musl toolchain (x86_64-linux-musl-gcc) for -PnativeLibc=musl
           native-image-musl: true
+      # Docker Hub counts anonymous pulls per IP, which runners share: logged in, the pulls (Testcontainers, compose,
+      # docker:dind, the smoke test) count against the account instead. A read-only token; skipped without the secret
+      # (forks, Dependabot), which then pull anonymously.
+      - name: Log in to Docker Hub
+        if: ${{ env.DOCKERHUB_READ_TOKEN != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: cmdjulian
+          password: ${{ env.DOCKERHUB_READ_TOKEN }}
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Sample CLI (native)
         # builds kirc-cli with nativeCompile (cached) and runs every command against fresh registries (uncached)
