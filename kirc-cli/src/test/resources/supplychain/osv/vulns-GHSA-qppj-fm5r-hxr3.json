@@ -1,0 +1,64 @@
+{
+ "id": "GHSA-qppj-fm5r-hxr3",
+ "summary": "HTTP/2 Stream Cancellation Attack",
+ "aliases": [
+  "BIT-apisix-2023-44487",
+  "BIT-aspnet-core-2023-44487",
+  "BIT-contour-2023-44487",
+  "BIT-dotnet-2023-44487",
+  "BIT-dotnet-sdk-2023-44487",
+  "BIT-envoy-2023-44487",
+  "BIT-golang-2023-44487",
+  "BIT-jenkins-2023-44487",
+  "BIT-kong-2023-44487",
+  "BIT-nginx-2023-44487",
+  "BIT-nginx-gateway-2023-44487",
+  "BIT-node-2023-44487",
+  "BIT-node-min-2023-44487",
+  "BIT-solr-2023-44487",
+  "BIT-tomcat-2023-44487",
+  "BIT-varnish-2023-44487",
+  "CVE-2023-44487"
+ ],
+ "related": [
+  "CVE-2023-44487"
+ ],
+ "published": "2023-10-10T21:28:24Z",
+ "modified": "2026-09-10T03:50:04.757558216Z",
+ "severity": [
+  {
+   "type": "CVSS_V3",
+   "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L/E:H"
+  },
+  {
+   "type": "CVSS_V4",
+   "score": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:N/VI:N/VA:L/SC:N/SI:N/SA:N/E:A"
+  }
+ ],
+ "schema_version": "1.9.0",
+ "database_specific": {
+  "severity": "MODERATE"
+ },
+ "affected": [
+  {
+   "package": {
+    "name": "golang.org/x/net",
+    "ecosystem": "Go",
+    "purl": "pkg:golang/golang.org/x/net"
+   },
+   "ranges": [
+    {
+     "type": "SEMVER",
+     "events": [
+      {
+       "introduced": "0"
+      },
+      {
+       "fixed": "0.17.0"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

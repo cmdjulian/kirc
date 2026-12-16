@@ -1,0 +1,68 @@
+{
+ "vulns": [
+  {
+   "id": "ALPINE-CVE-2024-6119",
+   "details": "Issue summary: Applications performing certificate name checks (e.g., TLS\nclients checking server certificates) may atte",
+   "modified": "2026-12-03T23:33:04.124129043Z",
+   "published": "2024-09-03T16:15:07.177Z",
+   "upstream": [
+    "CVE-2024-6119"
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "openssl",
+      "ecosystem": "Alpine:v3.20",
+      "purl": "pkg:apk/alpine/openssl?arch=source"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "3.3.0"
+        },
+        {
+         "fixed": "3.3.2-r0"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "schema_version": "1.9.2"
+  },
+  {
+   "id": "ALPINE-CVE-2024-9143",
+   "details": "Issue summary: Use of the low-level GF(2^m) elliptic curve APIs with untrusted\nexplicit values for the field polynomial ",
+   "modified": "2026-12-03T23:32:48.362479419Z",
+   "published": "2024-10-16T17:15:18.130Z",
+   "upstream": [
+    "CVE-2024-9143"
+   ],
+   "affected": [
+    {
+     "package": {
+      "name": "openssl",
+      "ecosystem": "Alpine:v3.20",
+      "purl": "pkg:apk/alpine/openssl?arch=source"
+     },
+     "ranges": [
+      {
+       "type": "ECOSYSTEM",
+       "events": [
+        {
+         "introduced": "3.3.0"
+        },
+        {
+         "fixed": "3.3.2-r1"
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "schema_version": "1.9.2"
+  }
+ ]
+}
