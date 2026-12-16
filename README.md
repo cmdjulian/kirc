@@ -437,7 +437,7 @@ client.images().export(listOf(app, sidecar), Path.of("bundle.tar.zst"), Compress
 ## GraalVM, Resource Usage & Error Handling
 
 ### GraalVM Native Image
-The kirc library modules require **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`. Only the CLI ships metadata, for the `Companion` serializer lookups of the MCP Kotlin SDK behind `kirc mcp`.
+The kirc library modules require **no reachability metadata** (explicit `kotlinx-serialization` serializers, no reflection, no proxies). A single `native-image.properties` ships `--initialize-at-build-time=kotlin.DeprecationLevel`. Enforced in CI via `nativeTest`, `reflectionGuard` (`native-image-agent`), and `:kirc-cli:nativeSmokeTest`. Only the CLI ships metadata, for the `Companion` serializer lookups of the MCP Kotlin SDK behind `kirc mcp`; the build generates it from the SDK jars (`mcpSerializerMetadata`), so an SDK update cannot miss a class.
 
 ### Resource Usage
 - Blobs stream through a 64 KiB buffer per transfer (`Http` → digest check → destination); manifests and configs are capped at 4 MiB.
