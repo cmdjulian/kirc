@@ -55,11 +55,15 @@ class ImageLayersTest {
         MiniRegistry().use { registry ->
             val reference = pushLayout(registry, writeAlpineLayout(dir.resolve("app")), "cached/app", "1")
             val cache = dir.resolve("cache").toString()
+            val cfg = dir.resolve("config.json")
+            KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cache)), cfg)
 
-            runKirc("analyze", "files", "--insecure", "--cache-dir", cache, "--format", "plain", reference).out shouldContain "/etc/passwd"
+            runKirc("--config-file", cfg.toString(), "analyze", "files", "--insecure", "--format", "plain", reference).out shouldContain
+                "/etc/passwd"
             val before = registry.blobReads
-            runKirc("analyze", "file", "--insecure", "--cache-dir", cache, reference, "/etc/passwd").out shouldBe PASSWD
-            runKirc("analyze", "packages", "--insecure", "--cache-dir", cache, "--format", "plain", reference).out shouldContain "libssl3"
+            runKirc("--config-file", cfg.toString(), "analyze", "file", "--insecure", reference, "/etc/passwd").out shouldBe PASSWD
+            runKirc("--config-file", cfg.toString(), "analyze", "packages", "--insecure", "--format", "plain", reference).out shouldContain
+                "libssl3"
 
             // the config and both layers come from the cache
             registry.blobReads - before shouldBe 0

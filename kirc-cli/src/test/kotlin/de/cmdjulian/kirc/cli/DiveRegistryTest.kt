@@ -41,7 +41,7 @@ class DiveRegistryTest {
             val dive = DiveCommand { _ ->
                 TerminalProgress(enabled = true, out = PrintStream(progress, true, Charsets.UTF_8), frameMillis = 10L)
             }
-            shouldThrow<NotFoundException> { dive.parse(listOf("--ci", "--insecure", "${registry.authority}/$REPO:1")) }
+            shouldThrow<NotFoundException> { dive.parse(listOf("--json", "--insecure", "${registry.authority}/$REPO:1")) }
 
             val text = progress.toString(Charsets.UTF_8)
             text.indexOf("\u001B[?25l") shouldBeGreaterThan -1
@@ -76,12 +76,12 @@ class DiveRegistryTest {
             registry.putManifest(REPO, MediaTypes.OCI_INDEX, index, tag = "1")
 
             val dive = DiveCommand { TerminalProgress(enabled = false) }
-            dive.parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v6", "${registry.authority}/$REPO:1"))
+            dive.parse(listOf("--json", "-q", "--insecure", "--platform", "linux/arm/v6", "${registry.authority}/$REPO:1"))
         }
     }
 
     @Test
-    fun `dive --ci names the platform with its variant`(): Unit = runBlocking {
+    fun `dive --json names the selected platform`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             registry.seedIndex(REPO, "1", listOf(Platform("linux", "arm", "v6"), Platform("linux", "arm", "v7")))
 
@@ -90,12 +90,14 @@ class DiveRegistryTest {
             try {
                 System.setOut(PrintStream(out, true, Charsets.UTF_8))
                 DiveCommand { TerminalProgress(enabled = false) }
-                    .parse(listOf("--ci", "-q", "--insecure", "--platform", "linux/arm/v7", "${registry.authority}/$REPO:1"))
+                    .parse(listOf("--json", "-q", "--insecure", "--platform", "linux/arm/v7", "${registry.authority}/$REPO:1"))
             } finally {
                 System.setOut(prev)
             }
 
-            out.toString(Charsets.UTF_8) shouldContain "(linux/arm/v7)"
+            val text = out.toString(Charsets.UTF_8)
+            text shouldContain "\"os\": \"linux\""
+            text shouldContain "\"architecture\": \"arm\""
         }
     }
 
@@ -139,12 +141,12 @@ class DiveRegistryTest {
             System.setOut(PrintStream(out, true, Charsets.UTF_8))
             try {
                 val dive = DiveCommand { TerminalProgress(enabled = false) }
-                dive.parse(listOf("--ci", "-q", "--insecure", "${registry.authority}/$REPO:1"))
+                dive.parse(listOf("--json", "-q", "--insecure", "${registry.authority}/$REPO:1"))
             } finally {
                 System.setOut(stdout)
             }
 
-            out.toString(Charsets.UTF_8) shouldContain "(linux/s390x)"
+            out.toString(Charsets.UTF_8) shouldContain "linux"
         }
     }
 

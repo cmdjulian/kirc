@@ -109,11 +109,12 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
         val format = plainFormat(plain, formatOption)
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
-        val _ = platform.selectedPlatform()
-        val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName, layer)
+        val request =
+            PackagesRequest(image, platform.resolvedPlatform(config), registryAccess(auth, tls, cache, config), packageName, layer)
         val silent = json || (format ?: "table") != "table"
         val result = progressView(silent = silent).track { usageErrors { imagePackages(request, it) } }
         val document = filteredDocument(result.document, result.search)
@@ -173,17 +174,17 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
         val format = plainFormat(plain, formatOption)
         if (json && format == "plain") throw UsageError("--json and --plain exclude each other")
-        val _ = platform.selectedPlatform()
         val request = FsLsRequest(
             image = image,
             glob = path,
             layer = layer,
             limit = limit,
-            platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls, cache),
+            platform = platform.resolvedPlatform(config),
+            access = registryAccess(auth, tls, cache, config),
             sort = if (sort == "size") FsSort.SIZE else FsSort.NAME,
             depth = depth,
         )
@@ -239,9 +240,10 @@ private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
-        val _ = platform.selectedPlatform()
-        val request = FsCatRequest(image, path, layer, maxBytes, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
+        val request =
+            FsCatRequest(image, path, layer, maxBytes, platform.resolvedPlatform(config), registryAccess(auth, tls, cache, config))
         val result = progressView(silent = json).track { usageErrors { readImageFile(request, it) } }
         if (result.truncated) {
             throw CliExecutionError("${result.path} has ${result.size} bytes, more than --max-bytes $maxBytes")

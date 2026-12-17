@@ -3,6 +3,8 @@ package de.cmdjulian.kirc.cli
 import de.cmdjulian.kirc.cli.service.HELM_CHART_MEDIA_TYPE
 import de.cmdjulian.kirc.cli.service.HELM_CONFIG_MEDIA_TYPE
 import de.cmdjulian.kirc.cli.service.HELM_PROVENANCE_MEDIA_TYPE
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -45,14 +47,16 @@ class HelmChartTest {
         MiniRegistry().use { registry ->
             registry.pushChart("6.7.1", """{"name":"podinfo","version":"6.7.1","apiVersion":"v2"}""")
             val out = dir.resolve("out")
+            val cfg = dir.resolve("config.json")
+            KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = dir.resolve("cache").toString())), cfg)
 
             val run =
                 runKirc(
+                    "--config-file",
+                    cfg.toString(),
                     "artifact",
                     "pull",
                     "--insecure",
-                    "--cache-dir",
-                    "${dir.resolve("cache")}",
                     "${registry.authority}/charts/podinfo:6.7.1",
                     "$out",
                 )

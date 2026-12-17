@@ -8,14 +8,27 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.validate
+import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
+import de.cmdjulian.kirc.cli.service.defaultConfigFile
 import java.nio.file.Path
 
 internal val DEFAULT_PARALLELISM: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
 internal val STDIN_STDOUT_PATH: Path = Path.of("-")
 
-internal data class GlobalCliConfig(var quiet: Boolean = false, var noInput: Boolean = false, var json: Boolean = false)
+internal data class GlobalCliConfig(
+    var quiet: Boolean = false,
+    var noInput: Boolean = false,
+    var json: Boolean = false,
+    var configFile: Path? = null,
+)
 
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
+
+/** Loads the user's [KircConfig] from `--config-file` or the default path (never creating it). */
+internal fun CoreSuspendingCliktCommand.loadConfig(): KircConfig =
+    usageErrors { KircConfigStore.load(globalConfig().configFile ?: defaultConfigFile()) }
 
 /**
  * Registers `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`,
@@ -35,6 +48,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val noInput: Boolean by option("--no-input", help = "Never prompt for interactive input").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON (including errors)").flag()
+    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
 
     init {
         context {
@@ -48,7 +62,6 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         }
         // sorted by name, so `kirc --help` lists the commands alphabetically however they are added here
         val commands = listOf(
-            CacheCommand(),
             CopyCommand(),
             DeleteCommand(),
             DiffCommand(),
@@ -65,6 +78,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             SyncCommand(),
             SkillCommand(),
             ScanCommand(),
+            SystemCommand(),
             VerifyCommand(),
             UpdateCommand(),
             VersionCommand(),
@@ -90,6 +104,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         globalConfig.quiet = quiet
         globalConfig.noInput = noInput
         globalConfig.json = json
+        if (configFile != null) globalConfig.configFile = configFile
         currentContext.findOrSetObject { globalConfig }
     }
 }

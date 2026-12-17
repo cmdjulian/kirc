@@ -36,8 +36,9 @@ internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
     """.trimMargin()
 
     override suspend fun run() {
+        val config = loadConfig()
         val isJson = json || globalConfig().json
-        val request = DeleteRequest(targetRaw, registryAccess(auth, tls), dryRun, allTags)
+        val request = DeleteRequest(targetRaw, registryAccess(auth, tls, config), dryRun, allTags)
         val receipt = progressView(silent = isJson, report = dryRun).track { usageErrors { deleteImage(request, progress = it) } }
         when {
             isJson -> println(CliJson.encodeToString(DeleteOutput.serializer(), receipt))

@@ -23,9 +23,6 @@ import kotlin.io.path.name
 /** The default limit of the blob cache: 10 GiB. */
 internal const val DEFAULT_CACHE_MAX_BYTES: Long = 10L shl 30
 
-/** The environment variable that limits the blob cache, e.g. `500M` or `20G`; `0` stops adding blobs. */
-internal const val CACHE_MAX_ENV: String = "KIRC_CACHE_MAX"
-
 /** How long a temporary file of an unfinished write is kept before a prune removes it (its process died). */
 private const val STALE_TEMP_MILLIS: Long = 60 * 60 * 1000L
 private const val TEMP_SUFFIX = ".tmp"
@@ -313,24 +310,6 @@ internal class DiskBlobCache(
             userHome: String? = System.getProperty("user.home"),
             osName: String = System.getProperty("os.name").orEmpty(),
         ): Path? = userCacheDir(env, userHome, osName)?.resolve("blobs")
-
-        /**
-         * The cache at [root] (default: [defaultRoot]) with the limit of [CACHE_MAX_ENV] (default 10 GiB); `null` when
-         * there is no home directory to put it in.
-         *
-         * @throws InvalidRequestException if [CACHE_MAX_ENV] is no size
-         */
-        fun fromEnvironment(
-            root: Path? = null,
-            env: Map<String, String> = System.getenv(),
-            userHome: String? = System.getProperty("user.home"),
-        ): DiskBlobCache? {
-            val dir = root ?: defaultRoot(env, userHome) ?: return null
-            val max = env[CACHE_MAX_ENV]?.takeIf { it.isNotBlank() }?.let { raw ->
-                parseCacheSize(raw) ?: throw InvalidRequestException("$CACHE_MAX_ENV=$raw is no size, use e.g. 500M, 20G or 0")
-            } ?: DEFAULT_CACHE_MAX_BYTES
-            return DiskBlobCache(dir, max)
-        }
     }
 }
 

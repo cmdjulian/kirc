@@ -32,15 +32,6 @@ import java.net.URI
 import java.net.URISyntaxException
 import java.nio.file.Path
 
-/** The environment variable that points the OSV client at another OSV API (a mirror, or a fake in tests). */
-internal const val OSV_URL_ENV = "KIRC_OSV_URL"
-
-/** The environment variable that points the NVD client at another NVD CVE API endpoint (a mirror, or a fake in tests). */
-internal const val NVD_URL_ENV = "KIRC_NVD_URL"
-
-/** The environment variable with an NVD API key, which raises NVD's rate limit. */
-internal const val NVD_API_KEY_ENV = "NVD_API_KEY"
-
 /** The vulnerability databases `scan` asks (`--source`). */
 internal enum class ScanSources(val id: String, val osv: Boolean, val nvd: Boolean) {
     /** OSV for the packages it has an ecosystem for, NVD for the packages with a CPE OSV does not cover (Java runtimes). */

@@ -222,19 +222,17 @@ class CopyCacheTest {
     }
 
     @Test
-    fun `the copy and sync commands take --no-cache and --cache, not both`() {
+    fun `the copy command takes --no-cache and reads cache dir from config`() {
         MiniRegistry().use { registry ->
             val image = registry.app()
             val cacheDir = dir.resolve("cli-cache").toString()
-            runKirc("copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}").status shouldBe 0
+            val cfg = dir.resolve("config.json")
+            KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cacheDir)), cfg)
+            runKirc("--config-file", cfg.toString(), "copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}")
+                .status shouldBe 0
             Files.exists(dir.resolve("cli-cache")) shouldBe false
-            runKirc("copy", "-q", "--src-insecure", "--cache-dir", cacheDir, image, "oci:${dir.resolve("b")}").status shouldBe 0
+            runKirc("--config-file", cfg.toString(), "copy", "-q", "--src-insecure", image, "oci:${dir.resolve("b")}").status shouldBe 0
             DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 2
-
-            val both = runKirc("copy", "--cache", "--no-cache", image, "oci:${dir.resolve("c")}")
-            both.status shouldBe 2
-            both.stderr shouldContain "--cache and --no-cache exclude each other"
-            runKirc("sync", "--cache", "--no-cache", "${registry.authority}/app", "oci:${dir.resolve("d")}").status shouldBe 2
         }
     }
 }

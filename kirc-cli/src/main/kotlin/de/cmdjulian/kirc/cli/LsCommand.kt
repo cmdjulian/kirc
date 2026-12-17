@@ -36,11 +36,6 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
         "--attached-tags",
         help = "Also list the sha256-<digest>[.sig|.att|.sbom] tags cosign and the referrers fallback attach to images",
     ).flag()
-    private val parallelism: Int by option(
-        "-j",
-        "--parallelism",
-        help = "Maximum concurrent tag metadata fetches",
-    ).int().default(DEFAULT_PARALLELISM)
     private val tagRegex: String? by option("--tag-regex", help = "Only list tags matching this regular expression")
     private val digest: String? by option(
         "--digest",
@@ -67,16 +62,17 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     """.trimMargin()
 
     override suspend fun run() {
+        val config = loadConfig()
         val effectiveJson = json || globalConfig().json
         if (effectiveJson && plain) throw UsageError("--json and --plain exclude each other")
         val request = LsRequest(
             target = targetRaw,
-            access = registryAccess(auth, tls, cache),
+            access = registryAccess(auth, tls, cache, config),
             details = !effectiveJson && !plain,
             wide = wide,
             limit = limit,
             all = all,
-            parallelism = parallelism,
+            parallelism = config.effectiveParallelism(),
             tagRegex = tagRegex,
             digest = digest,
             digestChecks = if (all) 0 else DEFAULT_DIGEST_CHECKS,

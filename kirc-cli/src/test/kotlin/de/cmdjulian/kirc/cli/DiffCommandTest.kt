@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.model.MediaTypes
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
@@ -166,7 +168,6 @@ class DiffCommandTest {
         kirc("diff", "--limit", "-1", imageA, imageB).first shouldBe 2
         kirc("diff", "--sort", "date", imageA, imageB).first shouldBe 2
         kirc("diff", "--plain", imageA, imageB).first shouldBe 2
-        kirc("diff", "--parallelism", "0", imageA, imageB).first shouldBe 2
     }
 
     @Test
@@ -182,9 +183,11 @@ class DiffCommandTest {
 
     @Test
     fun `the entry limit fails the diff`(): Unit = runBlocking {
-        kirc("diff", "-t", "files", "--max-entries", "3", imageA, imageB).first shouldBe 1
-        val error = shouldThrow<CliExecutionError> { DiffCommand().parse(listOf("-t", "files", "--max-entries", "3", imageA, imageB)) }
-        error.message shouldContain "--max-entries"
+        val cfg = dir.resolve("diff-limit.json")
+        KircConfigStore.save(KircConfig(dive = KircConfig.DiveSettings(maxEntries = 3)), cfg)
+        val run = runKirc("--config-file", cfg.toString(), "diff", "-t", "files", imageA, imageB)
+        run.status shouldBe 1
+        run.stderr shouldContain "--max-entries"
     }
 
     @Test

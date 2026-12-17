@@ -7,10 +7,8 @@ import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.MaterialRoles
-import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
-import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
-import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
 import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.cli.service.PackagesRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceRequest
@@ -77,9 +75,9 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
  * NVD answers are cached (the user cache directory); tests replace them. `NVD_API_KEY` raises NVD's rate limit.
  */
 internal class SupplyChainTools(
-    private val osvUrl: () -> String? = { System.getenv(OSV_URL_ENV) },
-    private val nvdUrl: () -> String? = { System.getenv(NVD_URL_ENV) },
-    private val nvdCacheDir: () -> Path? = { NvdCache.defaultDir() },
+    private val osvUrl: () -> String? = { KircConfigStore.load().scan?.osvUrl },
+    private val nvdUrl: () -> String? = { KircConfigStore.load().scan?.nvdUrl },
+    private val nvdCacheDir: () -> Path? = { KircConfigStore.load().scan?.nvdCacheDir?.let(Path::of) ?: NvdCache.defaultDir() },
 ) {
     /** The tools, in the order `tools/list` shows them. */
     fun tools(): List<KircTool> =
@@ -348,7 +346,7 @@ internal class SupplyChainTools(
             osvUrl = osvUrl(),
             sources = args.choice("source", ScanSources.entries.associateBy { it.id }) ?: ScanSources.ALL,
             nvdUrl = nvdUrl(),
-            nvdApiKey = System.getenv(NVD_API_KEY_ENV),
+            nvdApiKey = KircConfigStore.load().scan?.nvdApiKey,
             nvdCacheDir = nvdCacheDir(),
         )
         val limit = allIfZero(args.int("limit") ?: DEFAULT_SCAN_FINDINGS)

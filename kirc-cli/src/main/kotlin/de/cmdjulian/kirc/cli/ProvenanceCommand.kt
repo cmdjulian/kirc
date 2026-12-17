@@ -36,9 +36,14 @@ internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
-        val _ = platform.selectedPlatform()
+        val config = loadConfig()
         val request =
-            ProvenanceRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), checkBase = !noCheckBase)
+            ProvenanceRequest(
+                image,
+                platform.resolvedPlatform(config),
+                registryAccess(auth, tls, cache, config),
+                checkBase = !noCheckBase,
+            )
         val json = jsonOutput || globalConfig().json
         if (json && plain) throw UsageError("--json and --plain exclude each other")
         val summary = progressView(silent = json || plain).track { usageErrors { imageProvenance(request, it) } }

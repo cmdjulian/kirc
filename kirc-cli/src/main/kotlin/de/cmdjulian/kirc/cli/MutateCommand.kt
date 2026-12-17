@@ -75,11 +75,12 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
     override fun help(context: Context): String = "Change an image: config, labels, layers, attestations or platforms."
 
     override suspend fun run() {
+        val config = loadConfig()
         val isJson = json || globalConfig().json
         val request = MutateRequest(
             image = imageRaw,
             tag = tag,
-            platform = platform.selectedPlatform()?.let { platform.platforms.single() },
+            platform = platform.resolvedPlatform(config),
             labels = labels,
             env = envs,
             annotations = annotations,
@@ -92,12 +93,12 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             removeAnnotations = removeAnnotations,
             stripAttestations = stripAttestations,
             removePlatforms = removePlatforms,
-            auth = auth.settings(),
-            srcAuth = srcAuth.settings(),
-            destAuth = destAuth.settings(),
+            auth = auth.settings(config),
+            srcAuth = srcAuth.settings(config),
+            destAuth = destAuth.settings(config),
             insecure = tls.insecure,
             dryRun = dryRun,
-            cache = cache.cache(),
+            cache = cache.cache(config),
         )
         val result = progressView(silent = isJson).track { usageErrors { MutateOperation(layerPreparer).mutate(request, it) } }
         when {

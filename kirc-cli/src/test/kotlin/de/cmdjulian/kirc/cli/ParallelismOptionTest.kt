@@ -1,8 +1,9 @@
 package de.cmdjulian.kirc.cli
 
-import com.github.ajalt.clikt.command.parse
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
@@ -67,7 +68,9 @@ class ParallelismOptionTest {
         server.start()
         try {
             val authority = "127.0.0.1:${server.address.port}"
-            val _ = runCatching { CopyCommand().parse(listOf("-q", "-j", "7", "oci:$layout", "$authority/app:latest")) }
+            val cfg = dir.resolve("config.json")
+            KircConfigStore.save(KircConfig(parallelism = 7), cfg)
+            runKirc("--config-file", cfg.toString(), "copy", "-q", "oci:$layout", "$authority/app:latest")
 
             maxInFlight.get() shouldBe blobs.size
             manifests.keys shouldBe setOf("/v2/app/manifests/latest")

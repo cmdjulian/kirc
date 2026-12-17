@@ -1,6 +1,8 @@
 package de.cmdjulian.kirc.cli
 
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
@@ -56,16 +58,20 @@ class ScanCommandTest {
     private fun scan(osv: FakeOsv, vararg args: String): CommandRun = scanWith(osv, null, *args)
 
     /** `kirc scan` against [osv] and [nvd] (an unreachable NVD without one), with an NVD cache of its own. */
-    private fun scanWith(osv: FakeOsv, nvd: FakeNvd?, vararg args: String): CommandRun = runKirc(
-        "scan",
-        "--osv-url",
-        osv.baseUrl.toString(),
-        "--nvd-url",
-        nvd?.baseUrl?.toString() ?: UNREACHABLE_NVD,
-        "--nvd-cache-dir",
-        dir.resolve("nvd-cache").toString(),
-        *args,
-    )
+    private fun scanWith(osv: FakeOsv, nvd: FakeNvd?, vararg args: String): CommandRun {
+        val cfg = dir.resolve("scan-config.json")
+        KircConfigStore.save(
+            KircConfig(
+                scan = KircConfig.ScanSettings(
+                    osvUrl = osv.baseUrl.toString(),
+                    nvdUrl = nvd?.baseUrl?.toString() ?: UNREACHABLE_NVD,
+                    nvdCacheDir = dir.resolve("nvd-cache").toString(),
+                ),
+            ),
+            cfg,
+        )
+        return runKirc("--config-file", cfg.toString(), "scan", *args)
+    }
 
     @Test
     fun `lists the known vulnerabilities of the generated SBOM's packages, most severe first`() {
@@ -216,7 +222,9 @@ class ScanCommandTest {
 
     @Test
     fun `an unreachable OSV is an I-O error`() {
-        val run = runKirc("scan", "--source", "osv", "--osv-url", "http://127.0.0.1:1", image)
+        val cfg = dir.resolve("unreachable-osv.json")
+        KircConfigStore.save(KircConfig(scan = KircConfig.ScanSettings(osvUrl = "http://127.0.0.1:1")), cfg)
+        val run = runKirc("--config-file", cfg.toString(), "scan", "--source", "osv", image)
 
         run.status shouldBe 1
         run.stderr shouldContain "OSV request POST /v1/querybatch failed"
@@ -355,13 +363,12 @@ class ScanCommandTest {
     }
 
     @Test
-    fun `scan help documents --fail-on and hides the OSV URL`() {
+    fun `scan help documents --fail-on and --source`() {
         val help = runKirc("scan", "--help").out
         help shouldContain "--fail-on"
         help shouldNotContain "--osv-url"
         help shouldNotContain "--nvd-url"
         help shouldContain "--source"
-        help shouldContain "NVD_API_KEY"
     }
 }
 
