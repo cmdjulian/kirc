@@ -359,6 +359,7 @@ public final class de/cmdjulian/kirc/client/RegistryClient : java/lang/AutoClose
 	public static final fun create ()Lde/cmdjulian/kirc/client/RegistryClient;
 	public final fun deleteBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)V
 	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)V
+	public final fun deleteTag (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Tag;)V
 	public final fun getMaxParallelTransfers ()I
 	public final fun headBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lde/cmdjulian/kirc/model/Descriptor;
 	public final fun headManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lde/cmdjulian/kirc/model/Descriptor;

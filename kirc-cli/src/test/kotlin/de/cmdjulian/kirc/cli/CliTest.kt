@@ -163,7 +163,7 @@ class CliTest {
             shouldThrow<InvalidRequestException> { parseImageLocation(name, isDestination = true) }.message shouldContain
                 "xz is not supported"
         }
-        shouldThrow<InvalidRequestException> { parseImageLocation("missing.tar.xz") }.message shouldContain
+        shouldThrow<OperationFailedException> { parseImageLocation("missing.tar.xz") }.message shouldContain
             "local archive or path not found"
         val existing = Files.write(dir.resolve("image.txz"), XZ_MAGIC)
         parseImageLocation(existing.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe existing
@@ -189,7 +189,7 @@ class CliTest {
             parseImageLocation("archieve:backend.tar")
         }.message shouldContain "archive:"
 
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation("missing-image-5.0.4.tar")
         }.message shouldContain "local archive or path not found"
     }
@@ -206,10 +206,10 @@ class CliTest {
         parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
         parseImageLocation("C:\\out\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
 
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation("C:\\missing\\alpine.tar")
         }.message shouldContain "local archive or path not found"
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation(".\\missing-layout")
         }.message shouldContain "local archive or path not found"
 

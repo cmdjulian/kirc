@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
+import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.cli.service.INTERRUPTED_STATUS
 import de.cmdjulian.kirc.cli.service.OperationFailure
@@ -64,6 +65,8 @@ internal fun reportInterrupted(args: Array<String>, errOut: PrintStream) {
 
 private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, e: CliktError): Int {
     val code = if (e is UsageError) 2 else e.statusCode
+    // a usage error a command raises while it runs knows no command: show the usage of the one that ran, not kirc's
+    if (e is UsageError && e.context == null) e.context = invokedContext(cli)
     if ((e is UsageError || e.printError) && jsonMode) {
         val (type, rawMsg) = when (e) {
             is CliExecutionError -> "execution_error" to e.message.orEmpty().removePrefix("kirc: ")
@@ -76,6 +79,15 @@ private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolea
     }
     cli.echoFormattedHelp(e)
     return code
+}
+
+/** The context of the innermost subcommand [cli] ran (`kirc artifact cat`), `null` before parsing got that far. */
+private fun invokedContext(cli: KircCli): Context? {
+    var context = runCatching { cli.currentContext }.getOrNull() ?: return null
+    while (true) {
+        val sub = context.invokedSubcommand ?: return context
+        context = runCatching { sub.currentContext }.getOrNull() ?: return context
+    }
 }
 
 /** Reports [failure] as the `--json` error receipt or, without `--json`, as `kirc: <message>` (and its hint). */

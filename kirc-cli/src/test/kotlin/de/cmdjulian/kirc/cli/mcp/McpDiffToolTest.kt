@@ -163,6 +163,18 @@ class McpDiffToolTest {
         appFiles.str("path") shouldBe "/app"
         appFiles.containsKey("modified").shouldBeFalse()
         obj(appFiles["removed"]).str("count") shouldBe "1"
+        appFiles.containsKey("note").shouldBeFalse()
+
+        // a path in neither image says so instead of reporting no changes
+        val nowhere = client.callTool(
+            "diff",
+            args {
+                put("types", "files")
+                put("path", "/nowhere")
+            },
+        )
+        obj(nowhere.structured["files"]).str("note") shouldBe "/nowhere exists in neither image"
+        nowhere.text shouldContain "/nowhere exists in neither image"
 
         // depth 1: each top-level directory stands for the changes below it
         val shallow = client.callTool(
@@ -208,6 +220,8 @@ class McpDiffToolTest {
         pathOnly.structured.str("error") shouldBe "usage_error"
 
         client.callTool("diff", args { put("types", "tags") }).structured.str("error") shouldBe "usage_error"
-        client.callTool("diff", args { put("limit", 0) }).isError.shouldBeTrue()
+        // a limit of 0 lists every change, a negative one is refused
+        client.callTool("diff", args { put("limit", 0) }).isError.shouldBeFalse()
+        client.callTool("diff", args { put("limit", -1) }).isError.shouldBeTrue()
     }
 }

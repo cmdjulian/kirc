@@ -105,8 +105,15 @@ class ImageLayersTest {
     }
 
     @Test
-    fun `dir layouts are refused and artifacts are no container images`(): Unit = runBlocking {
-        shouldThrow<InvalidRequestException> { openImage("dir:${dir.resolve("d")}", null, RegistryAccess()) }
+    fun `dir layouts are read like an OCI layout and artifacts are no container images`(): Unit = runBlocking {
+        val layout = writeAlpineLayout(dir.resolve("for-dir"))
+        val copy = runKirc("copy", "oci:$layout", "dir:${dir.resolve("d")}")
+        copy.status shouldBe 0
+        openImage("dir:${dir.resolve("d")}", null, RegistryAccess()).use { image ->
+            image.layers.size shouldBe image.manifest.layers.size
+            image.layers.first().open().use { it.readAllBytes().isNotEmpty() shouldBe true }
+        }
+        shouldThrow<IOException> { openImage("dir:${dir.resolve("missing")}", null, RegistryAccess()) }
 
         MiniRegistry().use { registry ->
             val config = "{}".encodeToByteArray()

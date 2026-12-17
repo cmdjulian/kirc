@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.RequestBody
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -111,6 +112,10 @@ public class SuspendingRegistryClient internal constructor(
 
     /** See [RegistryClient.deleteManifest]. */
     public suspend fun deleteManifest(reference: ImageReference): Unit = threads.onVirtualThread { blocking.deleteManifest(reference) }
+
+    /** See [RegistryClient.deleteTag]. */
+    public suspend fun deleteTag(repository: RepositoryRef, tag: Tag): Unit =
+        threads.onVirtualThread { blocking.deleteTag(repository, tag) }
 
     /** See [RegistryClient.headBlob]. */
     public suspend fun headBlob(repository: RepositoryRef, digest: Digest): Descriptor? =

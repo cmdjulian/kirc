@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.cli.DirImageSource
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.buildInspectOutput
 import de.cmdjulian.kirc.cli.resolveImage
@@ -43,7 +44,15 @@ internal suspend fun inspectLocal(target: ImageLocation, request: InspectRequest
             }
         }
 
-        else -> throw InvalidRequestException("inspect supports registry images, archives, oci: layouts and docker-daemon: images")
+        is ImageLocation.DirLoc -> inspectSource(target.path.toString(), DirImageSource(target.path), null, request, selected) {
+                layer,
+                offset,
+                length,
+            ->
+            readFileRange(target.path.resolve(layer.digest.hex), offset, length)
+        }
+
+        else -> throw InvalidRequestException("inspect supports registry images, archives, oci: and dir: layouts and docker-daemon: images")
     }
 }
 

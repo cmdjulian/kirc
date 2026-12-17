@@ -53,4 +53,17 @@ class CliHelpTest {
         code shouldBe 0
         return out.toString(StandardCharsets.UTF_8) + err.toString(StandardCharsets.UTF_8)
     }
+
+    @Test
+    fun `a usage error a command raises while it runs shows that command's usage, a failure none`() {
+        val badReference = runKirc("inspect", "localhost:1/app:bad!tag")
+        badReference.status shouldBe 2
+        badReference.stderr shouldContain "Usage: kirc inspect"
+        badReference.stderr shouldNotContain "Usage: kirc [<options>]"
+
+        val missing = runKirc("inspect", "/nonexistent/archive.tar")
+        missing.status shouldBe 1
+        missing.stderr shouldNotContain "Usage:"
+        missing.stderr shouldContain "docker://"
+    }
 }

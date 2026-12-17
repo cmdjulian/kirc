@@ -57,6 +57,23 @@ internal fun <T> artifactRegistry(block: (MiniRegistry, Descriptor) -> T): T = M
         MediaTypes.OCI_MANIFEST,
         ImageManifest(MediaTypes.OCI_MANIFEST, chartConfig, listOf(chart)).encode(),
     )
+    // a real chart: a tgz with the files of a chart and one of its dependencies
+    val realConfig = registry.putBlob("charts", HELM_CONFIG, """{"name":"demo","version":"2.0.0"}""".encodeToByteArray())
+    val tgz = gzip(
+        tarOf(
+            file("demo/Chart.yaml", "name: demo\n"),
+            file("demo/values.yaml", "replicas: 1\n"),
+            file("demo/charts/sub/values.yaml", "sub: true\n"),
+            file("demo/templates/deployment.yaml", "kind: Deployment\n"),
+        ),
+    )
+    val realChart = registry.putBlob("charts", HELM_CHART, tgz, mapOf(TITLE_ANNOTATION to "demo-2.0.0.tgz"))
+    registry.putManifest(
+        "charts",
+        "2.0.0",
+        MediaTypes.OCI_MANIFEST,
+        ImageManifest(MediaTypes.OCI_MANIFEST, realConfig, listOf(realChart)).encode(),
+    )
     val files = listOf("a.txt" to "first\n", "b.txt" to "second\n").map { (title, text) ->
         registry.putBlob("files", "text/plain", text.encodeToByteArray(), mapOf(TITLE_ANNOTATION to title))
     }

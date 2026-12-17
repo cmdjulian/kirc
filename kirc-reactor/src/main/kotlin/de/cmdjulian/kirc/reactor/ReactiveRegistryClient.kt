@@ -17,6 +17,7 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.RequestBody
 import reactor.core.Disposables
 import reactor.core.publisher.Flux
@@ -111,6 +112,9 @@ public class ReactiveRegistryClient internal constructor(
 
     /** See [RegistryClient.deleteManifest]. */
     public fun deleteManifest(reference: ImageReference): Mono<Void> = threads.void { blocking.deleteManifest(reference) }
+
+    /** See [RegistryClient.deleteTag]. */
+    public fun deleteTag(repository: RepositoryRef, tag: Tag): Mono<Void> = threads.void { blocking.deleteTag(repository, tag) }
 
     /** See [RegistryClient.headBlob]; empty if the blob does not exist. */
     public fun headBlob(repository: RepositoryRef, digest: Digest): Mono<Descriptor> =

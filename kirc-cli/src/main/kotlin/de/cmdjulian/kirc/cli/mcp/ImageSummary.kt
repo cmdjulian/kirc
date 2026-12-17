@@ -52,6 +52,8 @@ internal data class ImageSummary(
     val history: List<HistoryStep>? = null,
     val tagCount: Int? = null,
     val tags: List<String>? = null,
+    /** The sha256-* signature, attestation and referrer tags left out of [tags] and [tagCount]. */
+    val hiddenTagCount: Int? = null,
 )
 
 /** A layer: its position (1 = base), digest, compressed and (with uncompressedSize, estimated) uncompressed size. */
@@ -113,6 +115,7 @@ internal fun imageSummary(view: InspectViewData, withHistory: Boolean, withTags:
         history = history.takeIf { withHistory },
         tagCount = view.repoTags.size.takeIf { withTags },
         tags = view.repoTags.take(MAX_TAGS).takeIf { withTags },
+        hiddenTagCount = view.hiddenTagCount.takeIf { withTags && it > 0 },
     )
 }
 

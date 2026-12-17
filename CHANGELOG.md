@@ -161,6 +161,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `kirc ls --tag-regex` and `--digest` narrow the tags of a repository, e.g. `kirc ls nginx --digest <digest of latest>`
   names the version tags of `latest`
 
+- `RegistryClient.deleteTag(repository, tag)` (and on the coroutines and Reactor clients) deletes only a tag
+  (`DELETE /v2/<name>/manifests/<tag>`, OCI distribution 1.1): the manifest and its other tags stay. A registry that
+  deletes by digest only answers with `UnexpectedStatusException` (400, 405 or `UNSUPPORTED`)
+- `kirc delete --all-tags` (MCP `allTags`): on a registry that deletes manifests by digest only, deleting a tag deletes
+  the manifest and every tag pointing to it, so kirc refuses that unless asked and names the other tags
+- `kirc artifact cat` reads a file inside a tar layer such as a Helm chart, by its path (`podinfo/values.yaml`) or a
+  unique end of it (`values.yaml`); a wrong name lists the layers and the files inside. `artifact show` lists the
+  files inside a small archive layer. MCP `artifact_cat` returns the list of files of a tar layer asked for as a whole
+  (`raw` for its bytes) and a binary file's size and digest only, unless `maxBytes` asks for its content
+- `kirc ls --attached-tags` lists the `sha256-<hex>.sig`/`.att`/`.sbom` and referrers fallback tags tools attach to
+  images; they are hidden by default (and `inspect` counts them instead of showing them). MCP `list` takes
+  `attachedTags` and `maxChecks` and reports `hiddenTags`, `checkedTags`, `candidateTags` and `complete`
+- `kirc ls --digest` checks the newest 250 tags (`--all` checks every tag) and says when it stopped early; a tag
+  deleted meanwhile is skipped, a rate limit ends the search with the error
+- `kirc mutate` records its changes in the config history (`kirc mutate --label a --env X`, one entry per appended
+  layer) when the history pairs with the layers, so `inspect -t history` and `dive` show them
+- `dir:` images work with `inspect`, `analyze`, `scan`, `diff`, `artifact list` and the other read commands
+- MCP: every tool reports progress (`notifications/progress`) when the client sends a progress token, a step's
+  advance (`3/176`) at most once a second; a `limit` of 0 means all for `list`, `scan`, `artifact_sbom` and `diff`; the
+  `diff` tool says when its `path` exists in neither image
 ### Changed
 
 - CLI reports use the whole terminal width (or `COLUMNS` in a pipe) instead of at most 120 columns, so wide tables
@@ -246,6 +266,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Network failures name the cause (`unknown host registry.example`, `cannot connect to host:443: Connection refused`)
   instead of a bare `ConnectException`
 
+- `kirc scan` rates the OSV records that carry no severity (the Go vulnerability database's `GO-*` records) by their
+  GitHub, CVE or Bitnami aliases (`severityFrom` names the one); a severity filter that hides findings of unknown
+  severity says how many (`hiddenUnknown`) instead of reporting no vulnerabilities, and `--fail-on` counts them: an
+  unknown severity may reach any threshold
+- `kirc scan --cve --json` returns the shape of the MCP `scan` tool's CVE result (`packages` with their source,
+  `unchecked`, `source`); `analyze packages --json` and `artifact sbom --json` name their `source` as an object
+  (`kind`, `description`, replacing `sbomSource`), `packageCount` is the total of the SBOM and a search adds `query` and
+  `matchCount`
+- `kirc delete` prints what it deleted, and its dry run resolves the target and names the tags a delete takes along;
+  the `--json` receipt adds `digest`, `method` (`tag` or `digest`), `deletedTags` and `otherTags`
+- `kirc tag --dry-run` and `kirc mutate --dry-run` resolve the source (a missing image fails like the real run); the
+  receipts name its digest (`digest`, `sourceDigest`)
+- `kirc mutate` without any change is a usage error that points to `kirc tag` and `kirc copy`; a change that leaves
+  the image as it was (a label set to its value, an env var removed that it lacks) pushes nothing and reports
+  `unchanged`
+- `kirc mutate --entrypoint` and `--cmd` take a JSON array (`'["sh", "-c", "echo a,b"]'`) besides comma separated words
+- `kirc artifact cat` with a file that does not exist or an ambiguous choice exits 1 with the files to pick from
+- A local archive or path that does not exist exits 1 (not a usage error) with a hint to use `docker://` for a
+  registry reference
+- A registry rate limit (HTTP 429) is the error `rate_limited` with a hint (log in to Docker Hub, or retry later and how
+  long the registry asks to wait); an archive of several images hints at `archive:<path>:<name>`
+- MCP: unknown arguments are a `usage_error` naming the arguments the tool takes; error messages and hints name the
+  tools and their arguments (`artifact_show`, `tagRegex`) instead of CLI commands and options
+- `kirc cache prune` keeps the newest blobs that fit the limit: a large blob used last is removed alone instead of
+  evicting the cache down to a few KiB
 ### Fixed
 
 - `kirc verify` (and the MCP `verify` tool) verifies the Sigstore bundles that log a DSSE envelope in Rekor v2 as a
@@ -310,6 +355,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   unchanged
 - `kirc mutate` and `kirc index create` use `--dest-authfile` for the destination even with `--authfile`, and
   `--src-authfile` for a source on the destination registry
+- A usage error a command raises while it runs (an invalid reference, a bad `KIRC_CACHE_MAX`) shows that command's
+  usage line, not kirc's
+- `kirc ls` shows a tag whose metadata cannot be read with the error in its row; cosign's zero creation time is shown
+  as no time
+- `kirc artifact pull` creates files with the permissions of the umask, not 0600
+- "1 packages" and "1 vulnerabilities" read "1 package" and "1 vulnerability" in the scan and MCP summaries
 
 ## [2.0.0-RC7]
 

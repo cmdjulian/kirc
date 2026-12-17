@@ -160,7 +160,8 @@ class InspectRejectionTest {
                 )
                 result.isError.shouldBeTrue()
                 result.text shouldContain "not an image: this is an attestation (sbom, provenance)"
-                result.text shouldContain "kirc artifact sbom"
+                result.text shouldContain "artifact_sbom ${registry.authority}"
+                result.text shouldNotContain "kirc artifact"
             }
         }
     }

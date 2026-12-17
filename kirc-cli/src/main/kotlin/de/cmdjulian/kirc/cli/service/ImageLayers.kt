@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.archive.ImageArchive
+import de.cmdjulian.kirc.cli.DirImageSource
 import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.decompressLayerStream
 import de.cmdjulian.kirc.cli.deleteRecursively
@@ -137,9 +138,7 @@ internal suspend fun openContent(image: String, access: RegistryAccess): ImageCo
 
         is ImageLocation.DockerDaemonLoc -> runInterruptibly { daemonContent(location) }
 
-        is ImageLocation.DirLoc -> throw InvalidRequestException(
-            "dir: layouts are not supported here; use a registry reference, oci:<dir>, an archive or docker-daemon:<name>",
-        )
+        is ImageLocation.DirLoc -> DirContent(location)
     }
 }
 
@@ -183,6 +182,20 @@ private class OciLayoutContent(location: ImageLocation.OciDir) : ImageContent {
     override fun openBlob(descriptor: Descriptor): InputStream {
         val file = blobs.resolve(descriptor.digest.algorithm.value).resolve(descriptor.digest.hex)
         if (!Files.isRegularFile(file)) throw IOException("blob ${descriptor.digest} is missing from the OCI layout")
+        return Files.newInputStream(file)
+    }
+
+    override fun close() = Unit
+}
+
+/** A `dir:` image (skopeo's dir transport): the blob files are named by their hex digest next to `manifest.json`. */
+private class DirContent(location: ImageLocation.DirLoc) : ImageContent {
+    private val directory: Path = location.path
+    override val source: ImageSource = DirImageSource(directory)
+
+    override fun openBlob(descriptor: Descriptor): InputStream {
+        val file = directory.resolve(descriptor.digest.hex)
+        if (!Files.isRegularFile(file)) throw IOException("blob ${descriptor.digest} is missing from the dir: image $directory")
         return Files.newInputStream(file)
     }
 

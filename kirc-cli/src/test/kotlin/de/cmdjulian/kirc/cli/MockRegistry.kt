@@ -30,6 +30,10 @@ internal class MockRegistry : AutoCloseable {
     private val blobs = ConcurrentHashMap<String, ByteArray>()
     private val uploads = ConcurrentHashMap<String, ByteArrayOutputStream>()
 
+    /** The status a tag delete gets instead of deleting the tag (a registry that deletes by digest only), `null` to delete it. */
+    @Volatile
+    var tagDeleteStatus: Int? = null
+
     /** JSON answers by request path, served before the seeded content (status to body). */
     val rawJson = ConcurrentHashMap<String, Pair<Int, String>>()
 
@@ -208,6 +212,8 @@ internal class MockRegistry : AutoCloseable {
             }
 
             "DELETE" -> {
+                val refused = tagDeleteStatus?.takeIf { !ref.startsWith("sha256:") }
+                if (refused != null) return ex.sendResponseHeaders(refused, -1)
                 val removed = manifests.remove("$repo/$ref")
                 if (removed == null) {
                     ex.sendResponseHeaders(404, -1)

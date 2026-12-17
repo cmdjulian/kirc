@@ -27,6 +27,7 @@ import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
+import de.cmdjulian.kirc.model.Tag
 import de.cmdjulian.kirc.transport.Headers
 import de.cmdjulian.kirc.transport.HttpExecutor
 import de.cmdjulian.kirc.transport.HttpRequest
@@ -300,6 +301,19 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
         val digest = reference.digest ?: headManifest(reference)?.digest
             ?: throw NotFoundException("manifest $reference not found", 404, emptyList())
         delete(reference.repositoryRef, "manifests/$digest", "manifests")
+    }
+
+    /**
+     * Deletes only [tag] of [repository] (`DELETE /v2/<name>/manifests/<tag>`, OCI distribution spec 1.1): the manifest
+     * and every other tag pointing to it stay. Unlike [deleteManifest] nothing is resolved first.
+     *
+     * @throws NotFoundException if the tag does not exist
+     * @throws UnexpectedStatusException with status 400 or 405, or code `UNSUPPORTED`, if the registry deletes manifests
+     *   by digest only (most registries before distribution 1.1) or has deletes disabled
+     */
+    @Throws(InterruptedException::class)
+    public fun deleteTag(repository: RepositoryRef, tag: Tag) {
+        delete(repository, "manifests/${tag.value}", "tags")
     }
 
     // ------------------------------------------------------------------------------------------------------- blobs
@@ -803,7 +817,9 @@ public class RegistryClient private constructor(builder: Builder) : AutoCloseabl
             return
         }
         val error = executor.errorOf(request, response)
-        if (error.statusCode == 405 || ErrorCode.UNSUPPORTED in error.errorCodes) {
+        // a registry that deletes manifests by digest only answers a tag delete with 400 (DIGEST_INVALID) or 405
+        val unsupportedTag = what == "tags" && error.statusCode == 400
+        if (error.statusCode == 405 || ErrorCode.UNSUPPORTED in error.errorCodes || unsupportedTag) {
             throw UnexpectedStatusException(
                 "$request: the registry does not support deleting $what or has deletes disabled (${error.statusCode})",
                 error.statusCode,

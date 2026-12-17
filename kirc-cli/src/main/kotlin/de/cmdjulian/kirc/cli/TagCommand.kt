@@ -25,7 +25,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
         val receipt = progressView(silent = isJson).track { usageErrors { tagImage(request, it) } }
         when {
             isJson -> println(CliJson.encodeToString(TagOutput.serializer(), receipt))
-            receipt.dryRun -> println("DRY-RUN: would tag ${receipt.source} as ${receipt.destination}")
+            receipt.dryRun -> println("DRY-RUN: would tag ${receipt.source} (${receipt.digest}) as ${receipt.destination}")
             else -> println("${receipt.destination}@${receipt.digest}")
         }
     }

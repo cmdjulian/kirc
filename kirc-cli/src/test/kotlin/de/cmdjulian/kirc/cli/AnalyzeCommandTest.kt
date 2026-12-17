@@ -14,6 +14,7 @@ import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -253,8 +254,11 @@ class AnalyzeCommandTest {
     fun `analyze --json reports the packages as generated and cyclonedx is a document`() {
         val json = Json.parseToJsonElement(runKirc("analyze", "packages", "--json", image, "zlib").out).jsonObject
         json.getValue("packages").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly listOf("zlib")
-        json.getValue("sbomSource").jsonPrimitive.content shouldBe "generated"
-        json.getValue("source").jsonPrimitive.content shouldContain "detected from the layers"
+        json.getValue("source").jsonObject.getValue("kind").jsonPrimitive.content shouldBe "generated"
+        json.getValue("source").jsonObject.getValue("description").jsonPrimitive.content shouldContain "detected from the layers"
+        json.getValue("query").jsonPrimitive.content shouldBe "zlib"
+        json.getValue("matchCount").jsonPrimitive.content shouldBe "1"
+        json.getValue("packageCount").jsonPrimitive.content.toInt() shouldBeGreaterThan 1
         json.getValue("platform").jsonPrimitive.content shouldBe "linux/amd64"
 
         val cdx = Json.parseToJsonElement(runKirc("analyze", "packages", "--format", "cyclonedx", image).out).jsonObject

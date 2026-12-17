@@ -132,6 +132,13 @@ expect '"dryRun": true' "$work/mutate-dry.json"
 "$kirc" inspect --config "$R3/smoke/app:mutated" > "$work/mutated-cfg.json"
 expect '"org.example":"yes"' "$work/mutated-cfg.json"
 expect '"FOO=bar"' "$work/mutated-cfg.json"
+# --cmd takes a JSON array (a comma inside an argument), the change lands in the history; a no-op is refused
+"$kirc" mutate --cmd '["sh","-c","echo a,b"]' -t "$R3/smoke/app:cmd" "$R2/smoke/app:1" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:cmd" > "$work/cmd-cfg.json"
+expect '"Cmd":\["sh","-c","echo a,b"\]' "$work/cmd-cfg.json"
+expect_code 2 "$kirc" mutate -t "$R3/smoke/app:same" "$R2/smoke/app:1"
+"$kirc" mutate --json --label org.example=yes "$R3/smoke/app:mutated" > "$work/mutate-same.json"
+expect '"unchanged": true' "$work/mutate-same.json"
 echo "sbom-data" > "$work/sbom.json"
 "$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/sbom.json" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
@@ -298,8 +305,24 @@ expect '"dryRun": false' "$work/sync.json"
 expect '"1"' "$work/synced-tags.json"
 "$kirc" delete --dry-run --json "$R3/smoke/synced:1" > "$work/delete-dry.json"
 expect '"dryRun": true' "$work/delete-dry.json"
+expect '"otherTags": \[' "$work/delete-dry.json"
+"$kirc" delete --dry-run --all-tags "$R3/smoke/synced:1" > "$work/delete-dry.txt"
+expect "DRY-RUN: would delete" "$work/delete-dry.txt"
 "$kirc" delete --json "$R3/smoke/synced:1" > "$work/delete.json"
 expect '"deleted": true' "$work/delete.json"
+# registry:3 deletes the tag alone: v2 (same digest) stays
+expect '"method": "tag"' "$work/delete.json"
+"$kirc" ls --plain "$R3/smoke/synced" > "$work/synced-after.txt"
+expect "^v2$" "$work/synced-after.txt"
+grep -q "^1$" "$work/synced-after.txt" && fail "kirc delete left the deleted tag"
+expect_code 1 "$kirc" delete "$R3/smoke/synced:1"
+# the sha256-* tags tools attach are hidden unless --attached-tags
+attached="sha256-$(printf '%064d' 0).sig"
+"$kirc" tag "$R3/smoke/synced:v2" "$attached" > /dev/null
+"$kirc" ls --plain "$R3/smoke/synced" > "$work/synced-plain.txt"
+grep -q "$attached" "$work/synced-plain.txt" && fail "kirc ls showed an attached tag"
+"$kirc" ls --plain --attached-tags "$R3/smoke/synced" > "$work/synced-attached.txt"
+expect "$attached" "$work/synced-attached.txt"
 
 step "login and logout with authfile"
 authfile=$work/auth.json
@@ -433,8 +456,8 @@ expect_code 2 "$kirc" artifact sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
 "$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-spdx.json:application/spdx+json" > /dev/null
 "$kirc" artifact sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
-expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
-expect '"source": "referrer sha256:' "$work/sbom-ref.json"
+expect '"kind": "attached-sbom"' "$work/sbom-ref.json"
+expect '"description": "referrer sha256:' "$work/sbom-ref.json"
 expect 'smoke-lib' "$work/sbom-ref.json"
 "$kirc" artifact sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
 expect "attached" "$work/sbom-ref.txt"
@@ -615,6 +638,19 @@ expect "application/spdx+json" "$work/artifact-show.txt"
 expect '"artifactType": "application/spdx+json"' "$work/artifact-show.json"
 "$kirc" artifact cat "$sc_sbom" > "$work/artifact-cat.json"
 cmp -s "$work/sc-spdx.json" "$work/artifact-cat.json" || fail "kirc artifact cat did not print the attached SBOM"
+# a file inside a chart's tgz, by its path or a unique end of it
+mkdir -p "$work/chart/demo"
+printf 'name: demo\n' > "$work/chart/demo/Chart.yaml"
+printf 'replicas: 3\n' > "$work/chart/demo/values.yaml"
+tar -czf "$work/demo-1.0.0.tgz" -C "$work/chart" demo
+"$kirc" artifact push "$R3/smoke/chart:1.0.0" "$work/demo-1.0.0.tgz:application/vnd.cncf.helm.chart.content.v1.tar+gzip" > /dev/null
+"$kirc" artifact cat "$R3/smoke/chart:1.0.0" values.yaml > "$work/chart-values.txt"
+expect "replicas: 3" "$work/chart-values.txt"
+"$kirc" artifact cat "$R3/smoke/chart:1.0.0" demo/Chart.yaml > "$work/chart-yaml.txt"
+expect "name: demo" "$work/chart-yaml.txt"
+expect_code 1 "$kirc" artifact cat "$R3/smoke/chart:1.0.0" nope.yaml
+"$kirc" artifact show "$R3/smoke/chart:1.0.0" > "$work/chart-show.txt"
+expect "demo/values.yaml" "$work/chart-show.txt"
 expect_code 1 "$kirc" artifact show "$R3/smoke/sc:1"
 "$kirc" artifact show "$R3/smoke/sc:1" 2> "$work/artifact-image.err" > /dev/null || true
 expect "hint: kirc inspect" "$work/artifact-image.err"
@@ -844,7 +880,7 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
   '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages","file=/hello.txt"]}}' \
   '{"name":"analyze_files","arguments":{"image":"'"$R3"'/smoke/sc:1","path":"/etc/**/*.conf"}}' \
-  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
+  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin","maxBytes":4096}}' \
   '{"name":"analyze_packages","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
   '{"name":"artifact_provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
@@ -852,7 +888,10 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"artifact_sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"artifact_sbom","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
-  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}')"
+  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}' \
+  '{"name":"artifact_cat","arguments":{"reference":"'"$R3"'/smoke/chart:1.0.0"}}' \
+  '{"name":"list","arguments":{"target":"'"$R3"'/smoke/app","tagregex":"x"}}' \
+  '{"name":"delete","arguments":{"target":"'"$R2"'/smoke/app:1","dryRun":true,"allTags":true}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -879,9 +918,12 @@ grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kir
 grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
 grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
 grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
-grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
+grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'analyze_packages' || fail "kirc mcp sbom without an attached SBOM gave no hint"
 grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
 grep '"id":16[,}]' "$work/mcp.jsonl" | grep -q '"kind":"registry"' || fail "kirc mcp artifact_cache did not read the registry cache"
+grep '"id":17[,}]' "$work/mcp.jsonl" | grep -q 'demo/values.yaml' || fail "kirc mcp artifact_cat did not list the files of the chart"
+grep '"id":18[,}]' "$work/mcp.jsonl" | grep -q "unknown argument 'tagregex'" || fail "kirc mcp accepted an unknown argument"
+grep '"id":19[,}]' "$work/mcp.jsonl" | grep -q '"otherTags"' || fail "kirc mcp delete dry run did not name the other tags"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"

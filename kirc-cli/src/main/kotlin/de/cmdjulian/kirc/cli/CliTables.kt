@@ -76,6 +76,8 @@ internal data class InspectViewData(
     val stopSignal: String? = null,
     val healthcheck: List<String> = emptyList(),
     val attestations: List<AttestationBlob> = emptyList(),
+    /** The sha256-* signature, attestation and referrer tags left out of [repoTags]. */
+    val hiddenTagCount: Int = 0,
 ) {
     /** The estimated uncompressed size of all layers, `null` unless every layer's size is known. */
     val uncompressedSizeBytes: Long?
@@ -105,6 +107,8 @@ internal data class TagRow(
     val labels: Map<String, String>,
     val annotations: Map<String, String>,
     val env: List<String>,
+    /** Why the tag's metadata could not be read, `null` when it was. */
+    val error: String? = null,
 )
 
 internal object CliTables {
@@ -174,8 +178,11 @@ internal object CliTables {
                 row(gray("Size"), "${green(compressed)} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)$uncompressed")
                 if (data.repoTags.isNotEmpty()) {
                     val shown = data.repoTags.take(15).joinToString(", ")
-                    val suffix = if (data.repoTags.size > 15) " ${gray("(+${data.repoTags.size - 15} more)")}" else ""
-                    row(gray("Tags"), "$shown$suffix")
+                    val more = listOfNotNull(
+                        (data.repoTags.size - 15).takeIf { it > 0 }?.let { "+$it more" },
+                        data.hiddenTagCount.takeIf { it > 0 }?.let { "$it sha256-* signature tags not shown" },
+                    ).joinToString(" · ")
+                    row(gray("Tags"), if (more.isEmpty()) shown else "$shown ${gray("($more)")}")
                 }
             }
         }
@@ -353,7 +360,7 @@ internal object CliTables {
             listOf(
                 r.tag,
                 r.digest.removePrefix("sha256:").take(12),
-                r.platforms,
+                r.error ?: r.platforms,
                 r.sizeBytes?.let { ProgressRenderer.formatBytes(it) } ?: "-",
                 r.layerCount?.toString() ?: "-",
                 displayTimestamp(r.created),
@@ -777,6 +784,7 @@ private fun TagRow.sanitizedForTerminal(): TagRow = copy(
     labels = labels.cleaned(),
     annotations = annotations.cleaned(),
     env = env.map(::clean),
+    error = error?.let(::clean),
 )
 
 private fun CatalogRow.sanitizedForTerminal(): CatalogRow = copy(

@@ -232,15 +232,24 @@ internal class DiskBlobCache(
         return evictEntries(limit)
     }
 
-    /** Removes the least recently used blobs until the cache holds at most [limit] bytes; sets the running total. */
+    /**
+     * Removes blobs until the cache holds at most [limit] bytes; sets the running total. The most recently used blobs
+     * are kept as long as they fit, and a blob too large to fit does not take the smaller, older ones with it: a 200 MiB
+     * layer used last is removed alone instead of emptying the cache down to a few KiB.
+     */
     private fun evictEntries(limit: Long): PruneResult {
         val before = size.get()
-        val entries = entries().sortedBy { it.lastUsed }
+        val entries = entries()
+        var kept = 0L
+        val doomed = entries.sortedByDescending { it.lastUsed }.filter { entry ->
+            val fits = kept + entry.size <= limit
+            if (fits) kept += entry.size
+            !fits
+        }
         var total = entries.sumOf { it.size }
         var removed = 0
         var freed = 0L
-        for (entry in entries) {
-            if (total <= limit) break
+        for (entry in doomed.sortedBy { it.lastUsed }) {
             if (deleteQuietly(entry.file)) {
                 removed++
                 freed += entry.size

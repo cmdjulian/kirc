@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
+import de.cmdjulian.kirc.cli.service.failVerdict
 import de.cmdjulian.kirc.cli.service.failingFindings
 import de.cmdjulian.kirc.cli.service.osvBaseUrl
 import de.cmdjulian.kirc.cli.service.scanImage
@@ -76,7 +77,7 @@ class ScanCommandTest {
             out shouldContain "source: generated ("
             out shouldContain ": 2 vulnerabilities ("
             out shouldContain "in 3 scanned packages, 1 not scannable (SBOM: generated)"
-            out shouldContain "not scanned: 1 packages: NVD could not be asked, see the notes"
+            out shouldContain "not scanned: 1 package: NVD could not be asked, see the notes"
             out shouldContain "SEVERITY"
             out shouldContain "libssl3"
             out shouldContain "3.3.2-r0"
@@ -86,13 +87,30 @@ class ScanCommandTest {
     }
 
     @Test
+    fun `a severity filter that hides findings of unknown severity says so instead of claiming none`() {
+        fakeOsv().use { osv ->
+            val run = scan(osv, "--plain", "--severity", "critical", image)
+            run.status shouldBe 0
+            run.out shouldContain "no vulnerabilities match the filters"
+            run.out shouldContain "1 of unknown severity not shown (they may reach the --severity threshold)"
+            run.out shouldNotContain "no known vulnerabilities"
+
+            val json = Json.parseToJsonElement(scan(osv, "--json", "--severity", "critical", image).out).jsonObject
+            json.getValue("hiddenUnknown").jsonPrimitive.content shouldBe "1"
+        }
+    }
+
+    @Test
     fun `--fail-on exits 1 for a finding at or above the severity and 0 below`() {
         fakeOsv().use { osv ->
             val failing = scan(osv, "--fail-on", "low", image)
             failing.status shouldBe 1
-            failing.stderr shouldContain "FAIL: 1 vulnerabilities at or above low"
+            failing.stderr shouldContain "FAIL: 2 vulnerabilities at or above low (1 of unknown severity)"
 
-            scan(osv, "--fail-on", "critical", image).status shouldBe 0
+            // the unknown one may be critical too
+            val critical = scan(osv, "--fail-on", "critical", image)
+            critical.status shouldBe 1
+            critical.stderr shouldContain "FAIL: 1 vulnerability at or above critical (1 of unknown severity)"
         }
     }
 
@@ -207,7 +225,9 @@ class ScanCommandTest {
                 .shouldBeInstanceOf<ScanResult.Full>()
 
             result.platform shouldBe "linux/amd64"
-            failingFindings(result.report, Severity.CRITICAL).map { it.id }.shouldBeEmpty()
+            // a finding of unknown severity may reach any threshold, so it fails them all
+            failingFindings(result.report, Severity.CRITICAL).map { it.id } shouldContainExactly listOf("ALPINE-CVE-2024-6119")
+            failVerdict(result.report, Severity.CRITICAL) shouldBe "1 vulnerability at or above critical (1 of unknown severity)"
             failingFindings(result.report, Severity.UNKNOWN).size shouldBe 2
             shouldThrow<InvalidRequestException> { scanImage(ScanRequest(image, cve = " ")) }
             shouldThrow<InvalidRequestException> { scanImage(ScanRequest(image, packageName = "")) }
@@ -287,7 +307,11 @@ class ScanCommandTest {
 
                 val json = Json.parseToJsonElement(scanWith(osv, nvd, "--json", "--cve", "CVE-2025-21502", image).out).jsonObject
                 json.getValue("affected").jsonPrimitive.content shouldBe "true"
-                json.getValue("candidates").jsonArray.single().jsonObject.getValue("source").jsonPrimitive.content shouldBe "nvd"
+                // the shape of the MCP scan tool's cve result: the affected packages with their source
+                val pkg = json.getValue("packages").jsonArray.single().jsonObject
+                pkg.getValue("source").jsonPrimitive.content shouldBe "nvd"
+                pkg.getValue("affected").jsonPrimitive.content shouldBe "true"
+                json.getValue("id").jsonPrimitive.content shouldBe "CVE-2025-21502"
 
                 scanWith(osv, nvd, "--cve", "CVE-2025-21502", image).out shouldContain "affected (NVD)"
                 val unknown = scanWith(osv, nvd, "--cve", "CVE-1999-0001", image)
