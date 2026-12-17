@@ -39,6 +39,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         help = "Estimate each layer's uncompressed size from a few bytes of its blob (gzip trailer, zstd header), " +
             "without downloading layers; for the exact size use dive",
     ).flag()
+    private val wide: Boolean by option("--wide", help = "Print long layer commands in full instead of cutting them after 3 lines")
+        .flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to inspect")
 
     override fun help(context: Context): String = "Show an image's manifest, config, layers and attestations."
@@ -84,7 +86,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
             is InspectResult.RawManifest -> println(result.json)
             is InspectResult.RawConfig -> println(result.json)
             is InspectResult.Referrers -> println(CliJson.encodeToString(ReferrersOutput.serializer(), result.output))
-            is InspectResult.View -> if (plain) CliTables.renderInspectPlain(result.data) else CliTables.renderInspect(result.data)
+            is InspectResult.View -> if (plain) CliTables.renderInspectPlain(result.data) else CliTables.renderInspect(result.data, wide)
         }
     }
 }

@@ -8,19 +8,18 @@ import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.magenta
 import com.github.ajalt.mordant.rendering.TextColors.yellow
-import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.rendering.Widget
 import com.github.ajalt.mordant.table.Borders
 import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.SectionBuilder
-import com.github.ajalt.mordant.table.TableBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
 import kotlinx.serialization.Serializable
 import java.time.Duration
 import java.time.Instant
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 internal data class PlatformRow(
@@ -115,13 +114,13 @@ internal object CliTables {
      * Rich rendering for `inspect`. Every registry-supplied string is passed through [sanitizeForTerminal] first:
      * Mordant strips 7-bit escape sequences but passes C1 controls (`\u009b` CSI), backspace and BEL to the terminal.
      */
-    fun renderInspect(view: InspectViewData) {
+    fun renderInspect(view: InspectViewData, wide: Boolean = false) {
         val data = view.sanitizedForTerminal()
         renderInspectSummary(data)
 
         renderManifestTree(data)
         renderRuntimeConfig(data)
-        renderLayersAndHistory(data)
+        renderLayersAndHistory(data, wide)
 
         renderKeyValueTable("Labels (${data.labels.size})", data.labels)
         renderKeyValueTable("Annotations (${data.annotations.size})", data.annotations)
@@ -286,7 +285,7 @@ internal object CliTables {
         val registry = sanitizeForTerminal(registryName)
         val rows = catalogRows.map { it.sanitizedForTerminal() }
         printSectionTitle("Repositories in $registry ($totalRepos)", first = true)
-        val dash: (String) -> String = { if (it == "-") gray(it) else green(it) }
+        val dash: (String) -> String = { if (it.trim() == "-") gray(it) else green(it) }
         val columns = if (wide) {
             listOf(
                 TableColumn("#", whole = true, style = { gray(it) }),
@@ -294,8 +293,8 @@ internal object CliTables {
                 TableColumn("Tags", whole = true, style = dash),
                 TableColumn("Latest Digest", whole = true, style = { gray(it) }),
                 TableColumn("Platforms"),
-                TableColumn("Size", whole = true, style = dash),
-                TableColumn("Created", style = { gray(it) }),
+                TableColumn("Size", whole = true, right = true, style = dash),
+                TableColumn("Created", whole = true, style = { gray(it) }),
                 TableColumn("Latest Tags", secondary = true, style = { if (it == "-") gray(it) else it }),
             )
         } else {
@@ -319,7 +318,7 @@ internal object CliTables {
                     shortDigest,
                     r.latestPlatforms.ifEmpty { "-" },
                     size,
-                    r.latestCreated.ifEmpty { "-" },
+                    displayTimestamp(r.latestCreated),
                     sample,
                 )
             } else {
@@ -346,9 +345,9 @@ internal object CliTables {
             TableColumn("Tag", style = { cyan(it) }),
             TableColumn("Digest", whole = true, style = { gray(it) }),
             TableColumn("Platforms"),
-            TableColumn("Size", whole = true, style = { if (it == "-") gray(it) else green(it) }),
+            TableColumn("Size", whole = true, right = true, style = { if (it.trim() == "-") gray(it) else green(it) }),
             TableColumn("Layers", whole = true),
-            TableColumn("Created", style = { gray(it) }),
+            TableColumn("Created", whole = true, style = { gray(it) }),
         )
         val cells = rows.map { r ->
             listOf(
@@ -357,7 +356,7 @@ internal object CliTables {
                 r.platforms,
                 r.sizeBytes?.let { ProgressRenderer.formatBytes(it) } ?: "-",
                 r.layerCount?.toString() ?: "-",
-                r.created.ifEmpty { "-" },
+                displayTimestamp(r.created),
             )
         }
         val caption = if (rows.size < totalTags) "Showing ${rows.size} of $totalTags tags (use --all or --limit to show more)" else null
@@ -448,10 +447,10 @@ internal object CliTables {
         return "${bold("attestation")}${target?.let { " → $it" } ?: subject.takeIf { it.isNotEmpty() }?.let { " → $it" }.orEmpty()}  $tags"
     }
 
-    private fun renderLayersAndHistory(data: InspectViewData) {
+    /** The layers next to the build steps that made them, see [layerHistoryTable]. */
+    private fun renderLayersAndHistory(data: InspectViewData, wide: Boolean) {
         if (data.layers.isEmpty() && data.history.isEmpty()) return
         val sumLayersBytes = data.layers.sumOf { it.sizeBytes }
-        val totalLayersBytes = sumLayersBytes.coerceAtLeast(1L)
         val title = if (data.history.isNotEmpty()) {
             "Layers & Build History (${data.layers.size} layers · ${data.history.size} steps · ${ProgressRenderer.formatBytes(
                 sumLayersBytes,
@@ -460,151 +459,12 @@ internal object CliTables {
             "Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(sumLayersBytes)})"
         }
         printSectionTitle(title)
-        val barColors = listOf(cyan, green, yellow, magenta, blue)
-        var layerIdx = 0
-        var cumulativeBytes = 0L
-        val emptyBar = gray("░".repeat(20))
-        val appStartIdx = detectAppBuildStartIndex(data.history)
-
-        printIndented(
-            sectionTable(expand = if (appStartIdx != null) 8 else 7) {
-                configureLayerHistoryColumns(appStartIdx != null)
-                body {
-                    data.history.forEachIndexed { stepIdx, h ->
-                        val stageCell = if (stepIdx < (appStartIdx ?: 0)) gray("base") else cyan("app")
-                        val createdCell = gray(formatHistoryTimestamp(h.created))
-                        if (!h.emptyLayer && layerIdx < data.layers.size) {
-                            val layer = data.layers[layerIdx]
-                            row {
-                                cellsFrom(
-                                    layerRowCells(
-                                        stepCell = if (appStartIdx != null) stageCell else null,
-                                        stepLabel = gray(h.index.toString()),
-                                        createdLabel = createdCell,
-                                        layer = layer,
-                                        cumulativeBytes = cumulativeBytes,
-                                        totalLayersBytes = totalLayersBytes,
-                                        color = barColors[layerIdx % barColors.size],
-                                        command = h.command.ifEmpty { "-" },
-                                    ),
-                                )
-                            }
-                            cumulativeBytes += layer.sizeBytes
-                            layerIdx++
-                        } else {
-                            val cells = buildList<Any> {
-                                add(gray(h.index.toString()))
-                                if (appStartIdx != null) add(stageCell)
-                                add(createdCell)
-                                add(gray("-"))
-                                add(gray("-"))
-                                add(gray("-"))
-                                add(gray("-"))
-                                add(emptyBar)
-                                add(gray(h.command.ifEmpty { "-" }))
-                            }
-                            row { cellsFrom(cells) }
-                        }
-                    }
-                    while (layerIdx < data.layers.size) {
-                        val layer = data.layers[layerIdx]
-                        row {
-                            cellsFrom(
-                                layerRowCells(
-                                    stepCell = if (appStartIdx != null) gray("-") else null,
-                                    stepLabel = gray("-"),
-                                    createdLabel = gray("-"),
-                                    layer = layer,
-                                    cumulativeBytes = cumulativeBytes,
-                                    totalLayersBytes = totalLayersBytes,
-                                    color = barColors[layerIdx % barColors.size],
-                                    command = gray("-"),
-                                ),
-                            )
-                        }
-                        cumulativeBytes += layer.sizeBytes
-                        layerIdx++
-                    }
-                }
-            },
-        )
-        if (appStartIdx != null) {
+        val table = layerHistoryTable(data, wide, contentWidth())
+        printIndented(table.widget)
+        if (table.stageInferred) {
             terminal.println("  ${gray("note: Stage (base vs app) inferred heuristically from builder/timestamps")}")
         }
-    }
-
-    private fun TableBuilder.configureLayerHistoryColumns(hasStageColumn: Boolean) {
-        val widths = if (hasStageColumn) {
-            listOf(4, 5, 20, 5, 19, 10, 6, 20)
-        } else {
-            listOf(4, 20, 5, 19, 10, 6, 20)
-        }
-        widths.forEachIndexed { idx, w ->
-            column(idx) {
-                width = ColumnWidth.Fixed(w)
-                whitespace = Whitespace.NOWRAP
-            }
-        }
-        column(widths.size) {
-            whitespace = Whitespace.NORMAL
-            overflowWrap = OverflowWrap.BREAK_WORD
-        }
-        header {
-            val headers = buildList {
-                add(bold("Step"))
-                if (hasStageColumn) add(bold("Stage"))
-                add(bold("Created"))
-                add(bold("Layer"))
-                add(bold("Digest"))
-                add(bold("Size"))
-                add(bold("Share"))
-                add(bold("Distribution"))
-                add(bold("Command"))
-            }
-            row { cellsFrom(headers) }
-        }
-    }
-
-    @Suppress("LongParameterList") // the cells of one table row, passed by name at both call sites
-    private fun layerRowCells(
-        stepCell: Any?,
-        stepLabel: Any,
-        createdLabel: Any,
-        layer: LayerRow,
-        cumulativeBytes: Long,
-        totalLayersBytes: Long,
-        color: TextStyle,
-        command: Any,
-    ): List<Any> {
-        val pctText = String.format(Locale.US, "%5.1f%%", layer.sizeBytes * 100.0 / totalLayersBytes)
-        val bar = renderWaterfallBar(cumulativeBytes, layer.sizeBytes, totalLayersBytes, color)
-        return buildList {
-            add(stepLabel)
-            if (stepCell != null) add(stepCell)
-            add(createdLabel)
-            add(cyan("#${layer.index}"))
-            add(gray("sha256:${layer.digest.removePrefix("sha256:").take(12)}"))
-            add(green(ProgressRenderer.formatBytes(layer.sizeBytes)))
-            add(pctText)
-            add(bar)
-            add(command)
-        }
-    }
-
-    private fun formatHistoryTimestamp(raw: String): String {
-        if (raw.isEmpty()) return "-"
-        val parsed = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw.take(20)
-        return parsed.truncatedTo(java.time.temporal.ChronoUnit.SECONDS).toString().replace('T', ' ')
-    }
-
-    private fun renderWaterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, color: TextStyle, width: Int = 20): String {
-        val startCol = ((startBytes.toDouble() / totalBytes) * width).toInt().coerceIn(0, width - 1)
-        val endCol = (((startBytes + sizeBytes).toDouble() / totalBytes) * width).toInt()
-            .coerceIn(if (sizeBytes > 0) startCol + 1 else startCol, width)
-        val prefix = gray("░".repeat(startCol))
-        val fill = if (sizeBytes > 0) color("█".repeat((endCol - startCol).coerceAtLeast(1))) else ""
-        val suffix = gray("░".repeat((width - endCol).coerceAtLeast(0)))
-        return "$prefix$fill$suffix"
+        if (table.cut) terminal.println("  ${gray("long commands are cut after $COMMAND_LINES lines; --wide prints them in full")}")
     }
 
     private fun printIndented(widget: Widget) {
@@ -624,8 +484,12 @@ internal object CliTables {
         terminal.println(sectionTitleLine(title, terminal))
     }
 
-    private fun fittedTable(columns: List<TableColumn>, cells: List<List<String>>, caption: String?): Widget =
-        fittedTable(columns, cells, caption, contentWidth())
+    private fun fittedTable(
+        columns: List<TableColumn>,
+        cells: List<List<String>>,
+        caption: String?,
+        rowStyle: (row: Int, column: Int, text: String) -> String = { _, _, text -> text },
+    ): Widget = fittedTable(columns, cells, caption, contentWidth(), rowStyle)
 
     private fun contentWidth(): Int = contentWidth(terminal)
 
@@ -668,6 +532,166 @@ internal object CliTables {
         }
     }
 }
+
+/** The layers table of `inspect` rendered for [width] columns, see [layerHistoryTable]. */
+internal class LayerHistoryTable(val widget: Widget, val columns: List<String>, val stageInferred: Boolean, val cut: Boolean)
+
+/**
+ * The layers of [data] next to the build steps that made them. The command takes what the other columns leave: on a
+ * narrow terminal the Distribution, Created, Share and Stage columns are left out (in that order) until it gets
+ * [MIN_COMMAND_WIDTH]; a command longer than [COMMAND_LINES] lines is cut with `…` unless [wide].
+ */
+internal fun layerHistoryTable(data: InspectViewData, wide: Boolean, width: Int): LayerHistoryTable {
+    val totalLayersBytes = data.layers.sumOf { it.sizeBytes }.coerceAtLeast(1L)
+    val appStartIdx = detectAppBuildStartIndex(data.history)
+    val rows = layerHistoryRows(data, appStartIdx, totalLayersBytes)
+    val columns = LayerColumn.entries.filter { it != LayerColumn.STAGE || appStartIdx != null }.toMutableList()
+    fun commandWidth() = width - columns.sumOf { column ->
+        if (column ==
+            LayerColumn.COMMAND
+        ) {
+            2
+        } else {
+            maxOf(column.header.length, rows.maxOfOrNull { it.cells.getValue(column).length } ?: 0) + 2
+        }
+    }
+    for (droppable in listOf(LayerColumn.DISTRIBUTION, LayerColumn.CREATED, LayerColumn.SHARE, LayerColumn.STAGE)) {
+        if (commandWidth() >= MIN_COMMAND_WIDTH) break
+        columns.remove(droppable)
+    }
+    val widget = fittedTable(
+        columns.map { column ->
+            when (column) {
+                LayerColumn.COMMAND -> TableColumn(column.header, maxLines = if (wide) 0 else COMMAND_LINES)
+                LayerColumn.SIZE, LayerColumn.SHARE -> TableColumn(column.header, whole = true, right = true)
+                else -> TableColumn(column.header, whole = true)
+            }
+        },
+        rows.map { row -> columns.map { row.cells.getValue(it) } },
+        caption = null,
+        width,
+    ) { r, c, text -> layerCellStyle(rows[r], columns[c], text) }
+    val cut = !wide && rows.any { row ->
+        wrapCell(row.cells.getValue(LayerColumn.COMMAND), commandWidth().coerceAtLeast(1)).size > COMMAND_LINES
+    }
+    return LayerHistoryTable(widget, columns.map { it.header }, appStartIdx != null && LayerColumn.STAGE in columns, cut)
+}
+
+private val LAYER_COLORS = listOf(cyan, green, yellow, magenta, blue)
+
+/** The style of a cell of the layers table: a layer's bar in its color, the cells of a step without a layer gray. */
+private fun layerCellStyle(row: LayerHistoryRow, column: LayerColumn, text: String): String {
+    val color = row.layer?.let { LAYER_COLORS[it % LAYER_COLORS.size] }
+    return when {
+        column == LayerColumn.DISTRIBUTION && color != null ->
+            text.map { if (it == '█') color(it.toString()) else gray(it.toString()) }.joinToString("")
+
+        column == LayerColumn.STAGE -> if (text == "app") cyan(text) else gray(text)
+
+        row.layer == null || text.trim() == "-" -> gray(text)
+
+        column == LayerColumn.LAYER -> cyan(text)
+
+        column == LayerColumn.SIZE -> green(text)
+
+        column == LayerColumn.COMMAND || column == LayerColumn.SHARE -> text
+
+        else -> gray(text)
+    }
+}
+
+/** A row of the layers table: its plain [cells] and the index of its [layer] (`null` for a step without one). */
+private class LayerHistoryRow(val cells: Map<LayerColumn, String>, val layer: Int?)
+
+private fun layerHistoryRows(data: InspectViewData, appStartIdx: Int?, totalLayersBytes: Long): List<LayerHistoryRow> {
+    var layerIdx = 0
+    var cumulativeBytes = 0L
+    val rows = ArrayList<LayerHistoryRow>()
+    fun layerRow(step: String, stage: String, created: String, command: String) {
+        val layer = data.layers[layerIdx]
+        rows += LayerHistoryRow(
+            mapOf(
+                LayerColumn.STEP to step,
+                LayerColumn.STAGE to stage,
+                LayerColumn.CREATED to created,
+                LayerColumn.LAYER to "#${layer.index}",
+                LayerColumn.DIGEST to layer.digest.removePrefix("sha256:").take(12),
+                LayerColumn.SIZE to ProgressRenderer.formatBytes(layer.sizeBytes),
+                LayerColumn.SHARE to String.format(Locale.US, "%5.1f%%", layer.sizeBytes * 100.0 / totalLayersBytes),
+                LayerColumn.DISTRIBUTION to waterfallBar(cumulativeBytes, layer.sizeBytes, totalLayersBytes),
+                LayerColumn.COMMAND to command,
+            ),
+            layerIdx,
+        )
+        cumulativeBytes += layer.sizeBytes
+        layerIdx++
+    }
+    data.history.forEachIndexed { stepIdx, h ->
+        val stage = if (stepIdx < (appStartIdx ?: 0)) "base" else "app"
+        val created = displayTimestamp(h.created)
+        if (!h.emptyLayer && layerIdx < data.layers.size) {
+            layerRow(h.index.toString(), stage, created, h.command.ifEmpty { "-" })
+        } else {
+            rows += LayerHistoryRow(
+                mapOf(
+                    LayerColumn.STEP to h.index.toString(),
+                    LayerColumn.STAGE to stage,
+                    LayerColumn.CREATED to created,
+                    LayerColumn.LAYER to "-",
+                    LayerColumn.DIGEST to "-",
+                    LayerColumn.SIZE to "-",
+                    LayerColumn.SHARE to "-",
+                    LayerColumn.DISTRIBUTION to "░".repeat(BAR_WIDTH),
+                    LayerColumn.COMMAND to h.command.ifEmpty { "-" },
+                ),
+                null,
+            )
+        }
+    }
+    while (layerIdx < data.layers.size) layerRow("-", "-", "-", "-")
+    return rows
+}
+
+/** A bar of [BAR_WIDTH] cells, `█` where the layer's bytes lie in the image, `░` elsewhere. */
+private fun waterfallBar(startBytes: Long, sizeBytes: Long, totalBytes: Long, width: Int = BAR_WIDTH): String {
+    val startCol = ((startBytes.toDouble() / totalBytes) * width).toInt().coerceIn(0, width - 1)
+    val endCol = (((startBytes + sizeBytes).toDouble() / totalBytes) * width).toInt()
+        .coerceIn(if (sizeBytes > 0) startCol + 1 else startCol, width)
+    val fill = if (sizeBytes > 0) "█".repeat((endCol - startCol).coerceAtLeast(1)) else ""
+    return "░".repeat(startCol) + fill + "░".repeat((width - endCol).coerceAtLeast(0))
+}
+
+/**
+ * An ISO timestamp of a registry or image (`2026-12-07T09:24:50.161828185Z`) as `2026-12-07 09:24:50Z`, which does not
+ * wrap in a table; `-` for none, the first 20 characters of one that does not parse.
+ */
+internal fun displayTimestamp(raw: String): String {
+    if (raw.isEmpty()) return "-"
+    val parsed = runCatching { Instant.parse(raw) }.getOrNull() ?: return raw.take(20)
+    return parsed.truncatedTo(ChronoUnit.SECONDS).toString().replace('T', ' ')
+}
+
+/** The columns of the layers table of `inspect`, in their order. */
+private enum class LayerColumn(val header: String) {
+    STEP("Step"),
+    STAGE("Stage"),
+    CREATED("Created"),
+    LAYER("Layer"),
+    DIGEST("Digest"),
+    SIZE("Size"),
+    SHARE("Share"),
+    DISTRIBUTION("Distribution"),
+    COMMAND("Command"),
+}
+
+/** The narrowest the command column of the layers table gets before other columns are left out. */
+private const val MIN_COMMAND_WIDTH = 60
+
+/** The lines a layer's command takes at most, unless `--wide`. */
+private const val COMMAND_LINES = 3
+
+/** The width of the Distribution bar. */
+private const val BAR_WIDTH = 20
 
 /** A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ. */
 internal fun platformText(os: String, architecture: String, variant: String?): String =

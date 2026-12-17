@@ -40,8 +40,8 @@ internal fun renderArtifactList(output: ArtifactListOutput, view: ReportView = R
                 TableColumn("Kind", whole = true),
                 TableColumn("Type"),
                 TableColumn("Where", whole = true, style = { gray(it) }),
-                TableColumn("Size", whole = true),
-                TableColumn("Reference", secondary = true, style = { gray(it) }),
+                TableColumn("Size", whole = true, right = true),
+                TableColumn("Reference", secondary = true, maxLines = 1, style = { gray(it) }),
             ),
             output.entries.map { entry ->
                 listOf(
@@ -81,7 +81,7 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
             listOf(
                 TableColumn("Name"),
                 TableColumn("Media type", secondary = true, style = { gray(it) }),
-                TableColumn("Size", whole = true),
+                TableColumn("Size", whole = true, right = true),
             ),
             output.files.map { listOf(clean(it.name), clean(it.mediaType), ProgressRenderer.formatBytes(it.size)) },
         )
@@ -117,7 +117,7 @@ internal fun renderArtifactCache(output: ArtifactCacheOutput, view: ReportView =
             listOf(
                 TableColumn("#", whole = true, style = { gray(it) }),
                 TableColumn("Digest", style = { gray(it) }),
-                TableColumn("Size", whole = true),
+                TableColumn("Size", whole = true, right = true),
                 TableColumn("Created", whole = true, secondary = true),
             ),
             output.layers.map { layer ->

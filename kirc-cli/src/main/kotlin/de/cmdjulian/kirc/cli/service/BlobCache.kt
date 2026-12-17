@@ -212,6 +212,11 @@ internal class DiskBlobCache(
         }
     }
 
+    /** The blobs in the cache: digest, size and when each was last used, largest first. */
+    fun blobs(): List<CachedBlob> = entries()
+        .map { CachedBlob("${Digest.Algorithm.SHA256.value}:${it.file.name}", it.size, it.lastUsed) }
+        .sortedWith(compareByDescending<CachedBlob> { it.size }.thenBy { it.digest })
+
     /** The blobs in the cache and their total size. */
     fun stats(): CacheStats {
         val entries = entries()
@@ -331,6 +336,9 @@ private class ReadOnlyBlobCache(private val cache: BlobCache) : BlobCache by cac
 
 /** The [count] of blobs in the cache and their total [bytes]. */
 internal data class CacheStats(val count: Int, val bytes: Long)
+
+/** A blob of the [DiskBlobCache]: its [digest], [size] and when it was last read or written ([lastUsed], epoch millis). */
+internal data class CachedBlob(val digest: String, val size: Long, val lastUsed: Long)
 
 /** What a prune [removed] (and the bytes it [freed]) and what [remaining] blobs of [remainingBytes] are left. */
 internal data class PruneResult(val removed: Int, val freed: Long, val remaining: Int, val remainingBytes: Long)

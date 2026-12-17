@@ -37,7 +37,11 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
     ).multiple()
     private val sort: DiffSort by option("--sort", help = "Order of the file changes").choice(DiffSort.entries.associateBy { it.id })
         .default(DiffSort.NAME, defaultForHelp = "name")
-    private val limit: Int by option("--limit", metavar = "N", help = "Rows per section, 0 for all").int().default(DEFAULT_DIFF_ROWS)
+    private val limit: Int by option(
+        "--limit",
+        metavar = "N",
+        help = "Rows per section; in the file tree, entries per directory. 0 for all",
+    ).int().default(DEFAULT_DIFF_ROWS)
     private val depth: Int by option(
         "--depth",
         metavar = "N",
@@ -61,6 +65,7 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
           kirc diff app:1.0 app:1.1                         Size, config, packages
           kirc diff app:1.0 app:1.1 -t files --sort size    File tree, largest changes first
           kirc diff app:1.0 app:1.1 -t files --depth 2      File tree, two levels deep
+          kirc diff app:1.0 app:1.1 -t files --limit 5      At most 5 entries per directory
           kirc diff app:1.0 app:1.1 -t file=/etc/passwd     Unified diff of one file
           kirc diff app:1.0 app:1.1 -t size -t file=/a.txt  Sizes and one file
           kirc diff app:1.0 app:1.1 -t all --json           Everything, for tooling

@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.cli.service.OperationFailure
+import de.cmdjulian.kirc.image.ProgressEvent
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
@@ -112,6 +114,18 @@ class McpHelpersTest {
         sent.map { it.params.message } shouldContainExactly listOf("first", "second")
         sent.map { it.params.progress } shouldContainExactly listOf(1.0, 2.0)
         sent.forEach { it.params.total.shouldBeNull() }
+    }
+
+    @Test
+    fun `a blob read from the blob cache is reported as cached, a downloaded one as done`(): Unit = runBlocking {
+        val sent = mutableListOf<String?>()
+        val progress = McpProgress(RequestId("token"))
+        progress.sending({ sent += it.params.message }) {
+            progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024, 1024, totalBlobs = 2, cached = true))
+            progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, "bbbbbbbbbbbb", 2048, 2048, totalBlobs = 2))
+            progress.layer(LayerProgress(ProgressEvent.Kind.PROGRESS, "bbbbbbbbbbbb", 10, 2048))
+        }
+        sent shouldContainExactly listOf("aaaaaaaaaaaa: cached (1.0 KiB)", "bbbbbbbbbbbb: done (2.0 KiB)")
     }
 
     @Test

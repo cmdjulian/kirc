@@ -163,6 +163,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- CLI reports use the whole terminal width (or `COLUMNS` in a pipe) instead of at most 120 columns, so wide tables
+  such as the layers of `inspect` and the findings of `scan` get the room a wide terminal has. Table cells wrap at
+  spaces, `/` and `-` instead of inside a word (a word is cut only when it alone is wider than its column), sizes are
+  right-aligned, and timestamps in `ls` read `2026-12-07 09:24:50Z`
+- `kirc inspect`: on a narrow terminal the layers table leaves out the Distribution, Created, Share and Stage columns
+  (in that order) so the command gets room; a command is cut after three lines with `…`, `--wide` prints it in full
+- `kirc scan`: each finding's summary is the last column of the table (without a leading package name the Package
+  column shows, cut after two lines) instead of a gray line under it; a terminal too narrow for it leaves the column
+  out and says so (`--plain` and `--json` have the summaries)
+- `kirc diff -t files`: `--limit N` lists at most N entries per directory (the top level included), each directory
+  ending with a `… K more` line, instead of N rows in total; `--depth` still caps the levels. The tree has a legend
+  and column headers, sizes and the delta of a modified path right-aligned in front of the tree (the size in B, in A
+  for a removed path), directories in bold with a trailing `/`, and what else changed (mode, owner, link target,
+  content, `empty` for an empty directory) behind the names; a changed symlink shows the part of its targets that
+  differs (`link …/16/bin/psql → …/17/bin/psql`). The MCP `diff` tool keeps its `limit` per category
+- `kirc cache ls` shows a bar of the cache's size against its limit, when the blobs were last used and the largest
+  ones; `kirc cache prune` shows the removed blobs and the usage before and after (`blobsBefore` and `bytesBefore` in
+  its `--json` receipt)
+- The per-layer rows of a transfer mark every finished blob alike: `✔ Done`, `✔ Cached` (dimmed, read from the blob
+  cache), `✔ Already exists` and `✔ Mounted`, the statuses in one column; MCP progress says `cached` for a blob read
+  from the cache
 - Views, one-line summaries, `--json` receipts and MCP results name the `latest` tag when a registry or
   `docker-daemon:` reference had no tag: `kirc artifact sbom cmdjulian/mopy` shows `cmdjulian/mopy:latest`, and
   `analyze`, `artifact`, `scan`, `diff`, `dive` and `copy` do the same. A digest stays a digest (`repo@sha256:…`);

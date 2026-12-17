@@ -48,14 +48,15 @@ internal data class CachePruneOutput(
     val bytes: Long,
     val limit: Long,
     val all: Boolean,
+    /** The blobs before the prune. */
+    val blobsBefore: Int = 0,
+    /** Their size. */
+    val bytesBefore: Long = 0,
 )
 
 /** The blob cache of the hidden `--cache-dir` (tests), else of the environment. */
 private fun cacheAt(dir: Path?): DiskBlobCache = usageErrors { DiskBlobCache.fromEnvironment(dir) }
     ?: throw CliExecutionError("no cache directory: neither XDG_CACHE_HOME nor HOME is set")
-
-/** The limit as `10.0 GiB`, or what `0` means. */
-private fun limitText(limit: Long): String = if (limit == 0L) "0 (no blobs are added)" else ProgressRenderer.formatBytes(limit)
 
 /** `kirc cache ls`: the blobs in the cache, their size, the limit and the path. */
 private class CacheLsCommand : CoreSuspendingCliktCommand(name = "ls") {
@@ -72,10 +73,7 @@ private class CacheLsCommand : CoreSuspendingCliktCommand(name = "ls") {
             println(CliJson.encodeToString(CacheLsOutput.serializer(), output))
             return
         }
-        println("Path:   ${sanitizeForTerminal(output.path)}")
-        println("Blobs:  ${output.blobs}")
-        println("Size:   ${ProgressRenderer.formatBytes(output.bytes)}")
-        println("Limit:  ${limitText(output.limit)}")
+        print(renderCacheLs(output, cache.blobs()))
     }
 }
 
@@ -89,6 +87,7 @@ private class CachePruneCommand : CoreSuspendingCliktCommand(name = "prune") {
 
     override suspend fun run() {
         val cache = cacheAt(cacheDir)
+        val before = cache.stats()
         val result: PruneResult = cache.evict(if (all) 0L else cache.maxBytes)
         val output = CachePruneOutput(
             path = cache.root.toString(),
@@ -98,16 +97,13 @@ private class CachePruneCommand : CoreSuspendingCliktCommand(name = "prune") {
             bytes = result.remainingBytes,
             limit = cache.maxBytes,
             all = all,
+            blobsBefore = before.count,
+            bytesBefore = before.bytes,
         )
         if (jsonOutput || globalConfig().json) {
             println(CliJson.encodeToString(CachePruneOutput.serializer(), output))
             return
         }
-        val removed = if (output.removed == 1) "1 blob" else "${output.removed} blobs"
-        val left = if (output.blobs == 1) "1 blob" else "${output.blobs} blobs"
-        println(
-            "Removed $removed (${ProgressRenderer.formatBytes(output.freedBytes)}), $left " +
-                "(${ProgressRenderer.formatBytes(output.bytes)}) left, limit ${limitText(output.limit)}",
-        )
+        print(renderCachePrune(output))
     }
 }

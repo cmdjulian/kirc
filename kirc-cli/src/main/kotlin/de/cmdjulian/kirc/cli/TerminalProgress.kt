@@ -237,7 +237,9 @@ internal class TerminalProgress(
         val text = ProgressRenderer.clip(fullText, maxOf(available - suffix.length, minOf(fullText.length, available / 2)))
         val shownSuffix = ProgressRenderer.clip(suffix, (available - text.length).coerceAtLeast(0))
         val lines = listOf("${yellow(SPINNER_FRAMES[frame])} $text${gray(shownSuffix)}") +
-            transfer?.bars?.rows(maxLiveLines - 1).orEmpty().map { ProgressRenderer.clip(clean(it), width) }
+            transfer?.bars?.rows(maxLiveLines - 1).orEmpty().map { row ->
+                ProgressRenderer.styleRow(ProgressRenderer.clip(clean(row), width))
+            }
         val frameText = StringBuilder(SYNC_START)
         if (!cursorHidden) {
             frameText.append(HIDE_CURSOR)

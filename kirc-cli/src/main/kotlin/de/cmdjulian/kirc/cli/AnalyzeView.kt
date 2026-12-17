@@ -32,7 +32,7 @@ internal fun renderFiles(output: FsLsOutput, limitOption: String = "--limit", vi
     val columns = listOfNotNull(
         TableColumn("Mode", whole = true, style = { gray(it) }),
         TableColumn("Owner", whole = true, style = { gray(it) }),
-        TableColumn("Size", whole = true),
+        TableColumn("Size", whole = true, right = true),
         TableColumn("Path", preserveSpaces = output.directory != null),
         TableColumn("Link", secondary = true, style = { cyan(it) }).takeIf { output.entries.any { entry -> entry.linkTarget != null } },
     )
