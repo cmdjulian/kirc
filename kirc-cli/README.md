@@ -248,7 +248,8 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
   local registries: 0.62 s at `1`, 0.32 s at `8`, flat beyond `12`). Tar archive outputs are written as one sequential stream.
 - **Configuration (`config.json`)**: `kirc system config` manages persistent defaults in `$XDG_CONFIG_HOME/kirc/config.json`
   (else `~/.config/kirc/config.json` on Linux, `~/Library/Application Support/kirc/config.json` on macOS, `%APPDATA%\kirc\config.json` on Windows).
-  The file is created lazily only on `kirc system config set` or `init` (never on normal commands). Supported keys: `platform`,
+  The file is created lazily only on `kirc system config set` or `init` (never on normal commands), and `KIRC_CONFIG`
+  overrides it with inline JSON (`{...}`) or a file path. Supported keys: `platform`,
   `parallelism`, `authfile`, `insecureRegistries`, `cache.{enabled,max,dir,registryCopy}`, `dive.{maxEntries,maxPathLength}`, and
   `scan.{nvdApiKey,osvUrl,nvdUrl,nvdCacheDir}`.
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.

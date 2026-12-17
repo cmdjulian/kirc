@@ -2,7 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.cli.MiniRegistry
-import de.cmdjulian.kirc.cli.runKirc
+import de.cmdjulian.kirc.cli.runKircWithConfig
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.Platform
@@ -228,10 +228,10 @@ class CopyCacheTest {
             val cacheDir = dir.resolve("cli-cache").toString()
             val cfg = dir.resolve("config.json")
             KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cacheDir)), cfg)
-            runKirc("--config-file", cfg.toString(), "copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}")
+            runKircWithConfig(cfg, "copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}")
                 .status shouldBe 0
             Files.exists(dir.resolve("cli-cache")) shouldBe false
-            runKirc("--config-file", cfg.toString(), "copy", "-q", "--src-insecure", image, "oci:${dir.resolve("b")}").status shouldBe 0
+            runKircWithConfig(cfg, "copy", "-q", "--src-insecure", image, "oci:${dir.resolve("b")}").status shouldBe 0
             DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 2
         }
     }

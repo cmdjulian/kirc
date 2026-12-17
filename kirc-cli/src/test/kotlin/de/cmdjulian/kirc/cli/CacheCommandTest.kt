@@ -27,10 +27,10 @@ class CacheCommandTest {
 
     private val cacheDir: String get() = dir.resolve("cache").toString()
 
-    private fun configFile(name: String = "config.json", cachePath: String = cacheDir): String {
+    private fun configFile(name: String = "config.json", cachePath: String = cacheDir): Path {
         val path = dir.resolve(name)
         KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cachePath)), path)
-        return path.toString()
+        return path
     }
 
     private fun json(text: String) = Json.parseToJsonElement(text).jsonObject
@@ -38,7 +38,7 @@ class CacheCommandTest {
     @Test
     fun `an empty cache lists nothing, as text and as JSON`() {
         val cfg = configFile()
-        val text = runKirc("system", "cache", "ls", "--config-file", cfg)
+        val text = runKircWithConfig(cfg, "system", "cache", "ls")
         text.status shouldBe 0
         text.out shouldContain "══ Blob cache"
         text.out shouldContain "Used          ${"░".repeat(24)} 0 B of 10.0 GiB (0%)"
@@ -46,7 +46,7 @@ class CacheCommandTest {
         text.out shouldContain "Limit         10.0 GiB"
         text.out shouldNotContain "Largest blobs"
 
-        val output = json(runKirc("system", "cache", "ls", "--json", "--config-file", cfg).out)
+        val output = json(runKircWithConfig(cfg, "system", "cache", "ls", "--json").out)
         output["blobs"]!!.jsonPrimitive.long shouldBe 0
         output["limit"]!!.jsonPrimitive.long shouldBe (10L shl 30)
         output["path"]!!.jsonPrimitive.content shouldBe cacheDir
@@ -59,27 +59,27 @@ class CacheCommandTest {
             val a = pushLayout(registry, writeAlpineLayout(dir.resolve("a")), "cache/app", "a")
             val b = pushLayout(registry, writeTestLayout(dir.resolve("b")) { layer { file("b.txt", "b") } }, "cache/app", "b")
 
-            runKirc("--config-file", cfg, "dive", "--insecure", "--json", a).status shouldBe 0
-            json(runKirc("system", "cache", "ls", "--json", "--config-file", cfg).out)["blobs"]!!.jsonPrimitive.long shouldBe 3
+            runKircWithConfig(cfg, "dive", "--insecure", "--json", a).status shouldBe 0
+            json(runKircWithConfig(cfg, "system", "cache", "ls", "--json").out)["blobs"]!!.jsonPrimitive.long shouldBe 3
 
-            runKirc("--config-file", cfg, "analyze", "files", "--insecure", "--format", "plain", a).status shouldBe 0
-            runKirc("--config-file", cfg, "diff", "--insecure", "--json", "-t", "all", a, b).status shouldBe 0
+            runKircWithConfig(cfg, "analyze", "files", "--insecure", "--format", "plain", a).status shouldBe 0
+            runKircWithConfig(cfg, "diff", "--insecure", "--json", "-t", "all", a, b).status shouldBe 0
             val reads = registry.blobReads
-            runKirc("--config-file", cfg, "diff", "--insecure", "--json", "-t", "size", a, b).status shouldBe 0
-            runKirc("--config-file", cfg, "dive", "--insecure", "--json", a).status shouldBe 0
+            runKircWithConfig(cfg, "diff", "--insecure", "--json", "-t", "size", a, b).status shouldBe 0
+            runKircWithConfig(cfg, "dive", "--insecure", "--json", a).status shouldBe 0
             // the configs the platform resolution reads come from the cache too: nothing is downloaded
             registry.blobReads - reads shouldBe 0
 
-            val listed = runKirc("system", "cache", "ls", "--config-file", cfg).out
+            val listed = runKircWithConfig(cfg, "system", "cache", "ls").out
             // b's config and layer joined
             listed shouldContain "Blobs         5 · last used"
             listed shouldContain "══ Blobs (5)"
 
-            val receipt = runKirc("system", "cache", "prune", "--config-file", cfg).out
+            val receipt = runKircWithConfig(cfg, "system", "cache", "prune").out
             receipt shouldContain "Removed       0 blobs · 0 B"
             receipt shouldContain Regex("""Before +█░+ 3\.\d KiB of 10\.0 GiB \(0%\) · 5 blobs""")
             receipt shouldContain Regex("""After +█░+ 3\.\d KiB of 10\.0 GiB \(0%\) · 5 blobs""")
-            val pruned = json(runKirc("system", "cache", "prune", "--all", "--json", "--config-file", cfg).out)
+            val pruned = json(runKircWithConfig(cfg, "system", "cache", "prune", "--all", "--json").out)
             pruned["removed"]!!.jsonPrimitive.long shouldBe 5
             pruned["blobs"]!!.jsonPrimitive.long shouldBe 0
             pruned["blobsBefore"]!!.jsonPrimitive.long shouldBe 5
@@ -93,12 +93,12 @@ class CacheCommandTest {
             val cfg = configFile()
             val otherCfg = configFile("other-config.json", dir.resolve("other").toString())
             val a = pushLayout(registry, writeAlpineLayout(dir.resolve("a")), "nocache/app", "a")
-            runKirc("--config-file", cfg, "analyze", "file", "--insecure", a, "/etc/passwd").out shouldBe PASSWD
+            runKircWithConfig(cfg, "analyze", "file", "--insecure", a, "/etc/passwd").out shouldBe PASSWD
             val reads = registry.blobReads
 
-            runKirc("--config-file", cfg, "analyze", "file", "--insecure", "--no-cache", a, "/etc/passwd").out shouldBe PASSWD
+            runKircWithConfig(cfg, "analyze", "file", "--insecure", "--no-cache", a, "/etc/passwd").out shouldBe PASSWD
             registry.blobReads shouldBe reads + 3
-            runKirc("--config-file", otherCfg, "analyze", "file", "--insecure", "--no-cache", a, "/etc/passwd")
+            runKircWithConfig(otherCfg, "analyze", "file", "--insecure", "--no-cache", a, "/etc/passwd")
             DiskBlobCache(dir.resolve("other")).stats().count shouldBe 0
         }
     }
@@ -129,20 +129,20 @@ class CacheCommandTest {
                 listOf("artifact", "cache", image),
             )
             for (command in commands) {
-                runKirc("--config-file", cfg, *command.toTypedArray(), "--insecure")
+                runKircWithConfig(cfg, *command.toTypedArray(), "--insecure")
             }
             val cached = DiskBlobCache(Path.of(cacheDir)).stats().count
             withClue("the image config, read while resolving the platform, and the artifact's") { cached shouldBe 2 }
             val reads = registry.blobReads
 
             for (command in commands) {
-                val run = runKirc("--config-file", cfg, *command.toTypedArray(), "--insecure")
+                val run = runKircWithConfig(cfg, *command.toTypedArray(), "--insecure")
                 withClue("${command.joinToString(" ")}: ${run.stderr}") { run.status shouldNotBe 2 }
             }
             withClue("the second round read every blob from the cache") { registry.blobReads shouldBe reads }
 
             for (command in commands) {
-                val run = runKirc("--config-file", noneCfg, *command.toTypedArray(), "--insecure", "--no-cache")
+                val run = runKircWithConfig(noneCfg, *command.toTypedArray(), "--insecure", "--no-cache")
                 withClue("${command.joinToString(" ")} takes --no-cache: ${run.stderr}") { run.status shouldNotBe 2 }
             }
             DiskBlobCache(dir.resolve("none")).stats().count shouldBe 0

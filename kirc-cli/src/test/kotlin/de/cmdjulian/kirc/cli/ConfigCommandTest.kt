@@ -29,14 +29,14 @@ class ConfigCommandTest {
 
     @Test
     fun `show does not create config file and reports defaults`() {
-        val show = runKirc("system", "config", "show", "--config-file", configFile.toString())
+        val show = runKircWithConfig(configFile, "system", "config", "show")
         show.status shouldBe 0
         show.out shouldContain "not created yet"
         show.out shouldContain "platform"
         show.out shouldContain "cache.max"
         Files.exists(configFile).shouldBeFalse()
 
-        val asJson = json(runKirc("system", "config", "show", "--json", "--config-file", configFile.toString()).out)
+        val asJson = json(runKircWithConfig(configFile, "system", "config", "show", "--json").out)
         asJson["exists"]!!.jsonPrimitive.boolean shouldBe false
         asJson["entries"]!!.jsonArray.isEmpty().shouldBeFalse()
         Files.exists(configFile).shouldBeFalse()
@@ -44,35 +44,35 @@ class ConfigCommandTest {
 
     @Test
     fun `set, get, show, unset, and init manage config json and mask secrets`() {
-        runKirc("system", "config", "init", "--config-file", configFile.toString()).status shouldBe 0
+        runKircWithConfig(configFile, "system", "config", "init").status shouldBe 0
         Files.exists(configFile).shouldBeTrue()
-        runKirc("system", "config", "init", "--config-file", configFile.toString()).status shouldBe 2
+        runKircWithConfig(configFile, "system", "config", "init").status shouldBe 2
 
-        val setPlatform = runKirc("system", "config", "set", "--config-file", configFile.toString(), "platform", "linux/amd64")
+        val setPlatform = runKircWithConfig(configFile, "system", "config", "set", "platform", "linux/amd64")
         setPlatform.status shouldBe 0
         setPlatform.out shouldContain "linux/amd64"
 
-        val setSecret = runKirc("system", "config", "set", "--config-file", configFile.toString(), "scan.nvdApiKey", "my-secret-1234")
+        val setSecret = runKircWithConfig(configFile, "system", "config", "set", "scan.nvdApiKey", "my-secret-1234")
         setSecret.status shouldBe 0
         setSecret.out shouldNotContain "my-secret-1234"
         setSecret.out shouldContain "****1234"
 
-        val get = runKirc("system", "config", "get", "--config-file", configFile.toString(), "platform")
+        val get = runKircWithConfig(configFile, "system", "config", "get", "platform")
         get.status shouldBe 0
         get.out.trim() shouldBe "linux/amd64"
 
-        val show = runKirc("system", "config", "show", "--config-file", configFile.toString())
+        val show = runKircWithConfig(configFile, "system", "config", "show")
         show.status shouldBe 0
         show.out shouldContain "present"
         show.out shouldContain "****1234"
         show.out shouldNotContain "my-secret-1234"
 
-        runKirc("system", "config", "unset", "--config-file", configFile.toString(), "platform").status shouldBe 0
-        runKirc("system", "config", "get", "--config-file", configFile.toString(), "platform").out.trim() shouldBe "current platform"
+        runKircWithConfig(configFile, "system", "config", "unset", "platform").status shouldBe 0
+        runKircWithConfig(configFile, "system", "config", "get", "platform").out.trim() shouldBe "current platform"
 
-        runKirc("system", "config", "set", "--config-file", configFile.toString(), "platform", "linux/amd645").status shouldBe 2
-        runKirc("system", "config", "set", "--config-file", configFile.toString(), "parallelism", "0").status shouldBe 2
-        runKirc("system", "config", "get", "--config-file", configFile.toString(), "no.such.key").status shouldBe 2
+        runKircWithConfig(configFile, "system", "config", "set", "platform", "linux/amd645").status shouldBe 2
+        runKircWithConfig(configFile, "system", "config", "set", "parallelism", "0").status shouldBe 2
+        runKircWithConfig(configFile, "system", "config", "get", "no.such.key").status shouldBe 2
     }
 
     @Test
@@ -84,17 +84,17 @@ class ConfigCommandTest {
             val ref = "${registry.authority}/cfg/app:1"
             val cacheDir = dir.resolve("cache")
 
-            runKirc("--config-file", configFile.toString(), "system", "config", "set", "cache.dir", cacheDir.toString()).status shouldBe 0
-            runKirc("--config-file", configFile.toString(), "system", "config", "set", "platform", "linux/amd64").status shouldBe 0
-            runKirc("--config-file", configFile.toString(), "system", "config", "set", "insecureRegistries", registry.authority)
+            runKircWithConfig(configFile, "system", "config", "set", "cache.dir", cacheDir.toString()).status shouldBe 0
+            runKircWithConfig(configFile, "system", "config", "set", "platform", "linux/amd64").status shouldBe 0
+            runKircWithConfig(configFile, "system", "config", "set", "insecureRegistries", registry.authority)
                 .status shouldBe 0
 
-            val inspectedAmd64 = json(runKirc("--config-file", configFile.toString(), "inspect", "--json", ref).out)
+            val inspectedAmd64 = json(runKircWithConfig(configFile, "inspect", "--json", ref).out)
             inspectedAmd64["Architecture"]!!.jsonPrimitive.content shouldBe "amd64"
 
             // Explicit --platform still overrides config.platform
             val inspectedArm64 =
-                json(runKirc("--config-file", configFile.toString(), "inspect", "--json", "--platform", "linux/arm64", ref).out)
+                json(runKircWithConfig(configFile, "inspect", "--json", "--platform", "linux/arm64", ref).out)
             inspectedArm64["Architecture"]!!.jsonPrimitive.content shouldBe "arm64"
         }
     }

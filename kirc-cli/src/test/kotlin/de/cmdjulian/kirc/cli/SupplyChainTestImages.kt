@@ -132,7 +132,9 @@ internal class CommandRun(val stdout: ByteArray, val stderr: String, val status:
  * Runs `kirc <args>` as the binary does ([runCli]): stdout and stderr captured, the exit status of a failure (usage
  * errors 2, failed operations and `ProgramResult(1)` 1).
  */
-internal fun runKirc(vararg args: String): CommandRun {
+internal fun runKirc(vararg args: String): CommandRun = runKircWithConfig(null, *args)
+
+internal fun runKircWithConfig(configFile: Path?, vararg args: String): CommandRun {
     val out = ByteArrayOutputStream()
     val err = ByteArrayOutputStream()
     val previousOut = System.out
@@ -140,7 +142,7 @@ internal fun runKirc(vararg args: String): CommandRun {
     val status = try {
         System.setOut(PrintStream(out, true, Charsets.UTF_8))
         System.setErr(PrintStream(err, true, Charsets.UTF_8))
-        runBlocking { runCli(arrayOf(*args), System.err) }
+        runBlocking { runCli(arrayOf(*args), System.err, KircCli(GlobalCliConfig(configFile = configFile))) }
     } finally {
         System.setOut(previousOut)
         System.setErr(previousErr)

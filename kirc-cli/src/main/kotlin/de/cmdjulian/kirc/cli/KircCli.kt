@@ -8,7 +8,7 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.validate
-import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.cli.service.CONFIG_ENV
 import de.cmdjulian.kirc.cli.service.KircConfig
 import de.cmdjulian.kirc.cli.service.KircConfigStore
 import java.nio.file.Path
@@ -46,7 +46,6 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val noInput: Boolean by option("--no-input", help = "Never prompt for interactive input").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON (including errors)").flag()
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
 
     init {
         context {
@@ -102,7 +101,6 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         globalConfig.quiet = quiet
         globalConfig.noInput = noInput
         globalConfig.json = json
-        if (configFile != null) globalConfig.configFile = configFile
         currentContext.findOrSetObject { globalConfig }
     }
 }
@@ -118,5 +116,6 @@ internal val KIRC_EXAMPLES: String = """
       kirc scan nginx:1.27                     known vulnerabilities
       kirc verify ghcr.io/org/app:1.0          who signed it
       kirc copy nginx:1.27 nginx.tar.gz        export to an archive
+      kirc system config show                  persistent defaults ($CONFIG_ENV overrides with JSON or path)
     ```
 """.trimIndent()

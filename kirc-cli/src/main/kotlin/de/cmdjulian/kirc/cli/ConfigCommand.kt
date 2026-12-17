@@ -6,7 +6,6 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.CONFIG_ENV
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.KircConfigKeys
@@ -36,6 +35,9 @@ internal class ConfigCommand : CoreSuspendingCliktCommand(name = "config") {
         |Configuration is stored as JSON in $USER_CONFIG_DIR_HELP.
         |The file is created only when you run `kirc system config set` or `kirc system config init`; without it,
         |kirc uses built-in defaults. CLI flags override configured values.
+        |
+        |Environment variables:
+        |  $CONFIG_ENV   Inline JSON (`{...}`) or path to a config.json file (overrides the default config file)
     """.trimMargin()
 
     override suspend fun run() = Unit
@@ -63,13 +65,12 @@ internal data class ConfigGetOutput(val key: String, val value: String, val sour
 @Serializable
 internal data class ConfigWriteOutput(val path: String, val action: String, val key: String? = null, val value: String? = null)
 
-private fun CoreSuspendingCliktCommand.requireConfigPath(explicit: Path?): Path {
-    explicit?.let { return it }
+private fun CoreSuspendingCliktCommand.requireConfigPath(): Path {
     globalConfig().configFile?.let { return it }
     val envOverride = System.getenv(CONFIG_ENV)?.takeIf { it.isNotBlank() }?.trim()
     if (envOverride != null) {
         if (envOverride.startsWith("{")) {
-            throw InvalidRequestException("cannot modify inline $CONFIG_ENV configuration; pass --config-file or unset $CONFIG_ENV")
+            throw InvalidRequestException("cannot modify inline $CONFIG_ENV configuration; unset $CONFIG_ENV first")
         }
         return Path.of(envOverride)
     }
@@ -77,8 +78,7 @@ private fun CoreSuspendingCliktCommand.requireConfigPath(explicit: Path?): Path 
         ?: throw CliExecutionError("no configuration directory: neither XDG_CONFIG_HOME nor HOME is set")
 }
 
-private fun CoreSuspendingCliktCommand.configSourceLabel(explicit: Path?): Pair<String, Boolean> {
-    explicit?.let { return it.toString() to Files.exists(it) }
+private fun CoreSuspendingCliktCommand.configSourceLabel(): Pair<String, Boolean> {
     globalConfig().configFile?.let { return it.toString() to Files.exists(it) }
     val envOverride = System.getenv(CONFIG_ENV)?.takeIf { it.isNotBlank() }?.trim()
     if (envOverride != null) {
@@ -98,14 +98,13 @@ private class ConfigShowCommand : CoreSuspendingCliktCommand(name = "show") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val jsonOutput: Boolean by option("--json", help = "Output the configuration as JSON").flag()
 
     override fun help(context: Context): String = "Show all configuration keys, effective values and their source."
 
     override suspend fun run() {
-        val explicit = configFile ?: globalConfig().configFile
-        val (path, exists) = configSourceLabel(configFile)
+        val explicit = globalConfig().configFile
+        val (path, exists) = configSourceLabel()
         val config = usageErrors { KircConfigStore.load(explicit) }
         val entries = KircConfigKeys.all.map { spec ->
             val configured = spec.configuredValue(config)
@@ -133,7 +132,6 @@ private class ConfigGetCommand : CoreSuspendingCliktCommand(name = "get") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val jsonOutput: Boolean by option("--json", help = "Output the value as JSON").flag()
     private val key: String by argument("KEY", help = "Configuration key to read")
 
@@ -141,8 +139,8 @@ private class ConfigGetCommand : CoreSuspendingCliktCommand(name = "get") {
 
     override suspend fun run() {
         val spec = usageErrors { KircConfigKeys.require(key) }
-        val explicit = configFile ?: globalConfig().configFile
-        val _ = configSourceLabel(configFile)
+        val explicit = globalConfig().configFile
+        val _ = configSourceLabel()
         val config = usageErrors { KircConfigStore.load(explicit) }
         val configured = spec.configuredValue(config)
         val value = spec.effectiveValue(config)
@@ -160,7 +158,6 @@ private class ConfigSetCommand : CoreSuspendingCliktCommand(name = "set") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val jsonOutput: Boolean by option("--json", help = "Output a JSON receipt").flag()
     private val key: String by argument("KEY", help = "Configuration key to set")
     private val value: String by argument("VALUE", help = "Value to store")
@@ -169,7 +166,7 @@ private class ConfigSetCommand : CoreSuspendingCliktCommand(name = "set") {
 
     override suspend fun run() {
         val spec = usageErrors { KircConfigKeys.require(key) }
-        val path = requireConfigPath(configFile)
+        val path = requireConfigPath()
         val updated = usageErrors {
             val current = KircConfigStore.loadForEdit(path)
             val next = spec.set(current, value)
@@ -192,7 +189,6 @@ private class ConfigUnsetCommand : CoreSuspendingCliktCommand(name = "unset") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val jsonOutput: Boolean by option("--json", help = "Output a JSON receipt").flag()
     private val key: String by argument("KEY", help = "Configuration key to remove")
 
@@ -200,7 +196,7 @@ private class ConfigUnsetCommand : CoreSuspendingCliktCommand(name = "unset") {
 
     override suspend fun run() {
         val spec = usageErrors { KircConfigKeys.require(key) }
-        val path = requireConfigPath(configFile)
+        val path = requireConfigPath()
         if (Files.exists(path)) {
             usageErrors {
                 val current = KircConfigStore.loadForEdit(path)
@@ -221,14 +217,13 @@ private class ConfigInitCommand : CoreSuspendingCliktCommand(name = "init") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val force: Boolean by option("--force", help = "Overwrite an existing config.json").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output a JSON receipt").flag()
 
     override fun help(context: Context): String = "Create an empty config.json at the default configuration path."
 
     override suspend fun run() {
-        val path = requireConfigPath(configFile)
+        val path = requireConfigPath()
         usageErrors { KircConfigStore.init(path, force) }
         val output = ConfigWriteOutput(path.toString(), "init")
         if (jsonOutput || globalConfig().json) {

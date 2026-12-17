@@ -51,9 +51,8 @@ class HelmChartTest {
             KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = dir.resolve("cache").toString())), cfg)
 
             val run =
-                runKirc(
-                    "--config-file",
-                    cfg.toString(),
+                runKircWithConfig(
+                    cfg,
                     "artifact",
                     "pull",
                     "--insecure",

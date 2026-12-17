@@ -70,7 +70,7 @@ class ParallelismOptionTest {
             val authority = "127.0.0.1:${server.address.port}"
             val cfg = dir.resolve("config.json")
             KircConfigStore.save(KircConfig(parallelism = 7), cfg)
-            runKirc("--config-file", cfg.toString(), "copy", "-q", "oci:$layout", "$authority/app:latest")
+            runKircWithConfig(cfg, "copy", "-q", "oci:$layout", "$authority/app:latest")
 
             maxInFlight.get() shouldBe blobs.size
             manifests.keys shouldBe setOf("/v2/app/manifests/latest")

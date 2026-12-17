@@ -70,7 +70,7 @@ class ScanCommandTest {
             ),
             cfg,
         )
-        return runKirc("--config-file", cfg.toString(), "scan", *args)
+        return runKircWithConfig(cfg, "scan", *args)
     }
 
     @Test
@@ -224,7 +224,7 @@ class ScanCommandTest {
     fun `an unreachable OSV is an I-O error`() {
         val cfg = dir.resolve("unreachable-osv.json")
         KircConfigStore.save(KircConfig(scan = KircConfig.ScanSettings(osvUrl = "http://127.0.0.1:1")), cfg)
-        val run = runKirc("--config-file", cfg.toString(), "scan", "--source", "osv", image)
+        val run = runKircWithConfig(cfg, "scan", "--source", "osv", image)
 
         run.status shouldBe 1
         run.stderr shouldContain "OSV request POST /v1/querybatch failed"

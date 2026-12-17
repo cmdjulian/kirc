@@ -8,6 +8,7 @@ import de.cmdjulian.kirc.cli.attachBuildKitAttestations
 import de.cmdjulian.kirc.cli.pushBlob
 import de.cmdjulian.kirc.cli.pushLayout
 import de.cmdjulian.kirc.cli.runKirc
+import de.cmdjulian.kirc.cli.runKircWithConfig
 import de.cmdjulian.kirc.cli.writeAlpineLayout
 import de.cmdjulian.kirc.image.ImageOperations
 import de.cmdjulian.kirc.image.ImageSource
@@ -58,11 +59,11 @@ class ImageLayersTest {
             val cfg = dir.resolve("config.json")
             KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cache)), cfg)
 
-            runKirc("--config-file", cfg.toString(), "analyze", "files", "--insecure", "--format", "plain", reference).out shouldContain
+            runKircWithConfig(cfg, "analyze", "files", "--insecure", "--format", "plain", reference).out shouldContain
                 "/etc/passwd"
             val before = registry.blobReads
-            runKirc("--config-file", cfg.toString(), "analyze", "file", "--insecure", reference, "/etc/passwd").out shouldBe PASSWD
-            runKirc("--config-file", cfg.toString(), "analyze", "packages", "--insecure", "--format", "plain", reference).out shouldContain
+            runKircWithConfig(cfg, "analyze", "file", "--insecure", reference, "/etc/passwd").out shouldBe PASSWD
+            runKircWithConfig(cfg, "analyze", "packages", "--insecure", "--format", "plain", reference).out shouldContain
                 "libssl3"
 
             // the config and both layers come from the cache

@@ -185,7 +185,7 @@ class DiffCommandTest {
     fun `the entry limit fails the diff`(): Unit = runBlocking {
         val cfg = dir.resolve("diff-limit.json")
         KircConfigStore.save(KircConfig(dive = KircConfig.DiveSettings(maxEntries = 3)), cfg)
-        val run = runKirc("--config-file", cfg.toString(), "diff", "-t", "files", imageA, imageB)
+        val run = runKircWithConfig(cfg, "diff", "-t", "files", imageA, imageB)
         run.status shouldBe 1
         run.stderr shouldContain "--max-entries"
     }

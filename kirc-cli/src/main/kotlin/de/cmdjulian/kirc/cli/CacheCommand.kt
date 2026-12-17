@@ -5,7 +5,6 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.PruneResult
@@ -59,9 +58,9 @@ internal data class CachePruneOutput(
     val bytesBefore: Long = 0,
 )
 
-/** The blob cache from [configFile] (else the global/default config), even when `cache.enabled` is false. */
-private fun CoreSuspendingCliktCommand.cacheFromConfig(configFile: Path?): DiskBlobCache {
-    val config = usageErrors { KircConfigStore.load(configFile ?: globalConfig().configFile) }
+/** The blob cache from the global/default config, even when `cache.enabled` is false. */
+private fun CoreSuspendingCliktCommand.cacheFromConfig(): DiskBlobCache {
+    val config = usageErrors { KircConfigStore.load(globalConfig().configFile) }
     val dir = config.cache?.dir?.let { Path.of(it) } ?: DiskBlobCache.defaultRoot()
         ?: throw CliExecutionError("no cache directory: neither XDG_CACHE_HOME nor HOME is set")
     return DiskBlobCache(dir, usageErrors { config.effectiveCacheMaxBytes() })
@@ -73,13 +72,12 @@ private class CacheLsCommand : CoreSuspendingCliktCommand(name = "ls") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val jsonOutput: Boolean by option("--json", help = "Output the cache state as JSON").flag()
 
     override fun help(context: Context): String = "Show how many blobs the cache holds, their size, the limit and the path."
 
     override suspend fun run() {
-        val cache = cacheFromConfig(configFile)
+        val cache = cacheFromConfig()
         val stats = cache.stats()
         val output = CacheLsOutput(cache.root.toString(), stats.count, stats.bytes, cache.maxBytes)
         if (jsonOutput || globalConfig().json) {
@@ -96,14 +94,13 @@ private class CachePruneCommand : CoreSuspendingCliktCommand(name = "prune") {
         registerQuietOption()
     }
 
-    private val configFile: Path? by option("--config-file", hidden = true, help = "Path to config.json").path()
     private val all: Boolean by option("--all", help = "Remove every blob, not only those over the limit").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output a JSON receipt").flag()
 
     override fun help(context: Context): String = "Remove the least recently used blobs until the cache fits its limit."
 
     override suspend fun run() {
-        val cache = cacheFromConfig(configFile)
+        val cache = cacheFromConfig()
         val before = cache.stats()
         val result: PruneResult = cache.evict(if (all) 0L else cache.maxBytes)
         val output = CachePruneOutput(
