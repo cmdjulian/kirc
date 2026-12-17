@@ -29,14 +29,40 @@ internal class TlogEntry(
 )
 
 /**
- * What a log entry body must record for the signature it is presented with: the SHA-256 of the signed artifact (the
- * payload, or the DSSE payload), the [signature] bytes and the verifier ([certificate] or [publicKey]).
+ * What a log entry body must record for the signature it is presented with: what was signed ([content]), the
+ * [signature] bytes and the verifier ([certificate] or [publicKey]).
  */
 internal class ExpectedEntry(
-    val artifactSha256: ByteArray,
+    val content: SignedContent,
     val signature: ByteArray,
     val certificate: X509Certificate?,
     val publicKey: PublicKey,
+) {
+    /**
+     * The digest a `hashedrekord` entry records for [content] with the JCA [algorithm] (`SHA-256`, ...): of the payload,
+     * the message digest itself (SHA-256 only), or of the DSSE pre-authentication encoding the envelope signature is
+     * over (Rekor v2 logs a DSSE envelope as a `hashedrekord`). `null` if [content] has no digest of that algorithm.
+     */
+    fun signedDigest(algorithm: String): ByteArray? = when (content) {
+        is SignedContent.Payload -> digest(algorithm, content.payload)
+        is SignedContent.MessageDigest -> content.digest.takeIf { algorithm == SHA_256 }
+        is SignedContent.Envelope -> digest(algorithm, content.envelope.pae())
+    }
+
+    /** The SHA-256 of the DSSE payload a `dsse` or `intoto` entry records, or `null` if [content] is no envelope. */
+    val dssePayloadSha256: ByteArray? get() = (content as? SignedContent.Envelope)?.let { sha256(it.envelope.payload) }
+}
+
+private const val SHA_256 = "SHA-256"
+
+/** The JCA names of the hash algorithms of Rekor v1 (`sha256`) and the protobuf specs (`SHA2_256`). */
+private val HASH_ALGORITHMS = mapOf(
+    "sha256" to SHA_256,
+    "sha384" to "SHA-384",
+    "sha512" to "SHA-512",
+    "SHA2_256" to SHA_256,
+    "SHA2_384" to "SHA-384",
+    "SHA2_512" to "SHA-512",
 )
 
 /** A verified log entry: its index and, for Rekor v1, its verified integration time. */
@@ -177,29 +203,31 @@ internal fun checkEntryBody(body: JsonObject, expected: ExpectedEntry): String? 
 }
 
 private fun hashedRekordV1(spec: JsonObject, expected: ExpectedEntry): String? {
+    // Rekor v1 logs a DSSE envelope as a dsse or intoto entry, never as a hashedrekord
+    if (expected.content is SignedContent.Envelope) return "a DSSE envelope is not logged as a hashedrekord 0.0.1 entry"
     val hash = spec.obj("data")?.obj("hash")
-    if (hash?.string("algorithm") != "sha256" || hash.string("value")?.lowercase() != expected.artifactSha256.toHexString()) {
-        return "artifact digest differs"
-    }
+    val signed = HASH_ALGORITHMS[hash?.string("algorithm")]?.let(expected::signedDigest)
+    if (signed == null || hash?.string("value")?.lowercase() != signed.toHexString()) return "artifact digest differs"
     val signature = spec.obj("signature") ?: return "no signature"
     if (!sameBytes(signature.string("content"), expected.signature)) return "signature differs"
     return if (pemVerifierMatches(signature.obj("publicKey")?.string("content"), expected)) null else "verifier differs"
 }
 
+/** Rekor v2: the digest is of the payload, the message, or the DSSE pre-authentication encoding of an envelope. */
 private fun hashedRekordV2(spec: JsonObject, expected: ExpectedEntry): String? {
     val rekord = spec.obj("hashedRekordV002") ?: return "no hashedRekordV002"
     val data = rekord.obj("data")
-    if (data?.string("algorithm") != "SHA2_256" || !sameBytes(data.string("digest"), expected.artifactSha256)) {
-        return "artifact digest differs"
-    }
+    val signed = HASH_ALGORITHMS[data?.string("algorithm")]?.let(expected::signedDigest)
+    if (signed == null || !sameBytes(data?.string("digest"), signed)) return "artifact digest differs"
     val signature = rekord.obj("signature") ?: return "no signature"
     if (!sameBytes(signature.string("content"), expected.signature)) return "signature differs"
     return if (rawVerifierMatches(signature.obj("verifier"), expected)) null else "verifier differs"
 }
 
 private fun dsseV1(spec: JsonObject, expected: ExpectedEntry): String? {
+    val payload = expected.dssePayloadSha256 ?: return "a dsse entry records a DSSE envelope, not this signature"
     val hash = spec.obj("payloadHash")
-    if (hash?.string("algorithm") != "sha256" || hash.string("value")?.lowercase() != expected.artifactSha256.toHexString()) {
+    if (hash?.string("algorithm") != "sha256" || hash.string("value")?.lowercase() != payload.toHexString()) {
         return "payload digest differs"
     }
     val matches = spec.objects("signatures").any {
@@ -209,9 +237,10 @@ private fun dsseV1(spec: JsonObject, expected: ExpectedEntry): String? {
 }
 
 private fun dsseV2(spec: JsonObject, expected: ExpectedEntry): String? {
+    val payload = expected.dssePayloadSha256 ?: return "a dsse entry records a DSSE envelope, not this signature"
     val dsse = spec.obj("dsseV002") ?: return "no dsseV002"
     val hash = dsse.obj("payloadHash")
-    if (hash?.string("algorithm") != "SHA2_256" || !sameBytes(hash.string("digest"), expected.artifactSha256)) {
+    if (hash?.string("algorithm") != "SHA2_256" || !sameBytes(hash.string("digest"), payload)) {
         return "payload digest differs"
     }
     val matches = dsse.objects("signatures").any {
@@ -221,9 +250,10 @@ private fun dsseV2(spec: JsonObject, expected: ExpectedEntry): String? {
 }
 
 private fun intoto(spec: JsonObject, expected: ExpectedEntry): String? {
+    val payload = expected.dssePayloadSha256 ?: return "an intoto entry records a DSSE envelope, not this signature"
     val content = spec.obj("content") ?: return "no content"
     val hash = content.obj("payloadHash")
-    if (hash?.string("algorithm") != "sha256" || hash.string("value")?.lowercase() != expected.artifactSha256.toHexString()) {
+    if (hash?.string("algorithm") != "sha256" || hash.string("value")?.lowercase() != payload.toHexString()) {
         return "payload digest differs"
     }
     val signatures = content.obj("envelope")?.objects("signatures").orEmpty()

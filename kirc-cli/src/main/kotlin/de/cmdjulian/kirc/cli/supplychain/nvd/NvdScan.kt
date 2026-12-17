@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.supplychain.nvd
 
 import de.cmdjulian.kirc.cli.service.OperationProgress
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.osv.AffectedPackage
 import de.cmdjulian.kirc.cli.supplychain.osv.CveCandidate
 import de.cmdjulian.kirc.cli.supplychain.osv.OsvMapping
@@ -45,7 +46,7 @@ internal fun scanNvd(client: NvdClient, packages: List<SbomPackage>, progress: O
     val notes = ArrayList<String>()
     val products = packages.flatMap { pkg -> pkg.cpes.mapNotNull(Cpe::parse) }.map { it.productMatchString }.distinct()
     if (packages.isEmpty() || products.isEmpty()) return NvdScanResult(emptyList(), 0, notes)
-    progress.step("Querying NVD for ${packages.size} ${if (packages.size == 1) "package" else "packages"}")
+    progress.step("Querying NVD for ${plural(packages.size, "package")}")
     val cvesByProduct = HashMap<String, List<NvdCve>>()
     for ((done, product) in products.withIndex()) {
         try {

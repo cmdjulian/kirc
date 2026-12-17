@@ -99,6 +99,27 @@ class DiffReportViewTest {
         render(report(packages = PackagesDiff(4, 4, "Debian 12", "Debian 12"))) shouldContain "no differences (4 packages)"
     }
 
+    @Test
+    fun `a long package name wraps above its row, so the version columns stay aligned`() {
+        val long = "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+        val packages = PackagesDiff(
+            packagesA = 2,
+            packagesB = 2,
+            changed = listOf(
+                PackageChange("golang", long, "v0.46.1", "v0.60.0", VersionChange.UPGRADED),
+                PackageChange("golang", "golang.org/x/crypto", "v0.24.0", "v0.52.0", VersionChange.UPGRADED),
+            ),
+        )
+        val lines = render(report(packages = packages), width = 120).lines()
+        val versionRows = lines.filter { "→" in it }
+        versionRows.map { it.indexOf("→") }.distinct().size shouldBe 1
+        val start = lines.indexOfFirst { "go.opentelemetry.io/" in it }
+        val column = lines[start].indexOf("go.opentelemetry.io/")
+        lines.subList(start, lines.indexOfFirst { "v0.46.1" in it } + 1).joinToString("") { it.drop(column).substringBefore(" ") } shouldBe
+            long
+        lines.forEach { (it.length <= 120) shouldBe true }
+    }
+
     private val treeEntries = listOf(
         FileDiffEntry("/frontend/mopy", FileChange.ADDED, "file", sizeB = 17_000_000, delta = 17_000_000, owner = "65534:65534"),
         FileDiffEntry("/lib/apk/", FileChange.REMOVED, "dir", sizeA = 3_000, delta = -3_000, entries = 10, owner = "0:0"),
@@ -120,40 +141,78 @@ class DiffReportViewTest {
     private val files = FilesDiff(16_000_000, 18_000_000, 2_000_000, 1, 10, 1, 2, 17_000_000, 3_000, treeEntries)
 
     @Test
-    fun `files are drawn as a tree, directories with the totals of their changes, siblings sorted`() {
+    fun `files are drawn as a tree under a legend and column headers, sizes in front, siblings sorted`() {
         files.sortedBy(DiffSort.NAME).entries.map { it.path } shouldContainExactly listOf("/etc/passwd", "/frontend/mopy", "/lib/apk/")
         files.sortedBy(DiffSort.SIZE).entries.map { it.path } shouldContainExactly listOf("/frontend/mopy", "/lib/apk/", "/etc/passwd")
 
         val byName = render(report(files = files))
         byName shouldContain "══ Files  +1 −10 ~1 · 15.3 MiB → 17.2 MiB (+1.9 MiB)"
-        val tree = byName.lines().filter { "──" in it }
+        byName shouldContain "  + added  − removed  ~ modified   Size: in B (in A when removed), Δ = B − A\n" +
+            "        Size          Δ  Path            Changes\n" +
+            "  " + "─".repeat(98) + "\n"
+        val tree = byName.lines().filter { "──" in it && "───" !in it }
         tree shouldContainExactly listOf(
-            "  ~ ├── etc/        1.2 KiB → 702 B     −498 B",
-            "  ~ │   └── passwd  1.2 KiB → 702 B     −498 B  0:0 → 1:1    mode -rw-r--r-- → -rw-------",
-            "  ~ ├── frontend/    0 B → 16.2 MiB  +16.2 MiB",
-            "  + │   └── mopy           16.2 MiB             65534:65534",
-            "  ~ └── lib/          2.9 KiB → 0 B   −2.9 KiB",
-            "  −     └── apk/            2.9 KiB             0:0          9 entries",
+            "  ~    702 B     −498 B  ├── etc/",
+            "  ~    702 B     −498 B  │   └── passwd  mode -rw-r--r-- → -rw------- · owner 0:0 → 1:1",
+            "  ~ 16.2 MiB  +16.2 MiB  ├── frontend/",
+            "  + 16.2 MiB             │   └── mopy",
+            "  ~      0 B   −2.9 KiB  └── lib/",
+            "  −  2.9 KiB                 └── apk/    9 entries",
         )
         byName shouldContain "2 files differ in the modification time only"
+        byName shouldNotContain "--limit N"
 
-        val bySize = render(report(files = files), tree = FileTreeOptions(sort = DiffSort.SIZE)).lines().filter { "──" in it }
+        val bySize = render(report(files = files), tree = FileTreeOptions(sort = DiffSort.SIZE)).lines().filter { "── " in it }
         bySize.map { it.substringAfter("── ").substringBefore(' ') } shouldContainExactly
             listOf("frontend/", "mopy", "lib/", "apk/", "etc/", "passwd")
     }
 
     @Test
-    fun `the tree is capped by --depth and --limit`() {
-        val shallow = render(report(files = files), tree = FileTreeOptions(depth = 1)).lines().filter { "──" in it }
+    fun `the tree is capped by --depth, and --limit lists at most N entries per directory`() {
+        val shallow = render(report(files = files), tree = FileTreeOptions(depth = 1)).lines().filter { "── " in it }
         shallow shouldContainExactly listOf(
-            "  ~ ├── etc/       1.2 KiB → 702 B     −498 B  1 change below",
-            "  ~ ├── frontend/   0 B → 16.2 MiB  +16.2 MiB  1 change below",
-            "  ~ └── lib/         2.9 KiB → 0 B   −2.9 KiB  10 changes below",
+            "  ~    702 B     −498 B  ├── etc/       1 change below",
+            "  ~ 16.2 MiB  +16.2 MiB  ├── frontend/  1 change below",
+            "  ~      0 B   −2.9 KiB  └── lib/       10 changes below",
         )
-        val limited = render(report(files = files), limit = 2)
-        limited.lines().count { "──" in it } shouldBe 2
-        limited shouldContain "… 4 more  (--limit 0 for all, --json for tooling)"
+        val limited = render(report(files = files), limit = 1)
+        limited.lines().filter { "── " in it } shouldContainExactly listOf(
+            "  ~ 702 B  −498 B  ├── etc/",
+            "  ~ 702 B  −498 B  │   └── passwd  mode -rw-r--r-- → -rw------- · owner 0:0 → 1:1",
+            "                   └── … 2 more    11 changes",
+        )
+        limited shouldContain "… --limit N lists N entries per directory, --limit 0 all of them; --json for tooling"
+        render(report(files = files), limit = 0).lines().count { "── " in it } shouldBe 6
         render(report(files = files.copy(entries = emptyList()))) shouldContain "no differences"
+    }
+
+    @Test
+    fun `the per-directory limit cuts each directory with a last more line, an empty directory is named`() {
+        fun entry(path: String, change: FileChange, size: Long, entries: Int? = null) = FileDiffEntry(
+            path,
+            change,
+            if (path.endsWith("/")) "dir" else "file",
+            sizeA = size.takeIf { change != FileChange.ADDED },
+            sizeB = size.takeIf { change != FileChange.REMOVED },
+            delta = 0,
+            entries = entries,
+        )
+        val all = listOf(
+            entry("/bin/", FileChange.REMOVED, 0),
+            entry("/etc/", FileChange.MODIFIED, 30),
+            entry("/etc/a", FileChange.ADDED, 10),
+            entry("/etc/b", FileChange.ADDED, 10),
+            entry("/etc/c", FileChange.ADDED, 10),
+            entry("/usr/", FileChange.ADDED, 5, entries = 4),
+        )
+        val rows = fileTreeRows(all, limit = 2)
+        rows.map { it.prefix + it.name } shouldContainExactly
+            listOf("├── bin/", "├── etc/", "│   ├── a", "│   ├── b", "│   └── … 1 more", "└── … 1 more")
+        rows.last().moreChanges shouldBe 4
+        rows[4].more shouldBe 1
+        val text = render(report(files = files), limit = 2, tree = FileTreeOptions(entries = all))
+        text shouldContain Regex("""− +0 B +├── bin/ +empty""")
+        text shouldContain Regex("""└── … 1 more +4 changes""")
     }
 
     @Test
@@ -167,19 +226,48 @@ class DiffReportViewTest {
             entry("/app/lib/x/y.so", FileChange.ADDED, null, 20),
             entry("/app/lib/z", FileChange.ADDED, null, 10),
         )
-        val shape = Regex("^  (.) ([│├└─ ]*)(\\S+)")
-        fun shape(lines: List<String>) = lines.map { line -> shape.find(line)!!.destructured.let { (m, p, n) -> "$m $p$n" } }
-        val deep = render(report(files = files), tree = FileTreeOptions(entries = all)).lines().filter { "──" in it }
-        shape(deep) shouldContainExactly listOf(
-            "~ └── app/",
-            "+     └── lib/",
-            "+         ├── x/",
-            "+         │   └── y.so",
-            "+         └── z",
+        fun shape(rows: List<FileTreeRow>) = rows.map { "${it.entry?.change?.name?.first()} ${it.prefix}${it.name}" }
+        shape(fileTreeRows(all)) shouldContainExactly listOf(
+            "M └── app/",
+            "A     └── lib/",
+            "A         ├── x/",
+            "A         │   └── y.so",
+            "A         └── z",
         )
-        val capped = render(report(files = files), tree = FileTreeOptions(entries = all, depth = 2)).lines().filter { "──" in it }
-        shape(capped) shouldContainExactly listOf("~ └── app/", "+     └── lib/")
+        shape(fileTreeRows(all, maxDepth = 2)) shouldContainExactly listOf("M └── app/", "A     └── lib/")
+        val capped = render(report(files = files), tree = FileTreeOptions(entries = all, depth = 2)).lines().filter { "── " in it }
+        capped.size shouldBe 2
         capped[1] shouldContain "3 entries"
+    }
+
+    @Test
+    fun `a changed symlink shows the part of its targets that differs`() {
+        linkChange("/usr/share/postgresql/16/man/man7/ABORT.7.gz", "/usr/share/postgresql/17/man/man7/ABORT.7.gz") shouldBe
+            "link …/16/man/man7/ABORT.7.gz → …/17/man/man7/ABORT.7.gz"
+        linkChange("busybox", "toybox") shouldBe "link busybox → toybox"
+        linkChange("/a/x", "/a/y") shouldBe "link /a/x → /a/y"
+        linkChange(null, "x") shouldBe "link (none) → x"
+    }
+
+    @Test
+    fun `on a narrow terminal the changes follow the names and are cut at the edge`() {
+        val links = listOf(
+            FileDiffEntry("/etc/", FileChange.MODIFIED, "dir", 0, 0, 0),
+            FileDiffEntry(
+                "/etc/alternatives/ABORT.7.gz",
+                FileChange.MODIFIED,
+                "symlink",
+                0,
+                0,
+                0,
+                changed = listOf("link"),
+                linkA = "/usr/share/postgresql/16/man/man7/ABORT.7.gz",
+                linkB = "/usr/share/postgresql/17/man/man7/ABORT.7.gz",
+            ),
+        )
+        val lines = render(report(files = files), width = 60, tree = FileTreeOptions(entries = links)).lines()
+        lines.all { it.length <= 60 } shouldBe true
+        lines.single { "ABORT" in it } shouldContain Regex("""ABORT\.7\.gz  link …/16/man/man7/ABORT.*…$""")
     }
 
     @Test

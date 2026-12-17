@@ -1,5 +1,7 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.ArchiveException
+import de.cmdjulian.kirc.RateLimitedException
 import de.cmdjulian.kirc.auth.Credentials
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.MediaTypes
@@ -17,6 +19,7 @@ import java.nio.file.AccessDeniedException
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.time.Duration
 
 class ServiceHelpersTest {
     @Test
@@ -61,6 +64,22 @@ class ServiceHelpersTest {
             OperationFailure("execution_error", "too big", "use a filter", 3)
         describeFailure(InterruptedException())?.exitCode shouldBe INTERRUPTED_STATUS
         describeFailure(IllegalStateException("bug")).shouldBeNull()
+    }
+
+    @Test
+    fun `a rate limit and an archive of several images say what to do`() {
+        val hub = describeFailure(RateLimitedException("GET https://registry-1.docker.io/v2/x: 429", retryAfter = Duration.ofSeconds(30)))
+        hub?.error shouldBe "rate_limited"
+        hub?.exitCode shouldBe 1
+        hub?.hint shouldBe
+            "Docker Hub limits anonymous pulls: log in (kirc login docker.io) or retry later (the registry asks to wait 30 s)"
+        describeFailure(RateLimitedException("GET https://ghcr.io/v2/x: 429"))?.hint shouldBe
+            "the registry rate limited the requests: retry later, or log in for a higher limit"
+
+        val several = describeFailure(ArchiveException("the archive holds 2 images (a:1, b:1); name the one to use"))
+        several?.error shouldBe "registry_error"
+        several?.hint shouldBe "pick one with archive:<path>:<name> (a name or tag from the list)"
+        describeFailure(ArchiveException("broken archive"))?.hint.shouldBeNull()
     }
 
     @Test

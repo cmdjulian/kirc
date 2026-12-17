@@ -3,11 +3,13 @@ package de.cmdjulian.kirc.cli.supplychain.nvd
 import de.cmdjulian.kirc.cli.service.userCacheDir
 import kotlinx.serialization.SerializationException
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
@@ -29,7 +31,7 @@ internal class NvdRateLimitedException(message: String) : NvdException(message)
  *
  * [apiKey] is sent as the `apiKey` header and raises NVD's rate limit from 5 to 50 requests per 30 seconds; the client
  * keeps below the limit itself, waiting with [sleep] when it would exceed it. Requests NVD refuses or fails transiently
- * (HTTP 403, 429, 502, 503, 504) are retried up to [maxAttempts] times in all, after the `Retry-After` delay (at most
+ * (HTTP 403, 429, 502, 503, 504, a dropped connection) are retried up to [maxAttempts] times in all, after the `Retry-After` delay (at most
  * 30 seconds) or [backoffMillis] times the attempt; then a [NvdRateLimitedException] (403, 429) or [NvdException]
  * names the request. Answers are kept in [cache] (when given) and served from it while fresh, without counting against
  * the rate limit. [baseUrl] is the CVE API endpoint, injectable for tests and mirrors. Thread-safe.
@@ -108,7 +110,18 @@ internal class NvdClient(
             limiter.acquire()
             val response = try {
                 http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                // a timeout already waited long enough
+                throw NvdException("NVD request ?$query failed: ${e.message ?: e.toString()}", e)
+            } catch (e: ConnectException) {
+                // a refused connection finds no server
+                throw NvdException("NVD request ?$query failed: ${e.message ?: e.toString()}", e)
             } catch (e: IOException) {
+                // a dropped connection (reset, EOF) is worth another try
+                if (attempt < maxAttempts) {
+                    sleep(minOf(backoffMillis, CONNECTION_RETRY_MS) * attempt)
+                    continue
+                }
                 throw NvdException("NVD request ?$query failed: ${e.message ?: e.toString()}", e)
             }
             val status = response.statusCode()
@@ -153,6 +166,7 @@ internal class NvdClient(
         private const val RATE_WINDOW_MS = 30_000L
         private const val MAX_RETRY_AFTER_MS = 30_000L
         private val RETRYABLE = setOf(403, 429, 502, 503, 504)
+        private const val CONNECTION_RETRY_MS = 1_000L
 
         private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8).replace("%3A", ":")
     }

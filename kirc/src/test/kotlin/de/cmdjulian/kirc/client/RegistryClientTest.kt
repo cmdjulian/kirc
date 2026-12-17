@@ -458,6 +458,23 @@ class RegistryClientTest {
     }
 
     @Test
+    fun `deleteTag deletes only the tag and reports a registry that deletes by digest only`() {
+        route("DELETE", manifestPath("v1")) { it.respond(202) }
+        route("DELETE", manifestPath("old")) { it.json(400, """{"errors":[{"code":"DIGEST_INVALID"}]}""") }
+        route("DELETE", manifestPath("gone")) { it.json(404, """{"errors":[{"code":"MANIFEST_UNKNOWN"}]}""") }
+
+        client.deleteTag(repository, Tag("v1"))
+        server.requests.map { "${it.method} ${it.path}" }.filter { it.contains("manifests") }
+            .shouldContainExactly("DELETE ${manifestPath("v1")}")
+
+        shouldThrow<UnexpectedStatusException> { client.deleteTag(repository, Tag("old")) } should {
+            it.statusCode shouldBe 400
+            it.message shouldContain "does not support deleting tags"
+        }
+        shouldThrow<NotFoundException> { client.deleteTag(repository, Tag("gone")) }
+    }
+
+    @Test
     fun `deletes the registry does not support are reported clearly`() {
         route("DELETE", manifestPath(manifestDigest.toString())) {
             it.json(405, """{"errors":[{"code":"UNSUPPORTED","message":"The operation is unsupported."}]}""")

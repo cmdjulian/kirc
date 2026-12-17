@@ -191,9 +191,21 @@ class SupplyChainToolsTest {
                     put("path", "/app/data.bin")
                 },
             )
-            binary.structured.str("encoding") shouldBe "base64"
-            Base64.getDecoder().decode(binary.structured.str("content")) shouldBe BINARY_CONTENT
+            // a binary file comes as metadata only unless maxBytes asks for its bytes
+            binary.structured.str("encoding") shouldBe "binary"
+            binary.structured.containsKey("content") shouldBe false
+            binary.structured.str("hint") shouldContain "maxBytes"
             binary.structured.int("layer") shouldBe 2
+            val bytes = client.ok(
+                "analyze_file",
+                args {
+                    put("image", image)
+                    put("path", "/app/data.bin")
+                    put("maxBytes", 1024)
+                },
+            )
+            bytes.structured.str("encoding") shouldBe "base64"
+            Base64.getDecoder().decode(bytes.structured.str("content")) shouldBe BINARY_CONTENT
 
             val cut = client.ok(
                 "analyze_file",
@@ -290,8 +302,13 @@ class SupplyChainToolsTest {
             obj(all.structured["byType"]).int("jdk") shouldBe 1
             obj(all.structured["source"]).str("kind") shouldBe "generated"
             all.structured.str("os") shouldBe "Alpine Linux v3.20"
-            all.structured.strings("packages").map { it.substringBefore("  ") } shouldContainExactly
-                listOf("apk libcrypto3 3.3.1-r0", "apk libssl3 3.3.1-r0", "apk zlib 1.3.1-r1", "jdk openjdk 21.0.5+11")
+            // like the CLI table: who built a JDK, then where the package was found
+            all.structured.strings("packages") shouldContainExactly listOf(
+                "apk libcrypto3 3.3.1-r0 /lib/apk/db/installed",
+                "apk libssl3 3.3.1-r0 /lib/apk/db/installed",
+                "apk zlib 1.3.1-r1 /lib/apk/db/installed",
+                "jdk openjdk 21.0.5+11 (Eclipse Adoptium Temurin) /usr/lib/jvm/java-21-openjdk",
+            )
             all.text shouldStartWith "4 packages in "
             all.text shouldContain "from the layers"
 
@@ -370,6 +387,47 @@ class SupplyChainToolsTest {
             )
             val sizes = all.structured.strings("files").map { it.split(Regex(" +"))[2].toLong() }
             largest.structured.strings("files").single().split(Regex(" +"))[2].toLong() shouldBe sizes.max()
+
+            // the sort is an enum: any case is accepted, an unknown value is refused instead of sorting by name
+            val upper = client.ok(
+                "analyze_files",
+                args {
+                    put("image", image)
+                    put("path", "/**")
+                    put("sort", "SIZE")
+                    put("limit", 1)
+                },
+            )
+            upper.structured.strings("files") shouldBe largest.structured.strings("files")
+            val bad = client.callTool(
+                "analyze_files",
+                args {
+                    put("image", image)
+                    put("path", "/**")
+                    put("sort", "date")
+                },
+            )
+            bad.isError.shouldBeTrue()
+            bad.structured.str("error") shouldBe "usage_error"
+            bad.text shouldContain "argument 'sort' must be one of name, size, got 'date'"
+        }
+    }
+
+    @Test
+    fun `analyze_file on a missing path is not_found with a hint to list the directory`() {
+        client { client ->
+            val missing = client.callTool(
+                "analyze_file",
+                args {
+                    put("image", image)
+                    put("path", "/nope")
+                },
+            )
+            missing.isError.shouldBeTrue()
+            missing.structured.str("error") shouldBe "not_found"
+            missing.text shouldContain "/nope: no such file in the image"
+            missing.text shouldContain "hint: list the directory"
+            missing.text shouldContain "analyze_files"
         }
     }
 
@@ -379,7 +437,7 @@ class SupplyChainToolsTest {
             val none = client.callTool("artifact_sbom", args { put("image", image) })
             none.isError.shouldBeTrue()
             none.text shouldContain "no SBOM is attached to $image"
-            none.text shouldContain "kirc analyze"
+            none.text shouldContain "analyze_packages $image"
 
             val layout = writeAlpineLayout(dir.resolve("attested"))
             val spdx = checkNotNull(SupplyChainToolsTest::class.java.getResourceAsStream(SPDX_RESOURCE)).use { it.readAllBytes() }
@@ -434,7 +492,7 @@ class SupplyChainToolsTest {
                 // the JDK of the image has no OSV ecosystem; the unreachable NVD leaves a note, not a failure
                 val all = client.ok("scan", args { put("image", image) })
                 all.structured.int("scannedPackages") shouldBe 3
-                all.structured.strings("unscanned").joinToString("\n") shouldContain "1 packages: NVD could not be asked"
+                all.structured.strings("unscanned").joinToString("\n") shouldContain "1 package: NVD could not be asked"
                 all.structured.strings("notes").joinToString("\n") shouldContain "NVD was not asked about a:oracle:jdk"
 
                 val cve = client.ok(

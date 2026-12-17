@@ -23,10 +23,11 @@ internal const val DEFAULT_CLI_CAT_BYTES: Int = 256 shl 20
 
 /**
  * Lists the paths of [image] matching [glob] (`**`, `*`, `?`; a path without wildcards lists that directory, or names
- * the file itself). [layer] restricts the listing to one layer, see [selectLayer]; [limit] caps the entries (0: all).
- * [sort] orders them by path or by size (largest first; the largest of all matches, not of the first [limit]). A
- * directory is listed as a tree, [depth] levels deep (0: all), depth first with the siblings in [sort] order; its
- * directories report the bytes of all files below them.
+ * the file itself). [layer] restricts the listing to one layer, see [selectLayer]. [sort] orders them by path or by
+ * size (largest first; the largest of all matches, not of the first [limit]). A directory is listed as a tree, [depth]
+ * levels deep (0: all), depth first with the siblings in [sort] order, each directory showing at most [limit] entries
+ * (0: all; the rest counted in [FsLsOutput.omitted]) and reporting the bytes of all files below it. A glob lists at
+ * most [limit] matches in all.
  */
 internal data class FsLsRequest(
     val image: String,
@@ -83,7 +84,17 @@ internal data class FsLsOutput(
     val entries: List<FsEntryOutput>,
     /** Whether more paths matched than [entries] holds. */
     val truncated: Boolean,
+    /** The paths in all: of the tree down to its depth, or the glob's matches. */
+    val total: Int = entries.size,
+    /** The bytes of all regular files below the directory (at any depth), or of all files the glob matches. */
+    val totalSize: Long = 0,
+    /** Per directory of a tree, the entries the per-directory limit left out. */
+    val omitted: List<FsOmitted> = emptyList(),
 )
+
+/** The [count] entries of [directory] a tree listing left out (the per-directory limit), [size] bytes in all. */
+@Serializable
+internal data class FsOmitted(val directory: String, val count: Int, val size: Long)
 
 /** The result of `analyze file`: the file's [bytes] (at most the requested cap) and where they came from. */
 @Suppress("LongParameterList") // the file's bytes and where they came from, one property each
@@ -151,7 +162,7 @@ internal fun selectLayer(layers: List<LayerSource>, raw: String): Int {
             else -> throw InvalidRequestException("layers count from 1 (the base layer); use $range")
         }
         if (index !in layers.indices) {
-            throw InvalidRequestException("layer $number does not exist: the image has ${layers.size} layers ($range)")
+            throw InvalidRequestException("layer $number does not exist: the image has ${plural(layers.size, "layer")} ($range)")
         }
         return index
     }
@@ -204,8 +215,8 @@ private fun listFiles(
     val layers = layerIndex?.let { listOf(allLayers[it]) } ?: allLayers
     val directory = if (hasWildcard(glob)) null else directoryOf(layers, glob, layerIndex != null)
     if (directory != null) return listTree(image, glob, layers, layerIndex, directory, limit, sort, depth)
-    // the largest paths need all matches; the walk's entry budget bounds them
-    val found = findFiles(layers, glob, maxResults = if (sort == FsSort.SIZE) Int.MAX_VALUE else limit)
+    // all matches, for the largest paths and the totals; the walk's entry budget bounds them
+    val found = findFiles(layers, glob, maxResults = Int.MAX_VALUE)
     val sorted = when (sort) {
         FsSort.NAME -> found.matches.sortedBy { it.path }
         FsSort.SIZE -> found.matches.sortedWith(compareByDescending<FoundFile> { it.size }.thenBy { it.path })
@@ -219,6 +230,8 @@ private fun listFiles(
         layer = layerIndex?.let { it + 1 },
         entries = entries,
         truncated = found.truncated || sorted.size > limit,
+        total = sorted.size,
+        totalSize = sorted.filter { it.type == "file" }.sumOf { it.size },
     )
 }
 
@@ -251,7 +264,8 @@ private fun listTree(
     }
     val sized = below.map { if (it.type == "directory") it.copy(size = totals[it.path] ?: 0L) else it }
     val shown = if (depth == 0) sized else sized.filter { levelBelow(it.path, directory) <= depth }
-    val ordered = depthFirst(shown, directory, sort)
+    val omitted = ArrayList<FsOmitted>()
+    val ordered = depthFirst(shown, directory, sort, limit, omitted)
     return FsLsOutput(
         image = image.name,
         platform = image.platform,
@@ -259,8 +273,11 @@ private fun listTree(
         resolvedGlob = found.resolvedGlob,
         layer = layerIndex?.let { it + 1 },
         directory = directory,
-        entries = ordered.take(limit).map { it.toOutput(layerIndex) },
-        truncated = ordered.size > limit,
+        entries = ordered.map { it.toOutput(layerIndex) },
+        truncated = omitted.isNotEmpty(),
+        total = shown.size,
+        totalSize = below.filter { it.type == "file" }.sumOf { it.size },
+        omitted = omitted,
     )
 }
 
@@ -270,20 +287,31 @@ private fun isUnder(path: String, root: String): Boolean = root == "/" || path =
 /** How many levels [path] is below [root]: 1 for a child. */
 private fun levelBelow(path: String, root: String): Int = path.removePrefix(root.trimEnd('/')).count { it == '/' }
 
-/** [entries] depth first from [root], the children of each directory in [sort] order. */
-private fun depthFirst(entries: List<FoundFile>, root: String, sort: FsSort): List<FoundFile> {
+/**
+ * [entries] depth first from [root], the children of each directory in [sort] order, at most [limit] of them; the
+ * directories with more children get an [FsOmitted] in [omitted] (and their left-out children are not descended into).
+ */
+private fun depthFirst(entries: List<FoundFile>, root: String, sort: FsSort, limit: Int, omitted: MutableList<FsOmitted>): List<FoundFile> {
     val order = when (sort) {
         FsSort.NAME -> compareBy<FoundFile> { it.path }
         FsSort.SIZE -> compareByDescending<FoundFile> { it.size }.thenBy { it.path }
     }
     val children = entries.groupBy { it.path.substringBeforeLast('/').ifEmpty { "/" } }
+    fun listed(directory: String): List<FoundFile> {
+        val all = children[directory].orEmpty().sortedWith(order)
+        if (all.size > limit) {
+            val rest = all.drop(limit)
+            omitted += FsOmitted(directory, rest.size, rest.filter { it.type == "file" || it.type == "directory" }.sumOf { it.size })
+        }
+        return all.take(limit)
+    }
     val result = ArrayList<FoundFile>(entries.size)
     val stack = ArrayDeque<FoundFile>()
-    children[root.trimEnd('/').ifEmpty { "/" }].orEmpty().sortedWith(order).asReversed().forEach(stack::addLast)
+    listed(root.trimEnd('/').ifEmpty { "/" }).asReversed().forEach(stack::addLast)
     while (stack.isNotEmpty()) {
         val entry = stack.removeLast()
         result += entry
-        children[entry.path].orEmpty().sortedWith(order).asReversed().forEach(stack::addLast)
+        listed(entry.path).asReversed().forEach(stack::addLast)
     }
     return result
 }
@@ -298,7 +326,7 @@ private fun directoryOf(layers: List<LayerSource>, path: String, singleLayer: Bo
     if (singleLayer) return normalized.takeIf { findFiles(layers, "$normalized/*", maxResults = 1).matches.isNotEmpty() }
     return when (val resolved = resolveFinalPath(layers, normalized)) {
         is ReadFileResult.IsDirectory -> normalized
-        is ReadFileResult.NotFound -> throw OperationFailedException("$normalized: ${resolved.reason}")
+        is ReadFileResult.NotFound -> throw ImagePathNotFoundException("$normalized: ${resolved.reason}")
         else -> null
     }
 }
@@ -353,7 +381,7 @@ private fun catResult(image: OpenedImage, result: ReadFileResult): FsCatResult =
         "${result.path} is deleted in layer ${result.layerIndex + 1} by the whiteout ${result.whiteout}",
     )
 
-    is ReadFileResult.NotFound -> throw OperationFailedException("${result.path}: ${result.reason}")
+    is ReadFileResult.NotFound -> throw ImagePathNotFoundException("${result.path}: ${result.reason}")
 }
 
 /** Reports a walk over the entry budget as a failed operation. */

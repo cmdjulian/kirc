@@ -19,10 +19,13 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
@@ -63,13 +66,14 @@ class AttestationDiscoveryTest {
         return OpenedImage(reference.toString(), root, descriptor, manifest, config, RegistryImage(client, reference), content)
     }
 
-    private fun <T> withChainguard(platform: Digest? = null, block: (OpenedImage) -> T): T {
-        val fixture = SigstoreFixture.CHAINGUARD
-        return MiniRegistry().use { registry ->
-            SigstoreFixture.client().use { client ->
-                val repository = fixture.serve(registry, client)
-                block(registryImage(client, repository.withDigest(fixture.digest), fixture.digest, platform))
-            }
+    private fun <T> withChainguard(
+        platform: Digest? = null,
+        fixture: SigstoreFixture = SigstoreFixture.CHAINGUARD,
+        block: (OpenedImage) -> T,
+    ): T = MiniRegistry().use { registry ->
+        SigstoreFixture.client().use { client ->
+            val repository = fixture.serve(registry, client)
+            block(registryImage(client, repository.withDigest(fixture.digest), fixture.digest, platform))
         }
     }
 
@@ -110,26 +114,119 @@ class AttestationDiscoveryTest {
     }
 
     @Test
-    fun `cosign attestations that do not verify are ignored and noted`() {
+    fun `a cosign attestation that does not verify is only the last resort, flagged`() {
         val fixture = SigstoreFixture.CHAINGUARD
-        val tag = fixture.cosignTag(".att")
-        val layer = fixture.manifest(tag).layers.indices.first { i -> "spdx.dev" in payloadOf(fixture.layerBlob(tag, i)) }
-        // another statement under the original signature: the DSSE signature no longer matches
+        forge(fixture, fixture.cosignTag(".att"), "spdx.dev/Document")
+
+        withChainguard(fixture = fixture) { image ->
+            val notes = ArrayList<String>()
+            val sbom = findAttestations(image, AttestationKind.SBOM, notes).toList().single()
+
+            sbom.verification shouldBe AttestationVerification.UNVERIFIED
+            sbom.description shouldContain "NOT verified"
+            sbom.problem shouldBe "signature does not verify with the certificate's key"
+            sbom.warning shouldBe "the signature of this attestation does not verify " +
+                "(signature does not verify with the certificate's key): its content is not vouched for"
+            notes.single() shouldContain "of ${fixture.digest} does not verify: signature does not verify with the certificate's key"
+        }
+    }
+
+    @Test
+    fun `the provenance comes from the verified cosign attestation, not from a bundle referrer that does not verify`() {
+        val fixture = SigstoreFixture.CHAINGUARD_WITH_BUNDLES
+        val bundle = forgeBundle(fixture, "f1965f0a4cfdd58564bda8f36b4b6b9df5e8d6367d9c497c7d78397131213dbf")
+
+        val summary = withChainguard(fixture = fixture) { provenanceOf(it) }
+
+        summary.origin shouldBe "cosign-attestation"
+        summary.verification shouldBe "verified"
+        summary.warning.shouldBeNull()
+        summary.source shouldContain fixture.manifest(fixture.cosignTag(".att")).layers.first().digest.toString().take(7)
+        summary.source shouldNotContain "sha256:$bundle"
+        // the verified attestation is taken first: the forged bundle is not even read
+        summary.notes.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a forged bundle referrer is used only flagged as not verified`() {
+        val fixture = SigstoreFixture.CHAINGUARD_BUNDLES
+        val bundle = forgeBundle(fixture, "f1965f0a4cfdd58564bda8f36b4b6b9df5e8d6367d9c497c7d78397131213dbf")
+
+        val summary = withChainguard(fixture = fixture) { provenanceOf(it) }
+
+        summary.verification shouldBe "unverified"
+        summary.source shouldContain "sha256:$bundle"
+        summary.warning!! shouldContain "signature does not verify with the certificate's key"
+        summary.notes.single() shouldContain "cosign attestation sha256:$bundle (https://slsa.dev/provenance/v1)"
+    }
+
+    @Test
+    fun `the provenance of a verified Rekor v2 bundle referrer is used`() {
+        val summary = withChainguard(fixture = SigstoreFixture.CHAINGUARD_BUNDLES) { provenanceOf(it) }
+
+        summary.origin shouldBe "cosign-attestation"
+        summary.verification shouldBe "verified"
+        summary.source shouldContain "sha256:f1965f0a4cfdd58564bda8f36b4b6b9df5e8d6367d9c497c7d78397131213dbf"
+        summary.builderId shouldBe "https://github.com/chainguard-dev/terraform-provider-apko"
+        summary.notes.shouldBeEmpty()
+    }
+
+    @Test
+    fun `a provenance whose signature does not verify is used only with a warning`() {
+        val fixture = SigstoreFixture.CHAINGUARD
+        forge(fixture, fixture.cosignTag(".att"), "slsa.dev/provenance/v1")
+
+        val summary = withChainguard(fixture = fixture) { provenanceOf(it) }
+
+        summary.verification shouldBe "unverified"
+        summary.source shouldContain "NOT verified"
+        summary.warning!! shouldStartWith "the signature of this attestation does not verify"
+        summary.builderId shouldBe "https://github.com/chainguard-dev/terraform-provider-apko"
+    }
+
+    /** Replaces the statement of the [tag] layer of [predicate] by another one under the original signature. */
+    private fun forge(fixture: SigstoreFixture, tag: String, predicate: String) {
+        val layer =
+            fixture.manifest(tag).layers.indices.first { i ->
+                "\"predicateType\":\"https://$predicate" in payloadOf(fixture.layerBlob(tag, i))
+            }
         val envelope = Json.parseToJsonElement(fixture.layerBlob(tag, layer).decodeToString()).jsonObject
-        val forgedPayload = payloadOf(fixture.layerBlob(tag, layer)).replace("spdx.dev/Document", "spdx.dev/Document ").encodeToByteArray()
-        val forged = JsonObject(envelope + ("payload" to JsonPrimitive(Base64.getEncoder().encodeToString(forgedPayload))))
-        fixture.replaceLayerBlob(tag, layer, Json.encodeToString(JsonObject.serializer(), forged).encodeToByteArray())
+        fixture.replaceLayerBlob(tag, layer, Json.encodeToString(JsonObject.serializer(), forgedEnvelope(envelope)).encodeToByteArray())
+    }
 
-        MiniRegistry().use { registry ->
-            SigstoreFixture.client().use { client ->
-                val repository = fixture.serve(registry, client)
-                val notes = ArrayList<String>()
-                val image = registryImage(client, repository.withDigest(fixture.digest), fixture.digest)
-
-                findAttestations(image, AttestationKind.SBOM, notes).toList().shouldBeEmpty()
-                notes.single() shouldContain "SBOM cosign attestations of ${fixture.digest} do not verify and were ignored"
+    /**
+     * Replaces the statement of the bundle referrer [digest] by another one under the original signature, and the
+     * referrer in the referrers tag by the new manifest; returns the new manifest's hex digest.
+     */
+    private fun forgeBundle(fixture: SigstoreFixture, digest: String): String {
+        val bundle = Json.parseToJsonElement(fixture.layerBlob(digest, 0).decodeToString()).jsonObject
+        val forged = JsonObject(bundle + ("dsseEnvelope" to forgedEnvelope(bundle.getValue("dsseEnvelope").jsonObject)))
+        fixture.replaceLayerBlob(digest, 0, Json.encodeToString(JsonObject.serializer(), forged).encodeToByteArray())
+        val manifest = fixture.manifests.remove(digest)!!
+        val replaced = Digest.of(manifest)
+        fixture.manifests[replaced.hex] = manifest
+        val tag = "sha256-${fixture.digest.hex}"
+        val index = fixture.manifestJson(tag)
+        val referrers = index.getValue("manifests").jsonArray.map { entry ->
+            val descriptor = entry.jsonObject
+            if (descriptor.getValue("digest").jsonPrimitive.content != "sha256:$digest") {
+                descriptor
+            } else {
+                JsonObject(
+                    descriptor + ("digest" to JsonPrimitive(replaced.toString())) + ("size" to JsonPrimitive(manifest.size)),
+                )
             }
         }
+        fixture.manifests[tag] = JsonObject(index + ("manifests" to JsonArray(referrers))).toString().encodeToByteArray()
+        return replaced.hex
+    }
+
+    /** [envelope] with another statement type: the signature no longer matches. */
+    private fun forgedEnvelope(envelope: JsonObject): JsonObject {
+        val payload = Base64.getDecoder().decode(envelope.getValue("payload").jsonPrimitive.content).decodeToString()
+        val forged = payload.replaceFirst("\"https://", "\"https://x.")
+        check(forged != payload)
+        return JsonObject(envelope + ("payload" to JsonPrimitive(Base64.getEncoder().encodeToString(forged.encodeToByteArray()))))
     }
 
     private fun payloadOf(envelope: ByteArray): String {

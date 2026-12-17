@@ -16,6 +16,8 @@ import de.cmdjulian.kirc.cli.PackageVersion
 import de.cmdjulian.kirc.cli.PackagesDiff
 import de.cmdjulian.kirc.cli.SizeDiff
 import de.cmdjulian.kirc.cli.VersionChange
+import de.cmdjulian.kirc.cli.findNode
+import de.cmdjulian.kirc.cli.normalizeTarPath
 import de.cmdjulian.kirc.cli.service.DiffRequest
 import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffType
@@ -60,7 +62,7 @@ internal fun diffTool() = KircTool(
                     "(default: size, metadata, history, layers)",
             )
             string("path", "files: only paths under this directory, e.g. /usr/lib")
-            integer("limit", "Entries listed per category", minimum = 1, default = DEFAULT_DIFF_LIMIT.toLong())
+            integer("limit", "Entries listed per category, 0 for all", minimum = 0, default = DEFAULT_DIFF_LIMIT.toLong())
             integer(
                 "depth",
                 "files: levels below 'path' listed, deeper changes counted into the directory at that depth (default: all)",
@@ -76,8 +78,9 @@ internal fun diffTool() = KircTool(
     val types = if (selection.isEmpty()) DiffType.WITHOUT_LAYERS else selection.types
     val path = args.string("path")?.takeIf { it.isNotBlank() }
     if (path != null && DiffType.FILES !in types) throw InvalidRequestException("'path' filters the files diff: add 'files' to types")
-    val limit = args.int("limit") ?: DEFAULT_DIFF_LIMIT
-    if (limit < 1) throw InvalidRequestException("argument 'limit' must be at least 1")
+    val raw = args.int("limit") ?: DEFAULT_DIFF_LIMIT
+    if (raw < 0) throw InvalidRequestException("argument 'limit' must not be negative (0 lists all)")
+    val limit = allIfZero(raw)
     val depth = args.int("depth")
     if (depth != null && depth < 1) throw InvalidRequestException("argument 'depth' must be at least 1")
     if (depth != null && DiffType.FILES !in types) throw InvalidRequestException("'depth' caps the files diff: add 'files' to types")
@@ -143,9 +146,14 @@ internal data class DiffToolLayer(
     val command: String,
 )
 
-/** The build steps only in A (removed) or only in B (added), shortened. */
+/**
+ * The build steps only in A (removed) or only in B (added), shortened: [removedCount] and [addedCount] in all, the
+ * first of them listed, [truncated] left out (listed + truncated = removedCount + addedCount).
+ */
 @Serializable
 internal data class DiffToolHistory(
+    val removedCount: Int = 0,
+    val addedCount: Int = 0,
     val removed: List<DiffToolStep> = emptyList(),
     val added: List<DiffToolStep> = emptyList(),
     val truncated: Int = 0,
@@ -188,11 +196,23 @@ internal data class DiffToolFiles(
     val removed: DiffToolFileGroup? = null,
     val modified: DiffToolFileGroup? = null,
     val mtimeOnly: Int = 0,
+    /** Why nothing is listed when [path] exists in neither image (a typo, a path of another image). */
+    val note: String? = null,
 )
 
-/** The paths of one kind of change: how many (per path), their bytes, the listed paths and how many were left out. */
+/**
+ * The paths of one kind of change: [count] entries (a directory at the depth cap, or added or removed whole, is one
+ * entry standing for the paths below it), their bytes, the listed ones and how many were left out (listed + truncated
+ * = count). [pathCount] counts every changed path, below such directories too, where that differs.
+ */
 @Serializable
-internal data class DiffToolFileGroup(val count: Int, val bytes: Long = 0, val paths: List<DiffToolPath>, val truncated: Int = 0)
+internal data class DiffToolFileGroup(
+    val count: Int,
+    val bytes: Long = 0,
+    val paths: List<DiffToolPath>,
+    val truncated: Int = 0,
+    val pathCount: Int? = null,
+)
 
 /**
  * A changed path: a directory ends with `/` and stands for its [entries]; [changed] names what differs in a modified
@@ -239,6 +259,8 @@ internal fun diffToolOutput(diff: ImageDiff, path: String?, limit: Int, depth: I
             val changed = history.steps.filter { it.change != FileChange.UNCHANGED }
             val listed = changed.take(limit)
             DiffToolHistory(
+                removedCount = changed.count { it.change == FileChange.REMOVED },
+                addedCount = changed.count { it.change == FileChange.ADDED },
                 removed = listed.filter { it.change == FileChange.REMOVED }.map { it.toTool(it.indexA) },
                 added = listed.filter { it.change == FileChange.ADDED }.map { it.toTool(it.indexB) },
                 truncated = changed.size - listed.size,
@@ -305,7 +327,8 @@ private fun filesOutput(root: DiffNode, path: String?, limit: Int, depth: Int): 
         if (count == 0) return null
         val entries =
             files.entries.filter { it.change == change }.sortedWith(compareByDescending<FileDiffEntry> { abs(it.delta) }.thenBy { it.path })
-        return DiffToolFileGroup(count, bytes, entries.take(limit).map(toPath), entries.size - minOf(limit, entries.size))
+        val listed = entries.take(limit)
+        return DiffToolFileGroup(entries.size, bytes, listed.map(toPath), entries.size - listed.size, count.takeIf { it != entries.size })
     }
     return DiffToolFiles(
         path = path,
@@ -328,6 +351,7 @@ private fun filesOutput(root: DiffNode, path: String?, limit: Int, depth: Int): 
             )
         },
         mtimeOnly = files.mtimeOnly,
+        note = path?.takeIf { findNode(root, normalizeTarPath(it).orEmpty()) == null }?.let { "$it exists in neither image" },
     )
 }
 
@@ -370,8 +394,7 @@ internal fun diffToolSummary(output: DiffToolOutput): String {
         if ("metadata" in output.types) add("${output.metadata?.count ?: 0} metadata changes")
         if ("history" in output.types) {
             val history = output.history
-            val more = if (history != null && history.truncated > 0) " +${history.truncated} more" else ""
-            add(if (history == null) "same history" else "history +${history.added.size} -${history.removed.size}$more")
+            add(if (history == null) "same history" else "history +${history.addedCount} -${history.removedCount}")
         }
         if ("layers" in output.types) {
             val layers = output.layers
@@ -385,7 +408,8 @@ internal fun diffToolSummary(output: DiffToolOutput): String {
         }
         output.files?.let { files ->
             add(
-                "files +${files.added?.count ?: 0} -${files.removed?.count ?: 0} ~${files.modified?.count ?: 0} (${signed(files.delta)} bytes)",
+                files.note
+                    ?: "files +${files.added.paths()} -${files.removed.paths()} ~${files.modified.paths()} (${signed(files.delta)} bytes)",
             )
         }
         output.fileDiffs.forEach { add("${it.path} ${fileVerdict(it)}") }
@@ -406,5 +430,8 @@ private fun fileVerdict(file: DiffToolFile): String = when (file.change) {
         else -> "differs"
     }
 }
+
+/** How many paths [this] group counts, below its directories too. */
+private fun DiffToolFileGroup?.paths(): Int = this?.let { it.pathCount ?: it.count } ?: 0
 
 private fun signed(value: Long): String = if (value > 0) "+$value" else "$value"

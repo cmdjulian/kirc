@@ -3,9 +3,11 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
+import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.SbomResult
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
 import de.cmdjulian.kirc.cli.supplychain.sbom.PackageTypes
@@ -27,7 +29,7 @@ internal fun renderSbom(result: SbomResult, document: SbomDocument, view: Report
  * [renderSbom] shows an attached SBOM.
  */
 internal fun renderPackages(result: SbomResult, document: SbomDocument, view: ReportView = ReportView()): String =
-    renderPackageReport("Packages", "${yellow("detected")} from ${result.source.layers.size} layers", result, document, view)
+    renderPackageReport("Packages", "${yellow("detected")} from ${plural(result.source.layers.size, "layer")}", result, document, view)
 
 private fun renderPackageReport(title: String, source: String, result: SbomResult, document: SbomDocument, view: ReportView): String {
     view.section(title)
@@ -96,12 +98,20 @@ private fun packageCounts(packages: List<SbomPackage>): String {
 
 private fun osText(os: OsRelease): String = clean(os.prettyName ?: listOfNotNull(os.id, os.versionId).joinToString(" "))
 
-/** Where an SBOM came from: attached (which attestation, which format) or generated (from how many layers). */
+/**
+ * Where an SBOM came from: attached (which attestation, which format; flagged when its signature does not verify) or
+ * generated (from how many layers).
+ */
 internal fun sourceText(source: ScanSource): String {
     val description = clean(LONG_DIGEST.replace(source.description) { "sha256:${it.groupValues[1]}…" })
-    return when (source.kind) {
-        "attached-sbom" -> "${green("attached")} ${gray("·")} $description"
-        "generated" -> "${yellow("generated")} from ${source.layers.size} layers ${gray("·")} $description"
+    return when {
+        source.kind == "attached-sbom" && source.verification == UNVERIFIED ->
+            "${red("attached, signature NOT verified")} ${gray("·")} $description"
+
+        source.kind == "attached-sbom" -> "${green("attached")} ${gray("·")} $description"
+
+        source.kind == "generated" -> "${yellow("generated")} from ${plural(source.layers.size, "layer")} ${gray("·")} $description"
+
         else -> description
     }
 }
@@ -112,5 +122,8 @@ internal fun notes(notes: List<String>, view: ReportView) {
     view.section("Notes (${notes.size})")
     for (note in notes) view.line("${yellow("•")} ${clean(note)}")
 }
+
+/** [ScanSource.verification] of an attached SBOM whose signature does not verify. */
+internal const val UNVERIFIED = "unverified"
 
 private fun clean(text: String): String = sanitizeForTerminal(text, whitespaceAsSpace = true)

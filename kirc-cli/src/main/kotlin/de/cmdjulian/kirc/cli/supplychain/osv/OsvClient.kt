@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.supplychain.osv
 
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
 import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
 import de.cmdjulian.kirc.cli.supplychain.sbom.normalizePythonName
@@ -7,11 +8,13 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
@@ -24,7 +27,7 @@ internal class OsvNotFoundException(val id: String) : OsvException("OSV has no v
 /**
  * A client of the OSV API (https://google.github.io/osv.dev/api/) on the JDK's [HttpClient].
  *
- * Requests that OSV rate limits or fails transiently (HTTP 429, 502, 503, 504) are retried up to [maxAttempts] times in
+ * Requests that OSV rate limits or fails transiently (HTTP 429, 502, 503, 504, a dropped connection) are retried up to [maxAttempts] times in
  * all, after the `Retry-After` delay (at most 30 seconds) or an exponential backoff from one second; [sleep] waits
  * (injectable for tests). Other failures raise an [OsvException] that names the request. [baseUrl] is injectable for
  * tests. Vulnerability records are cached for the client's lifetime. Closing the client closes the [HttpClient] only when
@@ -39,6 +42,7 @@ internal class OsvClient(
 ) : AutoCloseable {
     private val ownsClient = httpClient == null
     private val vulnCache = ConcurrentHashMap<String, OsvVulnerability>()
+    private val unknownIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val http: HttpClient = httpClient ?: HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(15))
         .followRedirects(HttpClient.Redirect.NORMAL)
@@ -204,8 +208,16 @@ internal class OsvClient(
 
     /** `GET /v1/vulns/<id>`, cached per client (records are fetched once however many packages or scans name them). */
     fun getVulnerability(id: String): OsvVulnerability {
-        vulnCache[id.uppercase()]?.let { return it }
-        return fetchVulnerability(id).also { vulnCache[id.uppercase()] = it }
+        val key = id.uppercase()
+        vulnCache[key]?.let { return it }
+        // an id OSV does not know (an alias it has no record of) is not asked for again
+        if (key in unknownIds) throw OsvNotFoundException(id)
+        return try {
+            fetchVulnerability(id).also { vulnCache[key] = it }
+        } catch (e: OsvNotFoundException) {
+            unknownIds += key
+            throw e
+        }
     }
 
     private fun fetchVulnerability(id: String): OsvVulnerability {
@@ -252,7 +264,18 @@ internal class OsvClient(
             attempt++
             val response = try {
                 http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                // a timeout already waited long enough
+                throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
+            } catch (e: ConnectException) {
+                // a refused connection finds no server
+                throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
             } catch (e: IOException) {
+                // a dropped connection (reset, EOF) is worth another try
+                if (attempt < maxAttempts) {
+                    sleep(INITIAL_BACKOFF_MS shl (attempt - 1))
+                    continue
+                }
                 throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
             }
             val status = response.statusCode()
@@ -355,9 +378,9 @@ internal fun cveVerdict(
     val listed = if (names.isEmpty()) {
         "$database names no affected package"
     } else {
-        "none of the ${names.size} packages $database lists as affected is in it: " + names.take(10).joinToString() +
+        "none of the ${plural(names.size, "package")} $database lists as affected is in it: " + names.take(10).joinToString() +
             if (names.size > 10) ", ..." else ""
     }
-    val checked = searched?.let { "; none of the $it packages checked has it" }.orEmpty()
+    val checked = searched?.let { "; none of the ${plural(it, "package")} checked has it" }.orEmpty()
     return "$id: not present in the image ($listed$checked)"
 }

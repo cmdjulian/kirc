@@ -84,9 +84,10 @@ class DiffCommandTest {
         out shouldContain "no packages detected"
         out shouldContain "══ Files  +4 −4 ~3"
         // a tree, every changed path drawn
-        out shouldContain Regex("""\+ │   ├── data/ +3 B +0:0""")
-        out shouldContain Regex("""\+ │   │   ├── two +2 B +0:0""")
-        out shouldContain Regex("""− │   │   └── doc/ +10 B +0:0""")
+        out shouldContain "Size      Δ  Path"
+        out shouldContain "+  3 B         │   ├── data/"
+        out shouldContain "+  2 B         │   │   ├── two"
+        out shouldContain "− 10 B         │   │   └── doc/"
         out shouldContain "mode -rw-r--r-- → -rw-------"
         out shouldContain "link tool → other"
         out shouldContain "1 file differs in the modification time only"
@@ -94,11 +95,15 @@ class DiffCommandTest {
         out.indexOf("usr/") shouldBeLessThan out.indexOf("etc/")
 
         val (_, shallow) = kirc("diff", "-t", "files", "--depth", "1", imageA, imageB)
-        shallow shouldContain Regex("""~ ├── app/ .* 5 changes below""")
+        shallow shouldContain Regex("""~ 15 B +\+8 B +├── app/ +5 changes below""")
         shallow shouldNotContain "data/"
         val (_, capped) = kirc("diff", "-t", "files", "--limit", "2", imageA, imageB)
         capped shouldContain "├── app/"
-        capped shouldContain "… 14 more  (--limit 0 for all, --json for tooling)"
+        // at most 2 entries per directory, the rest of each counted on a last line of its own
+        capped shouldContain "│   ├── data/"
+        capped shouldContain "│   └── … 1 more"
+        capped shouldContain "└── … 1 more"
+        capped shouldContain "--limit 0 all of them"
         kirc("diff", "-t", "files", "--depth", "-1", imageA, imageB).first shouldBe 2
     }
 
@@ -271,7 +276,7 @@ class DiffCommandTest {
         val (code, out) = kirc("diff", "--help")
         code shouldBe 0
         out shouldContain "Compare two images."
-        out shouldContain "kirc diff app:1.0 app:1.1 -t file=/etc/passwd     Unified diff of one file"
+        out shouldContain Regex("""kirc diff app:1\.0 app:1\.1 -t file=/etc/passwd +Unified diff of one file""")
         out shouldContain "--type"
         out shouldContain "--limit"
         out shouldNotContain "--max-entries"

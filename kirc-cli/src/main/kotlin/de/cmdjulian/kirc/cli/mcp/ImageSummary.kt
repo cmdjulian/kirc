@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.DEFAULT_USER
 import de.cmdjulian.kirc.cli.InspectViewData
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -52,6 +53,8 @@ internal data class ImageSummary(
     val history: List<HistoryStep>? = null,
     val tagCount: Int? = null,
     val tags: List<String>? = null,
+    /** The sha256-* signature, attestation and referrer tags left out of [tags] and [tagCount]. */
+    val hiddenTagCount: Int? = null,
 )
 
 /** A layer: its position (1 = base), digest, compressed and (with uncompressedSize, estimated) uncompressed size. */
@@ -97,7 +100,7 @@ internal fun imageSummary(view: InspectViewData, withHistory: Boolean, withTags:
         compressedSizeBytes = view.totalSizeBytes,
         uncompressedSizeBytes = view.uncompressedSizeBytes,
         layers = view.layers.map { LayerSummary(it.index, it.digest.take(SHORT_DIGEST_LENGTH), it.sizeBytes, it.uncompressedSizeBytes) },
-        user = view.user?.ifEmpty { null } ?: "root",
+        user = view.user?.ifEmpty { null } ?: DEFAULT_USER,
         entrypoint = view.entrypoint,
         cmd = view.cmd,
         workingDir = view.workingDir?.ifEmpty { null },
@@ -113,6 +116,7 @@ internal fun imageSummary(view: InspectViewData, withHistory: Boolean, withTags:
         history = history.takeIf { withHistory },
         tagCount = view.repoTags.size.takeIf { withTags },
         tags = view.repoTags.take(MAX_TAGS).takeIf { withTags },
+        hiddenTagCount = view.hiddenTagCount.takeIf { withTags && it > 0 },
     )
 }
 

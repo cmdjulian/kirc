@@ -188,7 +188,7 @@ class TerminalProgressTest {
             progress.transfer("Reading")
             reportingRead(cachedBlob(content), layers[0], progress, 3).use { it.readAllBytes() }
             reportingRead(cachedBlob(content), layers[1], progress, 3).use { it.readAllBytes() }
-            screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ cached"
+            screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ Cached"
             reportingRead(ByteArrayInputStream(content), layers[2], progress, 3).use { it.readAllBytes() }
             now = 300
         }
@@ -278,6 +278,29 @@ class TerminalProgressTest {
         }
         Thread.getAllStackTraces().keys.filter { it.name == "kirc-progress-spinner" && it.isAlive } shouldBe emptyList()
         out.toString(Charsets.UTF_8).split("Waiting for the registry").size.let { it > 3 } shouldBe true
+    }
+
+    @Test
+    fun `a failed transfer keeps what it was doing instead of a bare verb`() {
+        val out = ByteArrayOutputStream()
+        shouldThrow<IllegalStateException> {
+            view(out).track { steps ->
+                steps.step("Resolving app:1")
+                steps.transfer("Pulling")
+                error("404")
+            }
+        }
+        screen(out) shouldContainExactly listOf("✔ Resolving app:1 (0.0s)", "✘ Pulling layers (0.0s)")
+
+        val withSubject = ByteArrayOutputStream()
+        shouldThrow<IllegalStateException> {
+            view(withSubject).track { steps ->
+                steps.transfer("Copying", subject = "v1")
+                steps.layer(LayerProgress(ProgressEvent.Kind.QUEUED, "aaaaaaaaaaaa", 0, 1024, totalBlobs = 1))
+                error("404")
+            }
+        }
+        screen(withSubject) shouldContainExactly listOf("✘ Copying 1 layer of v1 (0.0s)")
     }
 
     @Test

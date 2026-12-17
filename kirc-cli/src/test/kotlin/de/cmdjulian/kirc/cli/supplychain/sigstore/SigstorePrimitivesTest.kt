@@ -92,32 +92,77 @@ class SigstorePrimitivesTest {
     @Test
     fun `unsupported or incomplete log entry bodies are named`() {
         val keys = SyntheticSigstore.ecKey()
-        val expected = ExpectedEntry(ByteArray(32), ByteArray(8), null, keys.public)
-        fun check(json: String) = checkEntryBody(Json.parseToJsonElement(json).jsonObject, expected)
+        val expected = ExpectedEntry(SignedContent.MessageDigest(ByteArray(32), ByteArray(8)), ByteArray(8), null, keys.public)
+        val envelope = DsseEnvelope("application/vnd.in-toto+json", "{}".encodeToByteArray(), emptyList())
+        val enveloped = ExpectedEntry(SignedContent.Envelope(envelope), ByteArray(8), null, keys.public)
+        fun check(json: String, expected: ExpectedEntry = enveloped) = checkEntryBody(Json.parseToJsonElement(json).jsonObject, expected)
 
         check("""{"kind":"rekord","apiVersion":"0.0.1","spec":{}}""") shouldBe "unsupported entry kind rekord 0.0.1"
         check("""{"kind":"hashedrekord"}""") shouldBe "entry has no spec"
-        check("""{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{}}""") shouldBe "artifact digest differs"
+        check("""{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{}}""", expected) shouldBe "artifact digest differs"
         check("""{"kind":"hashedrekord","apiVersion":"0.0.2","spec":{}}""") shouldBe "no hashedRekordV002"
         check("""{"kind":"dsse","apiVersion":"0.0.2","spec":{}}""") shouldBe "no dsseV002"
         check("""{"kind":"dsse","apiVersion":"0.0.1","spec":{}}""") shouldBe "payload digest differs"
         check("""{"kind":"intoto","apiVersion":"0.0.2","spec":{}}""") shouldBe "no content"
         val zero = ByteArray(32).toHexString()
-        check("""{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{"data":{"hash":{"algorithm":"sha256","value":"$zero"}}}}""") shouldBe
+        val sha256Only = """{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{"data":{"hash":{"algorithm":"sha256","value":"$zero"}}}}"""
+        check(sha256Only, expected) shouldBe
             "no signature"
         check(
             """{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{"data":{"hash":{"algorithm":"sha256","value":"$zero"}},"signature":{"content":"AAAA"}}}""",
+            expected,
         ) shouldBe "signature differs"
+        // a message digest is SHA-256: an entry of another algorithm cannot record it
+        val sha384Only = """{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{"data":{"hash":{"algorithm":"sha384","value":"$zero"}}}}"""
+        check(sha384Only, expected) shouldBe
+            "artifact digest differs"
         val pem = SyntheticSigstore.base64(SyntheticSigstore.pem(keys.public).encodeToByteArray())
+        val payloadHash = sha256(envelope.payload).toHexString()
         check(
-            """{"kind":"intoto","apiVersion":"0.0.1","spec":{"publicKey":"$pem","content":{"payloadHash":{"algorithm":"sha256","value":"$zero"}}}}""",
+            """{"kind":"intoto","apiVersion":"0.0.1","spec":{"publicKey":"$pem","content":{"payloadHash":{"algorithm":"sha256","value":"$payloadHash"}}}}""",
         ).shouldBeNull()
         check(
             """{"kind":"hashedrekord","apiVersion":"0.0.2","spec":{"hashedRekordV002":{"data":{"algorithm":"SHA2_256","digest":"${SyntheticSigstore.base64(
                 ByteArray(32),
             )}"},""" +
                 """"signature":{"content":"${SyntheticSigstore.base64(ByteArray(8))}","verifier":{"x509Certificate":{"rawBytes":"AAAA"}}}}}}""",
+            expected,
         ) shouldBe "verifier differs"
+    }
+
+    @Test
+    fun `entry kinds only record the content they log`() {
+        val keys = SyntheticSigstore.ecKey()
+        val payload = ExpectedEntry(SignedContent.Payload("{}".encodeToByteArray(), ByteArray(8)), ByteArray(8), null, keys.public)
+        val zero = ByteArray(32).toHexString()
+        fun check(json: String) = checkEntryBody(Json.parseToJsonElement(json).jsonObject, payload)
+
+        // dsse and intoto entries log a DSSE envelope, never a plain payload signature
+        check("""{"kind":"dsse","apiVersion":"0.0.1","spec":{"payloadHash":{"algorithm":"sha256","value":"$zero"}}}""") shouldBe
+            "a dsse entry records a DSSE envelope, not this signature"
+        check("""{"kind":"dsse","apiVersion":"0.0.2","spec":{}}""") shouldBe "a dsse entry records a DSSE envelope, not this signature"
+        check("""{"kind":"intoto","apiVersion":"0.0.2","spec":{}}""") shouldBe "an intoto entry records a DSSE envelope, not this signature"
+        check("""{"kind":"hashedrekord","apiVersion":"0.0.1","spec":{"data":{"hash":{"algorithm":"md5","value":"$zero"}}}}""") shouldBe
+            "artifact digest differs"
+    }
+
+    @Test
+    fun `a Rekor v2 hashedrekord of a DSSE envelope records the pre-authentication encoding's digest of its algorithm`() {
+        val keys = SyntheticSigstore.ecKey()
+        val envelope = DsseEnvelope("application/vnd.in-toto+json", "{}".encodeToByteArray(), emptyList())
+        val signature = byteArrayOf(1, 2, 3)
+        val expected = ExpectedEntry(SignedContent.Envelope(envelope), signature, null, keys.public)
+        fun body(algorithm: String, digest: ByteArray) = Json.parseToJsonElement(
+            """{"kind":"hashedrekord","apiVersion":"0.0.2","spec":{"hashedRekordV002":{"data":{"algorithm":"$algorithm",""" +
+                """"digest":"${SyntheticSigstore.base64(digest)}"},"signature":{"content":"${SyntheticSigstore.base64(signature)}",""" +
+                """"verifier":{"publicKey":{"rawBytes":"${SyntheticSigstore.base64(keys.public.encoded)}"}}}}}}""",
+        ).jsonObject
+
+        checkEntryBody(body("SHA2_256", sha256(envelope.pae())), expected).shouldBeNull()
+        checkEntryBody(body("SHA2_384", digest("SHA-384", envelope.pae())), expected).shouldBeNull()
+        checkEntryBody(body("SHA2_384", sha256(envelope.pae())), expected) shouldBe "artifact digest differs"
+        checkEntryBody(body("SHA2_256", sha256(envelope.payload)), expected) shouldBe "artifact digest differs"
+        checkEntryBody(body("UNKNOWN", sha256(envelope.pae())), expected) shouldBe "artifact digest differs"
     }
 
     @Test

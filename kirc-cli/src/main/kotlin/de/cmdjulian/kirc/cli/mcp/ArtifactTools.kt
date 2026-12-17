@@ -14,14 +14,17 @@ import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowRequest
 import de.cmdjulian.kirc.cli.service.DEFAULT_ARTIFACT_TYPE
 import de.cmdjulian.kirc.cli.service.listArtifacts
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.pushArtifact
 import de.cmdjulian.kirc.cli.service.readArtifactFile
 import de.cmdjulian.kirc.cli.service.readCache
 import de.cmdjulian.kirc.cli.service.removeArtifact
 import de.cmdjulian.kirc.cli.service.showArtifact
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.util.Base64
 
 /** The bytes `artifact_cat` returns by default. */
@@ -54,8 +57,8 @@ private fun artifactListTool() = KircTool(
         annotations = readOnlyAnnotations("List what is attached to an image"),
     ),
     readOnly = true,
-) { args, _ ->
-    val output = listArtifacts(ArtifactListRequest(args.requiredString("image"), args.string("platform"), args.access()))
+) { args, progress ->
+    val output = listArtifacts(ArtifactListRequest(args.requiredString("image"), args.string("platform"), args.access()), progress)
     val kinds = output.entries.groupingBy { it.kind }.eachCount().entries.joinToString(", ") { (kind, count) -> "$count $kind" }
     ToolOutcome(
         "${output.image} (${output.platform}): ${if (output.entries.isEmpty()) "nothing attached" else kinds}",
@@ -80,10 +83,11 @@ private fun artifactShowTool() = KircTool(
         annotations = readOnlyAnnotations("Show an artifact"),
     ),
     readOnly = true,
-) { args, _ ->
-    val output = showArtifact(ArtifactShowRequest(args.requiredString("reference"), args.access()))
+) { args, progress ->
+    val output = showArtifact(ArtifactShowRequest(args.requiredString("reference"), args.access()), progress)
+    val inside = output.archiveFiles.takeIf { it.isNotEmpty() }?.let { ", ${plural(it.size, "file")} inside (artifact_cat file: <path>)" }
     ToolOutcome(
-        "${output.reference}: ${output.kindLabel}, ${output.files.size} files, ${output.size} bytes",
+        "${output.reference}: ${output.kindLabel}, ${plural(output.files.size, "file")}, ${output.size} bytes" + inside.orEmpty(),
         encode(ArtifactShowOutput.serializer(), output),
     )
 }
@@ -93,36 +97,70 @@ private fun artifactCatTool() = KircTool(
         name = "artifact_cat",
         title = "Read a file of an artifact",
         description = """
-            The content of one file of an artifact (text as text, binary as base64, at most maxBytes, default 64 KiB).
-            'file' is its title, a digest prefix or its position from 1; it may be left out when the artifact has one
-            file. E.g. the in-toto statement of an attestation or a chart's values.
+            The content of one file of an artifact (text as text, at most maxBytes, default 64 KiB). 'file' is a
+            layer's title, its position from 1 or a digest prefix (4+ hex digits), or a file inside a tar layer such as
+            a Helm chart: its path (podinfo/values.yaml) or a unique end of it (values.yaml); it may be left out when
+            the artifact has one layer. A tar layer asked for as a whole returns the list of its files instead of its
+            bytes (raw=true for the bytes), a binary file only its size and digest unless maxBytes is given. E.g. the
+            in-toto statement of an attestation or a chart's values.yaml.
         """.trimIndent().replace('\n', ' '),
         inputSchema = toolSchema {
             string("reference", REFERENCE_DESCRIPTION, required = true)
-            string("file", "The file: title, digest prefix or position from 1 (default: the only file)")
-            integer("maxBytes", "Return at most this many bytes", minimum = 0, default = DEFAULT_ARTIFACT_CAT_BYTES.toLong())
+            string(
+                "file",
+                "Layer title, position from 1 or digest prefix, or a path inside a tar layer, e.g. values.yaml (default: the only layer)",
+            )
+            integer("maxBytes", "Return at most this many bytes; also returns binary content (base64)", minimum = 0)
+            boolean("raw", "Return a tar layer's bytes (base64) instead of the list of its files")
             registryOptions()
         },
         annotations = readOnlyAnnotations("Read a file of an artifact"),
     ),
     readOnly = true,
-) { args, _ ->
+) { args, progress ->
     val request = ArtifactCatRequest(args.requiredString("reference"), args.string("file"), args.access())
-    val content = readArtifactFile(request, args.int("maxBytes") ?: DEFAULT_ARTIFACT_CAT_BYTES)
+    val maxBytes = args.int("maxBytes")
+    val content = readArtifactFile(request, maxBytes ?: DEFAULT_ARTIFACT_CAT_BYTES, progress, listArchive = !args.boolean("raw"))
+    val name = content.entry ?: content.file.name
+    val size = content.entrySize ?: content.file.size
+    val entries = content.entries
+    // binary bytes are useless to a model unless it asked for them
+    val withContent = entries == null && (content.isText || maxBytes != null)
     val encoding = if (content.isText) "text" else "base64"
     val structured = buildJsonObject {
         put("reference", displayLocation(request.reference))
-        put("file", content.file.name)
+        put("file", name)
+        content.entry?.let { put("layer", content.file.name) }
         put("mediaType", content.file.mediaType)
         put("digest", content.file.digest)
-        put("size", content.file.size)
-        put("truncated", content.truncated)
-        put("encoding", encoding)
-        put("content", if (content.isText) content.bytes.decodeToString() else Base64.getEncoder().encodeToString(content.bytes))
+        put("size", size)
+        if (entries != null) {
+            put("count", entries.size)
+            putJsonArray("files") { entries.take(MAX_MCP_ENTRIES).forEach { add(it) } }
+            if (entries.size > MAX_MCP_ENTRIES) put("truncated", entries.size - MAX_MCP_ENTRIES)
+            put(
+                "hint",
+                "a tar archive: pass one of its files as 'file' (e.g. ${entries.firstOrNull() ?: "values.yaml"}), or raw=true for its bytes",
+            )
+        } else if (withContent) {
+            put("truncated", content.truncated)
+            put("encoding", encoding)
+            put("content", if (content.isText) content.bytes.decodeToString() else Base64.getEncoder().encodeToString(content.bytes))
+        } else {
+            put("encoding", "binary")
+            put("hint", "binary content left out: pass maxBytes to get it as base64")
+        }
     }
-    val truncated = if (content.truncated) ", truncated to ${content.bytes.size}" else ""
-    ToolOutcome("${content.file.name}: ${content.file.size} bytes ($encoding$truncated)", structured)
+    val summary = when {
+        entries != null -> "$name: tar archive of ${plural(entries.size, "file")}, ${content.file.size} bytes; pass one as 'file'"
+        !withContent -> "$name: $size bytes (binary, content left out; pass maxBytes for base64)"
+        else -> "$name: $size bytes ($encoding${if (content.truncated) ", truncated to ${content.bytes.size}" else ""})"
+    }
+    ToolOutcome(summary, structured)
 }
+
+/** The most files of a tar layer `artifact_cat` lists. */
+private const val MAX_MCP_ENTRIES = 200
 
 private fun artifactCacheTool() = KircTool(
     Tool(
@@ -142,10 +180,10 @@ private fun artifactCacheTool() = KircTool(
         annotations = readOnlyAnnotations("Show a BuildKit cache"),
     ),
     readOnly = true,
-) { args, _ ->
-    val output = readCache(ArtifactCacheRequest(args.requiredString("reference"), args.string("platform"), args.access()))
+) { args, progress ->
+    val output = readCache(ArtifactCacheRequest(args.requiredString("reference"), args.string("platform"), args.access()), progress)
     ToolOutcome(
-        "${output.reference}: BuildKit ${output.kind} cache, ${output.records} records, ${output.layers.size} layers, ${output.size} bytes",
+        "${output.reference}: BuildKit ${output.kind} cache, ${plural(output.records, "record")}, ${plural(output.layers.size, "layer")}, ${output.size} bytes",
         encode(ArtifactCacheOutput.serializer(), output),
     )
 }
@@ -175,7 +213,7 @@ private fun artifactPushTool() = KircTool(
         annotations = writeAnnotations("Push an artifact", idempotent = true),
     ),
     readOnly = false,
-) { args, _ ->
+) { args, progress ->
     val request = ArtifactPushRequest(
         reference = args.requiredString("reference"),
         files = args.strings("files"),
@@ -187,9 +225,9 @@ private fun artifactPushTool() = KircTool(
         access = args.access(),
         dryRun = args.boolean("dryRun"),
     )
-    val output = pushArtifact(request)
+    val output = pushArtifact(request, progress)
     val summary = if (output.dryRun) {
-        "would push ${output.files.size} files to ${output.reference}"
+        "would push ${plural(output.files.size, "file")} to ${output.reference}"
     } else {
         "pushed ${output.reference}@${output.digest}" + output.subject?.let { " -> $it" }.orEmpty()
     }
@@ -213,7 +251,7 @@ private fun artifactRmTool() = KircTool(
         annotations = writeAnnotations("Remove an artifact", idempotent = true),
     ),
     readOnly = false,
-) { args, _ ->
+) { args, progress ->
     val output = removeArtifact(ArtifactRmRequest(args.requiredString("reference"), args.access(), args.boolean("dryRun")))
     val summary = if (output.dryRun) "would delete ${output.kind} ${output.digest}" else "deleted ${output.kind} ${output.digest}"
     ToolOutcome(summary, encode(ArtifactRmOutput.serializer(), output))

@@ -1,12 +1,19 @@
 package de.cmdjulian.kirc.cli.service
 
 import de.cmdjulian.kirc.KircException
+import de.cmdjulian.kirc.cli.ImageLocation
 import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.displayLocation
+import de.cmdjulian.kirc.cli.parseImageLocation
 import de.cmdjulian.kirc.cli.predicateName
 import de.cmdjulian.kirc.cli.runInterruptibly
 import de.cmdjulian.kirc.cli.sanitizeForTerminal
+import de.cmdjulian.kirc.cli.supplychain.imagefs.EntryKind
+import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerEntry
+import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerSource
 import de.cmdjulian.kirc.cli.supplychain.imagefs.isText
+import de.cmdjulian.kirc.cli.supplychain.imagefs.scanLayer
+import de.cmdjulian.kirc.image.Compression
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
@@ -32,6 +39,9 @@ private const val MAX_CONFIG_VALUE = 160
 
 /** Configs larger than this are not summarized. */
 private const val MAX_CONFIG_BYTES = 1 shl 20
+
+/** How deep a config value is kept as JSON before the rest is one shortened string. */
+private const val MAX_CONFIG_DEPTH = 6
 
 private val artifactJson = Json { ignoreUnknownKeys = true }
 
@@ -98,17 +108,32 @@ internal data class ArtifactShowOutput(
     val configMediaType: String,
     val size: Long,
     val files: List<ArtifactFile>,
-    /** The config's fields, flattened (`a.b`), for small JSON configs. */
-    val config: Map<String, String> = emptyMap(),
+    /** The config's fields, flattened (`a.b`), for small JSON configs; arrays stay JSON arrays. */
+    val config: Map<String, JsonElement> = emptyMap(),
     val annotations: Map<String, String> = emptyMap(),
     val subject: String? = null,
+    /** The files inside a small tar layer (a Helm chart's `.tgz`), what `artifact cat` can read by path. */
+    val archiveFiles: List<String> = emptyList(),
 )
 
-/** Reads the file [file] (title, digest prefix or 1-based position; default the only one) of artifact [reference]. */
+/**
+ * Reads the file [file] (title, digest prefix, 1-based position, or a path inside a tar layer; default the only one) of
+ * artifact [reference].
+ */
 internal data class ArtifactCatRequest(val reference: String, val file: String? = null, val access: RegistryAccess = RegistryAccess())
 
 /** A file of an artifact read into memory: at most the requested bytes ([truncated] when there were more). */
-internal class ArtifactFileContent(val file: ArtifactFile, val bytes: ByteArray, val truncated: Boolean) {
+internal class ArtifactFileContent(
+    val file: ArtifactFile,
+    val bytes: ByteArray,
+    val truncated: Boolean,
+    /** The path of the file read inside the tar layer [file], `null` when the layer itself was read. */
+    val entry: String? = null,
+    /** The size of [entry]. */
+    val entrySize: Long? = null,
+    /** The files inside the tar layer [file] when it was listed instead of read. */
+    val entries: List<String>? = null,
+) {
     /** Whether the bytes are UTF-8 text without NUL bytes. */
     val isText: Boolean get() = isText(bytes, truncated)
 }
@@ -195,10 +220,33 @@ private fun showOf(it: OpenedArtifact, progress: OperationProgress): ArtifactSho
         config = configFields(it, manifest.config),
         annotations = manifest.annotations,
         subject = manifest.subject?.digest?.toString(),
+        archiveFiles = smallArchiveFiles(it, progress),
     )
 }
 
-/** Streams the file of [request] to [out]; returns which file it was. */
+/** The tar layers `artifact show` lists the files of: small ones, a Helm chart rather than an ORAS directory dump. */
+private const val MAX_LISTED_ARCHIVE_BYTES = 4L shl 20
+
+/** The files of the first small tar layer of [artifact], empty without one or when it cannot be read. */
+private fun smallArchiveFiles(artifact: OpenedArtifact, progress: OperationProgress): List<String> {
+    val index = artifact.files.indexOfFirst { it.isArchive && it.size <= MAX_LISTED_ARCHIVE_BYTES }
+    if (index < 0) return emptyList()
+    progress.step("Listing the files of ${artifact.files[index].name}")
+    return try {
+        archiveFiles(artifact, index).map(LayerEntry::path)
+    } catch (_: IOException) {
+        emptyList()
+    } catch (_: KircException) {
+        emptyList()
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    }
+}
+
+/**
+ * Streams the file of [request] to [out]: a layer, or a file inside a tar layer (a Helm chart's `values.yaml`); returns
+ * which layer it was and the path inside it.
+ */
 internal suspend fun catArtifact(
     request: ArtifactCatRequest,
     out: OutputStream,
@@ -206,47 +254,170 @@ internal suspend fun catArtifact(
 ): ArtifactFile {
     progress.step("Resolving ${request.reference}")
     return openArtifact(request.reference, request.access).use { artifact ->
-        val index = selectFile(artifact, request.file)
-        val layer = artifact.manifest.layers[index]
+        val selection = runInterruptibly { selectFile(artifact, request.file) }
+        val layer = artifact.manifest.layers[selection.index]
         progress.transfer("Reading")
-        runInterruptibly { reportingRead(artifact.openBlob(layer), layer, progress, 1).use { it.transferTo(out) } }
+        runInterruptibly {
+            reportingRead(artifact.openBlob(layer), layer, progress, 1).use { raw ->
+                if (selection.entry ==
+                    null
+                ) {
+                    raw.transferTo(out)
+                } else {
+                    readEntry(raw, selection.entry) { _, content -> content.transferTo(out) }
+                }
+            }
+        }
         out.flush()
-        artifact.files[index]
+        artifact.files[selection.index]
     }
 }
 
-/** Reads the file of [request], at most [maxBytes] bytes. */
-internal suspend fun readArtifactFile(request: ArtifactCatRequest, maxBytes: Int): ArtifactFileContent {
+/**
+ * Reads the file of [request], at most [maxBytes] bytes: a layer, or a file inside a tar layer. With [listArchive] a
+ * whole tar layer (a chart's `.tgz` asked for without a file) is not read as bytes: [ArtifactFileContent.entries] lists
+ * its files instead.
+ */
+internal suspend fun readArtifactFile(
+    request: ArtifactCatRequest,
+    maxBytes: Int,
+    progress: OperationProgress = OperationProgress.None,
+    listArchive: Boolean = false,
+): ArtifactFileContent {
     if (maxBytes !in 0..MAX_READ_BYTES) throw InvalidRequestException("maxBytes must be between 0 and $MAX_READ_BYTES")
+    progress.step("Resolving ${request.reference}")
     return openArtifact(request.reference, request.access).use { artifact ->
-        val index = selectFile(artifact, request.file)
-        val bytes = runInterruptibly { artifact.openBlob(artifact.manifest.layers[index]).use { it.readNBytes(maxBytes + 1) } }
-        ArtifactFileContent(artifact.files[index], bytes.copyOf(minOf(bytes.size, maxBytes)), bytes.size > maxBytes)
+        runInterruptibly {
+            val selection = selectFile(artifact, request.file)
+            val file = artifact.files[selection.index]
+            val layer = artifact.manifest.layers[selection.index]
+            progress.step("Reading ${file.name}")
+            when {
+                selection.entry != null -> artifact.openBlob(layer).use { raw ->
+                    val (size, bytes) = readEntry(raw, selection.entry) { entry, content -> entry.size to content.readNBytes(maxBytes + 1) }
+                    ArtifactFileContent(file, bytes.copyOf(minOf(bytes.size, maxBytes)), bytes.size > maxBytes, selection.entry, size)
+                }
+
+                else -> {
+                    // a layer that only claims to be a tar (no files in it) comes as its bytes
+                    val entries = if (listArchive && file.isArchive) archiveEntriesOrNull(artifact, selection.index) else null
+                    if (entries != null) {
+                        ArtifactFileContent(file, ByteArray(0), truncated = false, entries = entries)
+                    } else {
+                        val bytes = artifact.openBlob(layer).use { it.readNBytes(maxBytes + 1) }
+                        ArtifactFileContent(file, bytes.copyOf(minOf(bytes.size, maxBytes)), bytes.size > maxBytes)
+                    }
+                }
+            }
+        }
     }
 }
 
 /** The most bytes [readArtifactFile] reads into memory. */
 internal const val MAX_READ_BYTES = 16 shl 20
 
-/** The index of the file [wanted] names in [artifact]: a title, a digest (prefix) or a 1-based position. */
-private fun selectFile(artifact: OpenedArtifact, wanted: String?): Int {
+/** The most entries of a tar layer an error message or a listing names. */
+private const val MAX_LISTED_ENTRIES = 200
+
+/** A file of an artifact: the layer at [index], or the file at path [entry] inside that tar layer. */
+private class FileSelection(val index: Int, val entry: String? = null)
+
+/** Whether this layer is a tar archive kirc can look into: Helm chart content, an ORAS directory, a `.tar`/`.tgz` file. */
+internal val ArtifactFile.isArchive: Boolean
+    get() = mediaType.contains("tar", ignoreCase = true) ||
+        title?.lowercase()?.let { it.endsWith(".tgz") || it.endsWith(".tar") || it.endsWith(".tar.gz") || it.endsWith(".tar.zst") } == true
+
+/** The fewest hex digits a digest prefix needs: a shorter value would match by accident (a position, a short name). */
+private const val MIN_DIGEST_PREFIX = 4
+
+private val HEX = Regex("[0-9a-f]+")
+
+/**
+ * The file [wanted] names in [artifact]: a layer by title, name, 1-based position (digits only, never a digest prefix)
+ * or digest prefix of at least [MIN_DIGEST_PREFIX] hex digits; else a file inside a tar layer by its path
+ * (`podinfo/values.yaml`) or, when unambiguous, its path's end (`values.yaml`). Fails with the files to choose from.
+ */
+private fun selectFile(artifact: OpenedArtifact, wanted: String?): FileSelection {
     val files = artifact.files
     val listing = files.withIndex().joinToString("\n") { (i, file) ->
         sanitizeForTerminal("  ${i + 1}: ${file.name}  ${file.mediaType}  ${file.size} B")
     }
     if (files.isEmpty()) throw OperationFailedException("${artifact.name} has no files")
     if (wanted == null) {
-        if (files.size == 1) return 0
-        throw InvalidRequestException("${artifact.name} has ${files.size} files; name one as FILE:\n$listing")
+        if (files.size == 1) return FileSelection(0)
+        throw OperationFailedException("${artifact.name} has ${files.size} files:\n$listing\nhint: name one by title or position")
     }
     val value = wanted.trim()
-    files.indexOfFirst { it.title == value }.takeIf { it >= 0 }?.let { return it }
-    files.indices.singleOrNull { files[it].name == value }?.let { return it }
-    value.toIntOrNull()?.let { number -> if (number in 1..files.size) return number - 1 }
+    files.indexOfFirst { it.title == value }.takeIf { it >= 0 }?.let { return FileSelection(it) }
+    files.indices.singleOrNull { files[it].name == value }?.let { return FileSelection(it) }
+    if (value.isNotEmpty() && value.all(Char::isDigit)) {
+        val number = value.toIntOrNull()
+        if (number != null && number in 1..files.size) return FileSelection(number - 1)
+        throw OperationFailedException(
+            "${artifact.name} has no file at position $value, only ${files.size}:\n$listing\nhint: positions count from 1",
+        )
+    }
     val prefix = value.removePrefix("sha256:").lowercase()
-    val matching = files.indices.filter { files[it].digest.substringAfter(':').startsWith(prefix) }
-    return matching.singleOrNull()
-        ?: throw InvalidRequestException("no single file of ${artifact.name} is named '$value'; its files:\n$listing")
+    if (prefix.length >= MIN_DIGEST_PREFIX && HEX.matches(prefix)) {
+        files.indices.singleOrNull { files[it].digest.substringAfter(':').startsWith(prefix) }?.let { return FileSelection(it) }
+    }
+    return selectArchiveEntry(artifact, value, listing)
+}
+
+/** The file [value] names inside one of the tar layers of [artifact]; fails with the layers and archive files to choose from. */
+private fun selectArchiveEntry(artifact: OpenedArtifact, value: String, listing: String): FileSelection {
+    val path = value.trim('/')
+    val archives = artifact.files.indices.filter { artifact.files[it].isArchive }
+    val contents = archives.associateWith { archiveEntriesOrNull(artifact, it).orEmpty() }
+    val exact = contents.flatMap { (index, paths) -> paths.filter { it == path }.map { index to it } }
+    val matches = exact.ifEmpty { contents.flatMap { (index, paths) -> paths.filter { it.endsWith("/$path") }.map { index to it } } }
+    matches.singleOrNull()?.let { (index, entry) -> return FileSelection(index, entry) }
+    val inside = contents.values.flatten()
+    val candidates = if (matches.size > 1) matches.map { it.second } else inside
+    val shown = candidates.take(MAX_LISTED_ENTRIES).joinToString("\n") { sanitizeForTerminal("  $it") } +
+        (if (candidates.size > MAX_LISTED_ENTRIES) "\n  ... ${candidates.size - MAX_LISTED_ENTRIES} more" else "")
+    val message = when {
+        matches.size > 1 -> "'$value' matches ${matches.size} files inside ${artifact.name}:\n$shown\nhint: name one by its full path"
+
+        inside.isNotEmpty() ->
+            "no file of ${artifact.name} is named '$value'; its layers:\n$listing\nfiles inside its archive:\n$shown" +
+                "\nhint: name a layer, or a file inside the archive by its path"
+
+        else -> "no file of ${artifact.name} is named '$value'; its files:\n$listing\nhint: name one by title, position or digest prefix"
+    }
+    throw OperationFailedException(sanitizeForTerminal(message, keepNewlines = true))
+}
+
+/** The paths of the regular files of the tar layer at [index] of [artifact]; `null` when it is no readable tar or has none. */
+private fun archiveEntriesOrNull(artifact: OpenedArtifact, index: Int): List<String>? = try {
+    archiveFiles(artifact, index).map(LayerEntry::path).ifEmpty { null }
+} catch (_: IOException) {
+    null
+}
+
+/** The regular files of the tar layer at [index] of [artifact], in archive order. */
+private fun archiveFiles(artifact: OpenedArtifact, index: Int): List<LayerEntry> {
+    val layer = artifact.manifest.layers[index]
+    val entries = ArrayList<LayerEntry>()
+    scanLayer(LayerSource(layer.digest.toString()) { Compression.decompress(artifact.openBlob(layer)) }) { entry, _ ->
+        if (entry.kind == EntryKind.FILE) entries += entry
+        true
+    }
+    return entries
+}
+
+/** Runs [read] on the content of the file [path] inside the tar stream [raw] (compressed or not). */
+private fun <T> readEntry(raw: InputStream, path: String, read: (LayerEntry, InputStream) -> T): T {
+    var result: Result<T>? = null
+    scanLayer(LayerSource(path) { Compression.decompress(raw) }) { entry, content ->
+        if (entry.kind == EntryKind.FILE && entry.path == path) {
+            result = Result.success(read(entry, content))
+            false
+        } else {
+            true
+        }
+    }
+    return result?.getOrThrow() ?: throw OperationFailedException("the archive has no file '$path'")
 }
 
 /** What a Helm chart name or version may be in a file name: no path separators, no `..`, nothing a shell trips over. */
@@ -278,7 +449,7 @@ internal fun helmChartBaseName(artifact: OpenedArtifact): String? {
 private fun isSafeHelmPart(part: String?): Boolean = part != null && HELM_NAME_PART.matches(part) && ".." !in part
 
 /** The fields of a small JSON config, flattened to `a.b` keys; empty for other configs. */
-private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<String, String> {
+private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<String, JsonElement> {
     if (config.size > MAX_CONFIG_BYTES || "json" !in config.mediaType || config.mediaType == MediaTypes.OCI_EMPTY) return emptyMap()
     val element = try {
         artifact.openBlob(config).use { artifactJson.parseToJsonElement(it.readNBytes(MAX_CONFIG_BYTES).decodeToString()) }
@@ -287,28 +458,61 @@ private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<Stri
     } catch (_: IllegalArgumentException) {
         return emptyMap()
     }
-    val fields = LinkedHashMap<String, String>()
+    val fields = LinkedHashMap<String, JsonElement>()
     flatten("", element, fields, depth = 0)
     return fields
 }
 
-private fun flatten(prefix: String, element: JsonElement, into: MutableMap<String, String>, depth: Int) {
+private fun flatten(prefix: String, element: JsonElement, into: MutableMap<String, JsonElement>, depth: Int) {
     if (into.size >= MAX_CONFIG_FIELDS) return
     when (element) {
         is JsonObject -> if (depth >= 2 && prefix.isNotEmpty()) {
-            into[prefix] = shorten(element.toString())
+            into[prefix] = shortened(element, depth)
         } else {
             for ((key, value) in element) flatten(if (prefix.isEmpty()) key else "$prefix.$key", value, into, depth + 1)
         }
 
-        is JsonArray -> if (prefix.isNotEmpty() && element.isNotEmpty()) {
-            into[prefix] = shorten(element.joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() })
-        }
+        is JsonArray -> if (prefix.isNotEmpty() && element.isNotEmpty()) into[prefix] = shortened(element, depth)
 
         is JsonNull -> Unit
 
-        is JsonPrimitive -> if (prefix.isNotEmpty()) into[prefix] = shorten(element.content)
+        is JsonPrimitive -> if (prefix.isNotEmpty()) into[prefix] = shortened(element, depth)
     }
+}
+
+/** [element] with long strings shortened and at most [MAX_CONFIG_FIELDS] entries per array or object, kept as JSON. */
+private fun shortened(element: JsonElement, depth: Int): JsonElement = when {
+    depth > MAX_CONFIG_DEPTH -> JsonPrimitive(shorten(element.toString()))
+    element is JsonArray -> JsonArray(element.take(MAX_CONFIG_FIELDS).map { shortened(it, depth + 1) })
+    element is JsonObject -> JsonObject(element.entries.take(MAX_CONFIG_FIELDS).associate { (k, v) -> k to shortened(v, depth + 1) })
+    element is JsonPrimitive && element.isString -> JsonPrimitive(shorten(element.content))
+    else -> element
+}
+
+/**
+ * A config value as one line of text: strings as they are, arrays of strings joined, named objects (a chart's
+ * maintainers or dependencies) as `name (other values)` joined by `; `, other JSON as JSON.
+ */
+internal fun configText(value: JsonElement): String = when {
+    value is JsonPrimitive -> value.content
+    value is JsonArray && value.all { it is JsonPrimitive } -> value.joinToString(", ") { (it as JsonPrimitive).content }
+    value is JsonArray && value.all(::isNamed) -> value.joinToString("; ") { namedText(it as JsonObject) }
+    else -> value.toString()
+}
+
+private fun isNamed(element: JsonElement): Boolean = element is JsonObject && (element["name"] as? JsonPrimitive)?.isString == true
+
+/** `name (a, b)`: the object's name, then its other values (arrays joined, nested objects left out). */
+private fun namedText(obj: JsonObject): String {
+    val others = obj.filterKeys { it != "name" }.values.mapNotNull { value ->
+        when (value) {
+            is JsonPrimitive -> value.content
+            is JsonArray -> value.filterIsInstance<JsonPrimitive>().joinToString(", ") { it.content }.ifEmpty { null }
+            else -> null
+        }
+    }
+    val name = (obj.getValue("name") as JsonPrimitive).content
+    return if (others.isEmpty()) name else "$name (${others.joinToString(", ")})"
 }
 
 private fun shorten(text: String): String = if (text.length <= MAX_CONFIG_VALUE) text else text.take(MAX_CONFIG_VALUE - 1) + "…"
@@ -323,11 +527,15 @@ private fun Descriptor.toFile(): ArtifactFile =
  */
 internal suspend fun listArtifacts(request: ArtifactListRequest, progress: OperationProgress = OperationProgress.None): ArtifactListOutput {
     progress.step("Resolving ${request.image}")
+    attachedToArtifact(request, progress)?.let { return it }
     return openImage(request.image, request.platform, request.access).use { image ->
         progress.step("Looking for artifacts")
         val notes = ArrayList<String>()
         val entries = runInterruptibly {
-            buildKitEntries(image, notes) + registryEntries(image, notes) + listOfNotNull(inlineCacheEntry(image))
+            val registry = image.registry
+            val subjects = listOf(image.manifestDescriptor.digest, image.root.digest).distinct()
+            buildKitEntries(image, notes) + registry?.let { registryEntries(it, subjects, notes) }.orEmpty() +
+                listOfNotNull(inlineCacheEntry(image))
         }
         ArtifactListOutput(
             image = image.name,
@@ -363,10 +571,33 @@ private fun buildKitEntries(image: OpenedImage, notes: MutableList<String>): Lis
     }
 }
 
-private fun registryEntries(image: OpenedImage, notes: MutableList<String>): List<ArtifactEntry> {
-    val registry = image.registry ?: return emptyList()
+/**
+ * What is attached to the registry artifact (no image: a Helm chart, an ORAS artifact) of [request]: the referrers and
+ * cosign tags of its manifest; `null` for an image, or a target that is not in a registry.
+ */
+private suspend fun attachedToArtifact(request: ArtifactListRequest, progress: OperationProgress): ArtifactListOutput? {
+    val location = parseImageLocation(request.image) as? ImageLocation.RegistryRefLoc ?: return null
+    val reference = location.reference
+    return createClient(request.access, listOf(reference.registry)).use { client ->
+        val root = client.manifest(reference)
+        val manifest = root.parsed as? ImageManifest ?: return@use null
+        if (nonImageError(manifest, reference.repositoryRef.toString()) == null) return@use null
+        progress.step("Looking for artifacts")
+        val notes = ArrayList<String>()
+        val entries = runInterruptibly { registryEntries(RegistryImage(client.blocking, reference), listOf(root.digest), notes) }
+        ArtifactListOutput(
+            image = displayLocation(request.image),
+            platform = artifactKind(manifest).label,
+            digest = root.digest.toString(),
+            repository = reference.repositoryRef.toString(),
+            entries = entries,
+            notes = notes,
+        )
+    }
+}
+
+private fun registryEntries(registry: RegistryImage, subjects: List<Digest>, notes: MutableList<String>): List<ArtifactEntry> {
     val repository = registry.reference.repositoryRef
-    val subjects = listOf(image.manifestDescriptor.digest, image.root.digest).distinct()
     val seen = HashSet<Digest>()
     val entries = ArrayList<ArtifactEntry>()
     for (subject in subjects) {

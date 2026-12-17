@@ -22,6 +22,12 @@ import kotlinx.serialization.json.jsonObject
  * - [CHAINGUARD]: `cgr.dev/chainguard/static@sha256:9616…4b80`, keyless (GitHub Actions, chainguard-images/images
  *   release workflow), cosign tags: one signature (hashedrekord) and three attestations (dsse: SLSA provenance, apko
  *   configuration, SPDX), each with a Rekor v1 SET.
+ * - [CHAINGUARD_BUNDLES]: the Sigstore bundle v0.3 referrers of the same `cgr.dev/chainguard/static` digest, fetched
+ *   2026-12-17 (the referrers API response is stored as the referrers tag `sha256-<hex>`): a DSSE statement of predicate
+ *   type `https://sigstore.dev/cosign/sign/v1` and three attestations (SLSA provenance, apko configuration, SPDX), each
+ *   logged in Rekor v2 (`log2025-1.rekor.sigstore.dev`) as a `hashedrekord` 0.0.2 entry over the SHA-256 of the DSSE
+ *   pre-authentication encoding, with an inclusion proof, a witnessed checkpoint and an RFC 3161 timestamp (no SET).
+ *   [CHAINGUARD_WITH_BUNDLES] serves both.
  * - [GITHUB_MCP]: `ghcr.io/github/github-mcp-server@sha256:f8ee…8ca6`, keyless (GitHub Actions, docker-publish workflow
  *   at v2.3.0): a cosign `.sig` signature and a cosign 3 Sigstore bundle v0.3 referrer (DSSE statement of predicate type
  *   `https://sigstore.dev/cosign/sign/v1`, Rekor v1 entry with SET, inclusion proof and checkpoint, RFC 3161 timestamp
@@ -110,6 +116,19 @@ internal class SigstoreFixture(val name: String, val repository: String, val dig
             "chainguard/static",
             Digest.parse("sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80"),
         )
+        val CHAINGUARD_BUNDLES: SigstoreFixture get() = SigstoreFixture(
+            "chainguard-static-bundles",
+            "chainguard/static",
+            Digest.parse("sha256:9616212efb30553fb3426d2ce6dc82ff0c0199b209052683a76401331b654b80"),
+        )
+
+        /** [CHAINGUARD]'s cosign tags and [CHAINGUARD_BUNDLES]' referrers together. */
+        val CHAINGUARD_WITH_BUNDLES: SigstoreFixture get() = CHAINGUARD.also { fixture ->
+            val bundles = CHAINGUARD_BUNDLES
+            fixture.manifests += bundles.manifests
+            fixture.blobs += bundles.blobs
+        }
+
         const val CHAINGUARD_IDENTITY: String = "https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main"
 
         val GITHUB_MCP: SigstoreFixture get() = SigstoreFixture(

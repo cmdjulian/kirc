@@ -25,23 +25,26 @@ import de.cmdjulian.kirc.cli.service.imagePackages
 import de.cmdjulian.kirc.cli.service.line
 import de.cmdjulian.kirc.cli.service.listImageFiles
 import de.cmdjulian.kirc.cli.service.owner
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.readImageFile
 import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageList
 import de.cmdjulian.kirc.cli.supplychain.sbom.toCycloneDx
 import kotlinx.serialization.json.JsonObject
 
-/** The location table of the commands that read an image's content (registry, `oci:`, archive, `docker-daemon:`). */
-internal const val CONTENT_LOCATIONS_EPILOG: String = """
-|**Locations:**
-|
-|| Prefix / Syntax | Target | Example |
-||---|---|---|
-|| (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-|| ./dir / oci: | Local OCI image layout directory | oci:./alpine-layout |
-|| *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst) | alpine.tar.gz |
-|| docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
-"""
+/** The help of `--plain` of the commands that list packages. */
+internal const val PLAIN_PACKAGES_HELP: String = "Output one line per package: type, name, version, (vendor variant), location; " +
+    "the same as --format plain"
+
+/**
+ * The output format of a command with both `--plain` and `--format` (`--plain` is `--format plain`, the spelling the
+ * other commands use): [format], `plain` for [plain], or a usage error when they name different formats.
+ */
+internal fun plainFormat(plain: Boolean, format: String?): String? {
+    if (!plain) return format
+    if (format != null && format != "plain") throw UsageError("--plain and --format $format exclude each other")
+    return "plain"
+}
 
 /** The help of `--layer`. */
 internal const val LAYER_HELP: String =
@@ -54,6 +57,10 @@ internal const val LAYER_HELP: String =
  * tree or a glob) and `file` (one file's bytes).
  */
 internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
+    init {
+        registerQuietOption()
+    }
+
     init {
         subcommands(AnalyzePackagesCommand(), AnalyzeFilesCommand(), AnalyzeFileCommand())
     }
@@ -76,15 +83,20 @@ internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
 
 /** `kirc analyze packages IMAGE [NAME]`: the packages detected in the layers (or one layer). */
 private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packages") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
     private val platform by PlatformOptions("analyze")
     private val layer: String? by option("--layer", help = "$LAYER_HELP; only what that layer installed")
-    private val format: String? by option(
+    private val formatOption: String? by option(
         "--format",
-        help = "table (default): a rich table; plain: one line per package; cyclonedx: a CycloneDX SBOM",
+        help = "table (default): a rich table; plain: one line per package (as --plain); cyclonedx: a CycloneDX SBOM",
     ).choice("table", "plain", "cyclonedx")
+    private val plain: Boolean by option("--plain", help = PLAIN_PACKAGES_HELP).flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to analyze")
     private val packageName: String? by argument(
@@ -94,10 +106,11 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
 
     override fun help(context: Context): String = "List the packages installed in an image's layers."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
+        val format = plainFormat(plain, formatOption)
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName, layer)
@@ -121,6 +134,10 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
 
 /** `kirc analyze files IMAGE [PATH]`: a directory as a tree, or the paths matching a glob. */
 private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -132,12 +149,17 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
         .default(0)
     private val sort: String? by option("--sort", help = "Order by name (default) or by size, largest first")
         .choice("name", "size")
-    private val limit: Int by option("--limit", metavar = "N", help = "List at most N paths, 0 for all")
+    private val limit: Int by option(
+        "--limit",
+        metavar = "N",
+        help = "In a directory tree, list at most N entries per directory (the rest as '… K more'); of a glob, at most N paths. 0 for all",
+    )
         .int()
         .restrictTo(min = 0)
         .default(0)
-    private val format: String? by option("--format", help = "table (default): a rich table; plain: one line per path")
+    private val formatOption: String? by option("--format", help = "table (default): a rich table; plain: one line per path (as --plain)")
         .choice("table", "plain")
+    private val plain: Boolean by option("--plain", help = "Output one line per path: mode, owner, size, path").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the paths as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to analyze")
     private val path: String? by argument(
@@ -148,11 +170,12 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
 
     override fun help(context: Context): String = "List the files in an image's layers."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        if (json && format == "plain") throw UsageError("--json and --format plain exclude each other")
+        val format = plainFormat(plain, formatOption)
+        if (json && format == "plain") throw UsageError("--json and --plain exclude each other")
         val _ = platform.selectedPlatform()
         val request = FsLsRequest(
             image = image,
@@ -173,7 +196,15 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
                 val ownerWidth = output.entries.maxOfOrNull { it.owner().length } ?: 0
                 output.entries.forEach { println(sanitizeForTerminal(it.line(width, ownerWidth))) }
                 if (output.entries.isEmpty()) System.err.println("no paths match ${sanitizeForTerminal(output.glob)}")
-                if (output.truncated) System.err.println("more paths match; showing the first ${output.entries.size} (raise --limit)")
+                if (output.omitted.isNotEmpty()) {
+                    val more = output.omitted.sumOf { it.count }
+                    val directories = plural(output.omitted.size, "directory", "directories")
+                    System.err.println(
+                        "${plural(more, "more entry", "more entries")} in $directories not listed (raise --limit, 0 lists all)",
+                    )
+                } else if (output.truncated) {
+                    System.err.println("more paths match; showing the first ${output.entries.size} of ${output.total} (raise --limit)")
+                }
             }
 
             else -> print(renderFiles(output))
@@ -183,6 +214,10 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
 
 /** `kirc analyze file IMAGE PATH`: one file byte for byte, or as JSON with where it came from. */
 private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -201,7 +236,7 @@ private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
 
     override fun help(context: Context): String = "Print one file of an image."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json

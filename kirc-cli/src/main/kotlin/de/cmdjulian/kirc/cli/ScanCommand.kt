@@ -18,12 +18,13 @@ import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
 import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
-import de.cmdjulian.kirc.cli.service.failingFindings
+import de.cmdjulian.kirc.cli.service.failVerdict
+import de.cmdjulian.kirc.cli.service.failingCount
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
 import de.cmdjulian.kirc.cli.supplychain.nvd.NvdCache
 import de.cmdjulian.kirc.cli.supplychain.osv.CompactJson
-import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
@@ -31,14 +32,22 @@ import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
 import de.cmdjulian.kirc.cli.supplychain.osv.toJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import java.nio.file.Path
 
 private const val SEVERITIES = "critical, high, medium, low"
 
 /** `kirc scan`: the known vulnerabilities of an image's packages, from OSV and (for Java runtimes) NVD. */
 internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -54,7 +63,8 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     private val packageName: String? by option("--package", help = "Only the packages with this name, e.g. openssl")
     private val failOn: Severity? by option(
         "--fail-on",
-        help = "Exit with status 1 if a vulnerability at least this severe ($SEVERITIES) is found, for CI gates",
+        help = "Exit with status 1 if a vulnerability at least this severe ($SEVERITIES), or one of unknown severity, is found, " +
+            "for CI gates",
     ).convert { parseSeverity(it) }
     private val source: ScanSources by option(
         "--source",
@@ -83,7 +93,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     override fun help(context: Context): String =
         "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes, \$$NVD_API_KEY_ENV raises its rate limit)."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         if (cve != null && failOn != null) throw UsageError("--fail-on applies to a full scan, not to --cve")
@@ -115,21 +125,17 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
             }
 
             is ScanResult.Full -> {
+                val threshold = failOn
+                val failing = threshold?.let { failingCount(result.report, it) } ?: 0
                 when {
-                    json -> println(
-                        CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject),
-                    )
-
+                    json -> println(CliJson.encodeToString(JsonObject.serializer(), scanJson(result, threshold, failing)))
                     plain -> printReport(result.image, result.report)
-
                     else -> print(renderScan(result))
                 }
-                val threshold = failOn ?: return
-                val failing = failingFindings(result.report, threshold)
-                if (failing.isNotEmpty()) {
-                    System.err.println("FAIL: ${failing.size} vulnerabilities at or above ${threshold.label}")
-                    throw ProgramResult(1)
-                }
+                if (threshold == null || failing == 0) return
+                // the JSON says it in failOn; the other views get the verdict on stderr
+                if (!json) failVerdict(result.report, threshold)?.let { System.err.println("FAIL: $it") }
+                throw ProgramResult(1)
             }
         }
     }
@@ -162,7 +168,7 @@ private fun printReport(image: String, report: ScanReport) {
         }
         printTable(listOf("SEVERITY", "ID", "SCORE", "PACKAGE", "VERSION", "FIXED IN", "SOURCE", "SUMMARY"), rows)
     }
-    for (group in report.unscanned) println("not scanned: ${group.count} packages: ${sanitizeForTerminal(group.reason)}")
+    for (group in report.unscanned) println("not scanned: ${plural(group.count, "package")}: ${sanitizeForTerminal(group.reason)}")
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
 }
 
@@ -181,14 +187,67 @@ private fun printCve(result: ScanResult.Cve) {
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
 }
 
-/** The `--json` output of `scan --cve`: the check report with the SBOM source. */
-internal fun cveJson(result: ScanResult.Cve): JsonObject {
-    val report = CompactJson.encodeToJsonElement(CveCheckReport.serializer(), result.report).jsonObject
+/**
+ * The `--json` output of a full scan: the report, and with `--fail-on` the verdict as
+ * `failOn: {threshold, failing, passed}` (the exit code is 1 when it did not pass).
+ */
+internal fun scanJson(result: ScanResult.Full, threshold: Severity?, failing: Int): JsonObject {
+    val report = CliJson.parseToJsonElement(result.report.toJson()).jsonObject
+    if (threshold == null) return report
     return buildJsonObject {
-        put("image", JsonPrimitive(result.image))
-        put("affected", JsonPrimitive(result.report.candidates.any { it.affected }))
         for ((key, value) in report) put(key, value)
+        put(
+            "failOn",
+            buildJsonObject {
+                put("threshold", JsonPrimitive(threshold.label))
+                put("failing", JsonPrimitive(failing))
+                put("passed", JsonPrimitive(failing == 0))
+            },
+        )
+    }
+}
+
+/**
+ * The `--json` output of `scan --cve`, also the result of the MCP `scan` tool with `cve`: the verdict, the vulnerability
+ * and one entry per package of the image it names, with that package's verdict and fixed versions.
+ */
+internal fun cveJson(result: ScanResult.Cve): JsonObject {
+    val report = result.report
+    return buildJsonObject {
+        put("image", result.image)
+        put("platform", result.platform)
+        put("id", report.id)
+        put("affected", report.candidates.any { it.affected })
+        put("notPresent", report.notPresent)
+        put("message", report.message)
+        report.summary?.let { put("summary", it) }
+        if (report.aliases.isNotEmpty()) putJsonArray("aliases") { report.aliases.forEach { add(it) } }
+        putJsonArray("packages") {
+            for (candidate in report.candidates) {
+                addJsonObject {
+                    put("name", candidate.pkg.namespace?.let { "$it:${candidate.pkg.name}" } ?: candidate.pkg.name)
+                    put("version", candidate.version)
+                    put("ecosystem", candidate.queried.ecosystem)
+                    put("source", candidate.source)
+                    put("affected", candidate.affected)
+                    if (candidate.fixedVersions.isNotEmpty()) putJsonArray("fixedVersions") { candidate.fixedVersions.forEach { add(it) } }
+                    candidate.pkg.location?.let { put("location", it) }
+                    candidate.pkg.purl?.let { put("purl", it) }
+                }
+            }
+        }
+        if (report.unchecked.isNotEmpty()) {
+            putJsonArray("unchecked") {
+                for (skipped in report.unchecked) {
+                    addJsonObject {
+                        put("name", skipped.pkg.name)
+                        put("reason", skipped.reason)
+                    }
+                }
+            }
+        }
         put("source", CompactJson.encodeToJsonElement(ScanSource.serializer(), result.source))
+        if (report.notes.isNotEmpty()) putJsonArray("notes") { report.notes.forEach { add(it) } }
     }
 }
 

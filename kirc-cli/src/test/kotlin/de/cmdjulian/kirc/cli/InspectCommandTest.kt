@@ -150,8 +150,9 @@ class InspectCommandTest {
             plain shouldContain "Kind: Multi-platform Index (2 entries)"
             plain shouldContain "Digest: $index"
             val rich = captureStdout { InspectCommand().parse(listOf("--platform", "linux/arm64", archive)) }
-            rich shouldContain manifests.getValue(AMD64).toString()
-            rich shouldContain manifests.getValue(ARM64).toString()
+            // the tree shows short digests when full ones would not fit the terminal
+            rich shouldContain manifests.getValue(AMD64).toString().removePrefix("sha256:").take(12)
+            rich shouldContain manifests.getValue(ARM64).toString().removePrefix("sha256:").take(12)
         }
     }
 

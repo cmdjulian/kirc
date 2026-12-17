@@ -15,9 +15,10 @@ import kotlinx.serialization.json.booleanOrNull
 import java.io.IOException
 
 /**
- * The SLSA provenance of [image] (BuildKit attestation, OCI referrer or verified cosign attestation, in that order),
- * summarized. With [checkBase] every base image of the materials is looked up: does its tag still point to the digest
- * the image was built from?
+ * The SLSA provenance of [image] (BuildKit attestation, verified cosign attestation, OCI referrer, then a cosign
+ * attestation whose signature does not verify, flagged; see [findAttestations]), summarized. With [checkBase] the
+ * images the build started from (the base image and build stages, see [MaterialRoles]) are looked up: does the tag
+ * still point to the digest the image was built from? The frontend and build tools are not.
  */
 internal data class ProvenanceRequest(
     val image: String,
@@ -39,6 +40,33 @@ internal data class BaseImageCheck(
     val message: String? = null,
 )
 
+/** What a material was to the build, see [classifyMaterials]. */
+internal object MaterialRoles {
+    /** The image the final stage starts `FROM`: what the image is made of. */
+    const val BASE_IMAGE = "base-image"
+
+    /** The image an earlier stage of a multi-stage build starts from: build-time only. */
+    const val BUILD_STAGE = "build-stage"
+
+    /** An image some stage starts from, the provenance does not say which. */
+    const val IMAGE = "image"
+
+    /** The BuildKit frontend that parsed the Dockerfile (`# syntax=`). */
+    const val FRONTEND = "frontend"
+
+    /** A tool BuildKit ran besides the build, e.g. the SBOM generator `docker/buildkit-syft-scanner`. */
+    const val BUILD_TOOL = "build-tool"
+
+    /** A git repository. */
+    const val SOURCE = "source"
+
+    /** Anything else: a file or URL the build downloaded. */
+    const val FILE = "file"
+
+    /** The roles whose images make up the image or its build, the ones [BaseImageCheck] looks up. */
+    val CHECKED: Set<String> = setOf(BASE_IMAGE, BUILD_STAGE, IMAGE)
+}
+
 /** A material (resolved dependency) of the build: a base image, a git repository, a file. */
 @Serializable
 internal data class ProvenanceMaterial(
@@ -47,6 +75,8 @@ internal data class ProvenanceMaterial(
     val digest: String? = null,
     /** The image reference of a `pkg:docker` material, e.g. `alpine:3.20`. */
     val image: String? = null,
+    /** What it was to the build, one of [MaterialRoles]. */
+    val role: String = MaterialRoles.FILE,
     val baseImage: BaseImageCheck? = null,
 )
 
@@ -59,6 +89,14 @@ internal data class ProvenanceSummary(
     val origin: String,
     /** Where the provenance was found, in one line. */
     val source: String,
+    /**
+     * Whether a signature vouches for the provenance: `verified` (a cosign attestation whose signature verifies, the
+     * signer not pinned), `unsigned` (BuildKit attestation or OCI referrer) or `unverified` (signed, but the signature
+     * does not verify: see [warning]).
+     */
+    val verification: String = "",
+    /** Set when the provenance is taken from an attestation whose signature does not verify. */
+    val warning: String? = null,
     val predicateType: String,
     val builderId: String? = null,
     val buildType: String? = null,
@@ -88,12 +126,16 @@ internal suspend fun imageProvenance(request: ProvenanceRequest, progress: Opera
         runInterruptibly { provenanceOf(image) }
     }
     if (!request.checkBase) return summary
-    val bases = summary.materials.mapNotNull { material -> material.image?.let(ImageReference::parseOrNull) }
+    val bases = summary.materials.filter { it.role in MaterialRoles.CHECKED }.mapNotNull { it.image?.let(ImageReference::parseOrNull) }
     if (bases.isEmpty()) return summary
     progress.step(if (bases.size == 1) "Checking the base image" else "Checking ${bases.size} base images")
     return createClient(request.access, bases.map { it.registry }.distinct()).use { client ->
         runInterruptibly {
-            summary.copy(materials = summary.materials.map { material -> checkBaseImage(client.blocking, material) })
+            summary.copy(
+                materials = summary.materials.map { material ->
+                    if (material.role in MaterialRoles.CHECKED) checkBaseImage(client.blocking, material) else material
+                },
+            )
         }
     }
 }
@@ -109,12 +151,15 @@ internal fun provenanceOf(image: OpenedImage): ProvenanceSummary {
             notes += "${found.description} holds no SLSA provenance statement"
             continue
         }
-        val summary = summarizeProvenance(predicateType, predicate)
+        val baseName = image.config.config?.labels?.get(BASE_NAME_LABEL) ?: image.manifest.annotations[BASE_NAME_LABEL]
+        val summary = summarizeProvenance(predicateType, predicate, baseName)
         return summary.copy(
             image = image.name,
             platform = image.platform,
             origin = found.origin.id,
             source = found.description,
+            verification = found.verification.id,
+            warning = found.warning,
             notes = notes + summary.notes,
         )
     }
@@ -128,13 +173,80 @@ internal fun provenanceOf(image: OpenedImage): ProvenanceSummary {
     throw OperationFailedException("${image.name} has no SLSA provenance$details$hint")
 }
 
-/** The essentials of an SLSA [predicate] of [predicateType] (v0.1/v0.2 or v1), without the image fields. */
-internal fun summarizeProvenance(predicateType: String, predicate: JsonObject): ProvenanceSummary =
-    if (predicateType.removePrefix(SLSA_PROVENANCE_PREFIX).startsWith("v0")) {
-        summarizeV02(predicateType, predicate)
+/**
+ * The essentials of an SLSA [predicate] of [predicateType] (v0.1/v0.2 or v1), without the image fields. [baseName] is
+ * the base image the image itself names (`org.opencontainers.image.base.name`), used when the build args do not.
+ */
+internal fun summarizeProvenance(predicateType: String, predicate: JsonObject, baseName: String? = null): ProvenanceSummary {
+    val v0 = predicateType.removePrefix(SLSA_PROVENANCE_PREFIX).startsWith("v0")
+    val summary = if (v0) summarizeV02(predicateType, predicate) else summarizeV1(predicateType, predicate)
+    val args = if (v0) {
+        predicate.obj("invocation")?.obj("parameters")?.obj("args")
     } else {
-        summarizeV1(predicateType, predicate)
+        predicate.obj("buildDefinition")?.obj("externalParameters")?.obj("request")?.obj("args")
     }
+    val frontendArgs =
+        args.orEmpty().mapNotNull { (key, value) -> (value as? JsonPrimitive)?.takeIf { it.isString }?.let { key to it.content } }
+    return summary.copy(materials = classifyMaterials(summary.materials, frontendArgs.toMap(), baseName))
+}
+
+/** The image label (and BuildKit build arg `label:...`) naming the base image of the final stage. */
+private const val BASE_NAME_LABEL = "org.opencontainers.image.base.name"
+
+/** The images BuildKit runs as tools of a build rather than as part of it: the default SBOM generator. */
+private val BUILD_TOOL_IMAGES = setOf("docker.io/docker/buildkit-syft-scanner")
+
+/**
+ * [materials] with their [ProvenanceMaterial.role], told by the BuildKit frontend [args] (`source`/`cmdline`: the
+ * frontend image, `attest:sbom`'s `generator=`: the SBOM generator, `label:org.opencontainers.image.base.name`: the
+ * final stage's base) or by [baseName] the image names. Of the other images, the one the base name names is the
+ * [MaterialRoles.BASE_IMAGE] and the others are [MaterialRoles.BUILD_STAGE]s; without a base name a single image is
+ * taken as the base image, several are [MaterialRoles.IMAGE]s.
+ */
+internal fun classifyMaterials(
+    materials: List<ProvenanceMaterial>,
+    args: Map<String, String>,
+    baseName: String?,
+): List<ProvenanceMaterial> {
+    val frontend = listOfNotNull(args["source"], args["cmdline"]).mapNotNull(::repositoryOf).toSet()
+    val generator = args["attest:sbom"]?.split(',')?.firstOrNull { it.trim().startsWith("generator=") }
+        ?.substringAfter('=')?.let(::repositoryOf)
+    val tools = BUILD_TOOL_IMAGES + setOfNotNull(generator)
+    val base = (args["label:$BASE_NAME_LABEL"] ?: baseName)?.trim()?.takeIf { it.isNotEmpty() }
+    val roles = materials.map { material ->
+        val repository = material.image?.let(::repositoryOf)
+        when {
+            repository == null && isGit(material.uri) -> MaterialRoles.SOURCE
+            repository == null -> MaterialRoles.FILE
+            repository in frontend -> MaterialRoles.FRONTEND
+            repository in tools -> MaterialRoles.BUILD_TOOL
+            else -> null
+        }
+    }
+    val images = materials.indices.filter { roles[it] == null }
+    val baseIndex = when {
+        base != null -> images.firstOrNull { i -> materials[i].image?.let { sameImage(it, base) } == true }
+        images.size == 1 -> images.single()
+        else -> null
+    }
+    // with a base name the other images are build stages (also for FROM scratch, which is no material)
+    val others = if (base != null || baseIndex != null) MaterialRoles.BUILD_STAGE else MaterialRoles.IMAGE
+    return materials.mapIndexed { i, material ->
+        material.copy(role = roles[i] ?: if (i == baseIndex) MaterialRoles.BASE_IMAGE else others)
+    }
+}
+
+private fun isGit(uri: String): Boolean = uri.startsWith("git+") || uri.substringBefore('#').endsWith(".git")
+
+/** The `registry/repository` of an image reference, e.g. `docker.io/library/alpine` of `alpine:3.20`. */
+private fun repositoryOf(reference: String): String? = ImageReference.parseOrNull(reference.trim())?.name
+
+/** Whether the image references [a] and [b] name the same repository, and the same tag where both name one. */
+private fun sameImage(a: String, b: String): Boolean {
+    if (repositoryOf(a) != repositoryOf(b)) return false
+    val tags = listOf(a, b).map { it.trim().substringAfterLast('/').substringBefore('@').substringAfter(':', "") }
+    return tags.any { it.isEmpty() } || tags[0] == tags[1]
+}
 
 private fun summarizeV02(predicateType: String, predicate: JsonObject): ProvenanceSummary {
     val invocation = predicate.obj("invocation")
@@ -262,12 +374,12 @@ private fun checkBaseImage(client: RegistryClient, material: ProvenanceMaterial)
     val check = when {
         reference.digest != null -> BaseImageCheck("pinned", message = "referenced by digest")
         built == null -> BaseImageCheck("unknown", message = "the provenance records no digest")
-        else -> lookUpBase(client, reference, built)
+        else -> lookUpBase(client, reference, built, buildStage = material.role == MaterialRoles.BUILD_STAGE)
     }
     return material.copy(baseImage = check)
 }
 
-private fun lookUpBase(client: RegistryClient, reference: ImageReference, built: Digest): BaseImageCheck = try {
+private fun lookUpBase(client: RegistryClient, reference: ImageReference, built: Digest, buildStage: Boolean): BaseImageCheck = try {
     val head = client.headManifest(reference)
     when {
         head == null -> BaseImageCheck("missing", message = "the tag no longer exists")
@@ -277,7 +389,15 @@ private fun lookUpBase(client: RegistryClient, reference: ImageReference, built:
         // the provenance may name the platform manifest of the index the tag points to
         (client.manifest(reference).parsed as? ImageIndex)?.manifests?.any { it.digest == built } == true -> BaseImageCheck("current")
 
-        else -> BaseImageCheck("updated", head.digest.toString(), "the tag now points to another image; rebuild to pick it up")
+        else -> BaseImageCheck(
+            "updated",
+            head.digest.toString(),
+            if (buildStage) {
+                "the tag now points to another image; a rebuild would build with it (build stage, not part of the image)"
+            } else {
+                "the tag now points to another image; rebuild to pick it up"
+            },
+        )
     }
 } catch (e: KircException) {
     BaseImageCheck("unknown", message = e.message)

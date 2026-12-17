@@ -44,6 +44,10 @@ internal class SkillCommand(
     version: () -> String = { CliVersion.VERSION },
 ) : CoreSuspendingCliktCommand(name = "skill") {
     init {
+        registerQuietOption()
+    }
+
+    init {
         subcommands(
             SkillShowCommand(io, version),
             SkillInstallCommand(env, io, version),
@@ -91,6 +95,10 @@ private val AGENT_IDS: List<String> = SkillAgents.ALL.map { it.id }
 private val AGENT_CHOICES: Map<String, String> = AGENT_IDS.associateWith { it }
 
 private class SkillShowCommand(private val io: SkillIo, private val version: () -> String) : CoreSuspendingCliktCommand(name = "show") {
+    init {
+        registerQuietOption()
+    }
+
     override fun help(context: Context): String = "Print the agent skill (SKILL.md) of this kirc version to stdout."
 
     override suspend fun run() {

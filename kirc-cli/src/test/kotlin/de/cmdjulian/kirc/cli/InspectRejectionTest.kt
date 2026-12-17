@@ -70,7 +70,7 @@ class InspectRejectionTest {
 
             val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "${registry.authority}/$REPO:v1")) }
             rich shouldContain "attestation → linux/amd64  [sbom] [provenance]"
-            rich shouldContain attestation.toString()
+            rich shouldContain attestation.toString().removePrefix("sha256:").take(12)
         }
     }
 
@@ -160,7 +160,8 @@ class InspectRejectionTest {
                 )
                 result.isError.shouldBeTrue()
                 result.text shouldContain "not an image: this is an attestation (sbom, provenance)"
-                result.text shouldContain "kirc artifact sbom"
+                result.text shouldContain "artifact_sbom ${registry.authority}"
+                result.text shouldNotContain "kirc artifact"
             }
         }
     }

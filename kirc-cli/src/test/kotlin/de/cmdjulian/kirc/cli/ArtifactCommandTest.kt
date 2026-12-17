@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.configText
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -11,6 +12,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,6 +56,8 @@ class ArtifactCommandTest {
             chart.out shouldContain "demo-1.0.0.tgz"
             chart.out shouldContain "version"
             chart.out shouldContain "1.0.0"
+            chart.out shouldContain "Ada (ada@example.com)"
+            chart.out shouldContain "web, demo"
 
             val json = Json.parseToJsonElement(runKirc("artifact", "show", "--insecure", "--json", "$host/files:v1").out).jsonObject
             json.getValue("kind").jsonPrimitive.content shouldBe "artifact"
@@ -80,10 +84,41 @@ class ArtifactCommandTest {
             runKirc("artifact", "cat", "--insecure", "$host/files:v1", digest).out shouldBe "second\n"
 
             val ambiguous = runKirc("artifact", "cat", "--insecure", "$host/files:v1")
-            ambiguous.status shouldBe 2
-            ambiguous.stderr shouldContain "has 2 files; name one as FILE"
+            // the artifact exists, the choice is the problem: a failure (1), not a usage error (2)
+            ambiguous.status shouldBe 1
+            ambiguous.stderr shouldContain "has 2 files:"
             ambiguous.stderr shouldContain "a.txt"
-            runKirc("artifact", "cat", "--insecure", "$host/files:v1", "c.txt").status shouldBe 2
+            val missing = runKirc("artifact", "cat", "--insecure", "$host/files:v1", "c.txt")
+            missing.status shouldBe 1
+            missing.stderr shouldContain "a.txt"
+            val position = runKirc("artifact", "cat", "--insecure", "$host/files:v1", "3")
+            position.status shouldBe 1
+            position.stderr shouldContain "b.txt"
+        }
+    }
+
+    @Test
+    fun `artifact cat reads a file inside a chart by its path or a unique end of it`() {
+        artifactRegistry { registry, _ ->
+            val chart = "${registry.authority}/charts:2.0.0"
+            runKirc("artifact", "cat", "--insecure", chart, "demo/Chart.yaml").out shouldBe "name: demo\n"
+            runKirc("artifact", "cat", "--insecure", chart, "deployment.yaml").out shouldBe "kind: Deployment\n"
+            // the whole path wins over the end of a longer one
+            runKirc("artifact", "cat", "--insecure", chart, "demo/values.yaml").out shouldBe "replicas: 1\n"
+
+            val ambiguous = runKirc("artifact", "cat", "--insecure", chart, "values.yaml")
+            ambiguous.status shouldBe 1
+            ambiguous.stderr shouldContain "'values.yaml' matches 2 files"
+            ambiguous.stderr shouldContain "demo/charts/sub/values.yaml"
+            val missing = runKirc("artifact", "cat", "--insecure", chart, "nope.yaml")
+            missing.status shouldBe 1
+            missing.stderr shouldContain "files inside its archive"
+            missing.stderr shouldContain "demo/Chart.yaml"
+
+            val show = runKirc("artifact", "show", "--insecure", chart)
+            withClue(show.stderr) { show.status shouldBe 0 }
+            show.out shouldContain "Inside the archive (4)"
+            show.out shouldContain "demo/templates/deployment.yaml"
         }
     }
 
@@ -136,5 +171,14 @@ class ArtifactCommandTest {
 
     private companion object {
         const val SPDX_RESOURCE = "/supplychain/sbom/alpine-3.20-buildkit-spdx.intoto.json"
+    }
+
+    @Test
+    fun `config values read as text`() {
+        configText(JsonPrimitive("x")) shouldBe "x"
+        configText(Json.parseToJsonElement("""["a","b"]""")) shouldBe "a, b"
+        configText(Json.parseToJsonElement("""[{"name":"A","url":"u","tags":["t1","t2"],"x":{"y":1}},{"name":"B"}]""")) shouldBe
+            "A (u, t1, t2); B"
+        configText(Json.parseToJsonElement("""[{"id":1}]""")) shouldBe """[{"id":1}]"""
     }
 }

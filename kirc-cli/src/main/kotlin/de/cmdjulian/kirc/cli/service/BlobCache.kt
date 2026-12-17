@@ -212,6 +212,11 @@ internal class DiskBlobCache(
         }
     }
 
+    /** The blobs in the cache: digest, size and when each was last used, largest first. */
+    fun blobs(): List<CachedBlob> = entries()
+        .map { CachedBlob("${Digest.Algorithm.SHA256.value}:${it.file.name}", it.size, it.lastUsed) }
+        .sortedWith(compareByDescending<CachedBlob> { it.size }.thenBy { it.digest })
+
     /** The blobs in the cache and their total size. */
     fun stats(): CacheStats {
         val entries = entries()
@@ -227,15 +232,24 @@ internal class DiskBlobCache(
         return evictEntries(limit)
     }
 
-    /** Removes the least recently used blobs until the cache holds at most [limit] bytes; sets the running total. */
+    /**
+     * Removes blobs until the cache holds at most [limit] bytes; sets the running total. The most recently used blobs
+     * are kept as long as they fit, and a blob too large to fit does not take the smaller, older ones with it: a 200 MiB
+     * layer used last is removed alone instead of emptying the cache down to a few KiB.
+     */
     private fun evictEntries(limit: Long): PruneResult {
         val before = size.get()
-        val entries = entries().sortedBy { it.lastUsed }
+        val entries = entries()
+        var kept = 0L
+        val doomed = entries.sortedByDescending { it.lastUsed }.filter { entry ->
+            val fits = kept + entry.size <= limit
+            if (fits) kept += entry.size
+            !fits
+        }
         var total = entries.sumOf { it.size }
         var removed = 0
         var freed = 0L
-        for (entry in entries) {
-            if (total <= limit) break
+        for (entry in doomed.sortedBy { it.lastUsed }) {
             if (deleteQuietly(entry.file)) {
                 removed++
                 freed += entry.size
@@ -331,6 +345,9 @@ private class ReadOnlyBlobCache(private val cache: BlobCache) : BlobCache by cac
 
 /** The [count] of blobs in the cache and their total [bytes]. */
 internal data class CacheStats(val count: Int, val bytes: Long)
+
+/** A blob of the [DiskBlobCache]: its [digest], [size] and when it was last read or written ([lastUsed], epoch millis). */
+internal data class CachedBlob(val digest: String, val size: Long, val lastUsed: Long)
 
 /** What a prune [removed] (and the bytes it [freed]) and what [remaining] blobs of [remainingBytes] are left. */
 internal data class PruneResult(val removed: Int, val freed: Long, val remaining: Int, val remainingBytes: Long)

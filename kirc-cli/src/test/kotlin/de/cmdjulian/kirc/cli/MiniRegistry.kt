@@ -168,6 +168,11 @@ internal class MiniRegistry(private val host: InetAddress = InetAddress.getLoopb
                 }
                 if (method == "DELETE") {
                     val (_, bytes) = manifest(repository, reference) ?: return exchange.send(404)
+                    // a tag goes alone (OCI distribution 1.1), a digest takes every tag pointing to it along
+                    if (!reference.startsWith("sha256:")) {
+                        manifests.remove("$repository/$reference")
+                        return exchange.send(202)
+                    }
                     val digest = Digest.of(bytes)
                     manifests.entries.removeIf { (key, value) -> key.startsWith("$repository/") && Digest.of(value.second) == digest }
                     return exchange.send(202)

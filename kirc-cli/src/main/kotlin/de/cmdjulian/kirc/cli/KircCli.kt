@@ -5,9 +5,9 @@ import com.github.ajalt.clikt.completion.SuspendingCompletionCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
-import com.github.ajalt.clikt.output.MordantMarkdownHelpFormatter
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.validate
 import java.nio.file.Path
 
 internal val DEFAULT_PARALLELISM: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
@@ -17,6 +17,19 @@ internal data class GlobalCliConfig(var quiet: Boolean = false, var noInput: Boo
 
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
 
+/**
+ * Registers `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`,
+ * it suppresses the progress view and the receipts (the parent's [KircCli.run] has set the [GlobalCliConfig] by the
+ * time a subcommand's options are validated).
+ */
+internal fun CoreSuspendingCliktCommand.registerQuietOption() {
+    registerOption(
+        option("-q", "--quiet", help = "Suppress progress output and receipts")
+            .flag()
+            .validate { if (it) globalConfig().quiet = true },
+    )
+}
+
 internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliConfig()) : CoreSuspendingCliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
@@ -25,7 +38,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     init {
         context {
-            helpFormatter = { MordantMarkdownHelpFormatter(it, showDefaultValues = true) }
+            helpFormatter = { KircHelpFormatter(it) }
             // Clikt-core's default echoer prints everything to stdout; errors and warnings belong on stderr so they
             // never end up in a piped result such as the tar stream of `kirc copy img -`
             echoMessage = { _, message, trailingNewline, err ->
@@ -68,18 +81,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun helpEpilog(context: Context): String = """
-        ```
-        Examples:
-          kirc inspect alpine:3.21                 manifest, config, layers
-          kirc analyze packages alpine:3.21        packages in the layers
-          kirc analyze files alpine:3.21 /etc      files in the layers
-          kirc diff alpine:3.20 alpine:3.21        what changed
-          kirc scan nginx:1.27                     known vulnerabilities
-          kirc verify ghcr.io/org/app:1.0          who signed it
-          kirc copy nginx:1.27 nginx.tar.gz        export to an archive
-        ```
-    """.trimIndent()
+    override fun helpEpilog(context: Context): String = KIRC_EXAMPLES
 
     override suspend fun run() {
         if (debug) {
@@ -91,3 +93,17 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         currentContext.findOrSetObject { globalConfig }
     }
 }
+
+/** The examples of `kirc --help`. */
+internal val KIRC_EXAMPLES: String = """
+    ```
+    Examples:
+      kirc inspect alpine:3.21                 manifest, config, layers
+      kirc analyze packages alpine:3.21        packages in the layers
+      kirc analyze files alpine:3.21 /etc      files in the layers
+      kirc diff alpine:3.20 alpine:3.21        what changed
+      kirc scan nginx:1.27                     known vulnerabilities
+      kirc verify ghcr.io/org/app:1.0          who signed it
+      kirc copy nginx:1.27 nginx.tar.gz        export to an archive
+    ```
+""".trimIndent()

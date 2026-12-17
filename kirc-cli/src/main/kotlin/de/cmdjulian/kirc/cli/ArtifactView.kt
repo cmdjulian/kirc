@@ -9,6 +9,8 @@ import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
+import de.cmdjulian.kirc.cli.service.configText
+import de.cmdjulian.kirc.cli.service.plural
 
 /** Where an attached artifact lives, as `artifact list` shows it. */
 private val ORIGINS = mapOf(
@@ -40,8 +42,8 @@ internal fun renderArtifactList(output: ArtifactListOutput, view: ReportView = R
                 TableColumn("Kind", whole = true),
                 TableColumn("Type"),
                 TableColumn("Where", whole = true, style = { gray(it) }),
-                TableColumn("Size", whole = true),
-                TableColumn("Reference", secondary = true, style = { gray(it) }),
+                TableColumn("Size", whole = true, right = true),
+                TableColumn("Reference", secondary = true, maxLines = 1, style = { gray(it) }),
             ),
             output.entries.map { entry ->
                 listOf(
@@ -69,7 +71,7 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
             "Digest" to gray(output.digest),
             "Kind" to "${kindStyle(output.kind)(output.kindLabel)} ${gray("· " + clean(output.artifactType ?: output.configMediaType))}",
             "Size" to
-                "${ProgressRenderer.formatBytes(output.size)} in ${output.files.size} ${if (output.files.size == 1) "file" else "files"}",
+                "${ProgressRenderer.formatBytes(output.size)} in ${plural(output.files.size, "file")}",
             "Subject" to output.subject.orEmpty(),
         ),
     )
@@ -81,14 +83,22 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
             listOf(
                 TableColumn("Name"),
                 TableColumn("Media type", secondary = true, style = { gray(it) }),
-                TableColumn("Size", whole = true),
+                TableColumn("Size", whole = true, right = true),
             ),
             output.files.map { listOf(clean(it.name), clean(it.mediaType), ProgressRenderer.formatBytes(it.size)) },
         )
     }
+    if (output.archiveFiles.isNotEmpty()) {
+        view.section("Inside the archive (${output.archiveFiles.size})")
+        output.archiveFiles.take(MAX_ARCHIVE_LINES).forEach { view.line(clean(it)) }
+        if (output.archiveFiles.size > MAX_ARCHIVE_LINES) {
+            view.line(gray("… ${output.archiveFiles.size - MAX_ARCHIVE_LINES} more (--json lists all)"))
+        }
+        view.line(gray("read one with: kirc artifact cat ${clean(output.reference)} <path>"))
+    }
     if (output.config.isNotEmpty()) {
         view.section("Config")
-        view.table(FIELD_COLUMNS, output.config.map { (key, value) -> listOf(clean(key), clean(value)) })
+        view.table(FIELD_COLUMNS, output.config.map { (key, value) -> listOf(clean(key), clean(configText(value))) })
     }
     if (output.annotations.isNotEmpty()) {
         view.section("Annotations")
@@ -117,7 +127,7 @@ internal fun renderArtifactCache(output: ArtifactCacheOutput, view: ReportView =
             listOf(
                 TableColumn("#", whole = true, style = { gray(it) }),
                 TableColumn("Digest", style = { gray(it) }),
-                TableColumn("Size", whole = true),
+                TableColumn("Size", whole = true, right = true),
                 TableColumn("Created", whole = true, secondary = true),
             ),
             output.layers.map { layer ->
@@ -151,3 +161,6 @@ private fun kindStyle(kind: String): (String) -> String = when (kind) {
 }
 
 private fun clean(text: String): String = sanitizeForTerminal(text, whitespaceAsSpace = true)
+
+/** The files of an archive layer `artifact show` lists. */
+private const val MAX_ARCHIVE_LINES = 40

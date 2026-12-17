@@ -1,7 +1,10 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.rendering.TextColors.gray
+import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.cli.service.LayerProgress
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.image.ProgressEvent
 import java.io.File
 import java.io.IOException
@@ -13,8 +16,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * The Docker-like bars of the blobs of a running transfer, one row per blob in the order they appeared: a bar with
- * percentage and bytes while it moves, `Waiting` while queued, `Done`, `✔ cached` (read from the blob cache), `Already
- * exists` or `Mounted` when finished.
+ * percentage and bytes while it moves, `Waiting` while queued, and a `✔` with `Done`, `Cached` (read from the blob
+ * cache), `Already exists` or `Mounted` when finished; the statuses start in one column.
  * [TerminalProgress] draws the rows nested under the transfer's step line and keeps the totals for the line it
  * collapses to. Not thread-safe: the owner synchronizes.
  */
@@ -49,17 +52,17 @@ internal class ProgressRenderer {
                 state.queued = false
                 state.transferred = update.total
                 state.cached = update.cached
-                state.status = if (update.cached) CACHED else "Done"
+                state.status = if (update.cached) CACHED else DONE
             }
 
             ProgressEvent.Kind.EXISTED -> {
                 state.queued = false
-                state.status = "Already exists"
+                state.status = EXISTS
             }
 
             ProgressEvent.Kind.MOUNTED -> {
                 state.queued = false
-                state.status = "Mounted"
+                state.status = MOUNTED
             }
         }
         val allQueued = update.kind == ProgressEvent.Kind.QUEUED && active.size >= (knownTotalBlobs ?: Int.MAX_VALUE)
@@ -93,18 +96,25 @@ internal class ProgressRenderer {
     /** The rows of the blobs, at most [budget]: with more blobs, the last row says how many are not shown. */
     fun rows(budget: Int): List<String> {
         val entries = active.values.toList()
-        if (entries.size <= budget) return entries.map(::formatLine)
-        val shown = (budget - 1).coerceAtLeast(0)
-        return entries.take(shown).map(::formatLine) + "  ... ${entries.size - shown} more"
+        val shown = if (entries.size <= budget) entries.size else (budget - 1).coerceAtLeast(0)
+        val keyWidth = entries.take(shown).maxOfOrNull { it.key.length } ?: 0
+        val rows = entries.take(shown).map { formatLine(it, keyWidth) }
+        return if (shown == entries.size) rows else rows + "  ... ${entries.size - shown} more"
     }
 
     companion object {
         /** Default upper bound of the redrawn area: fits standard 24-row terminals. */
         private const val BAR_WIDTH = 20
-        private const val CACHED = "✔ cached"
+
+        /** The mark of a finished blob, like the `✔` of a finished step. */
+        private const val FINISHED = "✔"
+        private const val DONE = "$FINISHED Done"
+        private const val CACHED = "$FINISHED Cached"
+        private const val EXISTS = "$FINISHED Already exists"
+        private const val MOUNTED = "$FINISHED Mounted"
 
         internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
-            "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
+            "  ${plural(manifests, "manifest")}, ${plural(blobs, "blob")}, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
 
         private val BYTE_UNITS = listOf("KiB", "MiB", "GiB")
         private const val ROUNDED_UNIT_OVERFLOW = "1024.0"
@@ -192,17 +202,31 @@ internal class ProgressRenderer {
             null
         }
 
-        private fun formatLine(state: BlobProgress): String {
+        /**
+         * [row] (one of [rows], made terminal-safe) with colors: the `✔` of a finished blob green, and a blob read
+         * from the cache dimmed, as it was not downloaded.
+         */
+        internal fun styleRow(row: String): String {
+            val at = row.indexOf(": $FINISHED ")
+            if (at < 0) return row
+            val head = row.substring(0, at + 2)
+            val status = row.substring(at + 2 + FINISHED.length)
+            val styled = if (status.trimStart() == CACHED.removePrefix("$FINISHED ")) gray(status) else status
+            return "$head${green(FINISHED)}$styled"
+        }
+
+        private fun formatLine(state: BlobProgress, keyWidth: Int): String {
+            val key = "${state.key}:".padEnd(keyWidth + 1)
             val status = state.status
-            if (status != null) return "  ${state.key}: $status"
-            if (state.queued) return "  ${state.key}: Waiting"
+            if (status != null) return "  $key $status"
+            if (state.queued) return "  $key Waiting"
             val total = state.total
-            if (total <= 0L) return "  ${state.key}: ${formatBytes(state.transferred)}"
+            if (total <= 0L) return "  $key ${formatBytes(state.transferred)}"
             val ratio = (state.transferred.toDouble() / total.toDouble()).coerceIn(0.0, 1.0)
             val filled = (ratio * BAR_WIDTH).toInt()
             val bar = "=".repeat(filled) + if (filled < BAR_WIDTH) ">" + " ".repeat(BAR_WIDTH - filled - 1) else ""
             val pct = (ratio * 100).toInt()
-            return "  ${state.key}: [$bar] %3d%% %s / %s".format(Locale.ROOT, pct, formatBytes(state.transferred), formatBytes(total))
+            return "  $key [$bar] %3d%% %s / %s".format(Locale.ROOT, pct, formatBytes(state.transferred), formatBytes(total))
         }
     }
 }

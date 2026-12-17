@@ -98,6 +98,37 @@ class SbomParserTest {
     }
 
     @Test
+    fun `a package listed with and without its location is one package (Chainguard SPDX)`() {
+        val spdx = """
+            {"spdxVersion":"SPDX-2.3","packages":[
+              {"SPDXID":"a","name":"ca-certificates-bundle","versionInfo":"20261118-r0",
+               "externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:apk/wolfi/ca-certificates-bundle@20261118-r0"}]},
+              {"SPDXID":"b","name":"ca-certificates-bundle","versionInfo":"20261118-r0","sourceInfo":"acquired package info from APK DB: /.PKGINFO",
+               "externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:apk/wolfi/ca-certificates-bundle@20261118-r0"}]},
+              {"SPDXID":"c","name":"lib","versionInfo":"1.0","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/lib@1.0"}]}
+            ]}
+        """.trimIndent()
+
+        val document = parseSbom(spdx.toByteArray(), "chainguard")
+
+        document.packages.map { it.name } shouldContainExactly listOf("ca-certificates-bundle", "lib")
+        document.packages[0].location shouldBe "/.PKGINFO"
+        val twice = SbomDocument(
+            "x",
+            "x",
+            listOf(SbomPackage("app", "1", "maven", location = "/a.jar"), SbomPackage("app", "1", "maven", location = "/b.jar")),
+        )
+        // the same package at two locations stays two
+        twice.withoutDuplicates().packages.size shouldBe 2
+        val merged = SbomDocument(
+            "x",
+            "x",
+            listOf(SbomPackage("zlib", "1.3", "apk"), SbomPackage("zlib", "1.3", "apk", location = "/lib/apk/db/installed")),
+        ).withoutDuplicates().packages.single()
+        merged.location shouldBe "/lib/apk/db/installed"
+    }
+
+    @Test
     fun `rejects documents that are no SBOM`() {
         shouldThrow<SbomFormatException> {
             parseSbom("""{"predicateType":"https://slsa.dev/provenance/v0.2","predicate":{}}""".toByteArray(), "x")

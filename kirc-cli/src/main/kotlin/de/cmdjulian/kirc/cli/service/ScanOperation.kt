@@ -21,6 +21,7 @@ import de.cmdjulian.kirc.cli.supplychain.osv.UnscannedPackages
 import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilityFinding
 import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
 import de.cmdjulian.kirc.cli.supplychain.osv.applyFilters
+import de.cmdjulian.kirc.cli.supplychain.osv.countHiddenUnknown
 import de.cmdjulian.kirc.cli.supplychain.osv.countSeverities
 import de.cmdjulian.kirc.cli.supplychain.osv.cveVerdict
 import de.cmdjulian.kirc.cli.supplychain.osv.mapPackages
@@ -175,8 +176,8 @@ internal fun scanWithSources(
     val unfiltered = options.copy(packageName = null)
     val osvReport = osv?.let { scanVulnerabilities(it, others, os, source, unfiltered, progress = progress) }
     val nvdResult = nvd?.let { scanNvd(it, nvdPackages, progress) }
-    val findings = (osvReport?.findings.orEmpty() + nvdResult?.findings.orEmpty().mapNotNull { applyFilters(it, options) })
-        .sortedWith(FINDING_ORDER)
+    val nvdFindings = nvdResult?.findings.orEmpty()
+    val findings = (osvReport?.findings.orEmpty() + nvdFindings.mapNotNull { applyFilters(it, options) }).sortedWith(FINDING_ORDER)
     val failed = nvdResult?.failed.orEmpty().takeIf { it.isNotEmpty() }?.let { failedPackages ->
         UnscannedPackages(
             "NVD could not be asked, see the notes",
@@ -196,6 +197,7 @@ internal fun scanWithSources(
         filters = options.takeIf { it != ScanOptions() },
         notes = notes + osvReport?.notes.orEmpty() + nvdResult?.notes.orEmpty(),
         sources = listOfNotNull(VulnerabilitySources.OSV.takeIf { osv != null }, VulnerabilitySources.NVD.takeIf { nvd != null }),
+        hiddenUnknown = (osvReport?.hiddenUnknown ?: 0) + countHiddenUnknown(nvdFindings, options),
     )
 }
 
@@ -222,7 +224,7 @@ private fun checkCve(
     os: OsRelease?,
     progress: OperationProgress,
 ): CveCheckReport {
-    progress.step("Checking $cve against ${packages.size} packages")
+    progress.step("Checking $cve against ${plural(packages.size, "package")}")
     val osvReport = osv?.let { client ->
         try {
             client.checkCve(cve, packages, os)
@@ -288,18 +290,42 @@ private const val MAX_SUMMARY = 300
 private fun SbomPackage.isNamed(name: String): Boolean =
     listOfNotNull(this.name, sourceName, namespace?.let { "$it:${this.name}" }).any { it.equals(name, ignoreCase = true) }
 
-/** The findings of [report] at or above [failOn], which fail `scan --fail-on`. */
+/**
+ * The findings of [report] at or above [failOn], which fail `scan --fail-on`. Findings of unknown severity fail it too:
+ * nothing shows they stay below the threshold. [ScanReport.hiddenUnknown] counts the ones a severity filter left out.
+ */
 internal fun failingFindings(report: ScanReport, failOn: Severity): List<VulnerabilityFinding> =
-    report.findings.filter { it.severity.atLeast(failOn) }
+    report.findings.filter { it.severity.atLeast(failOn) || it.severity == Severity.UNKNOWN }
 
-/** The one-line summary of a full scan: the counts per severity. */
+/** How many findings fail `scan --fail-on` [failOn]: [failingFindings] plus the unknown ones the severity filter hid. */
+internal fun failingCount(report: ScanReport, failOn: Severity): Int = failingFindings(report, failOn).size + report.hiddenUnknown
+
+/** The verdict line of a failed `scan --fail-on` [failOn], `null` when the report passes. */
+internal fun failVerdict(report: ScanReport, failOn: Severity): String? {
+    val count = failingCount(report, failOn)
+    if (count == 0) return null
+    val unknown = report.findings.count { it.severity == Severity.UNKNOWN && !it.severity.atLeast(failOn) } + report.hiddenUnknown
+    val ofUnknown = if (unknown > 0) " ($unknown of unknown severity)" else ""
+    return "${plural(count, "vulnerability", "vulnerabilities")} at or above ${failOn.label}$ofUnknown"
+}
+
+/** The one-line summary of a full scan: the counts per severity, and the findings of unknown severity a filter hid. */
 internal fun ScanReport.summaryLine(image: String): String {
     val c = counts
     val per = listOf("critical" to c.critical, "high" to c.high, "medium" to c.medium, "low" to c.low, "unknown" to c.unknown)
         .filter { it.second > 0 }
         .joinToString { "${it.second} ${it.first}" }
-    val total = if (c.total == 0) "no known vulnerabilities" else "${c.total} vulnerabilities ($per)"
-    return "$image: $total in $scannedPackages scanned packages" +
+    val total = when {
+        c.total > 0 -> "${plural(c.total, "vulnerability", "vulnerabilities")} ($per)"
+        hiddenUnknown > 0 || filters != null -> "no vulnerabilities match the filters"
+        else -> "no known vulnerabilities"
+    }
+    return "$image: $total in ${plural(scannedPackages, "scanned package")}" +
         (if (unscannedPackages > 0) ", $unscannedPackages not scannable" else "") +
+        hiddenUnknownNote().let { if (it.isEmpty()) "" else ", $it" } +
         " (SBOM: ${source.kind})"
 }
+
+/** `3 of unknown severity not shown` when the severity filter hid findings of unknown severity, else empty. */
+internal fun ScanReport.hiddenUnknownNote(): String =
+    if (hiddenUnknown > 0) "$hiddenUnknown of unknown severity not shown (they may reach the --severity threshold)" else ""

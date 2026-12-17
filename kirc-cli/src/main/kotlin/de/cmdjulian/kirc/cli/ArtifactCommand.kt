@@ -39,6 +39,10 @@ import de.cmdjulian.kirc.cli.service.showArtifact
  */
 internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
     init {
+        registerQuietOption()
+    }
+
+    init {
         subcommands(
             ArtifactListCommand(),
             ArtifactShowCommand(),
@@ -55,27 +59,17 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
     override fun help(context: Context): String =
         "Discover, read, push and remove OCI artifacts: attestations, signatures, caches and files."
 
-    override fun helpEpilog(context: Context): String = """
-        ```
-        Examples:
-          kirc artifact list nginx:1.27                       What is attached to an image
-          kirc artifact show ghcr.io/org/chart:1.0            An artifact's kind, files and config
-          kirc artifact cat ghcr.io/org/app@sha256:… FILE     One file of it to stdout
-          kirc artifact pull ghcr.io/org/chart:1.0 out/       Its files into a directory (- = tar)
-          kirc artifact push --subject ghcr.io/org/app:1.0 \
-            ghcr.io/org/app sbom.json:application/spdx+json   Attach a file to an image
-          kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
-          kirc artifact sbom nginx:1.27                       The attached SBOM
-          kirc artifact provenance nginx:1.27                 How the image was built
-          kirc artifact cache ghcr.io/org/app:buildcache      A BuildKit cache (registry or inline)
-        ```
-    """.trimIndent()
+    override fun helpEpilog(context: Context): String = ARTIFACT_EXAMPLES
 
     override suspend fun run() = Unit
 }
 
 /** `kirc artifact list IMAGE`: the attestations, referrers, cosign tags and inline cache of an image. */
 private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -85,7 +79,7 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
 
     override fun help(context: Context): String = "List what is attached to an image."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
@@ -102,6 +96,10 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
 
 /** `kirc artifact show REFERENCE`: an artifact's kind, files, config and annotations, without reading its files. */
 private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -124,6 +122,10 @@ private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
 
 /** `kirc artifact cat REFERENCE [FILE]`: one file of an artifact, byte for byte to stdout. */
 private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -143,6 +145,10 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
 
 /** `kirc artifact pull REFERENCE [DEST]`: the files of an artifact into a directory, or a tar to stdout. */
 private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -169,6 +175,10 @@ private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
 
 /** `kirc artifact push REFERENCE FILE...`: local files as one OCI artifact, optionally attached to an image. */
 private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions("artifact push", default = "the subject as it is (an index as a whole)")
@@ -211,6 +221,10 @@ private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
 
 /** `kirc artifact rm REFERENCE`: deletes an artifact and removes it from its subject's referrers tag. */
 private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val jsonOutput: Boolean by option("--json", help = "Output structured JSON receipt").flag()
@@ -233,6 +247,10 @@ private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
 
 /** `kirc artifact cache REFERENCE`: a BuildKit registry cache, or the inline cache in an image's config. */
 private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -245,7 +263,7 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
 
     override fun help(context: Context): String = "Show a BuildKit cache: records, layers and size."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
@@ -259,3 +277,20 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
         }
     }
 }
+
+/** The examples of `kirc artifact --help`. */
+internal val ARTIFACT_EXAMPLES: String = """
+    ```
+    Examples:
+      kirc artifact list nginx:1.27                       What is attached to an image
+      kirc artifact show ghcr.io/org/chart:1.0            An artifact's kind, files and config
+      kirc artifact cat ghcr.io/org/app@sha256:… FILE     One file of it to stdout
+      kirc artifact pull ghcr.io/org/chart:1.0 out/       Its files into a directory (- = tar)
+      kirc artifact push --subject ghcr.io/org/app:1.0 \
+        ghcr.io/org/app sbom.json:application/spdx+json   Attach a file to an image
+      kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
+      kirc artifact sbom nginx:1.27                       The attached SBOM
+      kirc artifact provenance nginx:1.27                 How the image was built
+      kirc artifact cache ghcr.io/org/app:buildcache      A BuildKit cache (registry or inline)
+    ```
+""".trimIndent()

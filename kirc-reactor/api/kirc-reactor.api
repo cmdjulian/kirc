@@ -70,6 +70,7 @@ public final class de/cmdjulian/kirc/reactor/ReactiveRegistryClient : java/lang/
 	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;Lde/cmdjulian/kirc/transport/RequestBody;)Lreactor/core/publisher/Mono;
 	public final fun deleteBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;
 	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;)Lreactor/core/publisher/Mono;
+	public final fun deleteTag (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Tag;)Lreactor/core/publisher/Mono;
 	public final fun getBlocking ()Lde/cmdjulian/kirc/client/RegistryClient;
 	public final fun getMaxParallelTransfers ()I
 	public final fun headBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;)Lreactor/core/publisher/Mono;

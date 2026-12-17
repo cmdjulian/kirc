@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.supplychain.sigstore
 
+import de.cmdjulian.kirc.cli.service.plural
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -191,7 +192,7 @@ internal data class VerifyReport(
                     VerificationStatus.UNSIGNED -> append("unsigned: no signatures found for $image")
 
                     VerificationStatus.SIGNED_UNVERIFIED -> append(
-                        "signed-unverified: ${signatures.size} signatures, none verified: $reason",
+                        "signed-unverified: ${plural(signatures.size, "signature")}, none verified: $reason",
                     )
 
                     VerificationStatus.VERIFIED, VerificationStatus.VERIFIED_IDENTITY -> {

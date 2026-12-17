@@ -110,6 +110,10 @@ internal class PreparedCopy internal constructor(
     /** The destination as views and receipts name it, with the `latest` tag it defaulted to ([displayLocation]). */
     val destinationName: String get() = displayLocation(request.destination)
 
+    /** Whether the destination is an archive written to stdout, which then carries no receipt. */
+    val writesArchiveToStdout: Boolean
+        get() = (dest as? ImageLocation.Archive)?.let { writesToStdout(it.path) } == true
+
     /** The receipt of a dry run. */
     val dryRunReceipt: CopyOutput
         get() = CopyOutput(source = sourceName, destination = destinationName, action = "dry-run", dryRun = true)

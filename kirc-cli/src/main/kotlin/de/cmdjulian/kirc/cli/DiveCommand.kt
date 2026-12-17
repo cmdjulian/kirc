@@ -59,17 +59,14 @@ internal class DiveCommand(private val progressView: (enabled: Boolean) -> Termi
 
     override fun help(context: Context): String = "Explore an image's layers, files and wasted space interactively."
 
-    override fun helpEpilog(context: Context): String = """
-        |**Locations:**
-        |
-        || Prefix / Syntax | Target | Example |
-        ||---|---|---|
-        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || ./dir / oci: | Local OCI image layout directory | ./alpine-layout |
-        || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
-        || docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
-    """.trimMargin()
+    override fun helpEpilog(context: Context): String = locationsEpilog(
+        Location.REGISTRY,
+        Location.OCI,
+        Location.DIR,
+        Location.ARCHIVE,
+        Location.TYPED_ARCHIVE,
+        Location.DAEMON,
+    )
 
     override suspend fun run() {
         val global = globalConfig()

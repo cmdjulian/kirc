@@ -13,6 +13,10 @@ import de.cmdjulian.kirc.cli.service.createIndex
 
 internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
     init {
+        registerQuietOption()
+    }
+
+    init {
         subcommands(IndexCreateCommand())
     }
 
@@ -22,6 +26,10 @@ internal class IndexCommand : CoreSuspendingCliktCommand(name = "index") {
 }
 
 private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")

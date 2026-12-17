@@ -47,7 +47,8 @@ class DiveRegistryTest {
             text.indexOf("\u001B[?25l") shouldBeGreaterThan -1
             text.lastIndexOf("\u001B[?25h") shouldBeGreaterThan text.lastIndexOf("\u001B[?25l")
             Thread.getAllStackTraces().keys.filter { it.name == "kirc-progress-spinner" && it.isAlive } shouldBe emptyList()
-            text shouldContain "Waiting"
+            // the 404 may come before a layer row is drawn: only the failed step's line is certain, and it names the step
+            text.replace(Regex("\u001B\\[[?0-9;]*[A-Za-z]"), "") shouldContain Regex("✘ Pulling (layers|1 layer) \\(")
         }
     }
 

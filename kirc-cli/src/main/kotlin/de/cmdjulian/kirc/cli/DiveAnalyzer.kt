@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.cli.service.OperationFailedException
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
 import de.cmdjulian.kirc.image.Compression
@@ -361,7 +362,7 @@ internal fun readTarEntries(
     }
     if (skipped > 0) {
         System.err.println(
-            "warning: skipped $skipped tar ${if (skipped == 1) "entry" else "entries"} with a path deeper than " +
+            "warning: skipped ${plural(skipped, "tar entry", "tar entries")} with a path deeper than " +
                 "$MAX_TAR_PATH_DEPTH levels",
         )
     }

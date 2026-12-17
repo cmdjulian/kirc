@@ -41,6 +41,25 @@ class LsCommandTest {
         }
     }
 
+    @Test
+    fun `ls tells Windows entries apart by their os version`(): Unit = runBlocking {
+        MockRegistry().use { registry ->
+            val platforms = listOf(
+                Platform.current(),
+                Platform("windows", "amd64", osVersion = "10.0.17763.6893"),
+                Platform("windows", "amd64", osVersion = "10.0.20348.3207"),
+            )
+            registry.seedIndex("win", "v1", platforms.distinct())
+
+            val out = captureStdout { LsCommand().parse(listOf("--insecure", "${registry.authority}/win")) }
+
+            // the table may wrap the cell: compare without line breaks and padding
+            val cell = out.replace(Regex("[\\s│|]+"), " ")
+            cell shouldContain "(10.0.17763.6893)"
+            cell shouldContain "(10.0.20348.3207)"
+        }
+    }
+
     private suspend fun captureStdout(block: suspend () -> Unit): String {
         val buf = ByteArrayOutputStream()
         val prev = System.out

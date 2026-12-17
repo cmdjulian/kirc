@@ -88,6 +88,8 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             println(CliJson.encodeToString(SyncOutput.serializer(), receipt))
         } else if (receipt.dryRun) {
             receipt.tags.forEach { println("DRY-RUN: would sync ${it.source} -> ${it.destination}") }
+        } else if (printsReceipt(quiet)) {
+            println(syncReceiptLine(receipt))
         }
     }
 }

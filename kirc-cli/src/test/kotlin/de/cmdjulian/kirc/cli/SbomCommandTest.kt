@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.cli.service.SbomRequest
 import de.cmdjulian.kirc.cli.service.imageSbom
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -79,10 +80,10 @@ class SbomCommandTest {
 
             val json = Json.parseToJsonElement(runKirc("artifact", "sbom", "--json", "--insecure", reference).out).jsonObject
 
-            json.getValue("sbomSource").jsonPrimitive.content shouldBe "attached-sbom"
+            json.getValue("source").jsonObject.getValue("kind").jsonPrimitive.content shouldBe "attached-sbom"
             json.getValue("format").jsonPrimitive.content shouldBe "spdx-2.3"
             json.getValue("platform").jsonPrimitive.content shouldBe "linux/amd64"
-            json.getValue("source").jsonPrimitive.content shouldContain "BuildKit attestation"
+            json.getValue("source").jsonObject.getValue("description").jsonPrimitive.content shouldContain "BuildKit attestation"
             json.getValue("packageCount").jsonPrimitive.content.toInt() shouldBe json.getValue("packages").jsonArray.size
         }
     }
@@ -99,7 +100,10 @@ class SbomCommandTest {
         val json = Json.parseToJsonElement(runKirc("artifact", "sbom", "--json", image, "libssl3").out).jsonObject
         json.getValue("packages").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly
             listOf("libssl3")
-        json.getValue("sbomSource").jsonPrimitive.content shouldBe "attached-sbom"
+        json.getValue("source").jsonObject.getValue("kind").jsonPrimitive.content shouldBe "attached-sbom"
+        // the total of the SBOM, not of the matches
+        json.getValue("matchCount").jsonPrimitive.content shouldBe "1"
+        json.getValue("packageCount").jsonPrimitive.content.toInt() shouldBeGreaterThan 1
 
         runKirc("artifact", "sbom", "--format", "plain", image, "nothing-like-it").stderr shouldContain
             "no package named like 'nothing-like-it'"
@@ -120,7 +124,7 @@ class SbomCommandTest {
         runKirc("artifact", "sbom", "--json", "--format", "cyclonedx", image).status shouldBe 2
         runKirc("artifact", "sbom", "--format", "spdx", image).status shouldBe 2
         shouldThrow<InvalidRequestException> { imageSbom(SbomRequest(image, packageName = " ")) }
-        runKirc("artifact", "sbom", "dir:/tmp/x").stderr shouldContain "dir: layouts are not supported"
+        runKirc("artifact", "sbom", "dir:/tmp/x").stderr shouldContain "missing manifest.json in dir transport"
     }
 
     @Test
@@ -133,7 +137,9 @@ class SbomCommandTest {
         run.status shouldBe 1
         run.stderr shouldContain "no SBOM is attached to oci:$layout"
         run.stderr shouldContain "BuildKit attestation sha256:"
-        run.stderr shouldContain "is no SBOM kirc can read"
+        // the attestation is named once: "<it> is neither SPDX, CycloneDX ..."
+        run.stderr shouldContain "is neither SPDX, CycloneDX nor an in-toto statement"
+        Regex("BuildKit attestation sha256:[0-9a-f]+").findAll(run.stderr).count() shouldBe 1
     }
 
     @Test

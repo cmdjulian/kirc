@@ -182,6 +182,8 @@ private class SbomCollector(private val limits: SbomGenerationLimits, private va
         val os = OS_RELEASE_FILES.firstNotNullOfOrNull { osReleases[it] }
         notes += javaNotes
         addAll(javaRuntimes.packages(packages, notes).map { it.copy(layerDigest = it.layerIndex?.let(layerDigests::get)) })
+        // the jars of a Java runtime (lib/jrt-fs.jar, Java 8's rt.jar) are the runtime itself, reported as its jdk package
+        packages.removeAll { it.type == PackageTypes.MAVEN && javaRuntimes.ownsArchive(it.location) }
         if (npmCapped) notes += "more than ${limits.maxNpmPackages} npm package.json files, the rest was not read"
         if (packagesCapped) notes += "more than ${limits.maxPackages} packages, the rest was left out"
         if (goUnsupported > 0) notes += "$goUnsupported Go binaries built before Go 1.18 were found, their modules are not read"

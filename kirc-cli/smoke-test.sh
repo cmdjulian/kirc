@@ -119,6 +119,10 @@ expect "^v2$" "$work/ls-tags2.txt"
 "$kirc" ls --wide "$R2/smoke/app" > "$work/ls-table.txt"
 expect "linux/amd64" "$work/ls-table.txt"
 "$kirc" inspect --digest "$R2/smoke/app:1" | grep -q "^sha256:$manifest$" || fail "inspect --digest"
+COLUMNS=200 "$kirc" inspect -n "$R2/smoke/app:1" > "$work/inspect-wide-terminal.txt"
+expect "Step .*Layer .*Digest .*Size .*Command" "$work/inspect-wide-terminal.txt"
+COLUMNS=80 "$kirc" inspect -n --wide "$R2/smoke/app:1" > "$work/inspect-narrow.txt"
+grep -q "Distribution" "$work/inspect-narrow.txt" && fail "inspect at 80 columns kept the Distribution column"
 
 step "mutate (label, env), artifact push --subject (referrers on registry:3) and index create"
 "$kirc" mutate --label org.example=yes --env FOO=bar -t "$R3/smoke/app:mutated" "$R2/smoke/app:1" --json > "$work/mutate.json"
@@ -128,6 +132,13 @@ expect '"dryRun": true' "$work/mutate-dry.json"
 "$kirc" inspect --config "$R3/smoke/app:mutated" > "$work/mutated-cfg.json"
 expect '"org.example":"yes"' "$work/mutated-cfg.json"
 expect '"FOO=bar"' "$work/mutated-cfg.json"
+# --cmd takes a JSON array (a comma inside an argument), the change lands in the history; a no-op is refused
+"$kirc" mutate --cmd '["sh","-c","echo a,b"]' -t "$R3/smoke/app:cmd" "$R2/smoke/app:1" > /dev/null
+"$kirc" inspect --config "$R3/smoke/app:cmd" > "$work/cmd-cfg.json"
+expect '"Cmd":\["sh","-c","echo a,b"\]' "$work/cmd-cfg.json"
+expect_code 2 "$kirc" mutate -t "$R3/smoke/app:same" "$R2/smoke/app:1"
+"$kirc" mutate --json --label org.example=yes "$R3/smoke/app:mutated" > "$work/mutate-same.json"
+expect '"unchanged": true' "$work/mutate-same.json"
 echo "sbom-data" > "$work/sbom.json"
 "$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/app:mutated" "$R3/smoke/app" "$work/sbom.json" > /dev/null
 "$kirc" inspect --referrers "$R3/smoke/app:mutated" > "$work/referrers.json"
@@ -243,12 +254,13 @@ expect "\"destination\": \"$R3/smoke/latest:latest\"" "$work/copy-latest.json"
 expect "\"image\": \"$R3/smoke/latest:latest\"" "$work/pkgs-latest.json"
 
 step "copy registry -> oci layout"
-"$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" 2> "$work/pull.txt"
+"$kirc" copy "$R3/smoke/app:copied" "oci:$work/pulled" > "$work/pull-receipt.txt" 2> "$work/pull.txt"
+expect "^Pulled $R3/smoke/app:copied -> oci:$work/pulled (1 manifest, 2 blobs, .* transferred)$" "$work/pull-receipt.txt"
 if command -v script > /dev/null; then
   # on a terminal the layers get bars that collapse into one line when done; the copy above cached the layer
   script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
   expect "Copying 1 layer · .*(1 cached, [0-9.]*s)" "$work/pull-tty.txt"
-  expect "✔ cached" "$work/pull-tty.txt"
+  expect "✔.* Cached" "$work/pull-tty.txt"
 fi
 
 step "dive (--ci, --json, registry & oci layout)"
@@ -294,8 +306,27 @@ expect '"dryRun": false' "$work/sync.json"
 expect '"1"' "$work/synced-tags.json"
 "$kirc" delete --dry-run --json "$R3/smoke/synced:1" > "$work/delete-dry.json"
 expect '"dryRun": true' "$work/delete-dry.json"
+expect '"otherTags": \[' "$work/delete-dry.json"
+"$kirc" delete --dry-run --all-tags "$R3/smoke/synced:1" > "$work/delete-dry.txt"
+expect "DRY-RUN: would delete" "$work/delete-dry.txt"
 "$kirc" delete --json "$R3/smoke/synced:1" > "$work/delete.json"
 expect '"deleted": true' "$work/delete.json"
+# registry:3 deletes the tag alone: v2 (same digest) stays
+expect '"method": "tag"' "$work/delete.json"
+"$kirc" ls --plain "$R3/smoke/synced" > "$work/synced-after.txt"
+expect "^v2$" "$work/synced-after.txt"
+grep -q "^1$" "$work/synced-after.txt" && fail "kirc delete left the deleted tag"
+expect_code 1 "$kirc" delete "$R3/smoke/synced:1"
+# the sha256-* tags tools attach are hidden unless --attached-tags
+attached="sha256-$(printf '%064d' 0).sig"
+"$kirc" tag "$R3/smoke/synced:v2" "$attached" > /dev/null
+"$kirc" ls --plain "$R3/smoke/synced" > "$work/synced-plain.txt"
+grep -q "$attached" "$work/synced-plain.txt" && fail "kirc ls showed an attached tag"
+"$kirc" ls --plain --attached-tags "$R3/smoke/synced" > "$work/synced-attached.txt"
+expect "$attached" "$work/synced-attached.txt"
+"$kirc" copy -q "$R2/smoke/app:1" "$R3/smoke/synced:gone"
+"$kirc" delete "$R3/smoke/synced:gone" > "$work/delete.txt"
+expect "^Deleted $R3/smoke/synced:gone (sha256:" "$work/delete.txt"
 
 step "login and logout with authfile"
 authfile=$work/auth.json
@@ -351,17 +382,23 @@ printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.
 "$kirc" copy -q "oci:$sc" "$R3/smoke/sc:1"
 "$kirc" copy -q "oci:$sc" "$work/sc.tar"
 
-step "diff -t files as a tree (--depth, --sort size)"
+step "diff -t files as a tree (--depth, --sort size, --limit per directory)"
 "$kirc" diff --quiet -t size -t files --sort size "$R2/smoke/app:1" "oci:$sc" > "$work/diff-tree.txt"
 expect "══ Files  +[0-9]* −1 ~0" "$work/diff-tree.txt"
-expect "^  − .*── hello.txt " "$work/diff-tree.txt"
-expect "^  + .*── etc/ .* 0:0" "$work/diff-tree.txt"
-expect "^  + │   .*── nginx/" "$work/diff-tree.txt"
-expect "^  + │       .*── conf.d/" "$work/diff-tree.txt"
+expect "^  + added  − removed  ~ modified" "$work/diff-tree.txt"
+expect "^ *Size  .*Path" "$work/diff-tree.txt"
+expect "^  − .*── hello.txt" "$work/diff-tree.txt"
+expect "^  + *[0-9.]* [KMGi]*B .*├── etc/" "$work/diff-tree.txt"
+expect "^  + .*│   .*── nginx/" "$work/diff-tree.txt"
+expect "^  + .*│       .*── conf.d/" "$work/diff-tree.txt"
 expect "^  uncompressed  *[0-9.]* [KMGi]*B  *→" "$work/diff-tree.txt"
 "$kirc" diff --quiet -t files --depth 1 "$R2/smoke/app:1" "oci:$sc" > "$work/diff-depth.txt"
 expect "^  + .*── etc/ .* [0-9]* entries$" "$work/diff-depth.txt"
 grep -q "nginx/" "$work/diff-depth.txt" && fail "diff --depth 1 drew /etc/nginx"
+"$kirc" diff --quiet -t files --limit 1 "$R2/smoke/app:1" "oci:$sc" > "$work/diff-limit.txt"
+# one entry per directory, the rest of each on a last "… N more" line
+expect "└── … [0-9]* more" "$work/diff-limit.txt"
+expect "\-\-limit N lists N entries per directory" "$work/diff-limit.txt"
 "$kirc" diff --json -t files "$R2/smoke/app:1" "oci:$sc" > "$work/diff-tree.json"
 expect '"path": "/etc/"' "$work/diff-tree.json"
 grep -q '"path": "/etc/nginx/' "$work/diff-tree.json" && fail "diff --json listed the paths inside an added directory"
@@ -409,7 +446,11 @@ expect "^apk libssl3" "$work/pkgs-plain.txt"
 expect '"bomFormat"' "$work/pkgs-cdx.json"
 expect 'pkg:apk/alpine/zlib@1.3.1-r1' "$work/pkgs-cdx.json"
 # the JDK copied in without an apk package is detected from its release file
-expect "^jdk openjdk 21.0.5  /usr/lib/jvm/java-21-openjdk$" "$work/pkgs-plain.txt"
+expect "^jdk openjdk 21.0.5 (OpenJDK) /usr/lib/jvm/java-21-openjdk$" "$work/pkgs-plain.txt"
+# --plain is --format plain
+"$kirc" analyze packages --plain "oci:$sc" > "$work/pkgs-plain2.txt"
+cmp -s "$work/pkgs-plain.txt" "$work/pkgs-plain2.txt" || fail "analyze packages --plain differs from --format plain"
+expect_code 2 "$kirc" analyze packages --plain --format cyclonedx "oci:$sc"
 expect "openjdk" "$work/pkgs.txt"
 expect '"cpe": "cpe:2.3:a:oracle:openjdk:21.0.5:' "$work/pkgs-cdx.json"
 "$kirc" analyze packages --json "oci:$sc" openjdk > "$work/pkgs-jdk.json"
@@ -423,12 +464,12 @@ expect_code 2 "$kirc" artifact sbom --generate "oci:$sc"
 printf '{"spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","name":"smoke","dataLicense":"CC0-1.0","packages":[{"SPDXID":"SPDXRef-smoke-lib","name":"smoke-lib","versionInfo":"1.2.3","externalRefs":[{"referenceCategory":"PACKAGE-MANAGER","referenceType":"purl","referenceLocator":"pkg:npm/smoke-lib@1.2.3"}]}]}' > "$work/sc-spdx.json"
 "$kirc" artifact push --artifact-type application/spdx+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-spdx.json:application/spdx+json" > /dev/null
 "$kirc" artifact sbom --json "$R3/smoke/sc:1" > "$work/sbom-ref.json"
-expect '"sbomSource": "attached-sbom"' "$work/sbom-ref.json"
-expect '"source": "referrer sha256:' "$work/sbom-ref.json"
+expect '"kind": "attached-sbom"' "$work/sbom-ref.json"
+expect '"description": "referrer sha256:' "$work/sbom-ref.json"
 expect 'smoke-lib' "$work/sbom-ref.json"
 "$kirc" artifact sbom "$R3/smoke/sc:1" > "$work/sbom-ref.txt"
 expect "attached" "$work/sbom-ref.txt"
-"$kirc" artifact sbom --format plain "$R3/smoke/sc:1" smoke > "$work/sbom-pkg.txt"
+"$kirc" artifact sbom --plain "$R3/smoke/sc:1" smoke > "$work/sbom-pkg.txt"
 expect "smoke-lib 1.2.3" "$work/sbom-pkg.txt"
 "$kirc" analyze packages --format plain "$R3/smoke/sc:1" zlib > "$work/pkgs-zlib.txt"
 expect "^apk zlib 1.3.1-r1" "$work/pkgs-zlib.txt"
@@ -440,9 +481,12 @@ cache_blobs() { "$kirc" cache ls --json | sed -n 's/.*"blobs": \([0-9]*\).*/\1/p
 expect '"blobs": 0' "$work/cache-prune-all.json"
 expect '"all": true' "$work/cache-prune-all.json"
 "$kirc" cache ls > "$work/cache-ls.txt"
-expect "^Path: *$work/cache/kirc/blobs$" "$work/cache-ls.txt"
-expect "^Blobs: *0$" "$work/cache-ls.txt"
-expect "^Limit: *10.0 GiB$" "$work/cache-ls.txt"
+expect "^══ Blob cache" "$work/cache-ls.txt"
+expect "^  Used  *░* 0 B of 10.0 GiB (0%)$" "$work/cache-ls.txt"
+expect "^  Blobs  *0$" "$work/cache-ls.txt"
+expect "^  Limit  *10.0 GiB" "$work/cache-ls.txt"
+"$kirc" cache ls --json > "$work/cache-ls.json"
+expect "\"path\": \"$work/cache/kirc/blobs\"" "$work/cache-ls.json"
 "$kirc" analyze files --format plain --no-cache "$R3/smoke/sc:1" /etc > /dev/null
 [ "$(cache_blobs)" = 0 ] || fail "analyze --no-cache added blobs to the cache"
 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > "$work/cache-first.txt"
@@ -461,7 +505,8 @@ KIRC_CACHE_MAX=1K "$kirc" cache ls --json > "$work/cache-ls-limit.json"
 expect '"limit": 1024' "$work/cache-ls-limit.json"
 expect_code 2 env KIRC_CACHE_MAX=lots "$kirc" cache ls
 KIRC_CACHE_MAX=1 "$kirc" cache prune > "$work/cache-prune.txt"
-expect "^Removed 3 blobs" "$work/cache-prune.txt"
+expect "^  Removed  *3 blobs" "$work/cache-prune.txt"
+expect "^  After  *.* · 0 blobs$" "$work/cache-prune.txt"
 [ "$(cache_blobs)" = 0 ] || fail "prune left blobs over the limit"
 KIRC_CACHE_MAX=0 "$kirc" analyze files --format plain "$R3/smoke/sc:1" /etc > /dev/null
 [ "$(cache_blobs)" = 0 ] || fail "KIRC_CACHE_MAX=0 added blobs"
@@ -536,6 +581,10 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({"code": 5, "message": "Bug not found."}, 404)
     def log_message(self, *args):
         pass
+# kirc sends its OSV and NVD requests concurrently (MCP calls run side by side): a longer listen queue than the
+# default 5 keeps a burst from being dropped
+ThreadingHTTPServer.request_queue_size = 128
+ThreadingHTTPServer.daemon_threads = True
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 with open(sys.argv[1], "w") as port:
     port.write(str(server.server_port))
@@ -562,6 +611,9 @@ expect '"source": "osv"' "$work/scan-osv.json"
 "$kirc" scan --plain --cve CVE-2099-0001 "$work/sc.tar" > "$work/scan-cve-nvd.txt"
 expect "CVE-2099-0001: affected: openjdk 21.0.5 (fixed in 21.0.6)" "$work/scan-cve-nvd.txt"
 expect_code 1 "$kirc" scan --fail-on high "oci:$sc"
+"$kirc" scan --json --fail-on high "oci:$sc" > "$work/scan-fail.json" 2> "$work/scan-fail.err" || true
+expect '"passed": false' "$work/scan-fail.json"
+[ ! -s "$work/scan-fail.err" ] || fail "a --fail-on verdict wrote to stderr: $(cat "$work/scan-fail.err")"
 expect_code 0 "$kirc" scan --fail-on critical --package zlib "oci:$sc"
 "$kirc" scan --json --fixable --severity high "$R3/smoke/sc:1" > "$work/scan.json"
 expect '"findings"' "$work/scan.json"
@@ -574,13 +626,20 @@ step "artifact provenance (SLSA v0.2 referrer, base image check)"
 printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[],"predicate":{"builder":{"id":"https://example.com/smoke-builder"},"buildType":"https://mobyproject.org/buildkit@v1","invocation":{"configSource":{"uri":"https://github.com/example/smoke.git#refs/heads/main","digest":{"sha1":"0123456789abcdef0123456789abcdef01234567"},"entryPoint":"Dockerfile"},"parameters":{"frontend":"dockerfile.v0","args":{"build-arg:SMOKE":"1"}}},"materials":[{"uri":"pkg:docker/%s/smoke/app@1?platform=linux%%2Famd64","digest":{"sha256":"%s"}}]}}' \
   "$R2" "$manifest" > "$work/sc-provenance.json"
 "$kirc" artifact push --artifact-type application/vnd.in-toto.provenance+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-provenance.json" > /dev/null
-"$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
+"$kirc" artifact provenance --plain "$R3/smoke/sc:1" > "$work/provenance.txt"
 expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
+expect "signature: *unsigned" "$work/provenance.txt"
 expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
 expect "SMOKE=1" "$work/provenance.txt"
-expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
+expect "base-image $R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
+COLUMNS=120 "$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance-rich.txt"
+expect "Builder *https://example.com/smoke-builder" "$work/provenance-rich.txt"
+expect "Materials (1)" "$work/provenance-rich.txt"
+expect "base image .*$R2/smoke/app:1 .*✔ current" "$work/provenance-rich.txt"
 "$kirc" artifact provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
+expect '"role": "base-image"' "$work/provenance.json"
 expect '"origin": "referrer"' "$work/provenance.json"
+expect '"verification": "unsigned"' "$work/provenance.json"
 expect_code 1 "$kirc" artifact provenance "oci:$sc"
 
 step "artifact list|show|cat|pull|push|rm (referrers of a registry image, images refused)"
@@ -599,6 +658,19 @@ expect "application/spdx+json" "$work/artifact-show.txt"
 expect '"artifactType": "application/spdx+json"' "$work/artifact-show.json"
 "$kirc" artifact cat "$sc_sbom" > "$work/artifact-cat.json"
 cmp -s "$work/sc-spdx.json" "$work/artifact-cat.json" || fail "kirc artifact cat did not print the attached SBOM"
+# a file inside a chart's tgz, by its path or a unique end of it
+mkdir -p "$work/chart/demo"
+printf 'name: demo\n' > "$work/chart/demo/Chart.yaml"
+printf 'replicas: 3\n' > "$work/chart/demo/values.yaml"
+tar -czf "$work/demo-1.0.0.tgz" -C "$work/chart" demo
+"$kirc" artifact push "$R3/smoke/chart:1.0.0" "$work/demo-1.0.0.tgz:application/vnd.cncf.helm.chart.content.v1.tar+gzip" > /dev/null
+"$kirc" artifact cat "$R3/smoke/chart:1.0.0" values.yaml > "$work/chart-values.txt"
+expect "replicas: 3" "$work/chart-values.txt"
+"$kirc" artifact cat "$R3/smoke/chart:1.0.0" demo/Chart.yaml > "$work/chart-yaml.txt"
+expect "name: demo" "$work/chart-yaml.txt"
+expect_code 1 "$kirc" artifact cat "$R3/smoke/chart:1.0.0" nope.yaml
+"$kirc" artifact show "$R3/smoke/chart:1.0.0" > "$work/chart-show.txt"
+expect "demo/values.yaml" "$work/chart-show.txt"
 expect_code 1 "$kirc" artifact show "$R3/smoke/sc:1"
 "$kirc" artifact show "$R3/smoke/sc:1" 2> "$work/artifact-image.err" > /dev/null || true
 expect "hint: kirc inspect" "$work/artifact-image.err"
@@ -821,6 +893,18 @@ mcp_session() {
   fi
   no_jdk_warnings "kirc mcp" "$out.err"
 }
+# mcp_no_error <out> <id> <what>: fails when the answer to request <id> is an error result, showing it (trimmed)
+mcp_no_error() {
+  local line
+  line=$(grep "\"id\":$2[,}]" "$1" | grep '"isError":true' | head -n 1 || true)
+  [ -z "$line" ] || fail "kirc mcp $3 returned an error result: $(printf '%s' "$line" | cut -c1-1500)"
+}
+# mcp_expect <out> <id> <pattern> <message>: fails with <message> and the answer to request <id> (trimmed) when the
+# answer does not match <pattern>
+mcp_expect() {
+  grep "\"id\":$2[,}]" "$1" | grep -q -- "$3" && return 0
+  fail "$4: $(grep "\"id\":$2[,}]" "$1" | head -n 1 | cut -c1-1500 || true)"
+}
 # a read-only call, a transfer with progress notifications, and a failing call (error result)
 mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
@@ -828,7 +912,7 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:nope"}}' \
   '{"name":"diff","arguments":{"imageA":"'"$R2"'/smoke/app:1","imageB":"'"$R3"'/smoke/app:mutated","types":["size","metadata","packages","file=/hello.txt"]}}' \
   '{"name":"analyze_files","arguments":{"image":"'"$R3"'/smoke/sc:1","path":"/etc/**/*.conf"}}' \
-  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin"}}' \
+  '{"name":"analyze_file","arguments":{"image":"oci:'"$sc"'","path":"/app/data.bin","maxBytes":4096}}' \
   '{"name":"analyze_packages","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"scan","arguments":{"image":"oci:'"$sc"'","cve":"SMOKE-2024-0001"}}' \
   '{"name":"artifact_provenance","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
@@ -836,7 +920,10 @@ mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"artifact_sbom","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
   '{"name":"artifact_sbom","arguments":{"image":"oci:'"$sc"'"}}' \
   '{"name":"artifact_list","arguments":{"image":"'"$R3"'/smoke/sc:1"}}' \
-  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}')"
+  '{"name":"artifact_cache","arguments":{"reference":"'"$R3"'/smoke/cached:buildcache"}}' \
+  '{"name":"artifact_cat","arguments":{"reference":"'"$R3"'/smoke/chart:1.0.0"}}' \
+  '{"name":"list","arguments":{"target":"'"$R3"'/smoke/app","tagregex":"x"}}' \
+  '{"name":"delete","arguments":{"target":"'"$R2"'/smoke/app:1","dryRun":true,"allTags":true}}')"
 expect '"serverInfo":{"name":"kirc"' "$work/mcp.jsonl"
 expect '"name":"copy"' "$work/mcp.jsonl"
 expect '"name":"delete"' "$work/mcp.jsonl"
@@ -844,28 +931,29 @@ expect '"name":"artifact_push"' "$work/mcp.jsonl"
 expect '"name":"artifact_rm"' "$work/mcp.jsonl"
 expect '"readOnlyHint":true' "$work/mcp.jsonl"
 expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
-grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
+mcp_no_error "$work/mcp.jsonl" 3 "inspect"
 grep '"notifications/progress"' "$work/mcp.jsonl" | grep -q '"progressToken":"smoke"' || fail "kirc mcp sent no progress notifications"
-grep '"id":4[,}]' "$work/mcp.jsonl" | grep -q '"action":"pulled"' || fail "kirc mcp copy did not pull the image"
+mcp_expect "$work/mcp.jsonl" 4 '"action":"pulled"' "kirc mcp copy did not pull the image"
 [ -f "$work/mcp-layout/index.json" ] || fail "kirc mcp copy wrote no OCI layout"
-grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp inspect of a missing tag did not fail"
-grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
-grep '"id":6[,}]' "$work/mcp.jsonl" | grep -q '"field":"env.FOO"' || fail "kirc mcp diff did not report the env change"
+mcp_expect "$work/mcp.jsonl" 5 '"isError":true' "kirc mcp inspect of a missing tag did not fail"
+mcp_expect "$work/mcp.jsonl" 5 '"error":"not_found"' "kirc mcp error result lacks the structured error"
+mcp_expect "$work/mcp.jsonl" 6 '"field":"env.FOO"' "kirc mcp diff did not report the env change"
 grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
-for id in 7 8 9 10 11 12; do
-  grep "\"id\":$id[,}]" "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp supply-chain call $id returned an error result"
-done
-grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp analyze (files) found no config files"
-grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp analyze (file) did not base64-encode a binary file"
-grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":3' || fail "kirc mcp analyze (packages) did not count the packages"
-grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
-grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
-grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
-grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
-grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
-grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'kirc analyze' || fail "kirc mcp sbom without an attached SBOM gave no hint"
-grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
-grep '"id":16[,}]' "$work/mcp.jsonl" | grep -q '"kind":"registry"' || fail "kirc mcp artifact_cache did not read the registry cache"
+for id in 7 8 9 10 11 12; do mcp_no_error "$work/mcp.jsonl" "$id" "supply-chain call $id"; done
+mcp_expect "$work/mcp.jsonl" 7 '/etc/nginx/nginx.conf' "kirc mcp analyze (files) found no config files"
+mcp_expect "$work/mcp.jsonl" 8 '"encoding":"base64"' "kirc mcp analyze (file) did not base64-encode a binary file"
+mcp_expect "$work/mcp.jsonl" 9 '"packageCount":3' "kirc mcp analyze (packages) did not count the packages"
+mcp_expect "$work/mcp.jsonl" 10 '"affected":true' "kirc mcp scan did not find the CVE"
+mcp_expect "$work/mcp.jsonl" 11 '"status":"current"' "kirc mcp provenance did not check the base image"
+mcp_expect "$work/mcp.jsonl" 12 '"status":"unsigned"' "kirc mcp verify did not report an unsigned image"
+mcp_expect "$work/mcp.jsonl" 13 'smoke-lib' "kirc mcp sbom did not read the attached SBOM"
+mcp_expect "$work/mcp.jsonl" 14 '"isError":true' "kirc mcp sbom without an attached SBOM did not fail"
+mcp_expect "$work/mcp.jsonl" 14 'analyze_packages' "kirc mcp sbom without an attached SBOM gave no hint"
+mcp_expect "$work/mcp.jsonl" 15 '"kind":"provenance"' "kirc mcp artifact_list did not list the provenance referrer"
+mcp_expect "$work/mcp.jsonl" 16 '"kind":"registry"' "kirc mcp artifact_cache did not read the registry cache"
+mcp_expect "$work/mcp.jsonl" 17 'demo/values.yaml' "kirc mcp artifact_cat did not list the files of the chart"
+mcp_expect "$work/mcp.jsonl" 18 "unknown argument 'tagregex'" "kirc mcp accepted an unknown argument"
+mcp_expect "$work/mcp.jsonl" 19 '"otherTags"' "kirc mcp delete dry run did not name the other tags"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"

@@ -7,6 +7,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -30,9 +31,11 @@ class CacheCommandTest {
     fun `an empty cache lists nothing, as text and as JSON`() {
         val text = runKirc("cache", "ls", "--cache-dir", cacheDir)
         text.status shouldBe 0
-        text.out shouldContain "Path:   $cacheDir"
-        text.out shouldContain "Blobs:  0"
-        text.out shouldContain "Limit:  10.0 GiB"
+        text.out shouldContain "══ Blob cache"
+        text.out shouldContain "Used          ${"░".repeat(24)} 0 B of 10.0 GiB (0%)"
+        text.out shouldContain "Blobs         0\n"
+        text.out shouldContain "Limit         10.0 GiB"
+        text.out shouldNotContain "Largest blobs"
 
         val output = json(runKirc("cache", "ls", "--json", "--cache-dir", cacheDir).out)
         output["blobs"]!!.jsonPrimitive.long shouldBe 0
@@ -58,12 +61,17 @@ class CacheCommandTest {
 
             val listed = runKirc("cache", "ls", "--cache-dir", cacheDir).out
             // b's config and layer joined
-            listed shouldContain "Blobs:  5"
+            listed shouldContain "Blobs         5 · last used"
+            listed shouldContain "══ Blobs (5)"
 
-            runKirc("cache", "prune", "--cache-dir", cacheDir).out shouldContain "Removed 0 blobs (0 B), 5 blobs"
+            val receipt = runKirc("cache", "prune", "--cache-dir", cacheDir).out
+            receipt shouldContain "Removed       0 blobs · 0 B"
+            receipt shouldContain Regex("""Before +█░+ 3\.\d KiB of 10\.0 GiB \(0%\) · 5 blobs""")
+            receipt shouldContain Regex("""After +█░+ 3\.\d KiB of 10\.0 GiB \(0%\) · 5 blobs""")
             val pruned = json(runKirc("cache", "prune", "--all", "--json", "--cache-dir", cacheDir).out)
             pruned["removed"]!!.jsonPrimitive.long shouldBe 5
             pruned["blobs"]!!.jsonPrimitive.long shouldBe 0
+            pruned["blobsBefore"]!!.jsonPrimitive.long shouldBe 5
             DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 0
         }
     }

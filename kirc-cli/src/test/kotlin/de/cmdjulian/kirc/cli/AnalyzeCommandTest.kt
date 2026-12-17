@@ -12,8 +12,10 @@ import de.cmdjulian.kirc.cli.supplychain.imagefs.LayerSource
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -229,7 +231,7 @@ class AnalyzeCommandTest {
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to spdx))
 
         val plain = runKirc("analyze", "packages", "--format", "plain", "oci:$layout").out
-        plain shouldContain "apk libssl3 3.3.1-r0  /lib/apk/db/installed"
+        plain shouldContain "apk libssl3 3.3.1-r0 /lib/apk/db/installed"
         plain shouldContain "apk zlib 1.3.1-r1"
         plain shouldNotContain "alpine-baselayout"
     }
@@ -253,8 +255,11 @@ class AnalyzeCommandTest {
     fun `analyze --json reports the packages as generated and cyclonedx is a document`() {
         val json = Json.parseToJsonElement(runKirc("analyze", "packages", "--json", image, "zlib").out).jsonObject
         json.getValue("packages").jsonArray.map { it.jsonObject.getValue("name").jsonPrimitive.content } shouldContainExactly listOf("zlib")
-        json.getValue("sbomSource").jsonPrimitive.content shouldBe "generated"
-        json.getValue("source").jsonPrimitive.content shouldContain "detected from the layers"
+        json.getValue("source").jsonObject.getValue("kind").jsonPrimitive.content shouldBe "generated"
+        json.getValue("source").jsonObject.getValue("description").jsonPrimitive.content shouldContain "detected from the layers"
+        json.getValue("query").jsonPrimitive.content shouldBe "zlib"
+        json.getValue("matchCount").jsonPrimitive.content shouldBe "1"
+        json.getValue("packageCount").jsonPrimitive.content.toInt() shouldBeGreaterThan 1
         json.getValue("platform").jsonPrimitive.content shouldBe "linux/amd64"
 
         val cdx = Json.parseToJsonElement(runKirc("analyze", "packages", "--format", "cyclonedx", image).out).jsonObject
@@ -372,6 +377,31 @@ class AnalyzeCommandTest {
         bySize shouldBe bySize.sortedDescending()
         listImageFiles(FsLsRequest(image, "/", limit = 0, depth = 0)).entries.map { it.path } shouldContain "/etc/nginx/nginx.conf"
         shouldThrow<InvalidRequestException> { listImageFiles(FsLsRequest(image, depth = -1)) }
+    }
+
+    @Test
+    fun `a tree limits each directory, counts what it left out and sizes the whole directory`(): Unit = runBlocking {
+        val all = listImageFiles(FsLsRequest(image, "/", limit = 0, depth = 0))
+        val capped = listImageFiles(FsLsRequest(image, "/", limit = 1, depth = 0))
+
+        capped.totalSize shouldBe all.totalSize
+        capped.total shouldBe all.total
+        capped.truncated.shouldBeTrue()
+        // every directory lists at most one entry; listed + left out = the entries of the directory
+        capped.entries.groupBy { it.path.substringBeforeLast('/') }.values.forEach { it.size shouldBe 1 }
+        val rootChildren = all.entries.count { it.path.count { c -> c == '/' } == 1 }
+        capped.omitted.single { it.directory == "/" }.count shouldBe rootChildren - 1
+        all.omitted.shouldBeEmpty()
+        all.totalSize shouldBe all.entries.filter { it.type == "file" }.sumOf { it.size }
+
+        val rich = runKirc("analyze", "files", "--limit", "1", image, "/")
+        rich.out shouldContain "… ${rootChildren - 1} more"
+        rich.out shouldContain "--limit caps the entries listed per directory"
+        rich.out shouldContain "(all files below)"
+        val plain = runKirc("analyze", "files", "--plain", "--limit", "1", image, "/")
+        plain.stderr shouldContain "more entries in"
+        Json.parseToJsonElement(runKirc("analyze", "files", "--json", "--limit", "1", image, "/").out).jsonObject
+            .getValue("omitted").jsonArray.size shouldBe capped.omitted.size
     }
 
     @Test

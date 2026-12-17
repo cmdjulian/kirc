@@ -226,6 +226,21 @@ class OsvClientTest {
     }
 
     @Test
+    fun `a dropped connection is retried`() {
+        FakeOsv().use { fake ->
+            val sleeps = ArrayList<Long>()
+            // the JDK retries a GET once itself, never a POST such as the batch query
+            fake.failures += listOf(0, 0)
+            client(fake, sleeps).use { it.queryPackages(listOf(zlib), alpine) }
+            sleeps shouldContainExactly listOf(1000L, 2000L)
+
+            fake.failures += List(4) { 0 }
+            shouldThrow<OsvException> { client(fake, sleeps).use { it.queryPackages(listOf(zlib), alpine) } }.message shouldContain
+                "OSV request POST /v1/querybatch failed"
+        }
+    }
+
+    @Test
     fun `HTTP and network failures name the request`() {
         val fake = FakeOsv()
         fake.use {

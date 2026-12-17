@@ -5,6 +5,7 @@ import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.sigstore.SignatureReport
 import de.cmdjulian.kirc.cli.supplychain.sigstore.SignatureSource
 import de.cmdjulian.kirc.cli.supplychain.sigstore.VerificationStatus
@@ -52,7 +53,7 @@ internal fun renderVerify(report: VerifyReport, image: String = report.image, vi
 
 private fun verdict(report: VerifyReport): String {
     val valid = report.signatures.count { it.verified }
-    val counted = "$valid of ${report.signatures.size} signature${if (report.signatures.size == 1) "" else "s"} valid"
+    val counted = "$valid of ${plural(report.signatures.size, "signature")} valid"
     return when (report.status) {
         VerificationStatus.VERIFIED_IDENTITY -> "${bold(green("✔ Verified"))}  ${gray("$counted · signer pinned")}"
         VerificationStatus.VERIFIED -> "${bold(green("✔ Signature valid"))}  ${gray(counted)} · ${yellow("signer not pinned")}"

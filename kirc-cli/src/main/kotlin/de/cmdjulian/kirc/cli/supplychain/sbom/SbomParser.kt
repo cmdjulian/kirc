@@ -65,13 +65,48 @@ internal fun parseSbom(root: JsonElement, source: String): SbomDocument {
             parseSbom(document, source)
         }
 
-        obj.str("spdxVersion") != null -> parseSpdx(obj, source)
+        obj.str("spdxVersion") != null -> parseSpdx(obj, source).withoutDuplicates()
 
         obj.str("bomFormat").equals("CycloneDX", ignoreCase = true) || (obj["components"] is JsonArray && obj.str("specVersion") != null) ->
-            parseCycloneDx(obj, source)
+            parseCycloneDx(obj, source).withoutDuplicates()
 
         else -> throw SbomFormatException("$source is neither SPDX, CycloneDX nor an in-toto statement of either")
     }
+}
+
+/** Whether [a] and [b] are at the same location, or one of them names none. */
+private fun sameOrUnknownLocation(a: SbomPackage, b: SbomPackage): Boolean =
+    a.location == null || b.location == null || a.location == b.location
+
+/**
+ * This document with each package listed once: entries of the same type, namespace, name and version whose locations
+ * do not differ (one of them may have none, as the apk packages of Chainguard's SBOMs, listed once without and once
+ * with `/.PKGINFO`) are merged, keeping the location, purl, CPEs and licenses either names. The same package at two
+ * locations stays two packages.
+ */
+internal fun SbomDocument.withoutDuplicates(): SbomDocument {
+    val firstIndex = HashMap<List<String?>, Int>()
+    val distinct = ArrayList<SbomPackage>()
+    for (pkg in packages) {
+        val key = listOf(pkg.type, pkg.namespace, pkg.name, pkg.version)
+        val index = firstIndex[key]
+        val known = index?.let(distinct::get)
+        if (index != null && known != null && sameOrUnknownLocation(known, pkg)) {
+            distinct[index] = known.copy(
+                location = known.location ?: pkg.location,
+                purl = known.purl ?: pkg.purl,
+                cpes = (known.cpes + pkg.cpes).distinct(),
+                licenses = (known.licenses + pkg.licenses).distinct(),
+                supplier = known.supplier ?: pkg.supplier,
+                sourceName = known.sourceName ?: pkg.sourceName,
+                arch = known.arch ?: pkg.arch,
+            )
+        } else {
+            if (index == null) firstIndex[key] = distinct.size
+            distinct += pkg
+        }
+    }
+    return if (distinct.size == packages.size) this else copy(packages = distinct)
 }
 
 private fun parseSpdx(doc: JsonObject, source: String): SbomDocument {
@@ -152,7 +187,7 @@ private fun cycloneDxLicenses(component: JsonObject): List<String> {
 /** syft (`syft:location:0:path`) and Trivy (`aquasecurity:trivy:FilePath`) record where a component was found. */
 private fun cycloneDxLocation(component: JsonObject): String? = component.array("properties").mapNotNull { it as? JsonObject }.firstOrNull {
     val name = it.str("name").orEmpty()
-    (name.startsWith("syft:location:") && name.endsWith(":path")) || name == "aquasecurity:trivy:FilePath"
+    (name.startsWith("syft:location:") && name.endsWith(":path")) || name == "aquasecurity:trivy:FilePath" || name == "kirc:location"
 }?.str("value")?.let { if (it.startsWith("/")) it else "/$it" }
 
 private fun cycloneDxProperties(component: JsonObject, name: String): List<String> =

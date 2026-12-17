@@ -34,7 +34,7 @@ internal class FakeOsv : AutoCloseable {
     @Volatile
     var query: (JsonObject) -> String = { "{}" }
 
-    /** Statuses to answer with before the real response, one per request (e.g. 429 for rate limiting). */
+    /** Statuses to answer with before the real response, one per request (e.g. 429 for rate limiting; 0 drops the connection). */
     val failures: MutableList<Int> = Collections.synchronizedList(ArrayList())
 
     private val server: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).apply {
@@ -46,6 +46,11 @@ internal class FakeOsv : AutoCloseable {
 
     private fun handle(exchange: HttpExchange) {
         val failure = synchronized(failures) { failures.removeFirstOrNull() }
+        if (failure == 0) {
+            // no response at all: the client reads the end of the stream
+            exchange.close()
+            return
+        }
         if (failure != null) {
             exchange.responseHeaders.add("Retry-After", "2")
             respond(exchange, failure, """{"code":8,"message":"Resource exhausted"}""")

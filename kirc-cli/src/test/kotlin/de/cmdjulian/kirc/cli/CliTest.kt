@@ -15,6 +15,8 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -163,7 +165,7 @@ class CliTest {
             shouldThrow<InvalidRequestException> { parseImageLocation(name, isDestination = true) }.message shouldContain
                 "xz is not supported"
         }
-        shouldThrow<InvalidRequestException> { parseImageLocation("missing.tar.xz") }.message shouldContain
+        shouldThrow<OperationFailedException> { parseImageLocation("missing.tar.xz") }.message shouldContain
             "local archive or path not found"
         val existing = Files.write(dir.resolve("image.txz"), XZ_MAGIC)
         parseImageLocation(existing.toString()).shouldBeInstanceOf<ImageLocation.Archive>().path shouldBe existing
@@ -189,7 +191,7 @@ class CliTest {
             parseImageLocation("archieve:backend.tar")
         }.message shouldContain "archive:"
 
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation("missing-image-5.0.4.tar")
         }.message shouldContain "local archive or path not found"
     }
@@ -206,10 +208,10 @@ class CliTest {
         parseImageLocation("..\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
         parseImageLocation("C:\\out\\layout", isDestination = true).shouldBeInstanceOf<ImageLocation.OciDir>()
 
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation("C:\\missing\\alpine.tar")
         }.message shouldContain "local archive or path not found"
-        shouldThrow<InvalidRequestException> {
+        shouldThrow<OperationFailedException> {
             parseImageLocation(".\\missing-layout")
         }.message shouldContain "local archive or path not found"
 
@@ -288,7 +290,7 @@ class CliTest {
         ProgressRenderer.formatBytes(1_073_741_823) shouldBe "1.0 GiB"
         ProgressRenderer.formatBytes(1_048_576) shouldBe "1.0 MiB"
         ProgressRenderer.formatSummary(1, 1, 1_048_575L, "pulled") shouldBe
-            "  1 manifests, 1 blobs, 1.0 MiB (1048575 bytes) pulled"
+            "  1 manifest, 1 blob, 1.0 MiB (1048575 bytes) pulled"
     }
 
     @Test
@@ -296,7 +298,7 @@ class CliTest {
         ProgressRenderer.formatSummary(5, 39, 0L, "pulled") shouldBe
             "  5 manifests, 39 blobs, 0 B (0 bytes) pulled"
         ProgressRenderer.formatSummary(1, 3, 1_572_864L, "copied") shouldBe
-            "  1 manifests, 3 blobs, 1.5 MiB (1572864 bytes) copied"
+            "  1 manifest, 3 blobs, 1.5 MiB (1572864 bytes) copied"
     }
 
     @Test
@@ -390,6 +392,80 @@ class CliTest {
         text shouldContain "Attestation[sbom]: sha256:${"c".repeat(64)} application/vnd.in-toto+json https://spdx.dev/Document"
         text shouldContain "Attestation[cache]: sha256:${"d".repeat(64)} application/vnd.buildkit.cacheconfig.v0"
         text shouldNotContain "spdxVersion"
+    }
+
+    @Test
+    fun `plain and rich inspect show the whole runtime config, an unset user as the default root`() {
+        val fullDigest = "sha256:" + "a".repeat(64)
+        val view = InspectViewData(
+            repository = "docker.io/library/postgres",
+            reference = "docker.io/library/postgres:17",
+            digest = fullDigest,
+            selectedManifestDigest = fullDigest,
+            isIndex = false,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026-01-01T00:00:00Z",
+            totalSizeBytes = 1,
+            layers = emptyList(),
+            history = emptyList(),
+            repoTags = emptyList(),
+            platforms = emptyList(),
+            labels = emptyMap(),
+            annotations = emptyMap(),
+            env = emptyList(),
+            entrypoint = listOf("docker-entrypoint.sh"),
+            cmd = listOf("postgres"),
+            workingDir = "/",
+            user = null,
+            exposedPorts = listOf("5432/tcp"),
+            volumes = listOf("/var/lib/postgresql/data"),
+            stopSignal = "SIGINT",
+        )
+        fun render(block: () -> Unit): String {
+            val buf = ByteArrayOutputStream()
+            val prev = System.out
+            try {
+                System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+                block()
+            } finally {
+                System.setOut(prev)
+            }
+            return buf.toString(Charsets.UTF_8)
+        }
+
+        val plain = render { CliTables.renderInspectPlain(view) }
+        plain.lines() shouldContainAll listOf(
+            "User: root (default)",
+            "WorkingDir: /",
+            "Entrypoint: docker-entrypoint.sh",
+            "Cmd: postgres",
+            "ExposedPorts: 5432/tcp",
+            "Volumes: /var/lib/postgresql/data",
+            "StopSignal: SIGINT",
+        )
+        val rich = render { CliTables.renderInspect(view) }
+        rich shouldContain "Runtime Config"
+        rich shouldContain "root (default)"
+        rich shouldContain "/var/lib/postgresql/data"
+        rich shouldContain "SIGINT"
+        // the manifest tree fits the terminal: short digests where full ones would run past its edge
+        val width = reportWidth(stdoutTerminal)
+        rich.lines().filter { "── config (" in it }.forEach { line ->
+            line.replace(Regex("\u001B\\[[0-9;]*m"), "").length shouldBeLessThanOrEqual width
+        }
+        if (width < 120) rich shouldContain "(manifest aaaaaaaaaaaa · linux/amd64)"
+
+        // a description with line breaks reads as one paragraph in the rich view
+        val described = render {
+            CliTables.renderInspect(view.copy(labels = mapOf("org.opencontainers.image.description" to "The image.\n\nIt runs.\n")))
+        }
+        described shouldContain "The image. It runs."
+        described shouldNotContain "\\x0a"
     }
 
     @Test

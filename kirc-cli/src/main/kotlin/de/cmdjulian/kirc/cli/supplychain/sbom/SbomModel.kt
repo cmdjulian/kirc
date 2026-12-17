@@ -100,7 +100,11 @@ internal fun findPackages(document: SbomDocument, query: String, maxResults: Int
         val names = listOfNotNull(pkg.name, pkg.sourceName, pkg.namespace?.let { "$it:${pkg.name}" }).map { it.lowercase() }
         when {
             wanted in names -> exact += pkg
+
             names.any { wanted in it } || pkg.purl?.lowercase()?.contains(wanted) == true -> partial += pkg
+
+            // a Java runtime is named openjdk, jdk, jre or graalvm: "java" and "jdk" find each of them
+            pkg.type == PackageTypes.JDK && wanted in JAVA_RUNTIME_ALIASES -> partial += pkg
         }
     }
     val exactShown = exact.take(maxResults)
@@ -114,11 +118,24 @@ internal fun findPackages(document: SbomDocument, query: String, maxResults: Int
 internal fun compactPackageList(document: SbomDocument): String = buildString {
     document.os?.let { append("os: ").append(it.prettyName ?: listOfNotNull(it.id, it.versionId).joinToString(" ")).append('\n') }
     for (pkg in document.packages.sortedWith(compareBy({ it.type }, { it.namespace.orEmpty() }, { it.name }, { it.version.orEmpty() }))) {
-        append(pkg.type).append(' ')
-        pkg.namespace?.let { append(it).append(if (pkg.type == PackageTypes.MAVEN) ':' else '/') }
-        append(pkg.name).append(' ').append(pkg.version ?: "?")
-        pkg.location?.let { append("  ").append(it) }
-        append('\n')
+        append(pkg.compactLine()).append('\n')
     }
     for (note in document.notes) append("note: ").append(note).append('\n')
+}
+
+/** The names a query for a Java runtime may use besides the package's own (`openjdk`, `jdk`, `jre`, `graalvm`). */
+private val JAVA_RUNTIME_ALIASES = setOf("java", "jdk", "jre", "openjdk")
+
+/**
+ * The package as one line, `type name version (supplier variant) location`, e.g.
+ * `jdk openjdk 21.0.4+7 (Eclipse Adoptium Temurin JRE) /opt/java/openjdk` or `maven org.slf4j:slf4j-api 2.0.16 /app.jar`;
+ * the parts that are unknown are left out.
+ */
+internal fun SbomPackage.compactLine(): String = buildString {
+    append(type).append(' ')
+    namespace?.let { append(it).append(if (type == PackageTypes.MAVEN) ':' else '/') }
+    append(name).append(' ').append(version ?: "?")
+    val details = listOfNotNull(supplier, variant).joinToString(" ")
+    if (details.isNotEmpty()) append(" (").append(details).append(')')
+    location?.let { append(' ').append(it) }
 }

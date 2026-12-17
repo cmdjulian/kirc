@@ -23,6 +23,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldBeEmpty
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -68,6 +69,8 @@ class AgentReadinessTest {
         parsed2.error shouldBe "execution_error"
         parsed2.exitCode shouldBe 1
         parsed2.message shouldContain "--no-input"
+        // like the MCP errors: no "hint": null when there is none
+        errBuf2.toString(StandardCharsets.UTF_8) shouldNotContain "\"hint\""
     }
 
     @Test
@@ -140,12 +143,34 @@ class AgentReadinessTest {
 
     @Test
     fun `dry-run and json work cleanly on delete, tag, copy, mutate, and index create`(@TempDir dir: Path): Unit = runBlocking {
-        val delOut = captureStdout { DeleteCommand().parse(listOf("--dry-run", "--json", "ghcr.io/org/app:1")) }
-        val del = CliJson.decodeFromString(DeleteOutput.serializer(), delOut)
-        del.target shouldBe "ghcr.io/org/app:1"
-        del.transport shouldBe "docker"
-        del.deleted.shouldBeFalse()
-        del.dryRun.shouldBeTrue()
+        // delete, tag and mutate resolve the image for a dry run like for the real run
+        MockRegistry().use { registry ->
+            val digest = registry.seedImage("org/app", "1", Platform("linux", "amd64"))
+            val app = "${registry.authority}/org/app:1"
+            val delOut = captureStdout { DeleteCommand().parse(listOf("--dry-run", "--json", "--insecure", app)) }
+            val del = CliJson.decodeFromString(DeleteOutput.serializer(), delOut)
+            del.target shouldBe app
+            del.transport shouldBe "docker"
+            del.deleted.shouldBeFalse()
+            del.dryRun.shouldBeTrue()
+            del.digest shouldBe digest.toString()
+            del.deletedTags shouldBe listOf("1")
+
+            val tagOut = captureStdout { TagCommand().parse(listOf("--dry-run", "--json", "--insecure", app, "v2")) }
+            val tag = CliJson.decodeFromString(TagOutput.serializer(), tagOut)
+            tag.source shouldBe app
+            tag.destination shouldBe "${registry.authority}/org/app:v2"
+            tag.dryRun.shouldBeTrue()
+
+            val mutOut = captureStdout {
+                MutateCommand().parse(listOf("--dry-run", "--json", "--insecure", "-l", "a=1", "-e", "B=2", app))
+            }
+            val mut = CliJson.decodeFromString(MutateOutput.serializer(), mutOut)
+            mut.source shouldBe app
+            mut.dryRun.shouldBeTrue()
+            mut.sourceDigest shouldBe digest.toString()
+            registry.manifest("org/app", "1").shouldNotBeNull()
+        }
 
         val delDaemonText = captureStdout { DeleteCommand().parse(listOf("--dry-run", "docker-daemon:app:1")) }
         delDaemonText shouldContain "DRY-RUN"
@@ -153,11 +178,6 @@ class AgentReadinessTest {
 
         shouldThrow<UsageError> { DeleteCommand().parse(listOf("--dry-run", "oci:./layout")) }
 
-        val tagOut = captureStdout { TagCommand().parse(listOf("--dry-run", "--json", "ghcr.io/org/app:1", "v2")) }
-        val tag = CliJson.decodeFromString(TagOutput.serializer(), tagOut)
-        tag.source shouldBe "ghcr.io/org/app:1"
-        tag.destination shouldBe "ghcr.io/org/app:v2"
-        tag.dryRun.shouldBeTrue()
         shouldThrow<UsageError> { TagCommand().parse(listOf("--dry-run", "ghcr.io/org/app:1", "bad tag!")) }
 
         val copyOut = captureStdout { CopyCommand().parse(listOf("--dry-run", "--json", "alpine:3.21", "ghcr.io/org/alpine:3.21")) }
@@ -167,14 +187,6 @@ class AgentReadinessTest {
         shouldThrow<UsageError> { CopyCommand().parse(listOf("--json", "alpine:3.21", "-")) }
 
         val sbom = dir.resolve("sbom.json").also { Files.writeString(it, "{}") }
-        val mutOut = captureStdout {
-            MutateCommand().parse(
-                listOf("--dry-run", "--json", "-l", "a=1", "-e", "B=2", "ghcr.io/org/app:1"),
-            )
-        }
-        val mut = CliJson.decodeFromString(MutateOutput.serializer(), mutOut)
-        mut.source shouldBe "ghcr.io/org/app:1"
-        mut.dryRun.shouldBeTrue()
         shouldThrow<UsageError> { MutateCommand().parse(listOf("--dry-run", "-l", "broken", "ghcr.io/org/app:1")) }
         val attachOut = runKirc("artifact", "push", "--dry-run", "--json", "--subject", "ghcr.io/org/app:1", "ghcr.io/org/app", "$sbom").out
         CliJson.decodeFromString(ArtifactPushOutput.serializer(), attachOut).dryRun.shouldBeTrue()
