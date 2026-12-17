@@ -113,7 +113,9 @@ private fun attachedSbom(image: OpenedImage, notes: MutableList<String>, progres
         val document = try {
             parseSbom(unwrapBundle(found.document), found.description)
         } catch (e: SbomFormatException) {
-            notes += "${found.description} is no SBOM kirc can read: ${e.message}"
+            // the parser's messages start with the description they were given
+            val reason = e.message.orEmpty()
+            notes += if (reason.startsWith(found.description)) reason else "${found.description} is no SBOM kirc can read: $reason"
             continue
         }
         if (document.packages.isEmpty()) {
