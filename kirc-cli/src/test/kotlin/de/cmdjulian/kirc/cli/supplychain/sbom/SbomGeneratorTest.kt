@@ -227,6 +227,30 @@ class SbomGeneratorTest {
     }
 
     @Test
+    fun `the jars of a Java runtime are the runtime, not separate Maven packages`() {
+        val jrtFs = zip(
+            "META-INF/MANIFEST.MF" to manifest("Implementation-Title" to "Java Runtime Environment", "Implementation-Version" to "21.0.4"),
+        )
+        val app =
+            zip("META-INF/maven/com.example/app/pom.properties" to "groupId=com.example\nartifactId=app\nversion=1.0.0\n".toByteArray())
+        val layers = trackedLayers(
+            TarLayerBuilder()
+                .file("opt/java/openjdk/release", "JAVA_VERSION=\"21.0.4\"\nIMPLEMENTOR=\"Eclipse Adoptium\"\nIMAGE_TYPE=\"JRE\"\n")
+                .file("opt/java/openjdk/lib/jrt-fs.jar", jrtFs)
+                .file("app/app.jar", app),
+        )
+
+        val sbom = generateSbom(layers.sources(), "temurin")
+
+        sbom.packages.map { "${it.type} ${it.name}" } shouldContainExactlyInAnyOrder listOf("jdk openjdk", "maven app")
+        val jdk = sbom.packages.first { it.type == PackageTypes.JDK }
+        jdk.compactLine() shouldBe "jdk openjdk 21.0.4 (Eclipse Adoptium Temurin JRE) /opt/java/openjdk"
+        findPackages(sbom, "java").partial.single() shouldBe jdk
+        findPackages(sbom, "jdk").partial.single() shouldBe jdk
+        compactPackageList(sbom) shouldContain "maven com.example:app 1.0.0 /app/app.jar\n"
+    }
+
+    @Test
     fun `reads npm packages below node_modules only`() {
         val layers = trackedLayers(
             TarLayerBuilder()
