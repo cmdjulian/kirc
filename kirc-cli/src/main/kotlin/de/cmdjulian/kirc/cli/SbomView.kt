@@ -7,6 +7,7 @@ import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.SbomResult
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
 import de.cmdjulian.kirc.cli.supplychain.sbom.PackageTypes
@@ -28,7 +29,7 @@ internal fun renderSbom(result: SbomResult, document: SbomDocument, view: Report
  * [renderSbom] shows an attached SBOM.
  */
 internal fun renderPackages(result: SbomResult, document: SbomDocument, view: ReportView = ReportView()): String =
-    renderPackageReport("Packages", "${yellow("detected")} from ${result.source.layers.size} layers", result, document, view)
+    renderPackageReport("Packages", "${yellow("detected")} from ${plural(result.source.layers.size, "layer")}", result, document, view)
 
 private fun renderPackageReport(title: String, source: String, result: SbomResult, document: SbomDocument, view: ReportView): String {
     view.section(title)
@@ -109,7 +110,7 @@ internal fun sourceText(source: ScanSource): String {
 
         source.kind == "attached-sbom" -> "${green("attached")} ${gray("·")} $description"
 
-        source.kind == "generated" -> "${yellow("generated")} from ${source.layers.size} layers ${gray("·")} $description"
+        source.kind == "generated" -> "${yellow("generated")} from ${plural(source.layers.size, "layer")} ${gray("·")} $description"
 
         else -> description
     }

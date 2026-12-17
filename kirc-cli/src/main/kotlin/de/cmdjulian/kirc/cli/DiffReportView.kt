@@ -6,6 +6,7 @@ import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
+import de.cmdjulian.kirc.cli.service.plural
 import java.util.Locale
 import kotlin.math.abs
 
@@ -109,7 +110,7 @@ private fun moreRow(total: Int, shown: Int, what: String = ""): List<Cell> = if 
 private fun images(report: DiffReport, view: ReportView) {
     view.rows(
         listOf("A" to report.imageA, "B" to report.imageB).map { (label, info) ->
-            val layers = "${info.layers} ${if (info.layers == 1) "layer" else "layers"}"
+            val layers = plural(info.layers, "layer")
             listOf(
                 Cell(label, { bold(if (label == "A") red(it) else green(it)) }),
                 Cell(clean(info.name), { bold(it) }),
@@ -144,7 +145,7 @@ private fun sizeSection(size: SizeDiff, view: ReportView) {
 
 /** `(1 layer of A, 2 layers of B unknown: range request failed)`: the layers the uncompressed sizes leave out. */
 private fun unknownLayersNote(size: SizeDiff): String {
-    fun layers(count: Int, image: String) = count.takeIf { it > 0 }?.let { "$it ${if (it == 1) "layer" else "layers"} of $image" }
+    fun layers(count: Int, image: String) = count.takeIf { it > 0 }?.let { "${plural(it, "layer")} of $image" }
     val parts = listOfNotNull(layers(size.unknownLayersA, "A"), layers(size.unknownLayersB, "B"))
     val what = if (parts.isEmpty()) "a layer" else parts.joinToString(", ")
     return "($what unknown${size.unknownReason?.let { ": ${clean(it)}" }.orEmpty()})"
@@ -203,7 +204,7 @@ private fun metadataSection(changes: List<MetadataChange>, view: ReportView, lim
 private fun historySection(history: HistoryDiff, view: ReportView, limit: RowLimit) {
     view.section("History  −${history.removed} +${history.added}")
     val changed = history.steps.filter { it.change != FileChange.UNCHANGED }
-    if (changed.isEmpty()) return view.line(gray("no differences (${history.stepsA} steps)"))
+    if (changed.isEmpty()) return view.line(gray("no differences (${plural(history.stepsA, "step")})"))
     val shown = limit.take(changed)
     val commandWidth = (view.width - 12).coerceAtLeast(MIN_COMMAND_WIDTH)
     view.rows(
@@ -284,7 +285,7 @@ private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: Row
     when {
         rows.isNotEmpty() -> view.rows(rows)
         packages.packagesA + packages.packagesB == 0 -> view.line(gray("no packages detected"))
-        else -> view.line(gray("no differences (${packages.packagesB} packages)"))
+        else -> view.line(gray("no differences (${plural(packages.packagesB, "package")})"))
     }
     for (note in packages.notes) view.line(gray("! ${clean(note)}"))
 }
@@ -349,7 +350,7 @@ private fun fileTree(drawn: List<FileTreeRow>, view: ReportView) {
         val entry = row.entry
         when {
             entry != null -> treeDetail(entry, row.hidden)
-            row.moreChanges > row.more -> "${row.moreChanges} changes"
+            row.moreChanges > row.more -> plural(row.moreChanges, "change")
             else -> ""
         }
     }
@@ -437,8 +438,8 @@ private fun treeDetail(entry: FileDiffEntry, hidden: Int): String = buildList {
     if (hidden > 0) {
         add(
             when (entry.change) {
-                FileChange.MODIFIED -> "$hidden ${if (hidden == 1) "change" else "changes"} below"
-                else -> "$hidden ${if (hidden == 1) "entry" else "entries"}"
+                FileChange.MODIFIED -> "${plural(hidden, "change")} below"
+                else -> plural(hidden, "entry", "entries")
             },
         )
     }

@@ -4,6 +4,7 @@ import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
 import com.github.ajalt.mordant.terminal.Terminal
 import de.cmdjulian.kirc.cli.service.LayerProgress
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.image.ProgressEvent
 import java.io.File
 import java.io.IOException
@@ -113,7 +114,7 @@ internal class ProgressRenderer {
         private const val MOUNTED = "$FINISHED Mounted"
 
         internal fun formatSummary(manifests: Int, blobs: Int, transferredBytes: Long, action: String): String =
-            "  $manifests manifests, $blobs blobs, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
+            "  ${plural(manifests, "manifest")}, ${plural(blobs, "blob")}, ${formatBytes(transferredBytes)} ($transferredBytes bytes) $action"
 
         private val BYTE_UNITS = listOf("KiB", "MiB", "GiB")
         private const val ROUNDED_UNIT_OVERFLOW = "1024.0"

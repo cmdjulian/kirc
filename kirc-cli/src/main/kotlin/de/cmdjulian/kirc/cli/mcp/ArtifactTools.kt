@@ -183,7 +183,7 @@ private fun artifactCacheTool() = KircTool(
 ) { args, progress ->
     val output = readCache(ArtifactCacheRequest(args.requiredString("reference"), args.string("platform"), args.access()), progress)
     ToolOutcome(
-        "${output.reference}: BuildKit ${output.kind} cache, ${output.records} records, ${output.layers.size} layers, ${output.size} bytes",
+        "${output.reference}: BuildKit ${output.kind} cache, ${plural(output.records, "record")}, ${plural(output.layers.size, "layer")}, ${output.size} bytes",
         encode(ArtifactCacheOutput.serializer(), output),
     )
 }

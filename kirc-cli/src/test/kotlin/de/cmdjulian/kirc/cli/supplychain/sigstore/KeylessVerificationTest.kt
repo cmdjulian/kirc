@@ -120,7 +120,7 @@ class KeylessVerificationTest {
             "signed by $CHAINGUARD_IDENTITY (issuer $GITHUB_ISSUER), not the expected identity and issuer"
         report.entries.first().identity shouldBe CHAINGUARD_IDENTITY
         report.verifiedStatements() shouldBe emptyList()
-        report.summary shouldStartWith "signed-unverified: 1 signatures, none verified: signed by"
+        report.summary shouldStartWith "signed-unverified: 1 signature, none verified: signed by"
     }
 
     @Test
@@ -171,7 +171,7 @@ class KeylessVerificationTest {
 
         report.status shouldBe VerificationStatus.SIGNED_UNVERIFIED
         report.reason shouldBe "invalid signed entry timestamp of transparency log entry 4429293047"
-        report.summary shouldStartWith "signed-unverified: 1 signatures, none verified: invalid signed entry timestamp"
+        report.summary shouldStartWith "signed-unverified: 1 signature, none verified: invalid signed entry timestamp"
         report.signatures.single().identity shouldBe CHAINGUARD_IDENTITY
     }
 

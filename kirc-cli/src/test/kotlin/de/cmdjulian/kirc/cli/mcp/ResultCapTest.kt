@@ -35,7 +35,10 @@ class ResultCapTest {
             put("image", "app:1")
             put("hint", "use a glob")
             putJsonArray("files") { repeat(5000) { add("/usr/lib/file-number-$it.so 1234 root") } }
-            putJsonArray("small") { add("x"); add("y") }
+            putJsonArray("small") {
+                add("x")
+                add("y")
+            }
         }
         val capped = capResult(ToolOutcome("5000 paths", structured), maxBytes = 16 * 1024)
 

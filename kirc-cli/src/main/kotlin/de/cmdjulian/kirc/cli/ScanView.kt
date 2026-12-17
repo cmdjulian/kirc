@@ -41,7 +41,7 @@ internal fun renderScan(result: ScanResult.Full, view: ReportView = ReportView()
         view.section("Not scanned (${report.unscannedPackages})")
         for (group in report.unscanned) {
             val examples = if (group.examples.isEmpty()) "" else gray(" (${group.examples.joinToString(", ") { clean(it) }})")
-            view.line("${yellow("•")} ${group.count} package${if (group.count == 1) "" else "s"}: ${clean(group.reason)}$examples")
+            view.line("${yellow("•")} ${plural(group.count, "package")}: ${clean(group.reason)}$examples")
         }
     }
     notes(report.notes, view)
@@ -55,7 +55,7 @@ internal fun renderCve(result: ScanResult.Cve, view: ReportView = ReportView()):
     view.section(clean(report.id))
     val verdict = when {
         affected.isNotEmpty() -> "${bold(red("✘ Affected"))}  ${gray(
-            "${affected.size} package${if (affected.size == 1) "" else "s"} affected",
+            "${plural(affected.size, "package")} affected",
         )}"
 
         report.notPresent -> "${bold(green("✔ Not affected"))}  ${gray("no affected package is in the image")}"
@@ -248,7 +248,7 @@ private fun link(text: String, url: String): String = TextStyles.hyperlink(url)(
 
 private fun scannedText(report: ScanReport): String {
     val unscanned = if (report.unscannedPackages > 0) " ${gray("·")} ${yellow("${report.unscannedPackages} not scannable")}" else ""
-    return "${report.scannedPackages} packages$unscanned"
+    return "${plural(report.scannedPackages, "package")}$unscanned"
 }
 
 /** `23 vulnerabilities  9 critical · 14 high`, each count in its severity's color; a green check when none. */

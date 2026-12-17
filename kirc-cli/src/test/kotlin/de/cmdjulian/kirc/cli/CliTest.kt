@@ -289,7 +289,7 @@ class CliTest {
         ProgressRenderer.formatBytes(1_073_741_823) shouldBe "1.0 GiB"
         ProgressRenderer.formatBytes(1_048_576) shouldBe "1.0 MiB"
         ProgressRenderer.formatSummary(1, 1, 1_048_575L, "pulled") shouldBe
-            "  1 manifests, 1 blobs, 1.0 MiB (1048575 bytes) pulled"
+            "  1 manifest, 1 blob, 1.0 MiB (1048575 bytes) pulled"
     }
 
     @Test
@@ -297,7 +297,7 @@ class CliTest {
         ProgressRenderer.formatSummary(5, 39, 0L, "pulled") shouldBe
             "  5 manifests, 39 blobs, 0 B (0 bytes) pulled"
         ProgressRenderer.formatSummary(1, 3, 1_572_864L, "copied") shouldBe
-            "  1 manifests, 3 blobs, 1.5 MiB (1572864 bytes) copied"
+            "  1 manifest, 3 blobs, 1.5 MiB (1572864 bytes) copied"
     }
 
     @Test

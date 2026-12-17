@@ -207,15 +207,17 @@ internal class SupplyChainTools(
             putJsonArray("files") { lines.forEach { add(it) } }
             if (output.omitted.isNotEmpty()) {
                 putJsonArray("omitted") {
-                    output.omitted.forEach { add("${it.directory}: ${it.count} more entries, ${it.size} bytes") }
+                    output.omitted.forEach { add("${it.directory}: ${plural(it.count, "more entry", "more entries")}, ${it.size} bytes") }
                 }
             }
         }
         val listed = if (lines.size < output.total) "${lines.size} of ${output.total}" else "${output.total}"
-        val what = output.directory?.let { "$listed paths below $it" } ?: "$listed paths match ${output.glob}"
+        val what =
+            output.directory?.let { "$listed ${if (listed == "1") "path" else "paths"} below $it" }
+                ?: "$listed ${if (listed == "1") "path matches" else "paths match"} ${output.glob}"
         val more = when {
             cut > 0 -> ", $cut more left out (narrow path or depth)"
-            output.omitted.size == 1 -> ", ${output.omitted.single().directory} lists only its first $limit entries (see omitted)"
+            output.omitted.size == 1 -> ", ${output.omitted.single().directory} lists only its first ${plural(limit, "entry", "entries")} (see omitted)"
             output.omitted.isNotEmpty() -> ", ${output.omitted.size} directories list only their first $limit entries (see omitted)"
             output.truncated -> ", more not shown (raise limit)"
             else -> ""

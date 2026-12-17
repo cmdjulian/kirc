@@ -6,6 +6,7 @@ import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.CachedBlob
+import de.cmdjulian.kirc.cli.service.plural
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -107,7 +108,7 @@ internal fun usage(bytes: Long, limit: Long, colored: Boolean = true): String {
 /** The limit as `10.0 GiB`, or what `0` means. */
 internal fun limitText(limit: Long): String = if (limit == 0L) "0 (no blobs are added)" else ProgressRenderer.formatBytes(limit)
 
-private fun blobCount(count: Int): String = if (count == 1) "1 blob" else "$count blobs"
+private fun blobCount(count: Int): String = plural(count, "blob")
 
 private val TIMESTAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT)
 

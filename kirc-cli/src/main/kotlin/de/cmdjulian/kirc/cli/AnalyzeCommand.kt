@@ -25,6 +25,7 @@ import de.cmdjulian.kirc.cli.service.imagePackages
 import de.cmdjulian.kirc.cli.service.line
 import de.cmdjulian.kirc.cli.service.listImageFiles
 import de.cmdjulian.kirc.cli.service.owner
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.readImageFile
 import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageList
@@ -188,8 +189,10 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
                 if (output.entries.isEmpty()) System.err.println("no paths match ${sanitizeForTerminal(output.glob)}")
                 if (output.omitted.isNotEmpty()) {
                     val more = output.omitted.sumOf { it.count }
-                    val directories = if (output.omitted.size == 1) "1 directory" else "${output.omitted.size} directories"
-                    System.err.println("$more more entries in $directories not listed (raise --limit, 0 lists all)")
+                    val directories = plural(output.omitted.size, "directory", "directories")
+                    System.err.println(
+                        "${plural(more, "more entry", "more entries")} in $directories not listed (raise --limit, 0 lists all)",
+                    )
                 } else if (output.truncated) {
                     System.err.println("more paths match; showing the first ${output.entries.size} of ${output.total} (raise --limit)")
                 }

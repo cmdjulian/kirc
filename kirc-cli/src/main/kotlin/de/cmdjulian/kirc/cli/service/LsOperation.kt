@@ -151,7 +151,7 @@ private class Lister(
         val output = CatalogOutput(registry.value, repos)
         if (!request.details) return LsResult.Catalog(output, null)
         val selected = if (request.all) repos else repos.take(request.limit)
-        val rows = rows("Reading ${countOf(selected.size, "repository", "repositories")}", selected) { idx, repoName ->
+        val rows = rows("Reading ${plural(selected.size, "repository", "repositories")}", selected) { idx, repoName ->
             catalogRow(registry, idx, repoName)
         }
         return LsResult.Catalog(output, rows)
@@ -167,7 +167,7 @@ private class Lister(
         val output = ListTagsOutput(repo.toString(), tags)
         if (!request.details) return LsResult.Tags(output, null, hidden, search)
         val selected = if (request.all) tags else tags.take(request.limit)
-        val rows = rows("Reading ${countOf(selected.size, "tag", "tags")}", selected) { _, tagName -> tagRow(repo, tagName) }
+        val rows = rows("Reading ${plural(selected.size, "tag", "tags")}", selected) { _, tagName -> tagRow(repo, tagName) }
         return LsResult.Tags(output, rows, hidden, search)
     }
 
@@ -239,8 +239,6 @@ private fun createdAnnotation(index: ImageIndex?, manifest: ImageManifest): Stri
 /** The OCI annotation for when an image or artifact (a Helm chart, ...) was created; used when its config has no `created`. */
 private const val CREATED_ANNOTATION = "org.opencontainers.image.created"
 
-private fun countOf(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"
-
 /**
  * The [tags] of [repo] that point to [digest], and how far the search got. The tags are checked in order (newest first
  * as `ls` sorts them), [parallelism] at a time, at most [maxChecks] of them (0: all); a tag that disappeared meanwhile is
@@ -259,7 +257,7 @@ internal suspend fun tagsPointingTo(
     val candidates = if (maxChecks == 0) tags else tags.take(maxChecks)
     if (candidates.isNotEmpty()) {
         progress.step(
-            "Checking ${countOf(candidates.size, "tag", "tags")} for ${digest.toString().take(SHORT_DIGEST)}",
+            "Checking ${plural(candidates.size, "tag", "tags")} for ${digest.toString().take(SHORT_DIGEST)}",
         )
     }
     val matches = ArrayList<String>()

@@ -186,7 +186,7 @@ internal class KircTools(
             is InspectResult.RawConfig -> rawOutcome("config", result.json)
 
             is InspectResult.Referrers -> ToolOutcome(
-                "${result.output.referrers.size} referrers of ${result.output.subject}",
+                "${plural(result.output.referrers.size, "referrer")} of ${result.output.subject}",
                 encode(ReferrersOutput.serializer(), result.output),
             )
 
@@ -384,7 +384,10 @@ internal class KircTools(
         )
         val receipt = if (request.dryRun) copy.plan(copy.prepare(request)) else copy.copy(request, progress)
         ToolOutcome(
-            "${receipt.action} ${receipt.source} -> ${receipt.destination}: ${receipt.manifests} manifests, ${receipt.blobs} blobs, " +
+            "${receipt.action} ${receipt.source} -> ${receipt.destination}: ${plural(receipt.manifests, "manifest")}, ${plural(
+                receipt.blobs,
+                "blob",
+            )}, " +
                 "${receipt.transferredBytes} bytes",
             encode(CopyOutput.serializer(), receipt),
         )
@@ -436,7 +439,10 @@ internal class KircTools(
         )
         val receipt = syncRepository(request, progress)
         val verb = if (receipt.dryRun) "would sync" else "synced"
-        ToolOutcome("$verb ${receipt.tags.size} tags ${receipt.source} -> ${receipt.destination}", encode(SyncOutput.serializer(), receipt))
+        ToolOutcome(
+            "$verb ${plural(receipt.tags.size, "tag")} ${receipt.source} -> ${receipt.destination}",
+            encode(SyncOutput.serializer(), receipt),
+        )
     }
 
     private fun tagTool() = KircTool(
@@ -587,7 +593,7 @@ internal class KircTools(
         val summary = if (receipt.dryRun) {
             "would create index ${receipt.destination} from ${receipt.sources.joinToString()}"
         } else {
-            "${receipt.destination}@${receipt.digest} (${receipt.manifestsCount} entries)"
+            "${receipt.destination}@${receipt.digest} (${plural(receipt.manifestsCount, "entry", "entries")})"
         }
         ToolOutcome(summary, encode(IndexCreateOutput.serializer(), receipt))
     }

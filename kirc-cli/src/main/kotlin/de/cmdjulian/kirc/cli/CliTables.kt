@@ -16,6 +16,7 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import de.cmdjulian.kirc.cli.service.plural
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
@@ -157,7 +158,7 @@ internal object CliTables {
             }
             body {
                 val kindText = if (data.isIndex) {
-                    "Multi-platform Index (${data.platforms.size} entries)"
+                    "Multi-platform Index (${plural(data.platforms.size, "entry", "entries")})"
                 } else {
                     "Single Image Manifest"
                 }
@@ -179,7 +180,7 @@ internal object CliTables {
                 }
                 val uncompressed = data.uncompressedSizeBytes?.let { " · ~${ProgressRenderer.formatBytes(it)} uncompressed" }.orEmpty()
                 val compressed = ProgressRenderer.formatBytes(data.totalSizeBytes)
-                row(gray("Size"), "${green(compressed)} (${data.totalSizeBytes} bytes, ${data.layers.size} layers)$uncompressed")
+                row(gray("Size"), "${green(compressed)} (${data.totalSizeBytes} bytes, ${plural(data.layers.size, "layer")})$uncompressed")
                 if (data.repoTags.isNotEmpty()) {
                     val shown = data.repoTags.take(15).joinToString(", ")
                     val more = listOfNotNull(
@@ -247,7 +248,9 @@ internal object CliTables {
         fun emit(line: String) = println(sanitizeForTerminal(line, keepTabs = true))
         emit("Repository: ${data.repository}")
         emit("Reference: ${data.reference}")
-        emit("Kind: ${if (data.isIndex) "Multi-platform Index (${data.platforms.size} entries)" else "Single Image Manifest"}")
+        emit(
+            "Kind: ${if (data.isIndex) "Multi-platform Index (${plural(data.platforms.size, "entry", "entries")})" else "Single Image Manifest"}",
+        )
         emit("Digest: ${data.digest}")
         emit("Platform: ${platformText(data.os, data.architecture, data.variant)} (${data.platformSelection})")
         data.ociMeta("org.opencontainers.image.title")?.let { emit("Title: $it") }
@@ -332,7 +335,7 @@ internal object CliTables {
         val caption = if (rows.size <
             totalRepos
         ) {
-            "Showing ${rows.size} of $totalRepos repositories (use --all or --limit to show more)"
+            "Showing ${rows.size} of ${plural(totalRepos, "repository", "repositories")} (use --all or --limit to show more)"
         } else {
             null
         }
@@ -363,7 +366,13 @@ internal object CliTables {
                 displayTimestamp(r.created),
             )
         }
-        val caption = if (rows.size < totalTags) "Showing ${rows.size} of $totalTags tags (use --all or --limit to show more)" else null
+        val caption = if (rows.size <
+            totalTags
+        ) {
+            "Showing ${rows.size} of ${plural(totalTags, "tag")} (use --all or --limit to show more)"
+        } else {
+            null
+        }
         printIndented(fittedTable(columns, cells, caption))
         if (wide) {
             for (r in rows) {
@@ -398,7 +407,9 @@ internal object CliTables {
         val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
         val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
         if (data.isIndex && data.platforms.isNotEmpty()) {
-            terminal.println("  ${cyan(data.reference)} ${gray("(index ${data.digest} · ${data.platforms.size} entries)")}")
+            terminal.println(
+                "  ${cyan(data.reference)} ${gray("(index ${data.digest} · ${plural(data.platforms.size, "entry", "entries")})")}",
+            )
             val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
             data.platforms.forEachIndexed { idx, p ->
                 val isLast = idx == data.platforms.lastIndex
@@ -456,7 +467,7 @@ internal object CliTables {
         if (data.layers.isEmpty() && data.history.isEmpty()) return
         val sumLayersBytes = data.layers.sumOf { it.sizeBytes }
         val title = if (data.history.isNotEmpty()) {
-            "Layers & Build History (${data.layers.size} layers · ${data.history.size} steps · ${ProgressRenderer.formatBytes(
+            "Layers & Build History (${plural(data.layers.size, "layer")} · ${plural(data.history.size, "step")} · ${ProgressRenderer.formatBytes(
                 sumLayersBytes,
             )})"
         } else {

@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.supplychain.osv
 
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
 import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
 import de.cmdjulian.kirc.cli.supplychain.sbom.normalizePythonName
@@ -364,9 +365,9 @@ internal fun cveVerdict(
     val listed = if (names.isEmpty()) {
         "$database names no affected package"
     } else {
-        "none of the ${names.size} packages $database lists as affected is in it: " + names.take(10).joinToString() +
+        "none of the ${plural(names.size, "package")} $database lists as affected is in it: " + names.take(10).joinToString() +
             if (names.size > 10) ", ..." else ""
     }
-    val checked = searched?.let { "; none of the $it packages checked has it" }.orEmpty()
+    val checked = searched?.let { "; none of the ${plural(it, "package")} checked has it" }.orEmpty()
     return "$id: not present in the image ($listed$checked)"
 }

@@ -162,7 +162,7 @@ internal fun selectLayer(layers: List<LayerSource>, raw: String): Int {
             else -> throw InvalidRequestException("layers count from 1 (the base layer); use $range")
         }
         if (index !in layers.indices) {
-            throw InvalidRequestException("layer $number does not exist: the image has ${layers.size} layers ($range)")
+            throw InvalidRequestException("layer $number does not exist: the image has ${plural(layers.size, "layer")} ($range)")
         }
         return index
     }

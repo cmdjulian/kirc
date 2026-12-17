@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
+import de.cmdjulian.kirc.cli.service.plural
 
 /**
  * Whether a write command (`copy`, `sync`, `delete`) prints its one-line receipt on stdout: not with `--quiet`, and
@@ -27,7 +28,7 @@ internal fun copyReceiptLine(receipt: CopyOutput): String {
 internal fun syncReceiptLine(receipt: SyncOutput): String {
     val tags = receipt.tags
     val transfer = transferText(tags.sumOf { it.manifests }, tags.sumOf { it.blobs }, tags.sumOf { it.transferredBytes })
-    return "Synced ${counted(tags.size, "tag", "tags")} from ${receipt.source} to ${receipt.destination} ($transfer)"
+    return "Synced ${plural(tags.size, "tag", "tags")} from ${receipt.source} to ${receipt.destination} ($transfer)"
 }
 
 /**
@@ -43,6 +44,4 @@ internal fun CoreSuspendingCliktCommand.printsDeleteReceipt(quiet: Boolean = fal
 internal fun deleteReceiptLine(receipt: DeleteOutput): String = deleteSummary(receipt).replaceFirstChar { it.uppercase() }
 
 private fun transferText(manifests: Int, blobs: Int, bytes: Long): String =
-    "${counted(manifests, "manifest", "manifests")}, ${counted(blobs, "blob", "blobs")}, ${ProgressRenderer.formatBytes(bytes)} transferred"
-
-private fun counted(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"
+    "${plural(manifests, "manifest", "manifests")}, ${plural(blobs, "blob", "blobs")}, ${ProgressRenderer.formatBytes(bytes)} transferred"

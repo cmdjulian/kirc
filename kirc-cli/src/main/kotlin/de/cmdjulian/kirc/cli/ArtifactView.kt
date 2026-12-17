@@ -10,6 +10,7 @@ import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
 import de.cmdjulian.kirc.cli.service.configText
+import de.cmdjulian.kirc.cli.service.plural
 
 /** Where an attached artifact lives, as `artifact list` shows it. */
 private val ORIGINS = mapOf(
@@ -70,7 +71,7 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
             "Digest" to gray(output.digest),
             "Kind" to "${kindStyle(output.kind)(output.kindLabel)} ${gray("· " + clean(output.artifactType ?: output.configMediaType))}",
             "Size" to
-                "${ProgressRenderer.formatBytes(output.size)} in ${output.files.size} ${if (output.files.size == 1) "file" else "files"}",
+                "${ProgressRenderer.formatBytes(output.size)} in ${plural(output.files.size, "file")}",
             "Subject" to output.subject.orEmpty(),
         ),
     )

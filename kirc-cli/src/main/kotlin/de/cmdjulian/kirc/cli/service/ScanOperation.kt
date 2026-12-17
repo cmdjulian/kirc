@@ -224,7 +224,7 @@ private fun checkCve(
     os: OsRelease?,
     progress: OperationProgress,
 ): CveCheckReport {
-    progress.step("Checking $cve against ${packages.size} packages")
+    progress.step("Checking $cve against ${plural(packages.size, "package")}")
     val osvReport = osv?.let { client ->
         try {
             client.checkCve(cve, packages, os)
@@ -308,10 +308,6 @@ internal fun failVerdict(report: ScanReport, failOn: Severity): String? {
     val ofUnknown = if (unknown > 0) " ($unknown of unknown severity)" else ""
     return "${plural(count, "vulnerability", "vulnerabilities")} at or above ${failOn.label}$ofUnknown"
 }
-
-/** `1 package`, `2 packages`: [count] with the singular or plural noun. */
-internal fun plural(count: Int, singular: String, plural: String = singular + "s"): String =
-    "$count ${if (count == 1) singular else plural}"
 
 /** The one-line summary of a full scan: the counts per severity, and the findings of unknown severity a filter hid. */
 internal fun ScanReport.summaryLine(image: String): String {
