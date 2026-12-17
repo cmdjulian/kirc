@@ -78,7 +78,7 @@ internal fun kircMcpServer(readOnly: Boolean, tools: KircTools = KircTools(), lo
 }
 
 /**
- * Runs [tool] for [request]. Progress goes to [connection] as notifications if the client sent a progress token. A
+ * Runs [tool] for [request], its result cut to [MAX_MCP_RESULT_BYTES] by [capResult]. Progress goes to [connection] as notifications if the client sent a progress token. A
  * failure becomes an `isError` result with the structured error of the CLI's `--json` mode (`error`, `message`,
  * `hint`, `exitCode`), so the model sees what went wrong; a cancellation (`notifications/cancelled`) propagates and
  * the SDK sends no result.
@@ -89,12 +89,14 @@ internal suspend fun callTool(tool: KircTool, request: CallToolRequest, connecti
     val token = request.params.meta?.progressToken
     return try {
         checkKnownArguments(tool, raw)
-        val outcome = if (token != null) {
-            val progress = McpProgress(token)
-            progress.sending({ connection.notification(it) }) { tool.run(args, progress) }
-        } else {
-            tool.run(args, OperationProgress.None)
-        }
+        val outcome = capResult(
+            if (token != null) {
+                val progress = McpProgress(token)
+                progress.sending({ connection.notification(it) }) { tool.run(args, progress) }
+            } else {
+                tool.run(args, OperationProgress.None)
+            },
+        )
         val text = outcome.summary + "\n" + McpOutputJson.encodeToString(JsonObject.serializer(), outcome.structured)
         CallToolResult(content = listOf(TextContent(text)), structuredContent = outcome.structured)
     } catch (e: CancellationException) {

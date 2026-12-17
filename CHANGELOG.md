@@ -279,6 +279,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `Copied SRC -> DEST (1 manifest, 3 blobs, 3.2 MiB transferred)`, `Synced 2 tags from SRC to DEST (...)`; an archive
   written to stdout gets none. `kirc delete` always prints one line, `Deleted REF (sha256:…)` plus the tags a digest
   delete took along. `-q` suppresses them and the receipts of `tag` and `mutate`
+- Every MCP tool result is at most 64 KiB of JSON: a larger one keeps the first entries of its largest lists and the
+  beginning of long texts, names the cuts in `resultTruncated` (`files: 120 of 4000 entries kept`) and adds a `hint`
 - `-q` / `--quiet` is accepted after every command (`kirc inspect -q`, `kirc artifact pull -q`, ...), like the global
   `kirc -q <cmd>`
 - `kirc analyze files --limit` (and MCP `analyze_files`) limits each directory of a tree instead of the whole listing:
