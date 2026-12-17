@@ -2,8 +2,10 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
+import com.github.ajalt.clikt.parameters.options.convert
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
@@ -14,6 +16,9 @@ import de.cmdjulian.kirc.cli.service.MutateOperation
 import de.cmdjulian.kirc.cli.service.MutateRequest
 import de.cmdjulian.kirc.cli.service.STRIP_ALL
 import de.cmdjulian.kirc.cli.service.prepareAppendedLayer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import java.nio.file.Path
 
 /** [layerPreparer] prepares an `--append` layer file, see [prepareAppendedLayer]; tests replace it. */
@@ -28,8 +33,14 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
     private val labels: List<String> by option("-l", "--label", help = "Set label KEY=VALUE (repeatable)").multiple()
     private val envs: List<String> by option("-e", "--env", help = "Set env VAR=VALUE (repeatable)").multiple()
     private val annotations: List<String> by option("--annotation", help = "Set manifest annotation KEY=VALUE (repeatable)").multiple()
-    private val entrypoint: String? by option("--entrypoint", help = "Set container entrypoint (comma-separated)")
-    private val cmd: String? by option("--cmd", help = "Set container cmd (comma-separated)")
+    private val entrypoint: List<String>? by option(
+        "--entrypoint",
+        help = "Set the container entrypoint: a JSON array ('[\"/bin/sh\",\"-c\"]') or comma-separated words",
+    ).convert { parseCommandLine(it, "--entrypoint") }
+    private val cmd: List<String>? by option(
+        "--cmd",
+        help = "Set the container cmd: a JSON array ('[\"echo\",\"a,b\"]', for arguments with commas) or comma-separated words",
+    ).convert { parseCommandLine(it, "--cmd") }
     private val appendLayers: List<Path> by option("--append", help = "Append a tar/tar.gz layer file (repeatable)").path(
         mustExist = true,
         canBeDir = false,
@@ -68,8 +79,8 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             labels = labels,
             env = envs,
             annotations = annotations,
-            entrypoint = entrypoint?.split(','),
-            cmd = cmd?.split(','),
+            entrypoint = entrypoint,
+            cmd = cmd,
             appendLayers = appendLayers,
             stripInlineCache = stripInlineCache,
             removeLabels = removeLabels,
@@ -87,4 +98,16 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
         val result = progressView(silent = isJson).track { usageErrors { MutateOperation(layerPreparer).mutate(request, it) } }
         if (isJson) println(CliJson.encodeToString(MutateOutput.serializer(), result.output)) else println(result.summary)
     }
+}
+
+/**
+ * The words of an `--entrypoint` or `--cmd` [value]: a JSON array of strings (`["echo","a,b"]`, the exec form a
+ * Dockerfile uses, so a word may hold a comma), else the comma-separated words.
+ */
+internal fun parseCommandLine(value: String, option: String): List<String> {
+    if (!value.trimStart().startsWith("[")) return value.split(',')
+    val array = runCatching { Json.parseToJsonElement(value) as? JsonArray }.getOrNull()
+    val words = array?.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
+    if (words == null || words.any { it == null }) throw UsageError("$option: expected a JSON array of strings, got $value")
+    return words.filterNotNull()
 }

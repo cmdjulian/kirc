@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.model.ManifestResponse
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import kotlinx.serialization.json.Json
@@ -84,21 +85,42 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             if (!Files.exists(file) || Files.isDirectory(file)) throw InvalidRequestException("file not found or a directory: $file")
         }
 
-        if (request.dryRun) return dryRun(src, dest, selected)
+        if (!request.changesImage() && !request.changesIndex()) {
+            throw InvalidRequestException(
+                "nothing to change: give a label, env var, annotation, entrypoint, cmd, layer or removal" +
+                    (if (dest != src) "; to add a tag use kirc tag (MCP: tag), to copy use kirc copy" else ""),
+            )
+        }
 
         val registries = setOf(src.registry, dest.registry)
         val credentials = SourceDestinationAuth(request.auth, request.srcAuth, request.destAuth)
         val sourceCredentials = credentials.source(listOf(src.registry), dest.registry)
         return registryClient(sourceCredentials, request.insecure, registries, cache = request.cache?.readOnly()).use { srcClient ->
+            if (request.dryRun) return@use dryRun(srcClient, src, dest, selected, progress)
             registryClient(credentials.destination(dest.registry), request.insecure, registries).use { client ->
                 Mutation(request, srcClient, client, src, dest, progress).run(selected, parsedLabels, parsedAnnotations)
             }
         }
     }
 
-    private fun dryRun(src: ImageReference, dest: ImageReference, selected: Platform?): MutateResult {
-        val output = MutateOutput(source = src.toString(), destination = dest.toString(), platform = selected?.toString(), dryRun = true)
-        return MutateResult(output, "DRY-RUN: would mutate $src -> $dest")
+    /** A dry run: resolves the source like the real run (a missing image or platform fails the same way), pushes nothing. */
+    private suspend fun dryRun(
+        client: SuspendingRegistryClient,
+        src: ImageReference,
+        dest: ImageReference,
+        selected: Platform?,
+        progress: OperationProgress,
+    ): MutateResult {
+        progress.step("Resolving $src")
+        val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
+        val output = MutateOutput(
+            source = src.toString(),
+            destination = dest.toString(),
+            platform = resolved.platform.toString().takeIf { resolved.index != null },
+            dryRun = true,
+            sourceDigest = resolved.digest.toString(),
+        )
+        return MutateResult(output, "DRY-RUN: would mutate $src (${resolved.digest}) -> $dest")
     }
 
     private inner class Mutation(
@@ -139,6 +161,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             }
 
             val removedEnv = request.removeEnv.toSet()
+            val appendedHistory = request.appendLayers.map { HistoryEntry("kirc mutate --append ${it.fileName}", emptyLayer = false) }
             val edit = ConfigEdit(
                 labels = (oldContainer.labels + parsedLabels - request.removeLabels.toSet())
                     .takeIf { parsedLabels.isNotEmpty() || request.removeLabels.isNotEmpty() },
@@ -148,15 +171,42 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
                 cmd = request.cmd,
                 diffIds = diffIds.takeIf { request.appendLayers.isNotEmpty() },
                 stripInlineCache = request.stripInlineCache,
+                history = listOfNotNull(configHistory(request)) + appendedHistory,
             )
+            val newConfig = edit.apply(resolved.config.text())
+            val newAnnotations = manifest.annotations + parsedAnnotations - request.removeAnnotations.toSet()
+            if (request.appendLayers.isEmpty() && newAnnotations == manifest.annotations && edit.changesNothing(resolved.config.text())) {
+                return unchanged(resolved)
+            }
             progress.step("Pushing the mutated image to $dest")
-            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(edit.apply(resolved.config.text())))
+            val pushedConfig = client.pushBlob(dest.repositoryRef, BlobSource.of(newConfig))
             val newManifest = manifest.copy(
                 config = manifest.config.copy(digest = pushedConfig.digest, size = pushedConfig.size),
                 layers = layers,
-                annotations = manifest.annotations + parsedAnnotations - request.removeAnnotations.toSet(),
+                annotations = newAnnotations,
             )
             return pushMutatedManifest(resolved, newManifest)
+        }
+
+        /**
+         * The changes left the image as it was (a label set to the value it has, an env var removed that it lacks):
+         * nothing is pushed for the image itself, so its digest stays; another destination gets the source manifest.
+         */
+        private suspend fun unchanged(resolved: ResolvedImage): MutateResult {
+            val top = resolved.index ?: resolved.manifest
+            val target = if (dest == src) src else pushTarget(dest, top.bytes())
+            if (dest != src) {
+                progress.step("Pointing $dest to the unchanged image")
+                client.putManifest(target, top)
+            }
+            val output = MutateOutput(
+                source = src.toString(),
+                destination = target.toString(),
+                digest = top.digest.toString(),
+                sourceDigest = top.digest.toString(),
+                unchanged = true,
+            )
+            return MutateResult(output, "${printable(target, top.digest)} (unchanged: the image already had these settings)")
         }
 
         private fun indexRequired() = InvalidRequestException(
@@ -182,14 +232,31 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
             val root = srcClient.manifest(src)
             val index = root.parsed as? ImageIndex ?: throw indexRequired()
             copyToDestination(root.digest)
-            progress.step("Pushing the edited index to $dest")
             val newIndex = editIndex(index)
+            if (newIndex.manifests == index.manifests) return unchangedIndex(root)
+            progress.step("Pushing the edited index to $dest")
             val bytes = newIndex.encode()
             val target = pushTarget(dest, bytes)
             val pushed = client.putManifest(target, bytes, newIndex.mediaType ?: root.mediaType)
             val output =
                 indexSummary.into(MutateOutput(source = src.toString(), destination = target.toString(), digest = pushed.digest.toString()))
             return MutateResult(output, printable(target, pushed.digest) + indexSummary.text())
+        }
+
+        /** Nothing to strip or remove: the index stays as it is, another destination gets it unchanged. */
+        private suspend fun unchangedIndex(root: ManifestResponse): MutateResult {
+            val target = if (dest == src) src else pushTarget(dest, root.bytes())
+            if (dest != src) client.putManifest(target, root)
+            val output = indexSummary.into(
+                MutateOutput(
+                    src.toString(),
+                    target.toString(),
+                    root.digest.toString(),
+                    sourceDigest = root.digest.toString(),
+                    unchanged = true,
+                ),
+            )
+            return MutateResult(output, "${printable(target, root.digest)} (unchanged: nothing to strip or remove)")
         }
 
         /** [index] without the removed platforms and the stripped attestations, see [MutateRequest]. */
@@ -299,6 +366,23 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
     }
 }
 
+/** A `history` entry `mutate` adds to the config: [createdBy] names the change, [emptyLayer] is false for an appended layer. */
+internal class HistoryEntry(val createdBy: String, val emptyLayer: Boolean)
+
+/** The history entry of the config changes of [request] (labels, env, entrypoint, cmd, inline cache), `null` without any. */
+private fun configHistory(request: MutateRequest): HistoryEntry? {
+    val changes = buildList {
+        request.labels.forEach { add("--label ${it.substringBefore('=')}") }
+        request.removeLabels.forEach { add("--remove-label $it") }
+        request.env.forEach { add("--env ${it.substringBefore('=')}") }
+        request.removeEnv.forEach { add("--remove-env $it") }
+        request.entrypoint?.let { add("--entrypoint") }
+        request.cmd?.let { add("--cmd") }
+        if (request.stripInlineCache) add("--strip-inline-cache")
+    }
+    return if (changes.isEmpty()) null else HistoryEntry("kirc mutate ${changes.joinToString(" ")}", emptyLayer = true)
+}
+
 /** What `--strip-attestations` takes: every attestation. */
 internal const val STRIP_ALL = "all"
 
@@ -398,15 +482,25 @@ internal class ConfigEdit(
     private val cmd: List<String>? = null,
     private val diffIds: List<Digest>? = null,
     private val stripInlineCache: Boolean = false,
+    private val history: List<HistoryEntry> = emptyList(),
 ) {
+    /** Whether applying this to [config] leaves it as it was, ignoring the history entries this adds. */
+    fun changesNothing(config: String): Boolean = Json.parseToJsonElement(config) ==
+        Json.parseToJsonElement(ConfigEdit(labels, env, entrypoint, cmd, diffIds, stripInlineCache).apply(config).decodeToString())
+
     /** [config] (the JSON of an image config) with the changes applied, as bytes. */
     fun apply(config: String): ByteArray {
         val root = (Json.parseToJsonElement(config) as? JsonObject)?.toMutableMap()
             ?: throw OperationFailedException("the image config is not a JSON object")
         val containerKey = root.keyIgnoringCase("config")
         val container = (root[containerKey] as? JsonObject)?.toMutableMap() ?: LinkedHashMap()
-        labels?.let { container[container.keyIgnoringCase("Labels")] = JsonObject(it.mapValues { (_, v) -> JsonPrimitive(v) }) }
-        env?.let { container[container.keyIgnoringCase("Env")] = strings(it) }
+        // removing what is not there adds no empty field
+        labels?.takeIf { it.isNotEmpty() || container.keyIgnoringCase("Labels") in container }?.let {
+            container[container.keyIgnoringCase("Labels")] = JsonObject(it.mapValues { (_, v) -> JsonPrimitive(v) })
+        }
+        env?.takeIf { it.isNotEmpty() || container.keyIgnoringCase("Env") in container }?.let {
+            container[container.keyIgnoringCase("Env")] = strings(it)
+        }
         entrypoint?.let { container[container.keyIgnoringCase("Entrypoint")] = strings(it) }
         cmd?.let { container[container.keyIgnoringCase("Cmd")] = strings(it) }
         if (listOf(labels, env, entrypoint, cmd).any { it != null }) root[containerKey] = JsonObject(container)
@@ -418,7 +512,32 @@ internal class ConfigEdit(
             root[rootfsKey] = JsonObject(rootfs)
         }
         if (stripInlineCache) root.remove(INLINE_CACHE_KEY)
+        appendHistory(root)
         return JsonObject(root).toString().encodeToByteArray()
+    }
+
+    /**
+     * Adds the [history] entries to the config [root] when its history is aligned with its layers (one entry without
+     * `empty_layer` per layer): an image without history keeps none, so `inspect` and `dive` still pair steps and layers.
+     */
+    private fun appendHistory(root: MutableMap<String, JsonElement>) {
+        if (history.isEmpty()) return
+        val key = root.keyIgnoringCase("history")
+        val existing = root[key] as? JsonArray ?: return
+        val layerSteps =
+            existing.count { (it as? JsonObject)?.get("empty_layer")?.let { e -> (e as? JsonPrimitive)?.content == "true" } != true }
+        val oldLayers = (diffIds?.size ?: 0) - history.count { !it.emptyLayer }
+        if (diffIds != null && layerSteps != oldLayers) return
+        val added = history.map { entry ->
+            JsonObject(
+                buildMap {
+                    put("created_by", JsonPrimitive(entry.createdBy))
+                    put("comment", JsonPrimitive("kirc mutate"))
+                    if (entry.emptyLayer) put("empty_layer", JsonPrimitive(true))
+                },
+            )
+        }
+        root[key] = JsonArray(existing + added)
     }
 
     private fun strings(values: List<String>) = JsonArray(values.map(::JsonPrimitive))
