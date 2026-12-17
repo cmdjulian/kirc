@@ -117,6 +117,9 @@ internal data class TagRow(
 )
 
 internal object CliTables {
+    private const val SHORT_TREE_DIGEST = 12
+    private val ANSI_ESCAPE = Regex("\u001B\\[[0-9;]*m")
+
     private val terminal get() = stdoutTerminal
 
     /**
@@ -404,12 +407,20 @@ internal object CliTables {
 
     private fun renderManifestTree(data: InspectViewData) {
         printSectionTitle("Manifest Tree")
+        // full digests and media types where they fit; on a narrower terminal short digests and no media types, so no
+        // line runs past the edge (--raw and --json keep everything)
+        val full = manifestTreeLines(data, compact = false)
+        val width = reportWidth(terminal)
+        val lines = if (full.any { visibleLength(it) > width }) manifestTreeLines(data, compact = true) else full
+        lines.forEach { terminal.println(it) }
+    }
+
+    private fun manifestTreeLines(data: InspectViewData, compact: Boolean): List<String> = buildList {
+        fun digest(value: String): String = if (compact) value.removePrefix("sha256:").take(SHORT_TREE_DIGEST) else value
         val layersSize = ProgressRenderer.formatBytes(data.layers.sumOf { it.sizeBytes })
         val cfgSize = ProgressRenderer.formatBytes(data.configSizeBytes)
         if (data.isIndex && data.platforms.isNotEmpty()) {
-            terminal.println(
-                "  ${cyan(data.reference)} ${gray("(index ${data.digest} · ${plural(data.platforms.size, "entry", "entries")})")}",
-            )
+            add("  ${cyan(data.reference)} ${gray("(index ${digest(data.digest)} · ${plural(data.platforms.size, "entry", "entries")})")}")
             val selectedIdx = data.platforms.indexOfFirst { it.digest == data.selectedManifestDigest }
             data.platforms.forEachIndexed { idx, p ->
                 val isLast = idx == data.platforms.lastIndex
@@ -421,26 +432,27 @@ internal object CliTables {
                 val attestation = attestationLabel(p, data.platforms)
                 // an attestation's kinds are shown as tags in front, not again in the media type
                 val mediaType = if (attestation != null) "BuildKit attestation" else p.mediaType
-                val media = if (mediaType.isNotEmpty()) " · $mediaType" else ""
-                terminal.println(
+                val media = if (mediaType.isNotEmpty() && !compact) " · $mediaType" else ""
+                add(
                     "  ${gray(branch)} $marker${attestation ?: bold(p.platform)} " +
-                        "${gray("(manifest ${p.digest} · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
+                        "${gray("(manifest ${digest(p.digest)} · ${ProgressRenderer.formatBytes(p.sizeBytes)}$media)")}$badge",
                 )
                 if (isSelected) {
-                    terminal.println("  ${gray("$childPrefix├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
-                    terminal.println("  ${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+                    add("  ${gray("$childPrefix├──")} config ${gray("(${digest(data.configDigest)} · $cfgSize)")}")
+                    add("  ${gray("$childPrefix└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
                 }
             }
         } else {
-            terminal.println(
-                "  ${cyan(data.reference)} ${gray("(manifest ${data.digest} · ${data.os}/${data.architecture})")}  ${green(
-                    "[inspecting]",
-                )}",
+            add(
+                "  ${cyan(data.reference)} ${gray("(manifest ${digest(data.digest)} · ${data.os}/${data.architecture})")}  " +
+                    green("[inspecting]"),
             )
-            terminal.println("  ${gray("├──")} config ${gray("(${data.configDigest} · $cfgSize)")}")
-            terminal.println("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
+            add("  ${gray("├──")} config ${gray("(${digest(data.configDigest)} · $cfgSize)")}")
+            add("  ${gray("└──")} layers ${gray("(${data.layers.size} · $layersSize)")}")
         }
     }
+
+    private fun visibleLength(line: String): Int = line.replace(ANSI_ESCAPE, "").length
 
     /**
      * The tree label of a BuildKit attestation entry: the platform image it belongs to and its kinds as colored tags
@@ -768,7 +780,11 @@ internal fun fitColumnWidths(natural: List<Int>, whole: Set<Int>, secondary: Set
 
 private fun clean(text: String): String = sanitizeForTerminal(text)
 
-private fun Map<String, String>.cleaned(): Map<String, String> = entries.associate { (k, v) -> clean(k) to clean(v) }
+// a label value with line breaks (an image description) reads as one paragraph, not with escaped \x0a
+private fun Map<String, String>.cleaned(): Map<String, String> =
+    entries.associate { (k, v) -> clean(k) to sanitizeForTerminal(v.trim(), whitespaceAsSpace = true).replace(SPACE_RUN, " ") }
+
+private val SPACE_RUN = Regex(" {2,}")
 
 /** A copy of this view with every string escaped by [sanitizeForTerminal]; attestation JSON is escaped per line later. */
 private fun InspectViewData.sanitizedForTerminal(): InspectViewData = copy(

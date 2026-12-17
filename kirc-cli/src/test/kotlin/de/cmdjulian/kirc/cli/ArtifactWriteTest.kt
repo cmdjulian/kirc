@@ -195,6 +195,7 @@ class ArtifactWriteTest {
             val image = runKirc("artifact", "rm", "--insecure", "$host/app:1")
             image.status shouldBe 1
             image.stderr shouldContain "is an image, not an artifact"
+            image.stderr shouldContain "hint: kirc delete $host/app:1"
 
             // an image may name its config media type as its artifact type (cgr.dev does): still an image
             val (_, plainBytes) = registry.manifest("app", "1").shouldNotBeNull()

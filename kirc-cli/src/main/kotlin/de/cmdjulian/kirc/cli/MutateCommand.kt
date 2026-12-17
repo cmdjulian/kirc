@@ -24,7 +24,10 @@ import java.nio.file.Path
 /** [layerPreparer] prepares an `--append` layer file, see [prepareAppendedLayer]; tests replace it. */
 internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer = ::prepareAppendedLayer) :
     CoreSuspendingCliktCommand(name = "mutate") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val srcAuth by AuthOptions("src-")
     private val destAuth by AuthOptions("dest-")

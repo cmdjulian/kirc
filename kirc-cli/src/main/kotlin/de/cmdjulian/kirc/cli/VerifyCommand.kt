@@ -21,7 +21,10 @@ import java.nio.file.Path
 
 /** `kirc verify`: are an image's cosign / Sigstore signatures valid, and who signed it. */
 internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

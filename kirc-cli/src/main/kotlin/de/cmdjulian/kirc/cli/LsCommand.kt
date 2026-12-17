@@ -16,7 +16,10 @@ import de.cmdjulian.kirc.cli.service.LsResult
 import de.cmdjulian.kirc.cli.service.listTarget
 
 internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

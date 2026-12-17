@@ -13,7 +13,10 @@ import de.cmdjulian.kirc.cli.service.InspectResult
 import de.cmdjulian.kirc.cli.service.inspectImage
 
 internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

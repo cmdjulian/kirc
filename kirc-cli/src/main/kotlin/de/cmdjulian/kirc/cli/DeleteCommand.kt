@@ -10,7 +10,10 @@ import de.cmdjulian.kirc.cli.service.DeleteRequest
 import de.cmdjulian.kirc.cli.service.deleteImage
 
 internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()

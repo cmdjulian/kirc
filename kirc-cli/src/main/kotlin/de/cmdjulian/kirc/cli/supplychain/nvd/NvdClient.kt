@@ -110,10 +110,15 @@ internal class NvdClient(
             limiter.acquire()
             val response = try {
                 http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                // a timeout already waited long enough
+                throw NvdException("NVD request ?$query failed: ${e.message ?: e.toString()}", e)
+            } catch (e: ConnectException) {
+                // a refused connection finds no server
+                throw NvdException("NVD request ?$query failed: ${e.message ?: e.toString()}", e)
             } catch (e: IOException) {
-                // a dropped connection (reset, EOF) is worth another try; a timeout already waited long enough, and a
-                // refused connection finds no server
-                if (e !is HttpTimeoutException && e !is ConnectException && attempt < maxAttempts) {
+                // a dropped connection (reset, EOF) is worth another try
+                if (attempt < maxAttempts) {
                     sleep(minOf(backoffMillis, CONNECTION_RETRY_MS) * attempt)
                     continue
                 }

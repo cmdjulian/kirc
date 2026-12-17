@@ -16,6 +16,7 @@ import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -452,6 +453,19 @@ class CliTest {
         rich shouldContain "root (default)"
         rich shouldContain "/var/lib/postgresql/data"
         rich shouldContain "SIGINT"
+        // the manifest tree fits the terminal: short digests where full ones would run past its edge
+        val width = reportWidth(stdoutTerminal)
+        rich.lines().filter { "── config (" in it }.forEach { line ->
+            line.replace(Regex("\u001B\\[[0-9;]*m"), "").length shouldBeLessThanOrEqual width
+        }
+        if (width < 120) rich shouldContain "(manifest aaaaaaaaaaaa · linux/amd64)"
+
+        // a description with line breaks reads as one paragraph in the rich view
+        val described = render {
+            CliTables.renderInspect(view.copy(labels = mapOf("org.opencontainers.image.description" to "The image.\n\nIt runs.\n")))
+        }
+        described shouldContain "The image. It runs."
+        described shouldNotContain "\\x0a"
     }
 
     @Test

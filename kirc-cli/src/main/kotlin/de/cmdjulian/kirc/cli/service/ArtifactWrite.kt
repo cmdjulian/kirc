@@ -419,7 +419,13 @@ private class NonClosing(private val out: OutputStream) : OutputStream() {
 internal suspend fun removeArtifact(request: ArtifactRmRequest, progress: OperationProgress = OperationProgress.None): ArtifactRmOutput {
     val reference = registryReference(request.reference, "artifact rm")
     progress.step("Resolving ${request.reference}")
-    val (descriptor, manifest) = openArtifact(request.reference, request.access).use { it.descriptor to it.manifest }
+    val (descriptor, manifest) = try {
+        openArtifact(request.reference, request.access).use { it.descriptor to it.manifest }
+    } catch (e: OperationFailedException) {
+        // an image is deleted with delete, not inspected: the hint of the read commands does not fit here
+        if (e.message?.contains(" is an image, not an artifact") != true) throw e
+        throw OperationFailedException("${request.reference} is an image, not an artifact\nhint: kirc delete ${request.reference}")
+    }
     val kind = artifactKind(manifest)
     if (manifest.subject == null && manifest.layers.any { it.annotations[PREDICATE_TYPE_ANNOTATION] != null }) {
         throw OperationFailedException(

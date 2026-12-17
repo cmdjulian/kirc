@@ -15,7 +15,10 @@ import java.nio.file.Path
 
 /** `kirc cache`: the local blob cache that layer reads of registry images go through. */
 internal class CacheCommand : CoreSuspendingCliktCommand(name = "cache") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     init {
         subcommands(CacheLsCommand(), CachePruneCommand())
     }
@@ -61,7 +64,10 @@ private fun cacheAt(dir: Path?): DiskBlobCache = usageErrors { DiskBlobCache.fro
 
 /** `kirc cache ls`: the blobs in the cache, their size, the limit and the path. */
 private class CacheLsCommand : CoreSuspendingCliktCommand(name = "ls") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val cacheDir: Path? by option("--cache-dir", hidden = true, help = "Directory of the blob cache").path()
     private val jsonOutput: Boolean by option("--json", help = "Output the cache state as JSON").flag()
 
@@ -81,7 +87,10 @@ private class CacheLsCommand : CoreSuspendingCliktCommand(name = "ls") {
 
 /** `kirc cache prune`: evicts the least recently used blobs down to the limit, or all of them. */
 private class CachePruneCommand : CoreSuspendingCliktCommand(name = "prune") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val cacheDir: Path? by option("--cache-dir", hidden = true, help = "Directory of the blob cache").path()
     private val all: Boolean by option("--all", help = "Remove every blob, not only those over the limit").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output a JSON receipt").flag()

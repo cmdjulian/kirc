@@ -38,7 +38,10 @@ import de.cmdjulian.kirc.cli.service.showArtifact
  * interpret attestations and BuildKit caches.
  */
 internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     init {
         subcommands(
             ArtifactListCommand(),
@@ -63,7 +66,10 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
 
 /** `kirc artifact list IMAGE`: the attestations, referrers, cosign tags and inline cache of an image. */
 private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -90,7 +96,10 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
 
 /** `kirc artifact show REFERENCE`: an artifact's kind, files, config and annotations, without reading its files. */
 private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -113,7 +122,10 @@ private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
 
 /** `kirc artifact cat REFERENCE [FILE]`: one file of an artifact, byte for byte to stdout. */
 private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -133,7 +145,10 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
 
 /** `kirc artifact pull REFERENCE [DEST]`: the files of an artifact into a directory, or a tar to stdout. */
 private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -160,7 +175,10 @@ private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
 
 /** `kirc artifact push REFERENCE FILE...`: local files as one OCI artifact, optionally attached to an image. */
 private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val platform by PlatformOptions("artifact push", default = "the subject as it is (an index as a whole)")
@@ -203,7 +221,10 @@ private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
 
 /** `kirc artifact rm REFERENCE`: deletes an artifact and removes it from its subject's referrers tag. */
 private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val jsonOutput: Boolean by option("--json", help = "Output structured JSON receipt").flag()
@@ -226,7 +247,10 @@ private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
 
 /** `kirc artifact cache REFERENCE`: a BuildKit registry cache, or the inline cache in an image's config. */
 private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") {
-    private val quiet: Boolean by quietOption()
+    init {
+        registerQuietOption()
+    }
+
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

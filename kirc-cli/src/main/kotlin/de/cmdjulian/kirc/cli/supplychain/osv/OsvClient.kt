@@ -264,10 +264,15 @@ internal class OsvClient(
             attempt++
             val response = try {
                 http.send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: HttpTimeoutException) {
+                // a timeout already waited long enough
+                throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
+            } catch (e: ConnectException) {
+                // a refused connection finds no server
+                throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
             } catch (e: IOException) {
-                // a dropped connection (reset, EOF) is worth another try; a timeout already waited long enough, and a
-                // refused connection finds no server
-                if (e !is HttpTimeoutException && e !is ConnectException && attempt < maxAttempts) {
+                // a dropped connection (reset, EOF) is worth another try
+                if (attempt < maxAttempts) {
                     sleep(INITIAL_BACKOFF_MS shl (attempt - 1))
                     continue
                 }

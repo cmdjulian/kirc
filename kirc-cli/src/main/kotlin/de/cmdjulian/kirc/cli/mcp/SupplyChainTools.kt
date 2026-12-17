@@ -465,7 +465,7 @@ private fun sbomSummary(result: SbomResult, origin: String = result.source.kind)
         return "no package named like '${search.query}' among ${plural(document.packages.size, "package")} of ${result.image}$os"
     }
     val shown = matches.take(SUMMARY_MATCHES).joinToString { "${it.name} ${it.version ?: "?"} (${it.type})" }
-    return "'${search.query}': ${search.exact.size} exact and ${search.partial.size} partial matches: $shown" +
+    return "'${search.query}': ${search.exact.size} exact and ${plural(search.partial.size, "partial match", "partial matches")}: $shown" +
         (if (matches.size > SUMMARY_MATCHES) ", ..." else "") + os
 }
 
@@ -576,8 +576,11 @@ private const val COMMIT_PREFIX = 12
 /** `; WARNING: ...` for the text of a tool result read from an attestation whose signature does not verify. */
 private fun warningSuffix(warning: String?): String = warning?.let { "; WARNING: $it" }.orEmpty()
 
-/** The most characters of path or package lines a tool returns, whatever its limit: a result must fit a model's context. */
-internal const val MAX_MCP_LINE_CHARS = 64 * 1024
+/**
+ * The most characters of path or package lines a tool returns, whatever its limit: a result must fit a model's context.
+ * Below [MAX_MCP_RESULT_BYTES], so the lines with their JSON quoting and the other fields still fit the result cap.
+ */
+internal const val MAX_MCP_LINE_CHARS = 48 * 1024
 
 /** The first of [lines] that fit [maxChars] characters, and how many were left out. */
 internal fun capLines(lines: List<String>, maxChars: Int = MAX_MCP_LINE_CHARS): Pair<List<String>, Int> {

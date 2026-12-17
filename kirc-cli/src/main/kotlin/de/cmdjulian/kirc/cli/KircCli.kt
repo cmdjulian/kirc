@@ -18,13 +18,17 @@ internal data class GlobalCliConfig(var quiet: Boolean = false, var noInput: Boo
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
 
 /**
- * `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`, it
- * suppresses the progress view and the receipts (the parent's [KircCli.run] has set the [GlobalCliConfig] by the time a
- * subcommand's options are validated).
+ * Registers `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`,
+ * it suppresses the progress view and the receipts (the parent's [KircCli.run] has set the [GlobalCliConfig] by the
+ * time a subcommand's options are validated).
  */
-internal fun CoreSuspendingCliktCommand.quietOption() = option("-q", "--quiet", help = "Suppress progress output and receipts")
-    .flag()
-    .validate { if (it) globalConfig().quiet = true }
+internal fun CoreSuspendingCliktCommand.registerQuietOption() {
+    registerOption(
+        option("-q", "--quiet", help = "Suppress progress output and receipts")
+            .flag()
+            .validate { if (it) globalConfig().quiet = true },
+    )
+}
 
 internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliConfig()) : CoreSuspendingCliktCommand(name = "kirc") {
     private val debug: Boolean by option("--debug", help = "Enable HTTP debug logging").flag()

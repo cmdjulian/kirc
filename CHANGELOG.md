@@ -332,6 +332,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Counts read in the singular for one everywhere (`1 manifest`, `1 layer`, `1 file`, `Scanned 1 package`, progress
   steps, receipts and MCP summaries), through one helper
 - A transfer step that fails shows what it was doing (`✘ Pulling layers`) instead of a bare verb
+- `kirc inspect`: the manifest tree uses short digests and leaves out media types when the full lines would run past
+  the terminal's edge, and a label with line breaks (an image description) reads as one paragraph instead of `\x0a`
+- `kirc artifact rm` of an image hints at `kirc delete` instead of `kirc inspect`
 - `kirc scan` (and MCP `scan`) retries an OSV or NVD request whose connection dropped (reset, closed before the
   answer) instead of failing the scan; the JDK retried only GET requests, never the OSV batch query
 - `kirc ls` names a Windows index entry with its OS version (`windows/amd64 (10.0.20348.3207)`) like `inspect`, so the
