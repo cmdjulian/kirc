@@ -130,6 +130,32 @@ class ArtifactToolsTest {
                 val ambiguous = client.callTool("artifact_cat", args { put("reference", files) })
                 ambiguous.isError.shouldBeTrue()
                 ambiguous.text shouldContain "has 2 files"
+
+                // a tar layer asked for as a whole lists its files, a path inside it reads one
+                val realChart = "${registry.authority}/charts:2.0.0"
+                val listing = client.ok("artifact_cat", args { put("reference", realChart) }).structured
+                listing.str("count") shouldBe "4"
+                listing.getValue("files").jsonArray.map { it.jsonPrimitive.content } shouldContain "demo/values.yaml"
+                listing.containsKey("content") shouldBe false
+                val values = client.ok(
+                    "artifact_cat",
+                    args {
+                        put("reference", realChart)
+                        put("file", "demo/values.yaml")
+                    },
+                ).structured
+                values.str("content") shouldBe "replicas: 1\n"
+                values.str("layer") shouldBe "demo-2.0.0.tgz"
+                val raw = client.ok(
+                    "artifact_cat",
+                    args {
+                        put("reference", realChart)
+                        put("raw", true)
+                        put("maxBytes", 4)
+                    },
+                ).structured
+                raw.str("encoding") shouldBe "base64"
+                raw.str("truncated") shouldBe "true"
             }
         }
     }

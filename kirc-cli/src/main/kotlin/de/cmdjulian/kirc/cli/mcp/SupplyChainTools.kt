@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.mcp
 
+import de.cmdjulian.kirc.cli.cveJson
 import de.cmdjulian.kirc.cli.service.DEFAULT_MCP_CAT_BYTES
 import de.cmdjulian.kirc.cli.service.FsCatRequest
 import de.cmdjulian.kirc.cli.service.FsFileOutput
@@ -9,6 +10,7 @@ import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
 import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
+import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.cli.service.PackagesRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceRequest
 import de.cmdjulian.kirc.cli.service.ProvenanceSummary
@@ -23,13 +25,13 @@ import de.cmdjulian.kirc.cli.service.imageProvenance
 import de.cmdjulian.kirc.cli.service.imageSbom
 import de.cmdjulian.kirc.cli.service.line
 import de.cmdjulian.kirc.cli.service.listImageFiles
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.readImageFile
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
 import de.cmdjulian.kirc.cli.service.toOutput
 import de.cmdjulian.kirc.cli.service.verifyImageSignatures
 import de.cmdjulian.kirc.cli.supplychain.nvd.NvdCache
-import de.cmdjulian.kirc.cli.supplychain.osv.CveCheckReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
@@ -47,6 +49,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.nio.file.Path
+import java.security.MessageDigest
 
 /** Default number of packages or paths `analyze_packages` and `analyze_files` return. */
 private const val DEFAULT_ANALYZE_ENTRIES = 200
@@ -99,7 +102,7 @@ internal class SupplyChainTools(
             annotations = readOnlyAnnotations("List the packages in an image's layers"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = PackagesRequest(
             image = args.requiredString("image"),
             platform = args.string("platform"),
@@ -108,8 +111,8 @@ internal class SupplyChainTools(
             layer = args.layer(),
         )
         val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
-        val result = imagePackages(request)
-        ToolOutcome(sbomSummary(result, "the layers"), sbomStructured(result, if (limit == 0) Int.MAX_VALUE else limit))
+        val result = imagePackages(request, progress)
+        ToolOutcome(sbomSummary(result, "the layers"), sbomStructured(result, allIfZero(limit)))
     }
 
     private fun analyzeFilesTool() = KircTool(
@@ -136,15 +139,15 @@ internal class SupplyChainTools(
             annotations = readOnlyAnnotations("List the files in an image's layers"),
         ),
         readOnly = true,
-    ) { args, _ -> listFilesOutcome(args) }
+    ) { args, progress -> listFilesOutcome(args, progress) }
 
     private fun analyzeFileTool() = KircTool(
         Tool(
             name = "analyze_file",
             title = "Read one file of an image",
             description = """
-                The content of one file of an image, symlinks followed (text as text, binary as base64, at most
-                maxBytes, default 64 KiB), read top-down so only the layers down to it are downloaded. E.g.
+                The content of one file of an image, symlinks followed (text as text, at most maxBytes, default 64 KiB;
+                a binary file only its size and sha256 unless maxBytes is given, then base64), read top-down so only the layers down to it are downloaded. E.g.
                 /etc/passwd for the users (plus inspect's user field for the user the image runs as), /etc/os-release
                 for the OS, /usr/lib/jvm/default-jvm/release for the Java version; 'layer' reads it as one layer wrote it.
             """.trimIndent().replace('\n', ' '),
@@ -152,16 +155,20 @@ internal class SupplyChainTools(
                 string("image", IMAGE_DESCRIPTION, required = true)
                 string("path", "Absolute path of the file, e.g. /etc/os-release", required = true)
                 string("layer", LAYER_DESCRIPTION)
-                integer("maxBytes", "Return at most this many bytes", minimum = 0, default = DEFAULT_MCP_CAT_BYTES.toLong())
+                integer(
+                    "maxBytes",
+                    "Return at most this many bytes (default 64 KiB of text); a binary file's content only when given, as base64",
+                    minimum = 0,
+                )
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
             annotations = readOnlyAnnotations("Read one file of an image"),
         ),
         readOnly = true,
-    ) { args, _ -> readFileOutcome(args, args.requiredString("path")) }
+    ) { args, progress -> readFileOutcome(args, args.requiredString("path"), progress) }
 
-    private suspend fun listFilesOutcome(args: McpArguments): ToolOutcome {
+    private suspend fun listFilesOutcome(args: McpArguments, progress: OperationProgress): ToolOutcome {
         val request = FsLsRequest(
             image = args.requiredString("image"),
             glob = args.string("path"),
@@ -169,10 +176,11 @@ internal class SupplyChainTools(
             limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
             platform = args.string("platform"),
             access = args.access(),
-            sort = if (args.string("sort") == "size") FsSort.SIZE else FsSort.NAME,
+            sort = args.choice("sort", mapOf("name" to FsSort.NAME, "size" to FsSort.SIZE)) ?: FsSort.NAME,
             depth = args.int("depth") ?: 1,
         )
-        val output = listImageFiles(request)
+        val output = listImageFiles(request, progress)
+        val (lines, cut) = capLines(output.entries.map { it.line() })
         val structured = buildJsonObject {
             put("image", output.image)
             put("platform", output.platform)
@@ -180,16 +188,21 @@ internal class SupplyChainTools(
             output.resolvedGlob?.let { put("resolvedGlob", it) }
             output.layer?.let { put("layer", it) }
             output.directory?.let { put("directory", it) }
-            put("count", output.entries.size)
-            put("truncated", output.truncated)
-            putJsonArray("files") { output.entries.forEach { add(it.line()) } }
+            put("count", lines.size)
+            put("truncated", output.truncated || cut > 0)
+            if (cut > 0) put("hint", "$cut more paths left out to keep the result small: narrow 'path', lower 'depth' or use a glob")
+            putJsonArray("files") { lines.forEach { add(it) } }
         }
-        val more = if (output.truncated) ", more not shown (raise limit)" else ""
-        val what = output.directory?.let { "${output.entries.size} paths below $it" } ?: "${output.entries.size} paths match ${output.glob}"
+        val more = when {
+            cut > 0 -> ", $cut more left out (narrow path or depth)"
+            output.truncated -> ", more not shown (raise limit)"
+            else -> ""
+        }
+        val what = output.directory?.let { "${lines.size} paths below $it" } ?: "${lines.size} paths match ${output.glob}"
         return ToolOutcome("$what in ${output.image} (${output.platform})$more", structured)
     }
 
-    private suspend fun readFileOutcome(args: McpArguments, path: String): ToolOutcome {
+    private suspend fun readFileOutcome(args: McpArguments, path: String, progress: OperationProgress): ToolOutcome {
         val request = FsCatRequest(
             image = args.requiredString("image"),
             path = path,
@@ -198,11 +211,30 @@ internal class SupplyChainTools(
             platform = args.string("platform"),
             access = args.access(),
         )
-        val result = readImageFile(request)
+        val result = readImageFile(request, progress)
         val output = result.toOutput()
+        val via = if (result.resolvedPath != result.path) " -> ${result.resolvedPath}" else ""
+        // binary bytes are useless to a model unless it asked for them
+        if (!result.isText && args.int("maxBytes") == null) {
+            val structured = buildJsonObject {
+                put("image", output.image)
+                put("platform", output.platform)
+                put("path", output.path)
+                if (result.resolvedPath != result.path) put("resolvedPath", result.resolvedPath)
+                put("layer", result.layer)
+                put("size", output.size)
+                put("encoding", "binary")
+                // the digest of what was read: only the whole file's when it fit the default read
+                if (!result.truncated) put("sha256", sha256Hex(result.bytes))
+                put("hint", "binary content left out: pass maxBytes to get it as base64")
+            }
+            return ToolOutcome(
+                "${result.path}$via: ${result.size} bytes (binary, content left out; pass maxBytes for base64), layer ${result.layer}",
+                structured,
+            )
+        }
         val encoding = output.encoding
         val structured = encode(FsFileOutput.serializer(), output)
-        val via = if (result.resolvedPath != result.path) " -> ${result.resolvedPath}" else ""
         val truncated = if (result.truncated) ", truncated to ${result.bytes.size}" else ""
         return ToolOutcome("${result.path}$via: ${result.size} bytes ($encoding$truncated), layer ${result.layer}", structured)
     }
@@ -221,22 +253,22 @@ internal class SupplyChainTools(
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
                 string("name", "Only the packages named like this, e.g. openssl or org.apache.logging.log4j:log4j-core")
-                integer("limit", "Return at most this many packages", minimum = 0, default = DEFAULT_SBOM_PACKAGES.toLong())
+                integer("limit", "Return at most this many packages, 0 for all", minimum = 0, default = DEFAULT_SBOM_PACKAGES.toLong())
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
             annotations = readOnlyAnnotations("Show the SBOM attached to an image"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = SbomRequest(
             image = args.requiredString("image"),
             platform = args.string("platform"),
             access = args.access(),
             packageName = args.string("name"),
         )
-        val limit = args.int("limit") ?: DEFAULT_SBOM_PACKAGES
-        val result = imageSbom(request)
+        val limit = allIfZero(args.int("limit") ?: DEFAULT_SBOM_PACKAGES)
+        val result = imageSbom(request, progress)
         ToolOutcome(sbomSummary(result), sbomStructured(result, limit))
     }
 
@@ -266,14 +298,19 @@ internal class SupplyChainTools(
                     ScanSources.entries.map { it.id },
                     default = ScanSources.ALL.id,
                 )
-                integer("limit", "Return at most this many vulnerabilities", minimum = 0, default = DEFAULT_SCAN_FINDINGS.toLong())
+                integer(
+                    "limit",
+                    "Return at most this many vulnerabilities, 0 for all",
+                    minimum = 0,
+                    default = DEFAULT_SCAN_FINDINGS.toLong(),
+                )
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
             annotations = readOnlyAnnotations("Scan an image for vulnerabilities"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = ScanRequest(
             image = args.requiredString("image"),
             platform = args.string("platform"),
@@ -289,10 +326,10 @@ internal class SupplyChainTools(
             nvdApiKey = System.getenv(NVD_API_KEY_ENV),
             nvdCacheDir = nvdCacheDir(),
         )
-        val limit = args.int("limit") ?: DEFAULT_SCAN_FINDINGS
-        when (val result = scanImage(request)) {
+        val limit = allIfZero(args.int("limit") ?: DEFAULT_SCAN_FINDINGS)
+        when (val result = scanImage(request, progress)) {
             is ScanResult.Full -> ToolOutcome(result.report.summaryLine(result.image), scanStructured(result, limit))
-            is ScanResult.Cve -> ToolOutcome(result.report.message, cveStructured(result))
+            is ScanResult.Cve -> ToolOutcome(result.report.message, cveJson(result))
         }
     }
 
@@ -316,14 +353,14 @@ internal class SupplyChainTools(
             annotations = readOnlyAnnotations("Show how an image was built"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = ProvenanceRequest(
             image = args.requiredString("image"),
             platform = args.string("platform"),
             access = args.access(),
             checkBase = !args.boolean("noCheckBase"),
         )
-        val summary = imageProvenance(request)
+        val summary = imageProvenance(request, progress)
         ToolOutcome(provenanceSummaryLine(summary), encode(ProvenanceSummary.serializer(), summary))
     }
 
@@ -354,7 +391,7 @@ internal class SupplyChainTools(
             annotations = readOnlyAnnotations("Verify an image's signatures"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = VerifyRequest(
             image = args.requiredString("image"),
             platform = args.string("platform"),
@@ -367,7 +404,7 @@ internal class SupplyChainTools(
             trustedRootFile = args.readablePath("trustedRoot"),
             ignoreTransparencyLog = args.boolean("insecureIgnoreTlog"),
         )
-        val report = verifyImageSignatures(request)
+        val report = verifyImageSignatures(request, progress)
         ToolOutcome(report.summary, Json.parseToJsonElement(report.toJson()).jsonObject)
     }
 }
@@ -391,10 +428,12 @@ private fun OsRelease.label(): String = prettyName ?: listOfNotNull(id, versionI
 private fun sbomSummary(result: SbomResult, origin: String = result.source.kind): String {
     val document = result.document
     val os = document.os?.let { "; os ${it.label()}" }.orEmpty()
-    val search = result.search ?: return "${document.packages.size} packages in ${result.image} (${result.platform}) from " +
+    val search = result.search ?: return "${plural(document.packages.size, "package")} in ${result.image} (${result.platform}) from " +
         "$origin$os"
     val matches = search.exact + search.partial
-    if (matches.isEmpty()) return "no package named like '${search.query}' among ${document.packages.size} packages of ${result.image}$os"
+    if (matches.isEmpty()) {
+        return "no package named like '${search.query}' among ${plural(document.packages.size, "package")} of ${result.image}$os"
+    }
     val shown = matches.take(SUMMARY_MATCHES).joinToString { "${it.name} ${it.version ?: "?"} (${it.type})" }
     return "'${search.query}': ${search.exact.size} exact and ${search.partial.size} partial matches: $shown" +
         (if (matches.size > SUMMARY_MATCHES) ", ..." else "") + os
@@ -416,13 +455,22 @@ private fun sbomStructured(result: SbomResult, limit: Int): JsonObject {
         val search = result.search
         if (search != null) {
             put("query", search.query)
-            putJsonArray("exact") { search.exact.take(limit).forEach { add(it.compactLine()) } }
-            putJsonArray("partial") { search.partial.take((limit - search.exact.size).coerceAtLeast(0)).forEach { add(it.compactLine()) } }
-            put("truncated", search.exact.size + search.partial.size > limit)
+            put("matchCount", search.exact.size + search.partial.size)
+            val (exact, exactCut) = capLines(search.exact.take(limit).map { it.compactLine() })
+            val partialRoom = (limit - search.exact.size).coerceAtLeast(0)
+            val (partial, partialCut) = capLines(
+                search.partial.take(partialRoom).map { it.compactLine() },
+                MAX_MCP_LINE_CHARS - exact.sumOf { it.length + 1 },
+            )
+            putJsonArray("exact") { exact.forEach { add(it) } }
+            putJsonArray("partial") { partial.forEach { add(it) } }
+            put("truncated", search.exact.size + search.partial.size > limit || exactCut + partialCut > 0)
         } else {
             val sorted = document.packages.sortedWith(compareBy({ it.type }, { it.namespace.orEmpty() }, { it.name }))
-            putJsonArray("packages") { sorted.take(limit).forEach { add(it.compactLine()) } }
-            put("truncated", sorted.size > limit)
+            val (lines, cut) = capLines(sorted.take(limit).map { it.compactLine() })
+            putJsonArray("packages") { lines.forEach { add(it) } }
+            put("truncated", sorted.size > limit || cut > 0)
+            if (cut > 0) put("hint", "$cut more packages left out to keep the result small: filter with 'name'")
         }
         if (document.notes.isNotEmpty()) putJsonArray("notes") { document.notes.forEach { add(it) } }
     }
@@ -441,10 +489,11 @@ private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
         put("source", sourceJson(report.source))
         report.os?.let { put("os", it.label()) }
         put("counts", encode(SeverityCounts.serializer(), report.counts))
+        if (report.hiddenUnknown > 0) put("hiddenUnknown", report.hiddenUnknown)
         put("scannedPackages", report.scannedPackages)
         if (report.sources.isNotEmpty()) putJsonArray("sources") { report.sources.forEach { add(it) } }
         if (report.unscannedPackages > 0) {
-            putJsonArray("unscanned") { report.unscanned.forEach { add("${it.count} packages: ${it.reason}") } }
+            putJsonArray("unscanned") { report.unscanned.forEach { add("${plural(it.count, "package")}: ${it.reason}") } }
         }
         putJsonArray("findings") {
             for (finding in report.findings.take(limit)) {
@@ -453,6 +502,7 @@ private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
                     put("severity", finding.severity.label)
                     put("source", finding.source)
                     finding.score?.let { put("score", it) }
+                    finding.severityFrom?.let { put("severityFrom", it) }
                     finding.aliases.firstOrNull { it.startsWith("CVE-") && it != finding.id }?.let { put("cve", it) }
                     finding.summary?.let { put("summary", it) }
                     putJsonArray("packages") {
@@ -465,34 +515,6 @@ private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
             }
         }
         put("truncated", report.findings.size > limit)
-        if (report.notes.isNotEmpty()) putJsonArray("notes") { report.notes.forEach { add(it) } }
-    }
-}
-
-private fun cveStructured(result: ScanResult.Cve): JsonObject {
-    val report: CveCheckReport = result.report
-    return buildJsonObject {
-        put("image", result.image)
-        put("platform", result.platform)
-        put("id", report.id)
-        put("affected", report.candidates.any { it.affected })
-        put("notPresent", report.notPresent)
-        put("message", report.message)
-        report.summary?.let { put("summary", it) }
-        if (report.aliases.isNotEmpty()) putJsonArray("aliases") { report.aliases.forEach { add(it) } }
-        putJsonArray("packages") {
-            for (candidate in report.candidates) {
-                addJsonObject {
-                    put("name", candidate.pkg.name)
-                    put("version", candidate.version)
-                    put("ecosystem", candidate.queried.ecosystem)
-                    put("source", candidate.source)
-                    put("affected", candidate.affected)
-                    if (candidate.fixedVersions.isNotEmpty()) putJsonArray("fixedVersions") { candidate.fixedVersions.forEach { add(it) } }
-                }
-            }
-        }
-        put("source", sourceJson(result.source))
         if (report.notes.isNotEmpty()) putJsonArray("notes") { report.notes.forEach { add(it) } }
     }
 }
@@ -513,3 +535,18 @@ private fun provenanceSummaryLine(summary: ProvenanceSummary): String = buildStr
 }
 
 private const val COMMIT_PREFIX = 12
+
+/** The most characters of path or package lines a tool returns, whatever its limit: a result must fit a model's context. */
+internal const val MAX_MCP_LINE_CHARS = 64 * 1024
+
+/** The first of [lines] that fit [maxChars] characters, and how many were left out. */
+internal fun capLines(lines: List<String>, maxChars: Int = MAX_MCP_LINE_CHARS): Pair<List<String>, Int> {
+    var used = 0
+    val kept = lines.takeWhile { line ->
+        used += line.length + 1
+        used <= maxChars
+    }
+    return kept to lines.size - kept.size
+}
+
+private fun sha256Hex(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }

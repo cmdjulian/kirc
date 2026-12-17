@@ -91,6 +91,20 @@ class McpServerTest {
             result.isError.shouldBeFalse()
             result.structured.keys shouldContainExactlyInAnyOrder listOf("version", "kircVersion")
             result.text shouldStartWith "kirc "
+
+            val unknown = client.callTool("version", args { put("bogus", 1) })
+            unknown.isError.shouldBeTrue()
+            unknown.structured.str("error") shouldBe "usage_error"
+            unknown.structured.str("message") shouldBe "unknown argument 'bogus' for version; it takes none"
+            val misspelled = client.callTool(
+                "list",
+                args {
+                    put("target", "localhost:1/a")
+                    put("tagregex", "x")
+                },
+            )
+            misspelled.structured.str("message") shouldContain "unknown argument 'tagregex' for list; it takes "
+            misspelled.structured.str("message") shouldContain "tagRegex"
         }
     }
 
@@ -287,23 +301,41 @@ class McpServerTest {
             copy.structured.str("manifests") shouldBe "1"
             copy.structured.str("blobs") shouldBe "2"
             dir.resolve("copy").toFile().exists().shouldBeFalse()
-            val delete = client.callTool(
-                "delete",
-                args {
-                    put("target", "localhost:1/a:1")
-                    put("dryRun", true)
-                },
-            )
-            delete.structured.str("deleted") shouldBe "false"
-            val mutate = client.callTool(
-                "mutate",
-                args {
-                    put("image", "localhost:1/a:1")
-                    putJsonArray("labels") { add(JsonPrimitive("a=b")) }
-                    put("dryRun", true)
-                },
-            )
-            mutate.text shouldContain "DRY-RUN: would mutate"
+            MiniRegistry().use { registry ->
+                registry.tagImage("a", "1", Platform("linux", "amd64"))
+                registry.tagImage("a", "same", Platform("linux", "amd64"))
+                val digest = Digest.of(registry.manifest("a", "1")!!.second).toString()
+                // a dry run resolves the target like the real run, so it names what would go
+                val delete = client.callTool(
+                    "delete",
+                    args {
+                        put("target", "${registry.authority}/a:1")
+                        put("dryRun", true)
+                    },
+                )
+                withClue(delete.text) { delete.structured.str("deleted") shouldBe "false" }
+                delete.structured.str("digest") shouldBe digest
+                delete.structured.getValue("otherTags").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("same")
+                registry.manifest("a", "1").shouldNotBeNull()
+                val mutate = client.callTool(
+                    "mutate",
+                    args {
+                        put("image", "${registry.authority}/a:1")
+                        putJsonArray("labels") { add(JsonPrimitive("a=b")) }
+                        put("dryRun", true)
+                    },
+                )
+                mutate.text shouldContain "DRY-RUN: would mutate"
+                mutate.structured.str("sourceDigest") shouldBe digest
+                val missing = client.callTool(
+                    "delete",
+                    args {
+                        put("target", "${registry.authority}/a:nope")
+                        put("dryRun", true)
+                    },
+                )
+                missing.structured.str("error") shouldBe "not_found"
+            }
             val index = client.callTool(
                 "index_create",
                 args {
@@ -571,7 +603,8 @@ class McpServerTest {
                 stdout.structured.str("message") shouldContain "stdout carries the MCP protocol"
 
                 val file = client.callTool("inspect", args { put("image", dir.resolve("missing.tar").toString()) })
-                file.structured.str("error") shouldBe "usage_error"
+                file.structured.str("error") shouldBe "execution_error"
+                file.structured.str("hint") shouldContain "docker://"
 
                 val unknown = client.callTool("frobnicate")
                 unknown.isError.shouldBeTrue()

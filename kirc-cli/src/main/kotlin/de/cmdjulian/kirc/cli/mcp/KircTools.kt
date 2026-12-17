@@ -13,11 +13,13 @@ import de.cmdjulian.kirc.cli.SyncOutput
 import de.cmdjulian.kirc.cli.TagOutput
 import de.cmdjulian.kirc.cli.TagRow
 import de.cmdjulian.kirc.cli.VersionOutput
+import de.cmdjulian.kirc.cli.deleteSummary
 import de.cmdjulian.kirc.cli.service.ArchiveFormatOption
 import de.cmdjulian.kirc.cli.service.AuthSettings
 import de.cmdjulian.kirc.cli.service.CompressionOption
 import de.cmdjulian.kirc.cli.service.CopyOperation
 import de.cmdjulian.kirc.cli.service.CopyRequest
+import de.cmdjulian.kirc.cli.service.DEFAULT_DIGEST_CHECKS
 import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
 import de.cmdjulian.kirc.cli.service.DeleteRequest
 import de.cmdjulian.kirc.cli.service.DiskBlobCache
@@ -42,6 +44,7 @@ import de.cmdjulian.kirc.cli.service.deleteImage
 import de.cmdjulian.kirc.cli.service.diveFailures
 import de.cmdjulian.kirc.cli.service.inspectImage
 import de.cmdjulian.kirc.cli.service.listTarget
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.syncRepository
 import de.cmdjulian.kirc.cli.service.tagImage
 import de.cmdjulian.kirc.cli.service.versionInfo
@@ -154,7 +157,7 @@ internal class KircTools(
             annotations = readOnlyAnnotations("Inspect an image"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
         val mode = args.choice("mode", INSPECT_MODES) ?: InspectMode.VIEW
         val withTags = args.boolean("tags")
         val request = InspectRequest(
@@ -165,11 +168,11 @@ internal class KircTools(
             access = args.access(),
             uncompressedSize = args.boolean("uncompressedSize"),
         )
-        when (val result = inspectImage(request)) {
+        when (val result = inspectImage(request, progress)) {
             is InspectResult.View -> {
                 val summary = imageSummary(result.data, args.boolean("history"), withTags)
                 ToolOutcome(
-                    "${summary.reference}@${summary.digest} (${summary.platform}, ${summary.layers.size} layers, " +
+                    "${summary.reference}@${summary.digest} (${summary.platform}, ${plural(summary.layers.size, "layer")}, " +
                         "${summary.compressedSizeBytes} bytes compressed" +
                         summary.uncompressedSizeBytes?.let { ", ~$it bytes uncompressed" }.orEmpty() + ", user ${summary.user})",
                     summary.toJson(),
@@ -198,43 +201,57 @@ internal class KircTools(
             description = """
                 Lists the tags of a repository (e.g. nginx, ghcr.io/org/app), newest first, filtered by tagRegex or
                 by the digest they point to, or the repositories of a registry (target without a path, e.g. ghcr.io; needs the registry's
-                catalog API). With 'details' the digest, platforms, size, layer count and creation time of the first
-                'limit' entries are fetched too (one request per entry).
+                catalog API). The sha256-<digest>[.sig|.att|.sbom] tags cosign and the referrers fallback attach are
+                left out and counted (hiddenTags) unless attachedTags. 'digest' costs one request per tag: only the
+                newest maxChecks tags are checked (narrow with tagRegex first), and a registry rate limit ends the
+                call with rate_limited. With 'details' the digest, platforms, size, layer count and creation time of
+                the first 'limit' entries are fetched too (one request per entry).
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("target", "Repository (tags) or registry host (repositories)", required = true)
                 string("tagRegex", "Only tags matching this regular expression")
                 string("digest", "Only tags pointing to this manifest digest, e.g. to find which version 'latest' is")
                 integer(
+                    "maxChecks",
+                    "With digest: how many of the newest tags are checked (one request each), 0 for all",
+                    minimum = 0,
+                    default = DEFAULT_DIGEST_CHECKS.toLong(),
+                )
+                boolean("attachedTags", "Also list the sha256-<digest>[.sig|.att|.sbom] signature, attestation and referrer tags")
+                integer(
                     "maxResults",
-                    "Names returned at most (the total is always reported)",
-                    minimum = 1,
+                    "Names returned at most (the total is always reported), 0 for all",
+                    minimum = 0,
                     default = DEFAULT_LIST_RESULTS.toLong(),
                 )
                 boolean("details", "Fetch metadata (digest, platforms, size, created) for the first 'limit' entries")
                 boolean("wide", "With details: also fetch labels, annotations and env vars")
-                integer("limit", "With details: how many entries get metadata", minimum = 0, default = DEFAULT_LS_LIMIT.toLong())
-                integer("parallelism", "With details: concurrent metadata requests", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
+                integer("limit", "With details: how many entries get metadata, 0 for all", minimum = 0, default = DEFAULT_LS_LIMIT.toLong())
+                integer("parallelism", "Concurrent requests (details, digest)", minimum = 1, default = DEFAULT_PARALLELISM.toLong())
                 registryOptions()
             },
             annotations = readOnlyAnnotations("List repositories or tags"),
         ),
         readOnly = true,
-    ) { args, _ ->
+    ) { args, progress ->
+        val limit = args.int("limit") ?: DEFAULT_LS_LIMIT
         val request = LsRequest(
             target = args.requiredString("target"),
             access = args.access(),
             details = args.boolean("details"),
             wide = args.boolean("wide"),
-            limit = args.int("limit") ?: DEFAULT_LS_LIMIT,
+            limit = limit,
+            all = limit == 0,
             parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
             tagRegex = args.string("tagRegex"),
             digest = args.string("digest"),
+            digestChecks = args.int("maxChecks") ?: DEFAULT_DIGEST_CHECKS,
+            attachedTags = args.boolean("attachedTags"),
         )
-        val maxResults = args.int("maxResults") ?: DEFAULT_LIST_RESULTS
-        when (val result = listTarget(request)) {
+        val maxResults = allIfZero(args.int("maxResults") ?: DEFAULT_LIST_RESULTS)
+        when (val result = listTarget(request, progress)) {
             is LsResult.Catalog -> ToolOutcome(
-                "${result.output.repositories.size} repositories in ${result.output.registry}",
+                "${plural(result.output.repositories.size, "repository", "repositories")} in ${result.output.registry}",
                 buildJsonObject {
                     put("registry", result.output.registry)
                     putCapped("repositories", result.output.repositories, maxResults)
@@ -242,14 +259,26 @@ internal class KircTools(
                 },
             )
 
-            is LsResult.Tags -> ToolOutcome(
-                "${result.output.tags.size} tags in ${result.output.repository}",
-                buildJsonObject {
-                    put("repository", result.output.repository)
-                    putCapped("tags", result.output.tags, maxResults)
-                    result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
-                },
-            )
+            is LsResult.Tags -> {
+                val search = result.digestSearch
+                val hidden = if (result.hiddenTags > 0) " (${result.hiddenTags} attached sha256-* tags not listed)" else ""
+                val what = if (search != null) "pointing to ${request.digest} in" else "in"
+                ToolOutcome(
+                    "${plural(result.output.tags.size, "tag")} $what ${result.output.repository}$hidden" +
+                        search?.note()?.let { "; $it (tagRegex, maxChecks 0)" }.orEmpty(),
+                    buildJsonObject {
+                        put("repository", result.output.repository)
+                        putCapped("tags", result.output.tags, maxResults)
+                        if (result.hiddenTags > 0) put("hiddenTags", result.hiddenTags)
+                        search?.let {
+                            put("checkedTags", it.checked)
+                            put("candidateTags", it.candidates)
+                            put("complete", it.complete)
+                        }
+                        result.rows?.let { put("details", McpOutputJson.encodeToJsonElement(ListSerializer(TagRow.serializer()), it)) }
+                    },
+                )
+            }
         }
     }
 
@@ -421,7 +450,7 @@ internal class KircTools(
             inputSchema = toolSchema {
                 string("image", "Existing image reference, e.g. ghcr.io/org/app:1.2.3", required = true)
                 string("newTag", "The tag to add, e.g. latest", required = true)
-                boolean("dryRun", "Only validate the request")
+                boolean("dryRun", "Resolve the image and report the digest the tag would get, without tagging")
                 registryOptions()
             },
             annotations = writeAnnotations("Tag an image", idempotent = true),
@@ -431,7 +460,11 @@ internal class KircTools(
         val receipt =
             tagImage(TagRequest(args.requiredString("image"), args.requiredString("newTag"), args.access(), args.boolean("dryRun")))
         val summary =
-            if (receipt.dryRun) "would tag ${receipt.source} as ${receipt.destination}" else "${receipt.destination}@${receipt.digest}"
+            if (receipt.dryRun) {
+                "would tag ${receipt.source} (${receipt.digest}) as ${receipt.destination}"
+            } else {
+                "${receipt.destination}@${receipt.digest}"
+            }
         ToolOutcome(summary, encode(TagOutput.serializer(), receipt))
     }
 
@@ -440,21 +473,25 @@ internal class KircTools(
             name = "delete",
             title = "Delete an image",
             description = """
-                Deletes an image: a registry manifest (by tag or digest; deleting by digest removes it for every tag
-                pointing to it, and the registry must allow deletes) or a docker-daemon:name image. Cannot be undone.
+                Deletes an image: a registry tag or manifest, or a docker-daemon:name image. Cannot be undone. A tag
+                is deleted as a tag (other tags of the same digest stay); a registry that deletes manifests by digest
+                only would take every tag of that digest along, so then the delete is refused while other tags point
+                to it, unless allTags. By digest it removes the manifest and every tag pointing to it. dryRun
+                resolves the target and lists the other tags of its digest.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("target", "Registry reference or docker-daemon:name[:tag]", required = true)
-                boolean("dryRun", "Only validate the request")
+                boolean("allTags", "When the registry deletes by digest only: also delete the other tags pointing to the same manifest")
+                boolean("dryRun", "Resolve the target and report what would be deleted, including the other tags of its digest")
                 registryOptions()
             },
             annotations = writeAnnotations("Delete an image", idempotent = true),
         ),
         readOnly = false,
-    ) { args, _ ->
-        val receipt = deleteImage(DeleteRequest(args.requiredString("target"), args.access(), args.boolean("dryRun")), connectDaemon)
-        val summary = if (receipt.dryRun) "would delete ${receipt.target}" else "deleted ${receipt.target}"
-        ToolOutcome(summary, encode(DeleteOutput.serializer(), receipt))
+    ) { args, progress ->
+        val request = DeleteRequest(args.requiredString("target"), args.access(), args.boolean("dryRun"), args.boolean("allTags"))
+        val receipt = deleteImage(request, connectDaemon, progress)
+        ToolOutcome(deleteSummary(receipt), encode(DeleteOutput.serializer(), receipt))
     }
 
     private fun mutateTool() = KircTool(
@@ -536,7 +573,7 @@ internal class KircTools(
             annotations = writeAnnotations("Create a multi-platform index", idempotent = true),
         ),
         readOnly = false,
-    ) { args, _ ->
+    ) { args, progress ->
         val request = IndexCreateRequest(
             destination = args.requiredString("destination"),
             sources = args.strings("sources"),
@@ -546,7 +583,7 @@ internal class KircTools(
             dryRun = args.boolean("dryRun"),
             cache = DiskBlobCache.fromEnvironment(),
         )
-        val receipt = createIndex(request)
+        val receipt = createIndex(request, progress)
         val summary = if (receipt.dryRun) {
             "would create index ${receipt.destination} from ${receipt.sources.joinToString()}"
         } else {
@@ -569,6 +606,9 @@ private fun JsonObjectBuilder.putCapped(key: String, names: List<String>, max: I
     put("total", names.size)
     if (names.size > max) put("truncated", names.size - max)
 }
+
+/** [value], or no limit for 0: every tool reads a `limit` of 0 as "all". */
+internal fun allIfZero(value: Int): Int = if (value == 0) Int.MAX_VALUE else value
 
 /** How many tag or repository names the list tool returns by default. */
 private const val DEFAULT_LIST_RESULTS = 100

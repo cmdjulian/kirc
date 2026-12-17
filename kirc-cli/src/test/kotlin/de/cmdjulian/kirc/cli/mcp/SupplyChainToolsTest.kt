@@ -191,9 +191,21 @@ class SupplyChainToolsTest {
                     put("path", "/app/data.bin")
                 },
             )
-            binary.structured.str("encoding") shouldBe "base64"
-            Base64.getDecoder().decode(binary.structured.str("content")) shouldBe BINARY_CONTENT
+            // a binary file comes as metadata only unless maxBytes asks for its bytes
+            binary.structured.str("encoding") shouldBe "binary"
+            binary.structured.containsKey("content") shouldBe false
+            binary.structured.str("hint") shouldContain "maxBytes"
             binary.structured.int("layer") shouldBe 2
+            val bytes = client.ok(
+                "analyze_file",
+                args {
+                    put("image", image)
+                    put("path", "/app/data.bin")
+                    put("maxBytes", 1024)
+                },
+            )
+            bytes.structured.str("encoding") shouldBe "base64"
+            Base64.getDecoder().decode(bytes.structured.str("content")) shouldBe BINARY_CONTENT
 
             val cut = client.ok(
                 "analyze_file",
@@ -379,7 +391,7 @@ class SupplyChainToolsTest {
             val none = client.callTool("artifact_sbom", args { put("image", image) })
             none.isError.shouldBeTrue()
             none.text shouldContain "no SBOM is attached to $image"
-            none.text shouldContain "kirc analyze"
+            none.text shouldContain "analyze_packages $image"
 
             val layout = writeAlpineLayout(dir.resolve("attested"))
             val spdx = checkNotNull(SupplyChainToolsTest::class.java.getResourceAsStream(SPDX_RESOURCE)).use { it.readAllBytes() }
@@ -434,7 +446,7 @@ class SupplyChainToolsTest {
                 // the JDK of the image has no OSV ecosystem; the unreachable NVD leaves a note, not a failure
                 val all = client.ok("scan", args { put("image", image) })
                 all.structured.int("scannedPackages") shouldBe 3
-                all.structured.strings("unscanned").joinToString("\n") shouldContain "1 packages: NVD could not be asked"
+                all.structured.strings("unscanned").joinToString("\n") shouldContain "1 package: NVD could not be asked"
                 all.structured.strings("notes").joinToString("\n") shouldContain "NVD was not asked about a:oracle:jdk"
 
                 val cve = client.ok(

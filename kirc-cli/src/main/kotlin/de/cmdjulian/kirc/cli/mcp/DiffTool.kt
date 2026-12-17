@@ -16,6 +16,8 @@ import de.cmdjulian.kirc.cli.PackageVersion
 import de.cmdjulian.kirc.cli.PackagesDiff
 import de.cmdjulian.kirc.cli.SizeDiff
 import de.cmdjulian.kirc.cli.VersionChange
+import de.cmdjulian.kirc.cli.findNode
+import de.cmdjulian.kirc.cli.normalizeTarPath
 import de.cmdjulian.kirc.cli.service.DiffRequest
 import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffType
@@ -60,7 +62,7 @@ internal fun diffTool() = KircTool(
                     "(default: size, metadata, history, layers)",
             )
             string("path", "files: only paths under this directory, e.g. /usr/lib")
-            integer("limit", "Entries listed per category", minimum = 1, default = DEFAULT_DIFF_LIMIT.toLong())
+            integer("limit", "Entries listed per category, 0 for all", minimum = 0, default = DEFAULT_DIFF_LIMIT.toLong())
             integer(
                 "depth",
                 "files: levels below 'path' listed, deeper changes counted into the directory at that depth (default: all)",
@@ -76,8 +78,9 @@ internal fun diffTool() = KircTool(
     val types = if (selection.isEmpty()) DiffType.WITHOUT_LAYERS else selection.types
     val path = args.string("path")?.takeIf { it.isNotBlank() }
     if (path != null && DiffType.FILES !in types) throw InvalidRequestException("'path' filters the files diff: add 'files' to types")
-    val limit = args.int("limit") ?: DEFAULT_DIFF_LIMIT
-    if (limit < 1) throw InvalidRequestException("argument 'limit' must be at least 1")
+    val raw = args.int("limit") ?: DEFAULT_DIFF_LIMIT
+    if (raw < 0) throw InvalidRequestException("argument 'limit' must not be negative (0 lists all)")
+    val limit = allIfZero(raw)
     val depth = args.int("depth")
     if (depth != null && depth < 1) throw InvalidRequestException("argument 'depth' must be at least 1")
     if (depth != null && DiffType.FILES !in types) throw InvalidRequestException("'depth' caps the files diff: add 'files' to types")
@@ -188,6 +191,8 @@ internal data class DiffToolFiles(
     val removed: DiffToolFileGroup? = null,
     val modified: DiffToolFileGroup? = null,
     val mtimeOnly: Int = 0,
+    /** Why nothing is listed when [path] exists in neither image (a typo, a path of another image). */
+    val note: String? = null,
 )
 
 /** The paths of one kind of change: how many (per path), their bytes, the listed paths and how many were left out. */
@@ -328,6 +333,7 @@ private fun filesOutput(root: DiffNode, path: String?, limit: Int, depth: Int): 
             )
         },
         mtimeOnly = files.mtimeOnly,
+        note = path?.takeIf { findNode(root, normalizeTarPath(it).orEmpty()) == null }?.let { "$it exists in neither image" },
     )
 }
 
@@ -385,7 +391,10 @@ internal fun diffToolSummary(output: DiffToolOutput): String {
         }
         output.files?.let { files ->
             add(
-                "files +${files.added?.count ?: 0} -${files.removed?.count ?: 0} ~${files.modified?.count ?: 0} (${signed(files.delta)} bytes)",
+                files.note ?: (
+                    "files +${files.added?.count ?: 0} -${files.removed?.count ?: 0} ~${files.modified?.count ?: 0} " +
+                        "(${signed(files.delta)} bytes)"
+                    ),
             )
         }
         output.fileDiffs.forEach { add("${it.path} ${fileVerdict(it)}") }

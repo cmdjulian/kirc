@@ -1,7 +1,9 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.cli.service.OperationFailure
+import de.cmdjulian.kirc.image.ProgressEvent
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldContainExactly
@@ -124,6 +126,49 @@ class McpHelpersTest {
         }
         sent.size shouldBe 1600
         sent.zipWithNext().all { (a, b) -> b > a }.shouldBeTrue()
+    }
+
+    @Test
+    fun `a step is sent at once, its advance at most once per interval and always when it completes`(): Unit = runBlocking {
+        var now = 0L
+        val sent = mutableListOf<String>()
+        val progress = McpProgress(RequestId("token"), advanceInterval = 1_000, clock = { now })
+        progress.sending({ sent += it.params.message.orEmpty() }) {
+            progress.step("Querying OSV for 3 packages")
+            now = 1_500
+            progress.advance(1, 3)
+            now = 1_600
+            progress.advance(2, 3) // within the interval: dropped
+            progress.advance(3, 3) // complete: always sent
+            progress.transfer("Detecting packages in", "alpine:3", null)
+            progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, "abc", 10, 2048, totalBlobs = 2))
+            progress.layer(LayerProgress(ProgressEvent.Kind.EXISTED, "def", 0, 0))
+            progress.layer(LayerProgress(ProgressEvent.Kind.PROGRESS, "def", 0, 0))
+            progress.message("Copied")
+            progress.layer(LayerProgress(ProgressEvent.Kind.MOUNTED, "ghi", 0, 0))
+        }
+        sent shouldContainExactly listOf(
+            "Querying OSV for 3 packages",
+            "Querying OSV for 3 packages (1/3)",
+            "Querying OSV for 3 packages (3/3)",
+            "Detecting packages in the layers of alpine:3",
+            "abc: done (2.0 KiB) (1/2)",
+            "def: exists (2/2)",
+            "Copied",
+            "ghi: mounted",
+        )
+    }
+
+    @Test
+    fun `errors are phrased for the model, naming tools and arguments instead of commands and options`() {
+        mcpPhrasing("inspect it with kirc artifact show x --tag-regex '^v' or kirc analyze files y") shouldBe
+            "inspect it with artifact_show x tagRegex '^v' or analyze_files y"
+        mcpPhrasing("pass --all-tags (MCP: allTags) to delete them") shouldBe "pass allTags to delete them"
+        mcpPhrasing("log in (kirc login docker.io)") shouldBe "log in (kirc login docker.io)"
+        mcpPhrasing("use kirc ls repo") shouldBe "use list repo"
+        val result = errorResult(OperationFailure("usage_error", "see kirc inspect", "add --max-results 5", 2))
+        result.structuredContent!!.getValue("message").jsonPrimitive.content shouldBe "see inspect"
+        result.structuredContent!!.getValue("hint").jsonPrimitive.content shouldBe "add maxResults 5"
     }
 
     @Test

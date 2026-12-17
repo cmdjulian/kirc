@@ -1,6 +1,7 @@
 package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.CliVersion
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.OperationFailure
 import de.cmdjulian.kirc.cli.service.OperationProgress
 import de.cmdjulian.kirc.cli.service.StdioPolicy
@@ -46,11 +47,13 @@ internal const val MCP_INSTRUCTIONS: String =
         "- the SBOM the image declares (attached): artifact_sbom; known vulnerabilities or one CVE: scan\n" +
         "- how and from what it was built, base image and whether it is current: artifact_provenance\n" +
         "- is it signed and verified (cosign, keyless): verify\n" +
-        "- what changed between two images: diff (default size, metadata, packages; add files, or one file's " +
-        "unified diff, only when needed)\n" +
+        "- what changed between two images: diff (default size, metadata, history, layers: manifests and configs " +
+        "only; add packages for package changes and files, or one file's unified diff, only when needed: they read " +
+        "the layers)\n" +
         "- tags, which version a tag is: list (tagRegex, digest)\n" +
         "- dive downloads every layer: only for wasted space and efficiency.\n" +
-        "Write tools (copy, sync, tag, delete, mutate, index_create) accept dryRun to check a request first."
+        "Write tools (copy, sync, tag, delete, mutate, index_create, artifact_push, artifact_rm) accept dryRun to " +
+        "check a request first. A limit of 0 means all."
 
 /** The MCP server of `kirc mcp`: [tools] (only the read-only ones with [readOnly]) on a server named after the CLI. */
 internal fun kircMcpServer(readOnly: Boolean, tools: KircTools = KircTools(), log: PrintStream = System.err): Server {
@@ -72,9 +75,11 @@ internal fun kircMcpServer(readOnly: Boolean, tools: KircTools = KircTools(), lo
  * the SDK sends no result.
  */
 internal suspend fun callTool(tool: KircTool, request: CallToolRequest, connection: ClientConnection, log: PrintStream): CallToolResult {
-    val args = McpArguments(request.arguments ?: JsonObject(emptyMap()))
+    val raw = request.arguments ?: JsonObject(emptyMap())
+    val args = McpArguments(raw)
     val token = request.params.meta?.progressToken
     return try {
+        checkKnownArguments(tool, raw)
         val outcome = if (token != null) {
             val progress = McpProgress(token)
             progress.sending({ connection.notification(it) }) { tool.run(args, progress) }
@@ -95,8 +100,24 @@ internal suspend fun callTool(tool: KircTool, request: CallToolRequest, connecti
     }
 }
 
-/** The tool result of [failure]. */
-internal fun errorResult(failure: OperationFailure): CallToolResult {
+/**
+ * Refuses arguments [tool] does not take: a misspelled `tagregex` or an argument of another tool would otherwise be
+ * ignored, and the call answer a question the model did not ask.
+ */
+private fun checkKnownArguments(tool: KircTool, arguments: JsonObject) {
+    val known = tool.tool.inputSchema.properties?.keys.orEmpty()
+    val unknown = arguments.keys.filter { it !in known }
+    if (unknown.isNotEmpty()) {
+        throw InvalidRequestException(
+            "unknown ${if (unknown.size == 1) "argument" else "arguments"} ${unknown.joinToString { "'$it'" }} for ${tool.tool.name}; " +
+                if (known.isEmpty()) "it takes none" else "it takes ${known.joinToString()}",
+        )
+    }
+}
+
+/** The tool result of [raw], its message and hint phrased for the model ([mcpPhrasing]). */
+internal fun errorResult(raw: OperationFailure): CallToolResult {
+    val failure = raw.copy(message = mcpPhrasing(raw.message), hint = raw.hint?.let(::mcpPhrasing))
     val structured = buildJsonObject {
         put("error", failure.error)
         put("message", failure.message)
@@ -108,6 +129,55 @@ internal fun errorResult(failure: OperationFailure): CallToolResult {
         failure.hint?.let { append("\nhint: $it") }
     }
     return CallToolResult(content = listOf(TextContent(text)), isError = true, structuredContent = structured)
+}
+
+/** The CLI commands that have a tool, longest first so `kirc analyze files` is not read as `kirc analyze file`. */
+private val COMMAND_TOOLS: List<Pair<String, String>> = listOf(
+    "kirc artifact provenance" to "artifact_provenance",
+    "kirc artifact cache" to "artifact_cache",
+    "kirc artifact show" to "artifact_show",
+    "kirc artifact sbom" to "artifact_sbom",
+    "kirc artifact list" to "artifact_list",
+    "kirc artifact push" to "artifact_push",
+    "kirc artifact cat" to "artifact_cat",
+    "kirc artifact rm" to "artifact_rm",
+    "kirc analyze packages" to "analyze_packages",
+    "kirc analyze files" to "analyze_files",
+    "kirc analyze file" to "analyze_file",
+    "kirc index create" to "index_create",
+    "kirc inspect" to "inspect",
+    "kirc verify" to "verify",
+    "kirc delete" to "delete",
+    "kirc mutate" to "mutate",
+    "kirc scan" to "scan",
+    "kirc diff" to "diff",
+    "kirc dive" to "dive",
+    "kirc copy" to "copy",
+    "kirc sync" to "sync",
+    "kirc tag" to "tag",
+    "kirc ls" to "list",
+).sortedByDescending { it.first.length }
+
+/** `--cli-option (MCP: argument)`: a CLI hint that already names its MCP spelling. */
+private val WITH_MCP_SPELLING = Regex("""(?:'[^']*'|\S+) \(MCP: ([^)]+)\)""")
+
+/** A CLI option such as `--tag-regex`, which a tool takes as `tagRegex`. */
+private val CLI_OPTION = Regex("""(?<![\w-])--([a-z][a-z0-9]*(?:-[a-z0-9]+)*)""")
+
+/**
+ * [text] (an error message or hint of the service layer, written for the CLI) phrased for a model calling the tools:
+ * `kirc artifact show X` becomes `artifact_show X`, `--tag-regex` becomes `tagRegex`, a `--x (MCP: y)` pair just `y`.
+ * Commands without a tool (`kirc login`) stay: the user runs them.
+ */
+internal fun mcpPhrasing(text: String): String {
+    var result = WITH_MCP_SPELLING.replace(text) { it.groupValues[1] }
+    for ((command, tool) in COMMAND_TOOLS) {
+        result = Regex(Regex.escape(command) + """\b""").replace(result, tool)
+    }
+    return CLI_OPTION.replace(result) { match ->
+        match.groupValues[1].split('-').mapIndexed { i, part -> if (i == 0) part else part.replaceFirstChar(Char::uppercaseChar) }
+            .joinToString("")
+    }
 }
 
 /**
