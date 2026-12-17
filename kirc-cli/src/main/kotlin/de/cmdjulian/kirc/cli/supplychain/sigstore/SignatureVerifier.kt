@@ -52,7 +52,7 @@ private class MaterialVerification(
             ?: throw SigstoreException("signed with a key: pass its public key to verify")
         val signature = verifySignatureOver(key)
         val statement = checkBinding()
-        val expected = ExpectedEntry(artifactSha256(), signature, material.certificate.takeIf { !keyBased }, key)
+        val expected = ExpectedEntry(material.content, signature, material.certificate.takeIf { !keyBased }, key)
         val entries = material.tlogEntries.map { verifyTlogEntry(it, root, expected) }
         if (entries.isEmpty() && policy.requireTransparencyLog) throw SigstoreException("no transparency log entry")
         val integrated = entries.firstNotNullOfOrNull { it.integratedTime }
@@ -137,12 +137,5 @@ private class MaterialVerification(
             }
             statement
         }
-    }
-
-    /** The SHA-256 a log entry records for the signed artifact. */
-    private fun artifactSha256(): ByteArray = when (val content = material.content) {
-        is SignedContent.Payload -> sha256(content.payload)
-        is SignedContent.MessageDigest -> content.digest
-        is SignedContent.Envelope -> sha256(content.envelope.payload)
     }
 }

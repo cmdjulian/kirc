@@ -5,6 +5,7 @@ import de.cmdjulian.kirc.cli.supplychain.sigstore.SigstoreFixture.Companion.GITH
 import de.cmdjulian.kirc.cli.supplychain.sigstore.SigstoreFixture.Companion.withServed
 import de.cmdjulian.kirc.model.Digest
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
@@ -248,7 +249,20 @@ class KeylessVerificationTest {
         fixture.setLayerAnnotation(tag, 0, Cosign.BUNDLE, attestationBundle)
 
         verify(fixture, policy).entries.first().reason shouldBe
-            "transparency log entry does not match the signature: payload digest differs"
+            "transparency log entry does not match the signature: a dsse entry records a DSSE envelope, not this signature"
+    }
+
+    @Test
+    fun `the log entry of another attestation does not verify`() {
+        val fixture = SigstoreFixture.CHAINGUARD
+        val tag = fixture.cosignTag(".att")
+        // a valid dsse entry with a valid SET, but of the first attestation's payload
+        fixture.setLayerAnnotation(tag, 1, Cosign.BUNDLE, fixture.layer(tag, 0).annotations.getValue(Cosign.BUNDLE))
+
+        val reasons = verify(fixture, policy).attestations.map { it.reason }
+
+        reasons.count { it == null } shouldBe 2
+        reasons shouldContain "transparency log entry does not match the signature: payload digest differs"
     }
 
     @Test

@@ -227,6 +227,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `kirc verify` (and the MCP `verify` tool) verifies the Sigstore bundles that log a DSSE envelope in Rekor v2 as a
+  `hashedrekord` 0.0.2 entry, as Chainguard's `cgr.dev` referrer bundles do: the entry records the digest of the DSSE
+  pre-authentication encoding (of the entry's hash algorithm), not of the payload. They used to fail with
+  "transparency log entry does not match the signature: artifact digest differs". The entry kinds are stricter too: a
+  `dsse` or `intoto` entry only records a DSSE envelope and a Rekor v1 `hashedrekord` never does
 - `kirc ls` shows the kind of a tag that is no image (`helm` for a Helm chart, `sbom`, `artifact`, ...) in the
   Platforms column instead of an empty `/`
 - `kirc artifact pull` names the files of a Helm chart pushed with `helm push` (no title annotations) as Helm does:
