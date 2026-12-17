@@ -65,7 +65,12 @@ internal data class ReferrersOutput(val subject: String, val referrers: List<Ref
 internal data class VersionOutput(val version: String, val kircVersion: String)
 
 @Serializable
-internal data class CliErrorOutput(val error: String, val message: String, val hint: String? = null, val exitCode: Int)
+internal data class CliErrorOutput(
+    val error: String,
+    val message: String,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val hint: String? = null,
+    val exitCode: Int,
+)
 
 @Serializable
 internal data class CopyOutput(
@@ -98,11 +103,11 @@ internal data class TagOutput(val source: String, val destination: String, val d
 internal data class MutateOutput(
     val source: String,
     val destination: String,
-    val digest: String? = null,
-    val platform: String? = null,
-    val platformDigest: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val digest: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val platform: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val platformDigest: String? = null,
     /** The BuildKit attestation manifests `--strip-attestations` removed or rewrote. */
-    val strippedAttestations: Int? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val strippedAttestations: Int? = null,
     /** The platforms `--remove-platform` removed. */
     val removedPlatforms: List<String> = emptyList(),
     val dryRun: Boolean = false,

@@ -143,6 +143,9 @@ class VerifyCommandTest {
 
             val tag = runKirc("verify", "--insecure", "--json", image)
             tag.status shouldBe 1
+            // the JSON report says it: pretty-printed like the other commands, and no empty error object on stderr
+            tag.out shouldContain "\n    \"status\": \"unsigned\""
+            tag.stderr shouldNotContain "cli_error"
             val report = Json.parseToJsonElement(tag.out).jsonObject
             report.getValue("status").jsonPrimitive.content shouldBe "unsigned"
             report.getValue("image").jsonPrimitive.content shouldBe "${registry.authority}/app@${Digest.of(index)}"

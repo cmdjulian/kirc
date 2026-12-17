@@ -90,9 +90,23 @@ class ScanCommandTest {
         fakeOsv().use { osv ->
             val failing = scan(osv, "--fail-on", "low", image)
             failing.status shouldBe 1
-            failing.stderr shouldContain "FAIL: 1 vulnerabilities at or above low"
+            failing.stderr shouldContain "FAIL: 1 vulnerability at or above low (--fail-on)"
 
             scan(osv, "--fail-on", "critical", image).status shouldBe 0
+
+            // with --json the verdict is part of the report: no plain FAIL line, no empty error object
+            val json = scan(osv, "--json", "--fail-on", "low", image)
+            json.status shouldBe 1
+            json.stderr shouldNotContain "FAIL"
+            json.stderr shouldNotContain "cli_error"
+            val failOn = Json.parseToJsonElement(json.out).jsonObject.getValue("failOn").jsonObject
+            failOn.getValue("threshold").jsonPrimitive.content shouldBe "low"
+            failOn.getValue("failing").jsonPrimitive.content shouldBe "1"
+            failOn.getValue("passed").jsonPrimitive.content shouldBe "false"
+            val passing = scan(osv, "--json", "--fail-on", "critical", image)
+            passing.status shouldBe 0
+            Json.parseToJsonElement(passing.out).jsonObject.getValue("failOn").jsonObject.getValue("passed").jsonPrimitive.content shouldBe
+                "true"
         }
     }
 

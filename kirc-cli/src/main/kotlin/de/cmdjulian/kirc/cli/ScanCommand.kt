@@ -115,21 +115,18 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
             }
 
             is ScanResult.Full -> {
+                val threshold = failOn
+                val failing = threshold?.let { failingFindings(result.report, it) }.orEmpty()
                 when {
-                    json -> println(
-                        CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject),
-                    )
-
+                    json -> println(CliJson.encodeToString(JsonObject.serializer(), scanJson(result, threshold, failing.size)))
                     plain -> printReport(result.image, result.report)
-
                     else -> print(renderScan(result))
                 }
-                val threshold = failOn ?: return
-                val failing = failingFindings(result.report, threshold)
-                if (failing.isNotEmpty()) {
-                    System.err.println("FAIL: ${failing.size} vulnerabilities at or above ${threshold.label}")
-                    throw ProgramResult(1)
-                }
+                if (threshold == null || failing.isEmpty()) return
+                // the JSON says it in failOn; the other views get the verdict on stderr
+                val noun = if (failing.size == 1) "vulnerability" else "vulnerabilities"
+                if (!json) System.err.println("FAIL: ${failing.size} $noun at or above ${threshold.label} (--fail-on)")
+                throw ProgramResult(1)
             }
         }
     }
@@ -179,6 +176,26 @@ private fun printCve(result: ScanResult.Cve) {
     }
     for (skipped in report.unchecked) println(sanitizeForTerminal("  ${skipped.pkg.name}: not checked, ${skipped.reason}"))
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
+}
+
+/**
+ * The `--json` output of a full scan: the report, and with `--fail-on` the verdict as
+ * `failOn: {threshold, failing, passed}` (the exit code is 1 when it did not pass).
+ */
+internal fun scanJson(result: ScanResult.Full, threshold: Severity?, failing: Int): JsonObject {
+    val report = CliJson.parseToJsonElement(result.report.toJson()).jsonObject
+    if (threshold == null) return report
+    return buildJsonObject {
+        for ((key, value) in report) put(key, value)
+        put(
+            "failOn",
+            buildJsonObject {
+                put("threshold", JsonPrimitive(threshold.label))
+                put("failing", JsonPrimitive(failing))
+                put("passed", JsonPrimitive(failing == 0))
+            },
+        )
+    }
 }
 
 /** The `--json` output of `scan --cve`: the check report with the SBOM source. */
