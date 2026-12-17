@@ -1,6 +1,5 @@
 package de.cmdjulian.kirc.cli.service
 
-import de.cmdjulian.kirc.cli.platformText
 import de.cmdjulian.kirc.cli.AttestationBlob
 import de.cmdjulian.kirc.cli.HistoryRow
 import de.cmdjulian.kirc.cli.ImageLocation
@@ -14,6 +13,7 @@ import de.cmdjulian.kirc.cli.buildInspectOutput
 import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.openArchive
 import de.cmdjulian.kirc.cli.parseImageLocation
+import de.cmdjulian.kirc.cli.platformText
 import de.cmdjulian.kirc.cli.runCatchingUnlessCancelled
 import de.cmdjulian.kirc.cli.sortTagsNewestFirst
 import de.cmdjulian.kirc.coroutines.SuspendingImageArchive

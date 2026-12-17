@@ -467,9 +467,8 @@ internal object CliTables {
         if (data.layers.isEmpty() && data.history.isEmpty()) return
         val sumLayersBytes = data.layers.sumOf { it.sizeBytes }
         val title = if (data.history.isNotEmpty()) {
-            "Layers & Build History (${plural(data.layers.size, "layer")} · ${plural(data.history.size, "step")} · ${ProgressRenderer.formatBytes(
-                sumLayersBytes,
-            )})"
+            val counts = "${plural(data.layers.size, "layer")} · ${plural(data.history.size, "step")}"
+            "Layers & Build History ($counts · ${ProgressRenderer.formatBytes(sumLayersBytes)})"
         } else {
             "Layers (${data.layers.size} · ${ProgressRenderer.formatBytes(sumLayersBytes)})"
         }
