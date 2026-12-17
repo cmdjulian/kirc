@@ -130,7 +130,13 @@ internal class SupplyChainTools(
                 integer("depth", "Directory levels to expand, 0 for all", minimum = 0, default = 1)
                 enum("sort", "Order by name (default) or size, largest first", listOf("name", "size"))
                 string("layer", LAYER_DESCRIPTION)
-                integer("limit", "Return at most this many paths, 0 for all", minimum = 0, default = DEFAULT_ANALYZE_ENTRIES.toLong())
+                integer(
+                    "limit",
+                    "A directory tree lists at most this many entries per directory (the rest counted in 'omitted'), a glob " +
+                        "at most this many paths; 0 for all",
+                    minimum = 0,
+                    default = DEFAULT_ANALYZE_ENTRIES.toLong(),
+                )
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
@@ -163,11 +169,12 @@ internal class SupplyChainTools(
     ) { args, _ -> readFileOutcome(args, args.requiredString("path")) }
 
     private suspend fun listFilesOutcome(args: McpArguments): ToolOutcome {
+        val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
         val request = FsLsRequest(
             image = args.requiredString("image"),
             glob = args.string("path"),
             layer = args.layer(),
-            limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
+            limit = limit,
             platform = args.string("platform"),
             access = args.access(),
             sort = if (args.string("sort") == "size") FsSort.SIZE else FsSort.NAME,
@@ -182,12 +189,25 @@ internal class SupplyChainTools(
             output.layer?.let { put("layer", it) }
             output.directory?.let { put("directory", it) }
             put("count", output.entries.size)
+            put("total", output.total)
+            put("totalSize", output.totalSize)
             put("truncated", output.truncated)
             putJsonArray("files") { output.entries.forEach { add(it.line()) } }
+            if (output.omitted.isNotEmpty()) {
+                putJsonArray("omitted") {
+                    output.omitted.forEach { add("${it.directory}: ${it.count} more entries, ${it.size} bytes") }
+                }
+            }
         }
-        val more = if (output.truncated) ", more not shown (raise limit)" else ""
-        val what = output.directory?.let { "${output.entries.size} paths below $it" } ?: "${output.entries.size} paths match ${output.glob}"
-        return ToolOutcome("$what in ${output.image} (${output.platform})$more", structured)
+        val listed = if (output.entries.size < output.total) "${output.entries.size} of ${output.total}" else "${output.total}"
+        val what = output.directory?.let { "$listed paths below $it" } ?: "$listed paths match ${output.glob}"
+        val more = when {
+            output.omitted.size == 1 -> ", ${output.omitted.single().directory} lists only its first $limit entries (see omitted)"
+            output.omitted.isNotEmpty() -> ", ${output.omitted.size} directories list only their first $limit entries (see omitted)"
+            output.truncated -> ", more not shown (raise limit)"
+            else -> ""
+        }
+        return ToolOutcome("$what in ${output.image} (${output.platform}), ${output.totalSize} bytes in all$more", structured)
     }
 
     private suspend fun readFileOutcome(args: McpArguments, path: String): ToolOutcome {

@@ -136,7 +136,11 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
         .default(0)
     private val sort: String? by option("--sort", help = "Order by name (default) or by size, largest first")
         .choice("name", "size")
-    private val limit: Int by option("--limit", metavar = "N", help = "List at most N paths, 0 for all")
+    private val limit: Int by option(
+        "--limit",
+        metavar = "N",
+        help = "In a directory tree, list at most N entries per directory (the rest as '… K more'); of a glob, at most N paths. 0 for all",
+    )
         .int()
         .restrictTo(min = 0)
         .default(0)
@@ -179,7 +183,13 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
                 val ownerWidth = output.entries.maxOfOrNull { it.owner().length } ?: 0
                 output.entries.forEach { println(sanitizeForTerminal(it.line(width, ownerWidth))) }
                 if (output.entries.isEmpty()) System.err.println("no paths match ${sanitizeForTerminal(output.glob)}")
-                if (output.truncated) System.err.println("more paths match; showing the first ${output.entries.size} (raise --limit)")
+                if (output.omitted.isNotEmpty()) {
+                    val more = output.omitted.sumOf { it.count }
+                    val directories = if (output.omitted.size == 1) "1 directory" else "${output.omitted.size} directories"
+                    System.err.println("$more more entries in $directories not listed (raise --limit, 0 lists all)")
+                } else if (output.truncated) {
+                    System.err.println("more paths match; showing the first ${output.entries.size} of ${output.total} (raise --limit)")
+                }
             }
 
             else -> print(renderFiles(output))
