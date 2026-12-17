@@ -118,6 +118,7 @@ public final class de/cmdjulian/kirc/coroutines/SuspendingRegistryClient : java/
 	public final fun completeUpload (Lde/cmdjulian/kirc/client/UploadSession;Lde/cmdjulian/kirc/model/Digest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun deleteBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun deleteManifest (Lde/cmdjulian/kirc/model/ImageReference;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun deleteTag (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Tag;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun getBlocking ()Lde/cmdjulian/kirc/client/RegistryClient;
 	public final fun getMaxParallelTransfers ()I
 	public final fun headBlob (Lde/cmdjulian/kirc/model/RepositoryRef;Lde/cmdjulian/kirc/model/Digest;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
