@@ -61,6 +61,9 @@ class HelmChartTest {
             files(out) shouldContainExactlyInAnyOrder listOf("podinfo-6.7.1.tgz", "podinfo-6.7.1.tgz.prov")
             Files.readAllBytes(out.resolve("podinfo-6.7.1.tgz")) shouldBe chart
             Files.readAllBytes(out.resolve("podinfo-6.7.1.tgz.prov")) shouldBe provenance
+            // permissions like any file the user creates there (the umask), not the 0600 of a temp file
+            val probe = Files.createFile(dir.resolve("probe"))
+            Files.getPosixFilePermissions(out.resolve("podinfo-6.7.1.tgz")) shouldBe Files.getPosixFilePermissions(probe)
         }
     }
 

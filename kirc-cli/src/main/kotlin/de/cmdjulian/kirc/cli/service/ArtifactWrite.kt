@@ -25,7 +25,9 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
 import java.security.DigestOutputStream
+import java.util.UUID
 
 /** The artifact type of a pushed artifact with an empty config and no `--artifact-type`. */
 internal const val DEFAULT_ARTIFACT_TYPE = "application/vnd.oci.artifact.v1"
@@ -356,9 +358,12 @@ private fun pullToDirectory(reading: ArtifactReads, names: List<String>, directo
     return artifact.manifest.layers.mapIndexed { i, layer ->
         val target = targets[i]
         Files.createDirectories(target.toAbsolutePath().parent)
-        val temporary = Files.createTempFile(target.toAbsolutePath().parent, ".kirc-pull-", ".part")
+        // created like any file the user writes (0666 less the umask), not 0600 as createTempFile would
+        val temporary = target.toAbsolutePath().parent.resolve(".kirc-pull-${UUID.randomUUID()}.part")
         try {
-            Files.newOutputStream(temporary).use { out -> copyVerified(reading, layer, out) }
+            Files.newOutputStream(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
+                copyVerified(reading, layer, out)
+            }
             Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
         } finally {
             Files.deleteIfExists(temporary)

@@ -86,6 +86,14 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
             output.files.map { listOf(clean(it.name), clean(it.mediaType), ProgressRenderer.formatBytes(it.size)) },
         )
     }
+    if (output.archiveFiles.isNotEmpty()) {
+        view.section("Inside the archive (${output.archiveFiles.size})")
+        output.archiveFiles.take(MAX_ARCHIVE_LINES).forEach { view.line(clean(it)) }
+        if (output.archiveFiles.size > MAX_ARCHIVE_LINES) {
+            view.line(gray("… ${output.archiveFiles.size - MAX_ARCHIVE_LINES} more (--json lists all)"))
+        }
+        view.line(gray("read one with: kirc artifact cat ${clean(output.reference)} <path>"))
+    }
     if (output.config.isNotEmpty()) {
         view.section("Config")
         view.table(FIELD_COLUMNS, output.config.map { (key, value) -> listOf(clean(key), clean(value)) })
@@ -151,3 +159,6 @@ private fun kindStyle(kind: String): (String) -> String = when (kind) {
 }
 
 private fun clean(text: String): String = sanitizeForTerminal(text, whitespaceAsSpace = true)
+
+/** The files of an archive layer `artifact show` lists. */
+private const val MAX_ARCHIVE_LINES = 40

@@ -80,10 +80,41 @@ class ArtifactCommandTest {
             runKirc("artifact", "cat", "--insecure", "$host/files:v1", digest).out shouldBe "second\n"
 
             val ambiguous = runKirc("artifact", "cat", "--insecure", "$host/files:v1")
-            ambiguous.status shouldBe 2
-            ambiguous.stderr shouldContain "has 2 files; name one as FILE"
+            // the artifact exists, the choice is the problem: a failure (1), not a usage error (2)
+            ambiguous.status shouldBe 1
+            ambiguous.stderr shouldContain "has 2 files:"
             ambiguous.stderr shouldContain "a.txt"
-            runKirc("artifact", "cat", "--insecure", "$host/files:v1", "c.txt").status shouldBe 2
+            val missing = runKirc("artifact", "cat", "--insecure", "$host/files:v1", "c.txt")
+            missing.status shouldBe 1
+            missing.stderr shouldContain "a.txt"
+            val position = runKirc("artifact", "cat", "--insecure", "$host/files:v1", "3")
+            position.status shouldBe 1
+            position.stderr shouldContain "b.txt"
+        }
+    }
+
+    @Test
+    fun `artifact cat reads a file inside a chart by its path or a unique end of it`() {
+        artifactRegistry { registry, _ ->
+            val chart = "${registry.authority}/charts:2.0.0"
+            runKirc("artifact", "cat", "--insecure", chart, "demo/Chart.yaml").out shouldBe "name: demo\n"
+            runKirc("artifact", "cat", "--insecure", chart, "deployment.yaml").out shouldBe "kind: Deployment\n"
+            // the whole path wins over the end of a longer one
+            runKirc("artifact", "cat", "--insecure", chart, "demo/values.yaml").out shouldBe "replicas: 1\n"
+
+            val ambiguous = runKirc("artifact", "cat", "--insecure", chart, "values.yaml")
+            ambiguous.status shouldBe 1
+            ambiguous.stderr shouldContain "'values.yaml' matches 2 files"
+            ambiguous.stderr shouldContain "demo/charts/sub/values.yaml"
+            val missing = runKirc("artifact", "cat", "--insecure", chart, "nope.yaml")
+            missing.status shouldBe 1
+            missing.stderr shouldContain "files inside its archive"
+            missing.stderr shouldContain "demo/Chart.yaml"
+
+            val show = runKirc("artifact", "show", "--insecure", chart)
+            withClue(show.stderr) { show.status shouldBe 0 }
+            show.out shouldContain "Inside the archive (4)"
+            show.out shouldContain "demo/templates/deployment.yaml"
         }
     }
 
