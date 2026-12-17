@@ -726,9 +726,14 @@ internal fun runtimeConfigRows(data: InspectViewData): List<Pair<String, String>
     data.healthcheck.takeIf { it.isNotEmpty() }?.let { "Healthcheck" to it.joinToString(" ") },
 )
 
-/** A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ. */
-internal fun platformText(os: String, architecture: String, variant: String?): String =
-    "$os/$architecture" + variant?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
+/**
+ * A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ;
+ * with [osVersion] (Windows) followed by ` (10.0.20348.2700)`.
+ */
+internal fun platformText(os: String, architecture: String, variant: String?, osVersion: String? = null): String =
+    "$os/$architecture" + variant?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty() +
+        // Windows images name one os/architecture per OS build: the os.version tells them apart
+        osVersion?.takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
 
 /** The width the `COLUMNS` environment variable of [env] sets, `null` if it is unset or not a positive number. */
 internal fun columnsWidth(env: (String) -> String?): Int? = env("COLUMNS")?.trim()?.toIntOrNull()?.takeIf { it > 0 }

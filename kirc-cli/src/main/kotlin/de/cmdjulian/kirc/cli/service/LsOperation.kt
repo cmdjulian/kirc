@@ -208,7 +208,7 @@ private class Lister(
         }
         val platforms = if (index != null) {
             index.manifests.mapNotNull { it.platform }.filter { it.os != "unknown" && it.architecture != "unknown" }
-                .joinToString(", ") { platformText(it.os, it.architecture, it.variant) }
+                .joinToString(", ") { platformText(it.os, it.architecture, it.variant, it.osVersion) }
                 .ifEmpty { configPlatform }
         } else {
             configPlatform

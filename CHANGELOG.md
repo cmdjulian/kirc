@@ -326,11 +326,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   tools and their arguments (`artifact_show`, `tagRegex`) instead of CLI commands and options
 - `kirc cache prune` keeps the newest blobs that fit the limit: a large blob used last is removed alone instead of
   evicting the cache down to a few KiB
+
 ### Fixed
 
 - Counts read in the singular for one everywhere (`1 manifest`, `1 layer`, `1 file`, `Scanned 1 package`, progress
   steps, receipts and MCP summaries), through one helper
 - A transfer step that fails shows what it was doing (`✘ Pulling layers`) instead of a bare verb
+- `kirc ls` names a Windows index entry with its OS version (`windows/amd64 (10.0.20348.3207)`) like `inspect`, so the
+  entries are no longer listed as duplicates
 - `kirc verify` (and the MCP `verify` tool) verifies the Sigstore bundles that log a DSSE envelope in Rekor v2 as a
   `hashedrekord` 0.0.2 entry, as Chainguard's `cgr.dev` referrer bundles do: the entry records the digest of the DSSE
   pre-authentication encoding (of the entry's hash algorithm), not of the payload. They used to fail with

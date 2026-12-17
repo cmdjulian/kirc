@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli.service
 
+import de.cmdjulian.kirc.cli.platformText
 import de.cmdjulian.kirc.cli.AttestationBlob
 import de.cmdjulian.kirc.cli.HistoryRow
 import de.cmdjulian.kirc.cli.ImageLocation
@@ -313,11 +314,7 @@ private fun platformLabel(desc: Descriptor): String = if (isAttestationEntry(des
     val refDigest = desc.annotations["vnd.docker.reference.digest"]?.removePrefix("sha256:")?.take(12)
     if (refDigest != null) "attestation ($refDigest)" else "attestation"
 } else {
-    // Windows images name one os/architecture per OS build: the os.version tells them apart
-    desc.platform?.let {
-        "${it.os}/${it.architecture}${it.variant?.let { v -> "/$v" }.orEmpty()}" + it.osVersion?.let { v -> " ($v)" }.orEmpty()
-    }
-        ?: "unknown"
+    desc.platform?.let { platformText(it.os, it.architecture, it.variant, it.osVersion) } ?: "unknown"
 }
 
 @Suppress("LongParameterList") // every field the inspect view shows
