@@ -31,17 +31,19 @@ import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageList
 import de.cmdjulian.kirc.cli.supplychain.sbom.toCycloneDx
 import kotlinx.serialization.json.JsonObject
 
-/** The location table of the commands that read an image's content (registry, `oci:`, archive, `docker-daemon:`). */
-internal const val CONTENT_LOCATIONS_EPILOG: String = """
-|**Locations:**
-|
-|| Prefix / Syntax | Target | Example |
-||---|---|---|
-|| (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-|| ./dir / oci: | Local OCI image layout directory | oci:./alpine-layout |
-|| *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst) | alpine.tar.gz |
-|| docker-daemon: | Local Docker daemon | docker-daemon:alpine:3.21 |
-"""
+/** The help of `--plain` of the commands that list packages. */
+internal const val PLAIN_PACKAGES_HELP: String = "Output one line per package: type, name, version, (vendor variant), location; " +
+    "the same as --format plain"
+
+/**
+ * The output format of a command with both `--plain` and `--format` (`--plain` is `--format plain`, the spelling the
+ * other commands use): [format], `plain` for [plain], or a usage error when they name different formats.
+ */
+internal fun plainFormat(plain: Boolean, format: String?): String? {
+    if (!plain) return format
+    if (format != null && format != "plain") throw UsageError("--plain and --format $format exclude each other")
+    return "plain"
+}
 
 /** The help of `--layer`. */
 internal const val LAYER_HELP: String =
@@ -81,10 +83,11 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
     private val cache by CacheOptions()
     private val platform by PlatformOptions("analyze")
     private val layer: String? by option("--layer", help = "$LAYER_HELP; only what that layer installed")
-    private val format: String? by option(
+    private val formatOption: String? by option(
         "--format",
-        help = "table (default): a rich table; plain: one line per package; cyclonedx: a CycloneDX SBOM",
+        help = "table (default): a rich table; plain: one line per package (as --plain); cyclonedx: a CycloneDX SBOM",
     ).choice("table", "plain", "cyclonedx")
+    private val plain: Boolean by option("--plain", help = PLAIN_PACKAGES_HELP).flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to analyze")
     private val packageName: String? by argument(
@@ -94,10 +97,11 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
 
     override fun help(context: Context): String = "List the packages installed in an image's layers."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
+        val format = plainFormat(plain, formatOption)
         if (json && format != null && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = PackagesRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName, layer)
@@ -136,8 +140,9 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
         .int()
         .restrictTo(min = 0)
         .default(0)
-    private val format: String? by option("--format", help = "table (default): a rich table; plain: one line per path")
+    private val formatOption: String? by option("--format", help = "table (default): a rich table; plain: one line per path (as --plain)")
         .choice("table", "plain")
+    private val plain: Boolean by option("--plain", help = "Output one line per path: mode, owner, size, path").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the paths as JSON").flag()
     private val image: String by argument("IMAGE", help = "Image to analyze")
     private val path: String? by argument(
@@ -148,11 +153,12 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
 
     override fun help(context: Context): String = "List the files in an image's layers."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
-        if (json && format == "plain") throw UsageError("--json and --format plain exclude each other")
+        val format = plainFormat(plain, formatOption)
+        if (json && format == "plain") throw UsageError("--json and --plain exclude each other")
         val _ = platform.selectedPlatform()
         val request = FsLsRequest(
             image = image,
@@ -201,7 +207,7 @@ private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
 
     override fun help(context: Context): String = "Print one file of an image."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json

@@ -83,7 +83,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     override fun help(context: Context): String =
         "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes, \$$NVD_API_KEY_ENV raises its rate limit)."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         if (cve != null && failOn != null) throw UsageError("--fail-on applies to a full scan, not to --cve")

@@ -229,7 +229,7 @@ class AnalyzeCommandTest {
         attachBuildKitAttestations(layout, listOf("https://spdx.dev/Document" to spdx))
 
         val plain = runKirc("analyze", "packages", "--format", "plain", "oci:$layout").out
-        plain shouldContain "apk libssl3 3.3.1-r0  /lib/apk/db/installed"
+        plain shouldContain "apk libssl3 3.3.1-r0 /lib/apk/db/installed"
         plain shouldContain "apk zlib 1.3.1-r1"
         plain shouldNotContain "alpine-baselayout"
     }

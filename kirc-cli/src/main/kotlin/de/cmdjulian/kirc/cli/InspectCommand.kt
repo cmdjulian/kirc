@@ -45,14 +45,7 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
 
     override fun help(context: Context): String = "Show an image's manifest, config, layers and attestations."
 
-    override fun helpEpilog(context: Context): String = """
-        |**Locations:**
-        |
-        || Prefix / Syntax | Target | Example |
-        ||---|---|---|
-        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdin) | alpine.tar.gz |
-    """.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val effectiveJson = jsonOutput || globalConfig().json

@@ -29,7 +29,7 @@ internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance
 
     override fun help(context: Context): String = "Show how an image was built (SLSA provenance)."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()

@@ -1,5 +1,9 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.rendering.AnsiLevel
+import com.github.ajalt.mordant.terminal.Terminal
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -30,6 +34,51 @@ class CliHelpTest {
         help("delete") shouldNotContain "|---"
         help("sync") shouldNotContain "|---"
         help("ls") shouldNotContain "|---"
+    }
+
+    @Test
+    fun `every command reading images lists the same locations, inspect all it supports`(): Unit = runBlocking {
+        val inspect = help("inspect")
+        for (prefix in listOf("docker://", "oci:", "archive:", "docker-archive:", "docker-daemon:")) inspect shouldContain prefix
+        // one shared table: the content commands spell the rows alike
+        val row = "Local Docker daemon"
+        for (command in listOf("scan", "dive", "copy", "delete")) help(command) shouldContain row
+        help("dive") shouldContain "dir:"
+    }
+
+    @Test
+    fun `examples wrap between words at any width and are never cut`() {
+        val block = epilogBlocks(KIRC_EXAMPLES).filterIsInstance<EpilogBlock.Examples>().single()
+        val artifact = epilogBlocks(ARTIFACT_EXAMPLES)
+            .filterIsInstance<EpilogBlock.Examples>().single()
+        // a command continued with \ is one example
+        artifact.entries.map { it.first } shouldContain
+            "kirc artifact push --subject ghcr.io/org/app:1.0 ghcr.io/org/app sbom.json:application/spdx+json"
+        for (width in listOf(40, 80, 200)) {
+            for (examples in listOf(block, artifact)) {
+                val text = examplesText(examples, width)
+                text.lines().forEach { it.length shouldBeLessThanOrEqual width }
+                // every example is there in full, only broken between words, after a / or after a -
+                val joined = text.filterNot { it.isWhitespace() }
+                for ((command, description) in examples.entries) {
+                    joined shouldContain command.filterNot { it.isWhitespace() }
+                    joined shouldContain description.filterNot { it.isWhitespace() }
+                }
+            }
+        }
+        examplesText(block, 120).lines()[1] shouldBe "  kirc inspect alpine:3.21              manifest, config, layers"
+    }
+
+    @Test
+    fun `epilog tables keep their example column whole and wrap the others`() {
+        val table = epilogBlocks(CONTENT_LOCATIONS_EPILOG).filterIsInstance<EpilogBlock.Table>().single()
+        table.columns.map { it.header } shouldBe listOf("Prefix / Syntax", "Target", "Example")
+        table.columns.map { it.whole } shouldBe listOf(false, false, true)
+        table.rows.map { it.last() } shouldContain "docker-daemon:alpine:3.21"
+        val rendered = Terminal(width = 80, ansiLevel = AnsiLevel.NONE).render(fittedTable(table.columns, table.rows, null, 80))
+        rendered.lines().forEach { it.trimEnd().length shouldBeLessThanOrEqual 80 }
+        rendered shouldContain "docker-daemon:alpine:3.21"
+        rendered shouldContain "oci-archive:alpine.tar"
     }
 
     @Test

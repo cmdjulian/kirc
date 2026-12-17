@@ -72,18 +72,15 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
 
     override fun help(context: Context): String = "Copy an image between registries, archives, layouts and daemons."
 
-    override fun helpEpilog(context: Context): String = """
-        |**Locations** (unprefixed paths and registry references are auto-detected):
-        |
-        || Prefix / Syntax | Target | Example |
-        ||---|---|---|
-        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || ./dir / oci: | Local OCI image layout directory (oci:path:tag or oci:path:full/name:tag) | ./alpine-layout |
-        || dir: | Plain directory (manifest.json + blobs) | dir:/tmp/alpine-dir |
-        || *.tar / archive: | Image archive (.tar, .tar.gz/.tgz, .tar.zst/.tar.zstd/.tzst, or - for stdio) | alpine.tar.gz |
-        || docker-archive: / oci-archive: | Image archive in docker / oci format (like archive: with -f) | oci-archive:alpine.tar |
-        || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
-        |
+    override fun helpEpilog(context: Context): String = locationsEpilog(
+        Location.REGISTRY,
+        Location.OCI,
+        Location.DIR,
+        Location.ARCHIVE,
+        Location.TYPED_ARCHIVE,
+        Location.DAEMON,
+        note = "(unprefixed paths and registry references are auto-detected; oci:path:full/name:tag names the image in a layout)",
+    ) + "\n" + """
         |**Formats (`-f` / `--format`)**:
         |- `docker`: Docker 25+ archive (OCI layout + manifest.json, default)
         |- `oci`: Plain OCI layout archive (no manifest.json)

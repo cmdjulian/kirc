@@ -5,7 +5,7 @@ import com.github.ajalt.clikt.completion.SuspendingCompletionCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
-import com.github.ajalt.clikt.output.MordantMarkdownHelpFormatter
+import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import java.nio.file.Path
@@ -25,7 +25,9 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     init {
         context {
-            helpFormatter = { MordantMarkdownHelpFormatter(it, showDefaultValues = true) }
+            helpFormatter = { KircHelpFormatter(it) }
+            // help follows the terminal's width, or COLUMNS in a pipe, like the reports
+            terminal = stdoutTerminal
             // Clikt-core's default echoer prints everything to stdout; errors and warnings belong on stderr so they
             // never end up in a piped result such as the tar stream of `kirc copy img -`
             echoMessage = { _, message, trailingNewline, err ->
@@ -68,18 +70,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun helpEpilog(context: Context): String = """
-        ```
-        Examples:
-          kirc inspect alpine:3.21                 manifest, config, layers
-          kirc analyze packages alpine:3.21        packages in the layers
-          kirc analyze files alpine:3.21 /etc      files in the layers
-          kirc diff alpine:3.20 alpine:3.21        what changed
-          kirc scan nginx:1.27                     known vulnerabilities
-          kirc verify ghcr.io/org/app:1.0          who signed it
-          kirc copy nginx:1.27 nginx.tar.gz        export to an archive
-        ```
-    """.trimIndent()
+    override fun helpEpilog(context: Context): String = KIRC_EXAMPLES
 
     override suspend fun run() {
         if (debug) {
@@ -91,3 +82,17 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         currentContext.findOrSetObject { globalConfig }
     }
 }
+
+/** The examples of `kirc --help`. */
+internal val KIRC_EXAMPLES: String = """
+    ```
+    Examples:
+      kirc inspect alpine:3.21                 manifest, config, layers
+      kirc analyze packages alpine:3.21        packages in the layers
+      kirc analyze files alpine:3.21 /etc      files in the layers
+      kirc diff alpine:3.20 alpine:3.21        what changed
+      kirc scan nginx:1.27                     known vulnerabilities
+      kirc verify ghcr.io/org/app:1.0          who signed it
+      kirc copy nginx:1.27 nginx.tar.gz        export to an archive
+    ```
+""".trimIndent()

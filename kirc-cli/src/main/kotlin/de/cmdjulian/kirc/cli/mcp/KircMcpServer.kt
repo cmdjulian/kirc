@@ -49,15 +49,24 @@ internal const val MCP_INSTRUCTIONS: String =
         "- what changed between two images: diff (default size, metadata, packages; add files, or one file's " +
         "unified diff, only when needed)\n" +
         "- tags, which version a tag is: list (tagRegex, digest)\n" +
-        "- dive downloads every layer: only for wasted space and efficiency.\n" +
-        "Write tools (copy, sync, tag, delete, mutate, index_create) accept dryRun to check a request first."
+        "- dive downloads every layer: only for wasted space and efficiency."
+
+/**
+ * The server instructions: [MCP_INSTRUCTIONS], then the write tools among [tools] that accept dryRun, named from the
+ * tools served, so a `--read-only` server mentions none.
+ */
+internal fun mcpInstructions(tools: List<KircTool>): String {
+    val writes = tools.filterNot { it.readOnly }.map { it.tool.name }
+    if (writes.isEmpty()) return "$MCP_INSTRUCTIONS\nThis server is read-only: it changes no registry, daemon or file."
+    return "$MCP_INSTRUCTIONS\nWrite tools (${writes.joinToString()}) accept dryRun to check a request first."
+}
 
 /** The MCP server of `kirc mcp`: [tools] (only the read-only ones with [readOnly]) on a server named after the CLI. */
 internal fun kircMcpServer(readOnly: Boolean, tools: KircTools = KircTools(), log: PrintStream = System.err): Server {
     val server = Server(
         Implementation(name = "kirc", version = CliVersion.VERSION, title = "kirc"),
         ServerOptions(capabilities = ServerCapabilities(tools = ServerCapabilities.Tools(listChanged = false))),
-        MCP_INSTRUCTIONS,
+        mcpInstructions(tools.tools(readOnly)),
     )
     for (tool in tools.tools(readOnly)) {
         server.addTool(tool.tool) { request -> callTool(tool, request, this, log) }
