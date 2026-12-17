@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.cli.service.SbomRequest
 import de.cmdjulian.kirc.cli.service.SbomResult
 import de.cmdjulian.kirc.cli.service.filteredDocument
 import de.cmdjulian.kirc.cli.service.imageSbom
+import de.cmdjulian.kirc.cli.supplychain.osv.CompactJson
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageJson
 import de.cmdjulian.kirc.cli.supplychain.sbom.compactPackageList
@@ -70,15 +71,23 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     }
 }
 
-/** The `--json` output of `kirc artifact sbom`: the compact package JSON with the SBOM's source. */
+/**
+ * The `--json` output of `kirc artifact sbom` and `kirc analyze packages`: the compact package JSON of the (filtered)
+ * packages, with the SBOM's source like the MCP tools give it (`kind`, `description`). `packageCount` counts every
+ * package of the image; with a name filter `query` and `matchCount` say how many matched.
+ */
 internal fun sbomJson(result: SbomResult): JsonObject {
     val compact = compactPackageJson(filteredDocument(result.document, result.search))
     return buildJsonObject {
         put("image", JsonPrimitive(result.image))
         put("platform", JsonPrimitive(result.platform))
-        put("sbomSource", JsonPrimitive(result.source.kind))
         for ((key, value) in compact) put(key, value)
-        put("source", JsonPrimitive(result.source.description))
+        put("source", CompactJson.encodeToJsonElement(ScanSource.serializer(), result.source))
+        put("packageCount", JsonPrimitive(result.document.packages.size))
+        result.search?.let { search ->
+            put("query", JsonPrimitive(search.query))
+            put("matchCount", JsonPrimitive(search.exact.size + search.partial.size))
+        }
     }
 }
 
