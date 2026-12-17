@@ -281,6 +281,29 @@ class TerminalProgressTest {
     }
 
     @Test
+    fun `a failed transfer keeps what it was doing instead of a bare verb`() {
+        val out = ByteArrayOutputStream()
+        shouldThrow<IllegalStateException> {
+            view(out).track { steps ->
+                steps.step("Resolving app:1")
+                steps.transfer("Pulling")
+                error("404")
+            }
+        }
+        screen(out) shouldContainExactly listOf("✔ Resolving app:1 (0.0s)", "✘ Pulling layers (0.0s)")
+
+        val withSubject = ByteArrayOutputStream()
+        shouldThrow<IllegalStateException> {
+            view(withSubject).track { steps ->
+                steps.transfer("Copying", subject = "v1")
+                steps.layer(LayerProgress(ProgressEvent.Kind.QUEUED, "aaaaaaaaaaaa", 0, 1024, totalBlobs = 1))
+                error("404")
+            }
+        }
+        screen(withSubject) shouldContainExactly listOf("✘ Copying 1 layer of v1 (0.0s)")
+    }
+
+    @Test
     fun `a disabled view prints nothing`() {
         val out = ByteArrayOutputStream()
         TerminalProgress(enabled = false, out = PrintStream(out, true, Charsets.UTF_8)).track { steps ->

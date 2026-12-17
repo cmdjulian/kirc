@@ -139,7 +139,7 @@ internal class TerminalProgress(
         if (!enabled) return
         synchronized(lock) {
             if (closed) return
-            finishCurrent(red("✘"))
+            finishCurrent(red("✘"), failed = true)
             failed = true
             closed = true
         }
@@ -199,15 +199,23 @@ internal class TerminalProgress(
         draw()
     }
 
-    /** Replaces the live area with the finished line of the running step. */
-    private fun finishCurrent(mark: String) {
+    /**
+     * Replaces the live area with the finished line of the running step; a [failed] transfer keeps what it was doing
+     * (`✘ Pulling layers of app:1`), since it has no result to sum up.
+     */
+    private fun finishCurrent(mark: String, failed: Boolean = false) {
         val step = current ?: return
         current = null
-        val text = step.transfer?.doneText() ?: step.text
+        val transfer = step.transfer
+        val text = when {
+            transfer == null -> step.text
+            failed -> transfer.runningText
+            else -> transfer.doneText()
+        }
         // the mark is one column wide but longer with its colour; an unknown width (Int.MAX_VALUE) must not overflow
         val line = ProgressRenderer.clip("$mark $text", maxColumns().let { if (it == Int.MAX_VALUE) it else it + mark.length - 1 })
         // layers read from the blob cache are named with the time: `(4 cached, 0.3s)`
-        val cached = step.transfer?.bars?.cachedLayers()?.takeIf { it > 0 }?.let { "$it cached, " }.orEmpty()
+        val cached = transfer?.bars?.cachedLayers()?.takeIf { it > 0 }?.let { "$it cached, " }.orEmpty()
         out.print(
             "$SYNC_START${moveToTop()}$line ${gray("($cached${elapsed(step)})")}$CLEAR_TO_END_OF_LINE\n$CLEAR_TO_END_OF_SCREEN$SYNC_END",
         )
