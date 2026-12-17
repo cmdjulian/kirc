@@ -70,6 +70,7 @@ class McpDiffToolTest {
         result.text.lines().first() shouldContain "4 metadata changes"
         result.text.lines().first() shouldContain "layers 1 shared, 1 only A, 1 only B"
         result.text.lines().first() shouldContain "history +1 -0"
+        obj(structured["history"]).str("addedCount") shouldBe "1"
     }
 
     @Test
@@ -136,8 +137,11 @@ class McpDiffToolTest {
         withClue(all.text) { all.isError.shouldBeFalse() }
         val files = obj(all.structured["files"])
         val added = obj(files["added"])
-        added.str("count") shouldBe "4"
+        // count is what the list counts (a directory added whole is one entry): listed + truncated = count
+        added.str("count") shouldBe "2"
         added.str("truncated") shouldBe "1"
+        added.getValue("paths").jsonArray.size shouldBe 1
+        added.str("pathCount") shouldBe "4"
         obj(added.getValue("paths").jsonArray[0]).str("path") shouldBe "/app/new.txt"
         val removed = obj(files["removed"])
         obj(removed.getValue("paths").jsonArray[0]).let {
@@ -174,7 +178,8 @@ class McpDiffToolTest {
         )
         withClue(shallow.text) { shallow.isError.shouldBeFalse() }
         val shallowFiles = obj(shallow.structured["files"])
-        obj(shallowFiles["added"]).str("count") shouldBe "4"
+        obj(shallowFiles["added"]).str("count") shouldBe "0"
+        obj(shallowFiles["added"]).str("pathCount") shouldBe "4"
         val modified = obj(shallowFiles["modified"]).getValue("paths").jsonArray.map(::obj)
         modified.map { it.str("path") } shouldContainExactly listOf("/app/", "/usr/", "/etc/")
         modified[0].str("entries") shouldBe "5"

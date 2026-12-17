@@ -262,13 +262,13 @@ private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: Row
             VersionChange.DOWNGRADED -> "↓"
             VersionChange.CHANGED -> "~"
         }
-        rows += listOf(
-            marker(sign) { yellow(it) },
-            Cell(clean(change.type), { gray(it) }),
-            Cell(clean(change.name), cap = NAME_CAP),
-            Cell(clean(change.a), right = true, cap = VALUE_CAP),
-            Cell(ARROW, { gray(it) }),
-            Cell(clean(change.b)),
+        rows.addAll(
+            packageRows(
+                marker(sign) { yellow(it) },
+                clean(change.type),
+                clean(change.name),
+                listOf(Cell(clean(change.a), right = true, cap = VALUE_CAP), Cell(ARROW, { gray(it) }), Cell(clean(change.b))),
+            ),
         )
     }
     rows += moreRow(packages.changed.size, changed.size, "changed")
@@ -276,13 +276,7 @@ private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: Row
         val shown = limit.take(list)
         val style: (String) -> String = if (sign == "+") { text -> green(text) } else { text -> red(text) }
         for (pkg in shown) {
-            rows +=
-                listOf(
-                    marker(sign, style),
-                    Cell(clean(pkg.type), { gray(it) }),
-                    Cell(clean(pkg.name), cap = NAME_CAP),
-                    Cell(clean(pkg.version)),
-                )
+            rows.addAll(packageRows(marker(sign, style), clean(pkg.type), clean(pkg.name), listOf(Cell(clean(pkg.version)))))
         }
         rows += moreRow(list.size, shown.size, if (sign == "+") "added" else "removed")
     }
@@ -293,6 +287,20 @@ private fun packagesSection(packages: PackagesDiff, view: ReportView, limit: Row
         else -> view.line(gray("no differences (${packages.packagesB} packages)"))
     }
     for (note in packages.notes) view.line(gray("! ${clean(note)}"))
+}
+
+/**
+ * The rows of a package: [marker], [type], [name] and its version cells [versions]. A name longer than the name column
+ * wraps (at `/`, `-` and spaces) onto rows of its own above the one with the versions, so the version columns stay
+ * aligned instead of moving right behind a long Go module path.
+ */
+private fun packageRows(marker: Cell, type: String, name: String, versions: List<Cell>): List<List<Cell>> {
+    val lines = if (name.length <= NAME_CAP) listOf(name) else wrapCell(name, NAME_CAP)
+    val continued = lines.dropLast(1).mapIndexed { i, line ->
+        listOf(if (i == 0) marker else Cell(" ", gap = " "), Cell(if (i == 0) type else "", { gray(it) }), Cell(line))
+    }
+    val last = listOf(if (lines.size == 1) marker else Cell(" ", gap = " "), Cell(if (lines.size == 1) type else "", { gray(it) }))
+    return continued + listOf(last + Cell(lines.last(), cap = NAME_CAP) + versions)
 }
 
 private fun osTypes(removed: List<PackageVersion>): String =

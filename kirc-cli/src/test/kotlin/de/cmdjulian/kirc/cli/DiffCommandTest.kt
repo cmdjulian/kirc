@@ -276,7 +276,7 @@ class DiffCommandTest {
         val (code, out) = kirc("diff", "--help")
         code shouldBe 0
         out shouldContain "Compare two images."
-        out shouldContain "kirc diff app:1.0 app:1.1 -t file=/etc/passwd     Unified diff of one file"
+        out shouldContain Regex("""kirc diff app:1\.0 app:1\.1 -t file=/etc/passwd +Unified diff of one file""")
         out shouldContain "--type"
         out shouldContain "--limit"
         out shouldNotContain "--max-entries"
