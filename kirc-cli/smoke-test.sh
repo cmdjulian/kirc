@@ -727,7 +727,7 @@ expect_code 2 "$kirc" verify "oci:$sc"
 
 step "docker-daemon via dind (tcp:// and http://)"
 # pinned by digest like every test container; Renovate updates it (customManagers in .github/renovate.json)
-dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:29.10.2-dind@sha256:d29f030233d47ad2b60f7853bbcb7a1ac9af90763a2b024f94795799d299ca13)
+dind_cid=$(docker run -d --rm --privileged -e DOCKER_TLS_CERTDIR="" -p 127.0.0.1::2375 docker:29.10.2-dind@sha256:13e787938caa6db4659ffe840640dddf1c406e2cff139d315df75c3407345ca5)
 dind_port=$(docker port "$dind_cid" 2375/tcp | tail -n 1 | sed 's/.*://')
 dind_ready=false
 for _ in $(seq 1 60); do
