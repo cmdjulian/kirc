@@ -896,14 +896,14 @@ mcp_session() {
 # mcp_no_error <out> <id> <what>: fails when the answer to request <id> is an error result, showing it (trimmed)
 mcp_no_error() {
   local line
-  line=$(grep "\"id\":$2[,}]" "$1" | grep '"isError":true' | head -n 1)
+  line=$(grep "\"id\":$2[,}]" "$1" | grep '"isError":true' | head -n 1 || true)
   [ -z "$line" ] || fail "kirc mcp $3 returned an error result: $(printf '%s' "$line" | cut -c1-1500)"
 }
 # mcp_expect <out> <id> <pattern> <message>: fails with <message> and the answer to request <id> (trimmed) when the
 # answer does not match <pattern>
 mcp_expect() {
   grep "\"id\":$2[,}]" "$1" | grep -q -- "$3" && return 0
-  fail "$4: $(grep "\"id\":$2[,}]" "$1" | head -n 1 | cut -c1-1500)"
+  fail "$4: $(grep "\"id\":$2[,}]" "$1" | head -n 1 | cut -c1-1500 || true)"
 }
 # a read-only call, a transfer with progress notifications, and a failing call (error result)
 mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
