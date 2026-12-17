@@ -254,6 +254,62 @@ jobs:
           JRELEASER_GPG_SECRET_KEY: ${{ secrets.JRELEASER_GPG_SECRET_KEY }}
           JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
 
+  sign:
+    # keyless cosign signatures for every CLI asset on the GitHub Release (Fulcio certificate, Rekor transparency
+    # log entry), tied to this repository's release workflow; verified again after upload so what CI checks is
+    # exactly what users download. Runs after jreleaser: the assets must be attached to the release first
+    name: Sign & verify release assets (cosign)
+    needs: [jreleaser]
+    if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload the .sigstore.json bundles to the release
+      id-token: write # keyless signing: OIDC token for the Fulcio certificate and Rekor entry
+    steps:
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+      - name: Download release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        run: |
+          mkdir -p assets bundles
+          cd assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'kirc-linux-amd64' --pattern 'kirc-linux-arm64' \
+            --pattern 'kirc-darwin-arm64' --pattern 'kirc-windows-amd64.exe' \
+            --pattern 'kirc.jar' --pattern 'kirc-jvm'
+      - name: Sign assets (keyless)
+        working-directory: assets
+        env:
+          COSIGN_YES: "true"
+        run: |
+          for asset in kirc-linux-amd64 kirc-linux-arm64 kirc-darwin-arm64 kirc-windows-amd64.exe kirc.jar kirc-jvm; do
+            cosign sign-blob --bundle "../bundles/$asset.sigstore.json" "$asset"
+          done
+      # --clobber keeps a re-run of this job (workflow_dispatch on the same tag) idempotent
+      - name: Upload signature bundles to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber bundles/*.sigstore.json
+      - name: Verify the published signatures
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+        working-directory: assets
+        run: |
+          # download the bundles fresh from the release and verify each asset against them
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sigstore.json' --dir ../bundles-published
+          for asset in kirc-linux-amd64 kirc-linux-arm64 kirc-darwin-arm64 kirc-windows-amd64.exe kirc.jar kirc-jvm; do
+            cosign verify-blob "$asset" \
+              --bundle "../bundles-published/$asset.sigstore.json" \
+              --certificate-identity-regexp '^https://github\.com/cmdjulian/kirc/' \
+              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+          done
+
   container:
     # JReleaser's docker packager cannot build a multi-platform image from raw binaries (FLAT_BINARY: buildx disables
     # it, without buildx it builds one platform), so the image is built here from the binaries the build job uploaded.

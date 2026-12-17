@@ -45,6 +45,17 @@ workflow from the tagged commit ([GitHub CLI](https://cli.github.com) needed):
 gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 ```
 
+Every asset also carries a keyless [cosign](https://github.com/sigstore/cosign) signature bundle
+(`<asset>.sigstore.json`): a Sigstore Fulcio certificate and Rekor transparency log entry, issued for this
+repository's release workflow. Verify one with:
+
+```shell
+cosign verify-blob kirc-linux-amd64 \
+  --bundle kirc-linux-amd64.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/cmdjulian/kirc/' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+```
+
 `install.sh` runs this check itself when `gh` is installed and logged in. It always checks the `.sha256` and stops
 when it cannot (no `sha256sum`/`shasum`, checksum not downloadable) unless `KIRC_INSECURE_SKIP_VERIFY=1` is set.
 
