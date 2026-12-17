@@ -26,7 +26,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
         when {
             isJson -> println(CliJson.encodeToString(TagOutput.serializer(), receipt))
             receipt.dryRun -> println("DRY-RUN: would tag ${receipt.source} as ${receipt.destination}")
-            else -> println("${receipt.destination}@${receipt.digest}")
+            !globalConfig().quiet -> println("${receipt.destination}@${receipt.digest}")
         }
     }
 }

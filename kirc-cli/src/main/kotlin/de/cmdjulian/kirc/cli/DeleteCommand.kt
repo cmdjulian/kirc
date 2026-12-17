@@ -27,6 +27,7 @@ internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
         when {
             isJson -> println(CliJson.encodeToString(DeleteOutput.serializer(), receipt))
             receipt.dryRun -> println("DRY-RUN: would delete ${receipt.target} (${receipt.transport})")
+            printsReceipt(quiet = false) -> println(deleteReceiptLine(receipt))
         }
     }
 }
