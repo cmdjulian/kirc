@@ -109,4 +109,23 @@ class KircConfigTest {
         cfg = KircConfigKeys.require("cache.enabled").unset(cfg)
         cfg.cache.shouldBeNull()
     }
+
+    @Test
+    fun `KIRC_CONFIG supports inline JSON and file path overrides, while explicit path wins`() {
+        val inline = KircConfigStore.load(env = mapOf(CONFIG_ENV to """{"platform":"linux/amd64","parallelism":3}"""))
+        inline.platform shouldBe "linux/amd64"
+        inline.parallelism shouldBe 3
+
+        shouldThrow<InvalidRequestException> {
+            KircConfigStore.load(env = mapOf(CONFIG_ENV to """{"platform":"linux/amd645"}"""))
+        }.message shouldContain "amd645"
+
+        val envFile = dir.resolve("env-config.json")
+        KircConfigStore.save(KircConfig(parallelism = 5), envFile)
+        KircConfigStore.load(env = mapOf(CONFIG_ENV to envFile.toString())).parallelism shouldBe 5
+
+        val explicitFile = dir.resolve("explicit.json")
+        KircConfigStore.save(KircConfig(parallelism = 9), explicitFile)
+        KircConfigStore.load(explicitFile, env = mapOf(CONFIG_ENV to """{"parallelism":3}""")).parallelism shouldBe 9
+    }
 }

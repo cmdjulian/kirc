@@ -10,7 +10,6 @@ import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.PruneResult
 import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
-import de.cmdjulian.kirc.cli.service.defaultConfigFile
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
 
@@ -62,7 +61,7 @@ internal data class CachePruneOutput(
 
 /** The blob cache from [configFile] (else the global/default config), even when `cache.enabled` is false. */
 private fun CoreSuspendingCliktCommand.cacheFromConfig(configFile: Path?): DiskBlobCache {
-    val config = usageErrors { KircConfigStore.load(configFile ?: globalConfig().configFile ?: defaultConfigFile()) }
+    val config = usageErrors { KircConfigStore.load(configFile ?: globalConfig().configFile) }
     val dir = config.cache?.dir?.let { Path.of(it) } ?: DiskBlobCache.defaultRoot()
         ?: throw CliExecutionError("no cache directory: neither XDG_CACHE_HOME nor HOME is set")
     return DiskBlobCache(dir, usageErrors { config.effectiveCacheMaxBytes() })

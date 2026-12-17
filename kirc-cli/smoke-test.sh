@@ -33,6 +33,7 @@ unset DOCKER_AUTH_CONFIG
 # the blob cache (and the NVD answers) and config of this run stay out of the user's home
 export XDG_CACHE_HOME=$work/cache
 export XDG_CONFIG_HOME=$work/config
+unset KIRC_CONFIG
 
 step() { echo; echo "==> $*"; }
 fail() { echo "SMOKE TEST FAILED: $*" >&2; exit 1; }

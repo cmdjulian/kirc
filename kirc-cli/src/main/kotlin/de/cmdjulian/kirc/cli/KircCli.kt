@@ -11,7 +11,6 @@ import com.github.ajalt.clikt.parameters.options.validate
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.KircConfig
 import de.cmdjulian.kirc.cli.service.KircConfigStore
-import de.cmdjulian.kirc.cli.service.defaultConfigFile
 import java.nio.file.Path
 
 internal val DEFAULT_PARALLELISM: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
@@ -26,9 +25,8 @@ internal data class GlobalCliConfig(
 
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
 
-/** Loads the user's [KircConfig] from `--config-file` or the default path (never creating it). */
-internal fun CoreSuspendingCliktCommand.loadConfig(): KircConfig =
-    usageErrors { KircConfigStore.load(globalConfig().configFile ?: defaultConfigFile()) }
+/** Loads the user's [KircConfig] from `--config-file`, `KIRC_CONFIG`, or the default path (never creating it). */
+internal fun CoreSuspendingCliktCommand.loadConfig(): KircConfig = usageErrors { KircConfigStore.load(globalConfig().configFile) }
 
 /**
  * Registers `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`,

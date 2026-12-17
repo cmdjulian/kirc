@@ -17,6 +17,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 
+/** Environment variable that overrides `config.json` with inline JSON (`{...}`) or a file path. */
+internal const val CONFIG_ENV: String = "KIRC_CONFIG"
+
 /** Persistent user configuration stored in `config.json`. Only customized keys are written. */
 @Serializable
 internal data class KircConfig(
@@ -348,10 +351,21 @@ internal object KircConfigStore {
     }
 
     /**
-     * Reads [path] (default: [defaultConfigFile]) and validates all values. When [path] is `null` or does not exist,
-     * returns an empty [KircConfig] without creating anything on disk.
+     * Reads configuration from [path] when given, else from [CONFIG_ENV] (inline JSON `{...}` or a file path), else
+     * from [defaultConfigFile]. When the target file does not exist, returns an empty [KircConfig] without creating
+     * anything on disk.
      */
-    fun load(path: Path? = defaultConfigFile()): KircConfig = loadForEdit(path).validate(path?.toString() ?: "config")
+    fun load(path: Path? = null, env: Map<String, String> = System.getenv()): KircConfig {
+        if (path != null) return loadForEdit(path).validate(path.toString())
+        val override = env[CONFIG_ENV]?.takeIf { it.isNotBlank() }?.trim()
+        if (override != null) {
+            if (override.startsWith("{")) return decodeAndValidate(override, CONFIG_ENV)
+            val envPath = Path.of(override)
+            return loadForEdit(envPath).validate(envPath.toString())
+        }
+        val resolved = defaultConfigFile(env)
+        return loadForEdit(resolved).validate(resolved?.toString() ?: "config")
+    }
 
     /**
      * Reads [path] without validating stored values, so `set`/`unset` can repair an invalid setting.
@@ -363,12 +377,16 @@ internal object KircConfigStore {
         } catch (e: IOException) {
             throw InvalidRequestException("cannot read configuration file $path: ${e.message}").apply { initCause(e) }
         }
-        return try {
-            json.decodeFromString(KircConfig.serializer(), raw)
-        } catch (e: SerializationException) {
-            throw InvalidRequestException("invalid JSON in configuration file $path: ${e.message}").apply { initCause(e) }
-        }
+        return decode(raw, "configuration file $path")
     }
+
+    private fun decode(raw: String, source: String): KircConfig = try {
+        json.decodeFromString(KircConfig.serializer(), raw)
+    } catch (e: SerializationException) {
+        throw InvalidRequestException("invalid JSON in $source: ${e.message}").apply { initCause(e) }
+    }
+
+    private fun decodeAndValidate(raw: String, source: String): KircConfig = decode(raw, source).validate(source)
 
     /** Writes [config] atomically to [path], creating parent directories if needed. */
     fun save(config: KircConfig, path: Path) {

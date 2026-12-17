@@ -7,6 +7,8 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.path
+import de.cmdjulian.kirc.cli.service.CONFIG_ENV
+import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.KircConfigKeys
 import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.USER_CONFIG_DIR_HELP
@@ -61,9 +63,33 @@ internal data class ConfigGetOutput(val key: String, val value: String, val sour
 @Serializable
 internal data class ConfigWriteOutput(val path: String, val action: String, val key: String? = null, val value: String? = null)
 
-private fun CoreSuspendingCliktCommand.requireConfigPath(explicit: Path?): Path =
-    explicit ?: globalConfig().configFile ?: defaultConfigFile()
+private fun CoreSuspendingCliktCommand.requireConfigPath(explicit: Path?): Path {
+    explicit?.let { return it }
+    globalConfig().configFile?.let { return it }
+    val envOverride = System.getenv(CONFIG_ENV)?.takeIf { it.isNotBlank() }?.trim()
+    if (envOverride != null) {
+        if (envOverride.startsWith("{")) {
+            throw InvalidRequestException("cannot modify inline $CONFIG_ENV configuration; pass --config-file or unset $CONFIG_ENV")
+        }
+        return Path.of(envOverride)
+    }
+    return defaultConfigFile()
         ?: throw CliExecutionError("no configuration directory: neither XDG_CONFIG_HOME nor HOME is set")
+}
+
+private fun CoreSuspendingCliktCommand.configSourceLabel(explicit: Path?): Pair<String, Boolean> {
+    explicit?.let { return it.toString() to Files.exists(it) }
+    globalConfig().configFile?.let { return it.toString() to Files.exists(it) }
+    val envOverride = System.getenv(CONFIG_ENV)?.takeIf { it.isNotBlank() }?.trim()
+    if (envOverride != null) {
+        if (envOverride.startsWith("{")) return CONFIG_ENV to true
+        val envPath = Path.of(envOverride)
+        return envPath.toString() to Files.exists(envPath)
+    }
+    val path = defaultConfigFile()
+        ?: throw CliExecutionError("no configuration directory: neither XDG_CONFIG_HOME nor HOME is set")
+    return path.toString() to Files.exists(path)
+}
 
 private fun maskSecret(value: String): String = if (value.length <= 4) "****" else "****" + value.takeLast(4)
 
@@ -78,9 +104,9 @@ private class ConfigShowCommand : CoreSuspendingCliktCommand(name = "show") {
     override fun help(context: Context): String = "Show all configuration keys, effective values and their source."
 
     override suspend fun run() {
-        val path = requireConfigPath(configFile)
-        val exists = Files.exists(path)
-        val config = usageErrors { KircConfigStore.load(path) }
+        val explicit = configFile ?: globalConfig().configFile
+        val (path, exists) = configSourceLabel(configFile)
+        val config = usageErrors { KircConfigStore.load(explicit) }
         val entries = KircConfigKeys.all.map { spec ->
             val configured = spec.configuredValue(config)
             val raw = spec.effectiveValue(config)
@@ -93,7 +119,7 @@ private class ConfigShowCommand : CoreSuspendingCliktCommand(name = "show") {
                 description = spec.description,
             )
         }
-        val output = ConfigShowOutput(path.toString(), exists, entries)
+        val output = ConfigShowOutput(path, exists, entries)
         if (jsonOutput || globalConfig().json) {
             println(CliJson.encodeToString(ConfigShowOutput.serializer(), output))
             return
@@ -115,8 +141,9 @@ private class ConfigGetCommand : CoreSuspendingCliktCommand(name = "get") {
 
     override suspend fun run() {
         val spec = usageErrors { KircConfigKeys.require(key) }
-        val path = requireConfigPath(configFile)
-        val config = usageErrors { KircConfigStore.load(path) }
+        val explicit = configFile ?: globalConfig().configFile
+        val _ = configSourceLabel(configFile)
+        val config = usageErrors { KircConfigStore.load(explicit) }
         val configured = spec.configuredValue(config)
         val value = spec.effectiveValue(config)
         val source = if (configured != null) "config" else "default"
