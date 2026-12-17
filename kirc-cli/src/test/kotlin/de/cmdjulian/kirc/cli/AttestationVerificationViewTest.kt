@@ -9,6 +9,7 @@ import io.kotest.matchers.collections.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Test
 
@@ -36,9 +37,10 @@ class AttestationVerificationViewTest {
         sourceText(verified) shouldNotContain "NOT verified"
         describe(unverified) shouldContain "\nwarning: $warning"
         describe(verified) shouldNotContain "warning"
-        sbomJson(result(unverified)).getValue("verification").jsonPrimitive.content shouldBe "unverified"
-        sbomJson(result(unverified)).getValue("warning").jsonPrimitive.content shouldBe warning
-        sbomJson(result(verified)).containsKey("warning") shouldBe false
+        val source = sbomJson(result(unverified)).getValue("source").jsonObject
+        source.getValue("verification").jsonPrimitive.content shouldBe "unverified"
+        source.getValue("warning").jsonPrimitive.content shouldBe warning
+        sbomJson(result(verified)).getValue("source").jsonObject.containsKey("warning") shouldBe false
     }
 
     @Test

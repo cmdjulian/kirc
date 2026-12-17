@@ -125,7 +125,7 @@ class McpHelpersTest {
             progress.layer(LayerProgress(ProgressEvent.Kind.COMPLETED, "bbbbbbbbbbbb", 2048, 2048, totalBlobs = 2))
             progress.layer(LayerProgress(ProgressEvent.Kind.PROGRESS, "bbbbbbbbbbbb", 10, 2048))
         }
-        sent shouldContainExactly listOf("aaaaaaaaaaaa: cached (1.0 KiB)", "bbbbbbbbbbbb: done (2.0 KiB)")
+        sent shouldContainExactly listOf("aaaaaaaaaaaa: cached (1.0 KiB) (1/2)", "bbbbbbbbbbbb: done (2.0 KiB) (2/2)")
     }
 
     @Test
