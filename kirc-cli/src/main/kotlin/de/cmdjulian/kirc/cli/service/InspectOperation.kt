@@ -96,12 +96,10 @@ internal suspend fun inspectImage(request: InspectRequest, progress: OperationPr
             inspectArchive(target, request, selected)
         }
 
-        is ImageLocation.OciDir, is ImageLocation.DockerDaemonLoc -> {
+        is ImageLocation.OciDir, is ImageLocation.DockerDaemonLoc, is ImageLocation.DirLoc -> {
             progress.step("Reading ${request.image}")
             inspectLocal(target, request, selected)
         }
-
-        else -> throw InvalidRequestException("inspect supports registry images, archives, oci: layouts and docker-daemon: images")
     }
 }
 
@@ -133,6 +131,8 @@ private class RegistryInspection(
             progress.step("Listing the tags of ${reference.repositoryRef}")
             runCatchingUnlessCancelled { sortTagsNewestFirst(client.tags(reference.repositoryRef)) }.getOrDefault(emptyList())
         }
+        // the view lists version tags; Skopeo's summary keeps every tag like `skopeo inspect`
+        val (attachedTags, versionTags) = tags.partition(::isAttachedTag)
         val manifest = resolved.manifest.parsed as ImageManifest
         val config = resolved.config.parsed
         if (mode == InspectMode.SUMMARY) {
@@ -160,12 +160,12 @@ private class RegistryInspection(
             platformSelection = if (selected != null) "selected via --platform" else "auto-selected",
             manifest = manifest,
             config = config,
-            repoTags = tags,
+            repoTags = versionTags,
             platforms = platformRows,
             annotations = (index?.annotations.orEmpty()) + manifest.annotations,
             attestations = referrerAttestations(reference.repositoryRef, subjects),
             platform = resolved.platform,
-        )
+        ).copy(hiddenTagCount = attachedTags.size)
         if (!request.uncompressedSize) return InspectResult.View(view)
         progress.step("Measuring the uncompressed sizes")
         val repository = reference.repositoryRef

@@ -9,6 +9,7 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.int
+import de.cmdjulian.kirc.cli.service.DEFAULT_DIGEST_CHECKS
 import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
 import de.cmdjulian.kirc.cli.service.LsRequest
 import de.cmdjulian.kirc.cli.service.LsResult
@@ -22,7 +23,14 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val plain: Boolean by option("-1", "--plain", help = "Output one entry per line (no metadata fetches)").flag()
     private val wide: Boolean by option("-w", "--wide", help = "Include labels, annotations, and env vars in table output").flag()
     private val limit: Int by option("--limit", help = "Maximum tags to fetch metadata for in table mode").int().default(DEFAULT_LS_LIMIT)
-    private val all: Boolean by option("--all", help = "Fetch metadata for all tags (overrides --limit)").flag()
+    private val all: Boolean by option(
+        "--all",
+        help = "Fetch metadata for all tags (overrides --limit); with --digest check every tag, not only the newest $DEFAULT_DIGEST_CHECKS",
+    ).flag()
+    private val attachedTags: Boolean by option(
+        "--attached-tags",
+        help = "Also list the sha256-<digest>[.sig|.att|.sbom] tags cosign and the referrers fallback attach to images",
+    ).flag()
     private val parallelism: Int by option(
         "-j",
         "--parallelism",
@@ -31,7 +39,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     private val tagRegex: String? by option("--tag-regex", help = "Only list tags matching this regular expression")
     private val digest: String? by option(
         "--digest",
-        help = "Only list tags pointing to this manifest digest (one request per tag), e.g. the version tags of latest",
+        help = "Only list tags pointing to this manifest digest (one request per tag, the newest $DEFAULT_DIGEST_CHECKS unless --all), " +
+            "e.g. the version tags of latest",
     )
     private val targetRaw: String by argument(
         "TARGET",
@@ -65,6 +74,8 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
             parallelism = parallelism,
             tagRegex = tagRegex,
             digest = digest,
+            digestChecks = if (all) 0 else DEFAULT_DIGEST_CHECKS,
+            attachedTags = attachedTags,
         )
         when (val result = progressView(silent = effectiveJson || plain).track { usageErrors { listTarget(request, it) } }) {
             is LsResult.Catalog -> when {
@@ -73,11 +84,23 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                 else -> CliTables.renderCatalogTable(result.output.registry, result.rows.orEmpty(), wide, result.output.repositories.size)
             }
 
-            is LsResult.Tags -> when {
-                effectiveJson -> println(CliJson.encodeToString(ListTagsOutput.serializer(), result.output))
-                plain -> result.output.tags.forEach { println(sanitizeForTerminal(it)) }
-                else -> CliTables.renderTagsTable(result.output.repository, result.rows.orEmpty(), wide, result.output.tags.size)
+            is LsResult.Tags -> {
+                when {
+                    effectiveJson -> println(CliJson.encodeToString(ListTagsOutput.serializer(), result.output))
+                    plain -> result.output.tags.forEach { println(sanitizeForTerminal(it)) }
+                    else -> CliTables.renderTagsTable(result.output.repository, result.rows.orEmpty(), wide, result.output.tags.size)
+                }
+                // on stderr, so --json and --plain output stays the list itself
+                tagNotes(result).forEach { System.err.println(it) }
             }
         }
     }
 }
+
+/** The notes under a tag list: the attached tags left out, a digest search that did not check every tag. */
+internal fun tagNotes(result: LsResult.Tags): List<String> = listOfNotNull(
+    result.hiddenTags.takeIf { it > 0 }?.let {
+        "note: $it sha256-* signature, attestation and referrer tags not listed (--attached-tags lists them)"
+    },
+    result.digestSearch?.note()?.let { "note: $it (--tag-regex, --all)" },
+)
