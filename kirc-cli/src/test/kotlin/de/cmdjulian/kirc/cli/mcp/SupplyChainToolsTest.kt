@@ -375,6 +375,47 @@ class SupplyChainToolsTest {
             )
             val sizes = all.structured.strings("files").map { it.split(Regex(" +"))[2].toLong() }
             largest.structured.strings("files").single().split(Regex(" +"))[2].toLong() shouldBe sizes.max()
+
+            // the sort is an enum: any case is accepted, an unknown value is refused instead of sorting by name
+            val upper = client.ok(
+                "analyze_files",
+                args {
+                    put("image", image)
+                    put("path", "/**")
+                    put("sort", "SIZE")
+                    put("limit", 1)
+                },
+            )
+            upper.structured.strings("files") shouldBe largest.structured.strings("files")
+            val bad = client.callTool(
+                "analyze_files",
+                args {
+                    put("image", image)
+                    put("path", "/**")
+                    put("sort", "date")
+                },
+            )
+            bad.isError.shouldBeTrue()
+            bad.structured.str("error") shouldBe "usage_error"
+            bad.text shouldContain "argument 'sort' must be one of name, size, got 'date'"
+        }
+    }
+
+    @Test
+    fun `analyze_file on a missing path is not_found with a hint to list the directory`() {
+        client { client ->
+            val missing = client.callTool(
+                "analyze_file",
+                args {
+                    put("image", image)
+                    put("path", "/nope")
+                },
+            )
+            missing.isError.shouldBeTrue()
+            missing.structured.str("error") shouldBe "not_found"
+            missing.text shouldContain "/nope: no such file in the image"
+            missing.text shouldContain "hint: list the directory"
+            missing.text shouldContain "analyze_files"
         }
     }
 

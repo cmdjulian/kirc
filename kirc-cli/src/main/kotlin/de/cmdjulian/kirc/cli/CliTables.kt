@@ -16,6 +16,8 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import java.time.Duration
 import java.time.Instant
@@ -94,7 +96,9 @@ internal data class CatalogRow(
     val latestCreated: String = "",
 )
 
+/** One tag of `ls --details`; [labels], [annotations] and [env] are only read (and only encoded) with `--wide`. */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 internal data class TagRow(
     val tag: String,
     val digest: String,
@@ -102,9 +106,9 @@ internal data class TagRow(
     val sizeBytes: Long?,
     val layerCount: Int?,
     val created: String,
-    val labels: Map<String, String>,
-    val annotations: Map<String, String>,
-    val env: List<String>,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val labels: Map<String, String> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val annotations: Map<String, String> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val env: List<String> = emptyList(),
 )
 
 internal object CliTables {

@@ -326,7 +326,7 @@ private fun directoryOf(layers: List<LayerSource>, path: String, singleLayer: Bo
     if (singleLayer) return normalized.takeIf { findFiles(layers, "$normalized/*", maxResults = 1).matches.isNotEmpty() }
     return when (val resolved = resolveFinalPath(layers, normalized)) {
         is ReadFileResult.IsDirectory -> normalized
-        is ReadFileResult.NotFound -> throw OperationFailedException("$normalized: ${resolved.reason}")
+        is ReadFileResult.NotFound -> throw ImagePathNotFoundException("$normalized: ${resolved.reason}")
         else -> null
     }
 }
@@ -381,7 +381,7 @@ private fun catResult(image: OpenedImage, result: ReadFileResult): FsCatResult =
         "${result.path} is deleted in layer ${result.layerIndex + 1} by the whiteout ${result.whiteout}",
     )
 
-    is ReadFileResult.NotFound -> throw OperationFailedException("${result.path}: ${result.reason}")
+    is ReadFileResult.NotFound -> throw ImagePathNotFoundException("${result.path}: ${result.reason}")
 }
 
 /** Reports a walk over the entry budget as a failed operation. */

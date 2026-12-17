@@ -185,14 +185,21 @@ private class Lister(
             platforms = platforms,
             sizeBytes = manifest.config.size + manifest.layers.sumOf { it.size },
             layerCount = manifest.layers.size,
-            created = config.created.orEmpty(),
-            labels = config.config?.labels.orEmpty(),
-            annotations = (index?.annotations.orEmpty()) + manifest.annotations,
-            env = config.config?.env.orEmpty(),
+            created = config.created?.takeIf { it.isNotBlank() } ?: createdAnnotation(index, manifest),
+            labels = if (request.wide) config.config?.labels.orEmpty() else emptyMap(),
+            annotations = if (request.wide) index?.annotations.orEmpty() + manifest.annotations else emptyMap(),
+            env = if (request.wide) config.config?.env.orEmpty() else emptyList(),
         )
     }.getOrElse {
-        TagRow(tagName, "(error)", "-", null, null, "", emptyMap(), emptyMap(), emptyList())
+        TagRow(tagName, "(error)", "-", null, null, "")
     }
 }
+
+/** The creation time a chart or other artifact without `created` in its config carries as an annotation, or `""`. */
+private fun createdAnnotation(index: ImageIndex?, manifest: ImageManifest): String =
+    manifest.annotations[CREATED_ANNOTATION] ?: index?.annotations?.get(CREATED_ANNOTATION).orEmpty()
+
+/** The OCI annotation for when an image or artifact (a Helm chart, ...) was created; used when its config has no `created`. */
+private const val CREATED_ANNOTATION = "org.opencontainers.image.created"
 
 private fun countOf(count: Int, one: String, many: String): String = "$count ${if (count == 1) one else many}"

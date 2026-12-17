@@ -18,7 +18,16 @@ internal class InvalidRequestException(message: String) : IllegalArgumentExcepti
  * An operation that cannot be carried out for this input, for example an artifact given to `dive` or a nested index
  * given to `mutate`. The CLI reports it as `kirc: <message>` with [exitCode], the MCP server as an `execution_error`.
  */
-internal class OperationFailedException(message: String, val exitCode: Int = 1) : RuntimeException(message)
+internal open class OperationFailedException(message: String, val exitCode: Int = 1) : RuntimeException(message)
+
+/**
+ * A path that does not exist in an image (or one of its layers): reported as `not_found` with a hint to list the
+ * directory, so a caller can tell it from a failed operation.
+ */
+internal class ImagePathNotFoundException(message: String) : OperationFailedException(message)
+
+/** The hint for a path that does not exist in an image. */
+internal const val IMAGE_PATH_HINT = "list the directory with 'kirc analyze files IMAGE DIR' (MCP: analyze_files) to see what is there"
 
 /** A failure of an operation as the `--json` error receipt and the MCP error result show it. */
 internal data class OperationFailure(val error: String, val message: String, val hint: String?, val exitCode: Int)
@@ -72,6 +81,8 @@ internal fun describeFailure(e: Throwable): OperationFailure? = when (e) {
     )
 
     is IOException -> OperationFailure("io_error", "I/O error: ${e.message}", null, 1)
+
+    is ImagePathNotFoundException -> OperationFailure("not_found", e.message.orEmpty(), IMAGE_PATH_HINT, e.exitCode)
 
     is OperationFailedException -> {
         val (message, hint) = splitMessageAndHint(e.message.orEmpty())

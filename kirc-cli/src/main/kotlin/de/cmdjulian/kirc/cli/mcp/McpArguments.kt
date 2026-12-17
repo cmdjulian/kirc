@@ -86,9 +86,11 @@ internal class McpArguments(private val json: JsonObject) {
     /** The path [name] of a file the server reads, `null` if absent; never stdin, which carries the protocol. */
     fun readablePath(name: String): Path? = path(name)?.also(StdioPolicy::checkReadable)
 
-    /** The value of [name] that must be one of [allowed] (by id), `null` if absent. */
+    /** The value of [name] that must be one of [allowed] (by id, ignoring case), `null` if absent. */
     fun <T> choice(name: String, allowed: Map<String, T>): T? {
         val raw = string(name) ?: return null
-        return allowed[raw] ?: throw InvalidRequestException("argument '$name' must be one of ${allowed.keys.joinToString()}, got '$raw'")
+        return allowed[raw]
+            ?: allowed.entries.firstOrNull { it.key.equals(raw, ignoreCase = true) }?.value
+            ?: throw InvalidRequestException("argument '$name' must be one of ${allowed.keys.joinToString()}, got '$raw'")
     }
 }

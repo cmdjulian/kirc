@@ -58,6 +58,9 @@ private const val DEFAULT_SBOM_PACKAGES = 200
 /** Default number of vulnerabilities `scan` returns. */
 private const val DEFAULT_SCAN_FINDINGS = 50
 
+/** The `sort` values of analyze_files. */
+private val FS_SORTS: Map<String, FsSort> = mapOf("name" to FsSort.NAME, "size" to FsSort.SIZE)
+
 private const val IMAGE_DESCRIPTION = "Image: registry reference (alpine:3.21, ghcr.io/org/app:v1, repo@sha256:...), archive path, " +
     "oci:<dir>[:tag] or docker-daemon:<name>"
 private const val PLATFORM_DESCRIPTION = "os/arch[/variant] of a multi-platform image (default: this machine's), e.g. linux/arm64"
@@ -128,7 +131,7 @@ internal class SupplyChainTools(
                 string("image", IMAGE_DESCRIPTION, required = true)
                 string("path", "Directory (default /) or glob, e.g. /etc or /etc/**/*.conf")
                 integer("depth", "Directory levels to expand, 0 for all", minimum = 0, default = 1)
-                enum("sort", "Order by name (default) or size, largest first", listOf("name", "size"))
+                enum("sort", "Order by name (default) or size, largest first", FS_SORTS.keys.toList())
                 string("layer", LAYER_DESCRIPTION)
                 integer(
                     "limit",
@@ -177,7 +180,7 @@ internal class SupplyChainTools(
             limit = limit,
             platform = args.string("platform"),
             access = args.access(),
-            sort = if (args.string("sort") == "size") FsSort.SIZE else FsSort.NAME,
+            sort = args.choice("sort", FS_SORTS) ?: FsSort.NAME,
             depth = args.int("depth") ?: 1,
         )
         val output = listImageFiles(request)
