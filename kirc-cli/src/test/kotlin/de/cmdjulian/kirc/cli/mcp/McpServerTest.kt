@@ -104,7 +104,7 @@ class McpServerTest {
                 withClue(summary.text) { summary.isError.shouldBeFalse() }
                 summary.structured.str("platform") shouldBe "linux/amd64"
                 summary.structured.str("digest") shouldStartWith "sha256:"
-                summary.structured.str("user") shouldBe "root"
+                summary.structured.str("user") shouldBe "root (default)"
                 summary.structured.containsKey("tags") shouldBe false
                 summary.text.lines().size shouldBe 2
 
