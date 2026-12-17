@@ -581,6 +581,10 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({"code": 5, "message": "Bug not found."}, 404)
     def log_message(self, *args):
         pass
+# kirc sends its OSV and NVD requests concurrently (MCP calls run side by side): a longer listen queue than the
+# default 5 keeps a burst from being dropped
+ThreadingHTTPServer.request_queue_size = 128
+ThreadingHTTPServer.daemon_threads = True
 server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 with open(sys.argv[1], "w") as port:
     port.write(str(server.server_port))
@@ -889,6 +893,18 @@ mcp_session() {
   fi
   no_jdk_warnings "kirc mcp" "$out.err"
 }
+# mcp_no_error <out> <id> <what>: fails when the answer to request <id> is an error result, showing it (trimmed)
+mcp_no_error() {
+  local line
+  line=$(grep "\"id\":$2[,}]" "$1" | grep '"isError":true' | head -n 1)
+  [ -z "$line" ] || fail "kirc mcp $3 returned an error result: $(printf '%s' "$line" | cut -c1-1500)"
+}
+# mcp_expect <out> <id> <pattern> <message>: fails with <message> and the answer to request <id> (trimmed) when the
+# answer does not match <pattern>
+mcp_expect() {
+  grep "\"id\":$2[,}]" "$1" | grep -q -- "$3" && return 0
+  fail "$4: $(grep "\"id\":$2[,}]" "$1" | head -n 1 | cut -c1-1500)"
+}
 # a read-only call, a transfer with progress notifications, and a failing call (error result)
 mcp_session "$work/mcp.jsonl" "$(printf '%s\n' \
   '{"name":"inspect","arguments":{"image":"'"$R2"'/smoke/app:1","mode":"digest"}}' \
@@ -915,31 +931,29 @@ expect '"name":"artifact_push"' "$work/mcp.jsonl"
 expect '"name":"artifact_rm"' "$work/mcp.jsonl"
 expect '"readOnlyHint":true' "$work/mcp.jsonl"
 expect "\"digest\":\"sha256:$manifest\"" "$work/mcp.jsonl"
-grep '"id":3[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp inspect returned an error result"
+mcp_no_error "$work/mcp.jsonl" 3 "inspect"
 grep '"notifications/progress"' "$work/mcp.jsonl" | grep -q '"progressToken":"smoke"' || fail "kirc mcp sent no progress notifications"
-grep '"id":4[,}]' "$work/mcp.jsonl" | grep -q '"action":"pulled"' || fail "kirc mcp copy did not pull the image"
+mcp_expect "$work/mcp.jsonl" 4 '"action":"pulled"' "kirc mcp copy did not pull the image"
 [ -f "$work/mcp-layout/index.json" ] || fail "kirc mcp copy wrote no OCI layout"
-grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp inspect of a missing tag did not fail"
-grep '"id":5[,}]' "$work/mcp.jsonl" | grep -q '"error":"not_found"' || fail "kirc mcp error result lacks the structured error"
-grep '"id":6[,}]' "$work/mcp.jsonl" | grep -q '"field":"env.FOO"' || fail "kirc mcp diff did not report the env change"
+mcp_expect "$work/mcp.jsonl" 5 '"isError":true' "kirc mcp inspect of a missing tag did not fail"
+mcp_expect "$work/mcp.jsonl" 5 '"error":"not_found"' "kirc mcp error result lacks the structured error"
+mcp_expect "$work/mcp.jsonl" 6 '"field":"env.FOO"' "kirc mcp diff did not report the env change"
 grep -q '"name":"login"' "$work/mcp.jsonl" && fail "kirc mcp exposes login"
-for id in 7 8 9 10 11 12; do
-  grep "\"id\":$id[,}]" "$work/mcp.jsonl" | grep -q '"isError":true' && fail "kirc mcp supply-chain call $id returned an error result"
-done
-grep '"id":7[,}]' "$work/mcp.jsonl" | grep -q '/etc/nginx/nginx.conf' || fail "kirc mcp analyze (files) found no config files"
-grep '"id":8[,}]' "$work/mcp.jsonl" | grep -q '"encoding":"base64"' || fail "kirc mcp analyze (file) did not base64-encode a binary file"
-grep '"id":9[,}]' "$work/mcp.jsonl" | grep -q '"packageCount":3' || fail "kirc mcp analyze (packages) did not count the packages"
-grep '"id":10[,}]' "$work/mcp.jsonl" | grep -q '"affected":true' || fail "kirc mcp scan did not find the CVE"
-grep '"id":11[,}]' "$work/mcp.jsonl" | grep -q '"status":"current"' || fail "kirc mcp provenance did not check the base image"
-grep '"id":12[,}]' "$work/mcp.jsonl" | grep -q '"status":"unsigned"' || fail "kirc mcp verify did not report an unsigned image"
-grep '"id":13[,}]' "$work/mcp.jsonl" | grep -q 'smoke-lib' || fail "kirc mcp sbom did not read the attached SBOM"
-grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q '"isError":true' || fail "kirc mcp sbom without an attached SBOM did not fail"
-grep '"id":14[,}]' "$work/mcp.jsonl" | grep -q 'analyze_packages' || fail "kirc mcp sbom without an attached SBOM gave no hint"
-grep '"id":15[,}]' "$work/mcp.jsonl" | grep -q '"kind":"provenance"' || fail "kirc mcp artifact_list did not list the provenance referrer"
-grep '"id":16[,}]' "$work/mcp.jsonl" | grep -q '"kind":"registry"' || fail "kirc mcp artifact_cache did not read the registry cache"
-grep '"id":17[,}]' "$work/mcp.jsonl" | grep -q 'demo/values.yaml' || fail "kirc mcp artifact_cat did not list the files of the chart"
-grep '"id":18[,}]' "$work/mcp.jsonl" | grep -q "unknown argument 'tagregex'" || fail "kirc mcp accepted an unknown argument"
-grep '"id":19[,}]' "$work/mcp.jsonl" | grep -q '"otherTags"' || fail "kirc mcp delete dry run did not name the other tags"
+for id in 7 8 9 10 11 12; do mcp_no_error "$work/mcp.jsonl" "$id" "supply-chain call $id"; done
+mcp_expect "$work/mcp.jsonl" 7 '/etc/nginx/nginx.conf' "kirc mcp analyze (files) found no config files"
+mcp_expect "$work/mcp.jsonl" 8 '"encoding":"base64"' "kirc mcp analyze (file) did not base64-encode a binary file"
+mcp_expect "$work/mcp.jsonl" 9 '"packageCount":3' "kirc mcp analyze (packages) did not count the packages"
+mcp_expect "$work/mcp.jsonl" 10 '"affected":true' "kirc mcp scan did not find the CVE"
+mcp_expect "$work/mcp.jsonl" 11 '"status":"current"' "kirc mcp provenance did not check the base image"
+mcp_expect "$work/mcp.jsonl" 12 '"status":"unsigned"' "kirc mcp verify did not report an unsigned image"
+mcp_expect "$work/mcp.jsonl" 13 'smoke-lib' "kirc mcp sbom did not read the attached SBOM"
+mcp_expect "$work/mcp.jsonl" 14 '"isError":true' "kirc mcp sbom without an attached SBOM did not fail"
+mcp_expect "$work/mcp.jsonl" 14 'analyze_packages' "kirc mcp sbom without an attached SBOM gave no hint"
+mcp_expect "$work/mcp.jsonl" 15 '"kind":"provenance"' "kirc mcp artifact_list did not list the provenance referrer"
+mcp_expect "$work/mcp.jsonl" 16 '"kind":"registry"' "kirc mcp artifact_cache did not read the registry cache"
+mcp_expect "$work/mcp.jsonl" 17 'demo/values.yaml' "kirc mcp artifact_cat did not list the files of the chart"
+mcp_expect "$work/mcp.jsonl" 18 "unknown argument 'tagregex'" "kirc mcp accepted an unknown argument"
+mcp_expect "$work/mcp.jsonl" 19 '"otherTags"' "kirc mcp delete dry run did not name the other tags"
 mcp_session "$work/mcp-ro.jsonl" "" --read-only
 expect '"name":"inspect"' "$work/mcp-ro.jsonl"
 expect '"name":"dive"' "$work/mcp-ro.jsonl"

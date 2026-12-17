@@ -10,6 +10,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.nulls.shouldBeNull
@@ -192,6 +193,13 @@ class NvdTest {
 
                 fake.failures += 400
                 shouldThrow<NvdException> { client.cve("CVE-2025-21502") }.message!! shouldContain "HTTP 400"
+
+                // a dropped connection is retried after a second, not NVD's rate-limit backoff (the JDK retries a GET
+                // once itself, so the second drop reaches the client)
+                slept.clear()
+                fake.failures += listOf(0, 0)
+                client.cvesFor("cpe:2.3:a:oracle:jdk").size shouldBe 2
+                slept shouldContain 1_000L
             }
             NvdClient(fake.baseUrl.resolve("/nothing-here"), maxAttempts = 1).use { client ->
                 shouldThrow<NvdException> { client.cve("CVE-2025-21502") }.message!! shouldContain "HTTP 404"

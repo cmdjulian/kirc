@@ -41,6 +41,11 @@ internal class FakeNvd : AutoCloseable {
         requests += query
         apiKeys += exchange.requestHeaders.getFirst("apiKey")
         val failure = synchronized(failures) { failures.removeFirstOrNull() }
+        if (failure == 0) {
+            // no response at all: the client reads the end of the stream
+            exchange.close()
+            return
+        }
         if (failure != null) {
             respond(exchange, failure, "")
             return

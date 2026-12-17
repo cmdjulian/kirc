@@ -8,11 +8,13 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
+import java.net.ConnectException
 import java.net.URI
 import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.net.http.HttpTimeoutException
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
@@ -25,7 +27,7 @@ internal class OsvNotFoundException(val id: String) : OsvException("OSV has no v
 /**
  * A client of the OSV API (https://google.github.io/osv.dev/api/) on the JDK's [HttpClient].
  *
- * Requests that OSV rate limits or fails transiently (HTTP 429, 502, 503, 504) are retried up to [maxAttempts] times in
+ * Requests that OSV rate limits or fails transiently (HTTP 429, 502, 503, 504, a dropped connection) are retried up to [maxAttempts] times in
  * all, after the `Retry-After` delay (at most 30 seconds) or an exponential backoff from one second; [sleep] waits
  * (injectable for tests). Other failures raise an [OsvException] that names the request. [baseUrl] is injectable for
  * tests. Vulnerability records are cached for the client's lifetime. Closing the client closes the [HttpClient] only when
@@ -263,6 +265,12 @@ internal class OsvClient(
             val response = try {
                 http.send(request, HttpResponse.BodyHandlers.ofByteArray())
             } catch (e: IOException) {
+                // a dropped connection (reset, EOF) is worth another try; a timeout already waited long enough, and a
+                // refused connection finds no server
+                if (e !is HttpTimeoutException && e !is ConnectException && attempt < maxAttempts) {
+                    sleep(INITIAL_BACKOFF_MS shl (attempt - 1))
+                    continue
+                }
                 throw OsvException("OSV request ${request.method()} $path failed: ${e.message ?: e.toString()}", e)
             }
             val status = response.statusCode()
