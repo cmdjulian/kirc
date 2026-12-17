@@ -24,8 +24,9 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
     override fun help(context: Context): String = "Tag an existing image without re-uploading it."
 
     override suspend fun run() {
+        val config = loadConfig()
         val isJson = json || globalConfig().json
-        val request = TagRequest(imageRaw, newTagRaw, registryAccess(auth, tls), dryRun)
+        val request = TagRequest(imageRaw, newTagRaw, registryAccess(auth, tls, config), dryRun)
         val receipt = progressView(silent = isJson).track { usageErrors { tagImage(request, it) } }
         when {
             isJson -> println(CliJson.encodeToString(TagOutput.serializer(), receipt))

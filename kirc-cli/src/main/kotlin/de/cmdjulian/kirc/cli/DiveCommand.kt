@@ -2,20 +2,12 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.ProgramResult
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
-import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.clikt.parameters.types.double
-import com.github.ajalt.clikt.parameters.types.int
-import com.github.ajalt.clikt.parameters.types.long
 import de.cmdjulian.kirc.cli.service.DiveRequest
-import de.cmdjulian.kirc.cli.service.DiveThresholds
 import de.cmdjulian.kirc.cli.service.analyzeImage
-import de.cmdjulian.kirc.cli.service.diveFailures
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Locale
@@ -27,33 +19,7 @@ internal class DiveCommand(private val progressView: (enabled: Boolean) -> Termi
     private val tls by TlsOptions()
     private val cache by CacheOptions()
     private val platform by PlatformOptions("dive")
-    private val ci: Boolean by option("--ci", help = "Run in non-interactive CI mode and print efficiency summary").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output layer and efficiency analysis as JSON").flag()
-    private val lowestEfficiency: Double? by option(
-        "--lowest-efficiency",
-        help = "Fail in --ci mode if image efficiency (%) is below this threshold",
-    ).double()
-    private val highestWastedBytes: Long? by option(
-        "--highest-wasted-bytes",
-        help = "Fail in --ci mode if wasted bytes exceed this threshold",
-    ).long()
-    private val highestUserWastedPercent: Double? by option(
-        "--highest-user-wasted-percent",
-        help = "Fail in --ci mode if wasted percentage (%) exceeds this threshold",
-    ).double()
-    private val parallelism: Int by option(
-        "-j",
-        "--parallelism",
-        help = "Concurrent layer downloads",
-    ).int().default(DEFAULT_PARALLELISM)
-    private val maxEntries: Long by option(
-        "--max-entries",
-        help = "Abort if the image has more layer entries than this in total (guards memory against crafted layers)",
-    ).long().default(DiveLimits.DEFAULT_MAX_ENTRIES)
-    private val maxPathLength: Int by option(
-        "--max-path-length",
-        help = "Abort if a layer entry path or symlink target is longer than this many characters",
-    ).int().default(DiveLimits.DEFAULT_MAX_PATH_LENGTH)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress download progress output").flag()
     private val targetRaw: String by argument("IMAGE", help = "Image to explore")
 
@@ -70,41 +36,30 @@ internal class DiveCommand(private val progressView: (enabled: Boolean) -> Termi
 
     override suspend fun run() {
         val global = globalConfig()
+        val config = loadConfig()
         val effectiveJson = jsonOutput || global.json
         val effectiveQuiet = quiet || global.quiet || effectiveJson
         val request = DiveRequest(
             image = targetRaw,
-            platform = platform.platforms.singleOrNull(),
-            parallelism = parallelism,
-            maxEntries = maxEntries,
-            maxPathLength = maxPathLength,
-            access = registryAccess(auth, tls, cache),
+            platform = platform.resolvedPlatform(config),
+            parallelism = config.effectiveParallelism(),
+            maxEntries = config.effectiveMaxEntries(),
+            maxPathLength = config.effectiveMaxPathLength(),
+            access = registryAccess(auth, tls, cache, config),
         )
-        // the order of the checks before the service layer: parallelism, --ci with --json, then the limits
-        usageErrors { request.validateParallelism() }
-        if (ci && effectiveJson) throw UsageError("--ci and --json exclude each other")
         usageErrors { request.validate() }
-        val interactive = !ci && !effectiveJson
+        val interactive = !effectiveJson
         if (global.noInput && interactive) {
-            throw CliExecutionError("cannot run interactive TUI with --no-input (use --ci or --json)")
+            throw CliExecutionError("cannot run interactive TUI with --no-input (use --json)")
         }
         // fail before the image is pulled and analysed, which can take minutes for a large one
         if (interactive) DiveTui.requireStdoutTerminal()
-        val _ = platform.selectedPlatform() // more than one platform fails before any request
 
         // use: a failed pull stops the spinner and shows the cursor before the error is printed
         val analysis = progressView(progressEnabled(effectiveQuiet)).track { usageErrors { analyzeImage(request, it) } }
 
         if (effectiveJson) {
             println(CliJson.encodeToString(DiveJsonOutput.serializer(), analysis.toJsonOutput()))
-            return
-        }
-
-        if (ci) {
-            ciSummaryLines(analysis).forEach(::println)
-            val failures = diveFailures(analysis, DiveThresholds(lowestEfficiency, highestWastedBytes, highestUserWastedPercent))
-            failures.forEach { System.err.println("FAIL: $it") }
-            if (failures.isNotEmpty()) throw ProgramResult(1)
             return
         }
 

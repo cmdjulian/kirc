@@ -7,7 +7,6 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue
@@ -370,18 +369,10 @@ class BlobCacheTest {
     }
 
     @Test
-    fun `the cache lives under XDG_CACHE_HOME, else the home, with the limit of KIRC_CACHE_MAX`() {
+    fun `the default cache root lives under XDG_CACHE_HOME, else the home`() {
         DiskBlobCache.defaultRoot(mapOf("XDG_CACHE_HOME" to "/x"), "/h") shouldBe Path.of("/x/kirc/blobs")
         DiskBlobCache.defaultRoot(mapOf("HOME" to "/home/u"), "/h", "Linux") shouldBe Path.of("/home/u/.cache/kirc/blobs")
         DiskBlobCache.defaultRoot(emptyMap(), "/h", "Linux") shouldBe Path.of("/h/.cache/kirc/blobs")
         DiskBlobCache.defaultRoot(emptyMap(), null, "Linux").shouldBeNull()
-
-        DiskBlobCache.fromEnvironment(env = emptyMap(), userHome = null).shouldBeNull()
-        DiskBlobCache.fromEnvironment(env = mapOf("HOME" to "/home/u"))!!.maxBytes shouldBe DEFAULT_CACHE_MAX_BYTES
-        val limited = DiskBlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "500M"))!!
-        limited.root shouldBe dir
-        limited.maxBytes shouldBe (500L shl 20)
-        shouldThrow<InvalidRequestException> { DiskBlobCache.fromEnvironment(dir, mapOf(CACHE_MAX_ENV to "lots")) }.message shouldContain
-            "KIRC_CACHE_MAX=lots"
     }
 }

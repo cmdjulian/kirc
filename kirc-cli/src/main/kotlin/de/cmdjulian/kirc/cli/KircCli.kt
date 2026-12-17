@@ -8,14 +8,25 @@ import com.github.ajalt.clikt.core.subcommands
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.validate
+import de.cmdjulian.kirc.cli.service.CONFIG_ENV
+import de.cmdjulian.kirc.cli.service.KircConfig
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import java.nio.file.Path
 
 internal val DEFAULT_PARALLELISM: Int = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
 internal val STDIN_STDOUT_PATH: Path = Path.of("-")
 
-internal data class GlobalCliConfig(var quiet: Boolean = false, var noInput: Boolean = false, var json: Boolean = false)
+internal data class GlobalCliConfig(
+    var quiet: Boolean = false,
+    var noInput: Boolean = false,
+    var json: Boolean = false,
+    var configFile: Path? = null,
+)
 
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
+
+/** Loads the user's [KircConfig] from `--config-file`, `KIRC_CONFIG`, or the default path (never creating it). */
+internal fun CoreSuspendingCliktCommand.loadConfig(): KircConfig = usageErrors { KircConfigStore.load(globalConfig().configFile) }
 
 /**
  * Registers `-q`/`--quiet` after a command, for the commands without their own: the same as the global `kirc -q <cmd>`,
@@ -48,7 +59,6 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
         }
         // sorted by name, so `kirc --help` lists the commands alphabetically however they are added here
         val commands = listOf(
-            CacheCommand(),
             CopyCommand(),
             DeleteCommand(),
             DiffCommand(),
@@ -65,6 +75,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
             SyncCommand(),
             SkillCommand(),
             ScanCommand(),
+            SystemCommand(),
             VerifyCommand(),
             UpdateCommand(),
             VersionCommand(),
@@ -81,7 +92,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun helpEpilog(context: Context): String = KIRC_EXAMPLES
+    override fun helpEpilog(context: Context): String = "$KIRC_EXAMPLES\n\n$KIRC_ENV_EPILOG"
 
     override suspend fun run() {
         if (debug) {
@@ -105,5 +116,14 @@ internal val KIRC_EXAMPLES: String = """
       kirc scan nginx:1.27                     known vulnerabilities
       kirc verify ghcr.io/org/app:1.0          who signed it
       kirc copy nginx:1.27 nginx.tar.gz        export to an archive
+      kirc system config show                  show persistent defaults
+    ```
+""".trimIndent()
+
+/** The environment variables documented in `kirc --help`. */
+internal val KIRC_ENV_EPILOG: String = """
+    ```
+    Environment:
+      $CONFIG_ENV   Override config.json with inline JSON ({...}) or a file path
     ```
 """.trimIndent()

@@ -46,7 +46,7 @@ internal fun renderCacheLs(
                     append(gray(" · last used ${ago(lastUsed.max(), now)}, least recently ${ago(lastUsed.min(), now)}"))
                 }
             },
-            "Limit" to limitText(output.limit) + gray("  (KIRC_CACHE_MAX; the least recently used blobs go first)"),
+            "Limit" to limitText(output.limit) + gray("  (kirc system config set cache.max; the least recently used blobs go first)"),
         ),
     )
     if (blobs.isNotEmpty()) {

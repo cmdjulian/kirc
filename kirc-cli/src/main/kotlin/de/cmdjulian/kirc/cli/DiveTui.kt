@@ -921,7 +921,7 @@ internal object DiveTui {
     fun requireStdoutTerminal(
         stdoutIsTerminal: () -> Boolean = ::isStdoutTerminal,
         command: String = "dive",
-        alternatives: String = "--ci or --json",
+        alternatives: String = "--json",
     ) {
         if (!stdoutIsTerminal()) {
             throw CliExecutionError(

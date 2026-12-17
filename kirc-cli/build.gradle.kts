@@ -277,6 +277,8 @@ tasks.register<Exec>("smokeTest") {
 // InstallScriptTest runs scripts/install.sh with a stubbed curl and uname; SmokeTestScriptTest checks the containers of
 // smoke-test.sh against the Renovate config; ReadmeClaimsTest checks the README's transport claims against the commands
 tasks.test {
+    // Isolate tests from the developer's local ~/.config / ~/Library/Application Support/kirc/config.json
+    environment("KIRC_CONFIG", "{}")
     val installScript = rootProject.layout.projectDirectory.file("scripts/install.sh")
     inputs.file(installScript).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("installScript")
     systemProperty("kirc.installScript", installScript.asFile.relativeTo(projectDir).path)

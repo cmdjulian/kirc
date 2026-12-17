@@ -13,16 +13,13 @@ import java.nio.charset.StandardCharsets
 
 class LsCommandTest {
     @Test
-    fun `ls rejects a negative --limit and a --parallelism below 1 as usage errors`(): Unit = runBlocking {
+    fun `ls rejects a negative --limit as usage error`(): Unit = runBlocking {
         MockRegistry().use { registry ->
             registry.seedImage("app", "v1", Platform("linux", "amd64"))
             for (target in listOf("${registry.authority}/app", registry.authority)) {
                 shouldThrow<UsageError> {
                     captureStdout { LsCommand().parse(listOf("--insecure", "--limit", "-1", target)) }
                 }.message shouldContain "--limit"
-                shouldThrow<UsageError> {
-                    captureStdout { LsCommand().parse(listOf("--insecure", "-j", "0", target)) }
-                }.message shouldContain "--parallelism"
             }
         }
     }

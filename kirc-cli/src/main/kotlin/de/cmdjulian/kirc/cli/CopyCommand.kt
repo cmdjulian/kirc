@@ -2,14 +2,11 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
-import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
-import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.ArchiveFormatOption
 import de.cmdjulian.kirc.cli.service.CompressionOption
@@ -26,10 +23,6 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
     private val srcTls by TlsOptions("src-")
     private val destTls by TlsOptions("dest-")
     private val cache by CacheOptions()
-    private val cacheRegistryCopy: Boolean by option(
-        "--cache",
-        help = "Also add the blobs of a registry to registry copy to the blob cache (a local destination always does)",
-    ).flag()
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
     private val all: Boolean by option("-a", "--all", help = "Copy all architectures of a multi-platform index").flag()
@@ -59,11 +52,6 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         help = "Before pushing a source archive, check every compressed layer against the diff id in its config " +
             "(decompresses each layer once more; off by default, like skopeo)",
     ).flag()
-    private val parallelism: Int by option(
-        "-j",
-        "--parallelism",
-        help = "Maximum parallel blob transfers",
-    ).int().default(DEFAULT_PARALLELISM)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
@@ -93,31 +81,32 @@ internal class CopyCommand(private val connectDaemon: () -> SuspendingDockerDaem
         |Use `-` (or `archive:-`) to stream uncompressed tar over stdout/stdin (progress stays on stderr).
         |Pipe stdout into `gzip` / `zstd` to compress in the pipeline; on stdin, tar/gzip/zstd is auto-detected.
         |
-        |**Blob cache**: a registry source reads the blobs kirc has cached (`kirc cache ls`) instead of downloading them.
-        |A copy to a local destination adds the downloaded blobs, a registry to registry copy only with `--cache`;
-        |`--no-cache` does neither. Manifests always come from the registry.
+        |**Blob cache**: a registry source reads the blobs kirc has cached (`kirc system cache ls`) instead of downloading them.
+        |A copy to a local destination adds the downloaded blobs, a registry to registry copy only when `cache.registryCopy`
+        |is enabled (`kirc system config set cache.registryCopy true`); `--no-cache` does neither. Manifests always come from
+        |the registry.
     """.trimMargin()
 
     override suspend fun run() {
-        if (cacheRegistryCopy && cache.noCache) throw UsageError("--cache and --no-cache exclude each other")
+        val config = loadConfig()
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
         val request = CopyRequest(
             source = sourceRaw,
             destination = destinationRaw,
-            srcAccess = registryAccess(srcAuth, srcTls),
-            destAccess = registryAccess(destAuth, destTls),
-            authfile = authfile,
-            cache = cache.cache(),
-            cacheRegistryCopy = cacheRegistryCopy,
-            platforms = platform.platforms,
+            srcAccess = registryAccess(srcAuth, srcTls, config),
+            destAccess = registryAccess(destAuth, destTls, config),
+            authfile = authfile ?: config.authfile?.let { Path.of(it) },
+            cache = cache.cache(config),
+            cacheRegistryCopy = config.isCacheRegistryCopy(),
+            platforms = platform.resolvedPlatforms(all, config),
             all = all,
             includeReferrers = includeReferrers,
             format = format?.let { id -> ArchiveFormatOption.entries.first { it.id == id } },
             destCompress = destCompress,
             destCompressFormat = destCompressFormat?.let { id -> CompressionOption.entries.first { it.id == id } },
             verifyDiffIds = verifyDiffIds,
-            parallelism = parallelism,
+            parallelism = config.effectiveParallelism(),
             dryRun = dryRun,
             jsonReceipt = isJson,
         )

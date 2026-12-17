@@ -11,7 +11,6 @@ import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
 import com.github.ajalt.clikt.parameters.types.int
-import com.github.ajalt.clikt.parameters.types.long
 import de.cmdjulian.kirc.cli.service.DiffRequest
 import de.cmdjulian.kirc.cli.service.DiffSelection
 import de.cmdjulian.kirc.cli.service.DiffType
@@ -48,11 +47,6 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
         help = "Levels of the file tree drawn, deeper changes are summed into the directory at the cap; 0 for all",
     ).int().default(0, defaultForHelp = "all")
     private val jsonOutput: Boolean by option("--json", help = "Print the differences as JSON").flag()
-    private val parallelism: Int by option("-j", "--parallelism", help = "Concurrent layer downloads").int().default(
-        DEFAULT_PARALLELISM,
-    )
-    private val maxEntries: Long by option("--max-entries", hidden = true).long().default(DiveLimits.DEFAULT_MAX_ENTRIES)
-    private val maxPathLength: Int by option("--max-path-length", hidden = true).int().default(DiveLimits.DEFAULT_MAX_PATH_LENGTH)
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress download progress output").flag()
     private val imageA: String by argument("IMAGE_A", help = "The image to compare from")
     private val imageB: String by argument("IMAGE_B", help = "The image to compare to")
@@ -74,6 +68,7 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
 
     override suspend fun run() {
         val global = globalConfig()
+        val config = loadConfig()
         val effectiveJson = jsonOutput || global.json
         if (limit < 0) throw UsageError("--limit must not be negative")
         if (depth < 0) throw UsageError("--depth must not be negative")
@@ -82,16 +77,15 @@ internal class DiffCommand(private val progressView: (enabled: Boolean) -> Termi
         val request = DiffRequest(
             imageA = imageA,
             imageB = imageB,
-            platform = platform.platforms.singleOrNull(),
+            platform = platform.resolvedPlatform(config),
             types = selection.types,
             files = selection.files,
-            parallelism = parallelism,
-            maxEntries = maxEntries,
-            maxPathLength = maxPathLength,
-            access = registryAccess(auth, tls, cache),
+            parallelism = config.effectiveParallelism(),
+            maxEntries = config.effectiveMaxEntries(),
+            maxPathLength = config.effectiveMaxPathLength(),
+            access = registryAccess(auth, tls, cache, config),
         )
         usageErrors { request.validate() }
-        val _ = platform.selectedPlatform() // more than one platform fails before any request
         val effectiveQuiet = quiet || global.quiet || effectiveJson
         val diff = progressView(progressEnabled(effectiveQuiet)).track { usageErrors { diffImages(request, it) } }
         val report = diff.report.let { report -> report.copy(files = report.files?.sortedBy(sort)) }

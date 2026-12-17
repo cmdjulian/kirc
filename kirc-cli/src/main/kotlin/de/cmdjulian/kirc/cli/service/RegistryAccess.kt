@@ -61,7 +61,12 @@ internal data class AuthSettings(
  * How an operation reaches one side (source or destination) of a registry: its credentials, `--insecure` and the
  * [cache] its client reads the blobs of registry images through (`null`: none, as with `--no-cache`).
  */
-internal data class RegistryAccess(val auth: AuthSettings = AuthSettings(), val insecure: Boolean = false, val cache: BlobCache? = null)
+internal data class RegistryAccess(
+    val auth: AuthSettings = AuthSettings(),
+    val insecure: Boolean = false,
+    val cache: BlobCache? = null,
+    val insecureRegistries: Set<String> = emptySet(),
+)
 
 /**
  * Creates the client for [registries]; with [access] insecure they may be reached over plain HTTP, see [registryClient].
@@ -73,8 +78,14 @@ internal fun createClient(
     registries: Collection<Registry>,
     fallbackAuthfile: Path? = null,
     maxParallel: Int? = null,
-): SuspendingRegistryClient =
-    registryClient(access.auth.resolveProvider(fallbackAuthfile), access.insecure, registries, maxParallel, access.cache)
+): SuspendingRegistryClient {
+    val insecureHosts = if (access.insecure) {
+        registries
+    } else {
+        registries.filter { it.toString() in access.insecureRegistries || it.host in access.insecureRegistries }
+    }
+    return buildRegistryClient(access.auth.resolveProvider(fallbackAuthfile), insecureHosts, maxParallel, access.cache)
+}
 
 /**
  * Creates a client using [credentials]. With [insecure] every one of [registries] is marked insecure, so plain `http`
@@ -88,6 +99,18 @@ internal fun registryClient(
     registries: Collection<Registry>,
     maxParallel: Int? = null,
     cache: BlobCache? = null,
+): SuspendingRegistryClient = buildRegistryClient(
+    credentials = credentials,
+    insecureHosts = if (insecure) registries else emptyList(),
+    maxParallel = maxParallel,
+    cache = cache,
+)
+
+private fun buildRegistryClient(
+    credentials: CredentialProvider,
+    insecureHosts: Collection<Registry>,
+    maxParallel: Int?,
+    cache: BlobCache?,
 ): SuspendingRegistryClient {
     if (maxParallel != null && maxParallel < 1) throw InvalidRequestException("--parallelism must be at least 1")
     return RegistryClient {
@@ -98,9 +121,9 @@ internal fun registryClient(
             transfers { this.maxParallel = maxParallel }
         }
         blobCache = cache
-        if (insecure) {
+        if (insecureHosts.isNotEmpty()) {
             hosts {
-                registries.forEach(::insecure)
+                insecureHosts.forEach(::insecure)
             }
             transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
         }
