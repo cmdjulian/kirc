@@ -4,21 +4,22 @@ import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.terminal.Terminal
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
 
-/** Rulers, tables and key-value blocks of a report end at the same column: the terminal's, at most 120. */
+/** Rulers, tables and key-value blocks of a report use the whole terminal and end at the same column. */
 class ReportWidthTest {
     private fun plain(text: String) = text.replace(Regex("\u001B\\[[0-9;]*m"), "")
 
     private fun terminal(width: Int) = Terminal(ansiLevel = AnsiLevel.NONE, width = width, height = 40, interactive = false)
 
     @Test
-    fun `a report is as wide as the terminal, at most 120 columns`() {
+    fun `a report is as wide as the terminal`() {
         reportWidth(terminal(100)) shouldBe 100
-        reportWidth(terminal(240)) shouldBe MAX_REPORT_WIDTH
+        reportWidth(terminal(240)) shouldBe 240
         reportWidth(terminal(10)) shouldBe 42
-        contentWidth(terminal(240)) shouldBe MAX_REPORT_WIDTH - 2
-        plain(sectionTitleLine("Layers", terminal(240))).length shouldBe MAX_REPORT_WIDTH
+        contentWidth(terminal(240)) shouldBe 238
+        plain(sectionTitleLine("Layers", terminal(240))).length shouldBe 240
         plain(sectionTitleLine("Layers", terminal(90))).length shouldBe 90
     }
 
@@ -30,7 +31,7 @@ class ReportWidthTest {
     }
 
     @Test
-    fun `rulers, tables and key-value blocks of a wide terminal all end at column 120`() {
+    fun `rulers, tables and key-value blocks of a wide terminal all end at its last column`() {
         val view = ReportView(terminal(240))
         view.section("Packages")
         view.table(listOf(TableColumn("Name"), TableColumn("Version", whole = true)), listOf(listOf("openssl", "3.1.4")))
@@ -45,9 +46,62 @@ class ReportWidthTest {
         val lines = view.text().lines()
 
         val rulers = lines.filter { it.startsWith("══ ") }
-        rulers.map { it.length } shouldContainExactly listOf(MAX_REPORT_WIDTH, MAX_REPORT_WIDTH)
+        rulers.map { it.length } shouldContainExactly listOf(240, 240)
         // the rule under each table header spans the content width, after the indentation
-        lines.filter { it.trimStart().startsWith("─") }.map { it.length } shouldContainExactly listOf(MAX_REPORT_WIDTH, MAX_REPORT_WIDTH)
-        lines.all { it.length <= MAX_REPORT_WIDTH } shouldBe true
+        lines.filter { it.trimStart().startsWith("─") }.map { it.length } shouldContainExactly listOf(240, 240)
+        lines.all { it.length <= 240 } shouldBe true
+    }
+
+    @Test
+    fun `cells wrap after spaces, slashes and hyphens inside words, and only cut a word wider than the column`() {
+        wrapCell("golang.org/x/crypto", 14) shouldContainExactly listOf("golang.org/x/", "crypto")
+        wrapCell("apt-get install -y curl", 10) shouldContainExactly listOf("apt-get", "install -y", "curl")
+        wrapCell("rockcraft-ubuntu-49a17f", 12) shouldContainExactly listOf("rockcraft-", "ubuntu-", "49a17f")
+        wrapCell("sha256:0123456789abcdef", 8) shouldContainExactly listOf("sha256:0", "12345678", "9abcdef")
+        wrapCell("a  b   c", 20) shouldContainExactly listOf("a b c")
+        wrapCell("short", 20) shouldContainExactly listOf("short")
+        wrapCell("", 5) shouldContainExactly listOf("")
+        wrapCell("one\ntwo", 10) shouldContainExactly listOf("one", "two")
+        // a tree's indentation is kept, also on the first line
+        wrapCell("    └── name", 20, keepIndent = true) shouldContainExactly listOf("    └── name")
+        // a leading double dash is no break: the word is cut
+        wrapCell("--config.env x", 10) shouldContainExactly listOf("--config.e", "nv x")
+    }
+
+    @Test
+    fun `a cell cut after its last line ends with an ellipsis, at a space where one is near`() {
+        wrapCell("one two three four five six", 9, maxLines = 2) shouldContainExactly listOf("one two", "three…")
+        wrapCell("one two three four", 20, maxLines = 1) shouldContainExactly listOf("one two three four")
+        wrapCell("abcdefghijklmnopqrstuvwxyz", 10, maxLines = 1) shouldContainExactly listOf("abcdefghi…")
+        wrapCell("aaaa bbbbbbbbb cccc", 10, maxLines = 1) shouldContainExactly listOf("aaaa…")
+    }
+
+    @Test
+    fun `a fitted table wraps a long cell at word boundaries, right-aligns sizes and caps cells at maxLines`() {
+        val view = ReportView(terminal(70))
+        view.table(
+            listOf(
+                TableColumn("Size", whole = true, right = true),
+                TableColumn("Command", maxLines = 2),
+            ),
+            listOf(
+                listOf("1.0 KiB", "RUN /bin/sh -c apt-get update && apt-get install -y curl ca-certificates gnupg lsb-release"),
+                listOf("12 B", "COPY app /app"),
+            ),
+        )
+        val lines = view.text().lines()
+        lines[0] shouldContain "   Size"
+        lines[2] shouldBe "   1.0 KiB  RUN /bin/sh -c apt-get update && apt-get install -y curl"
+        lines[3] shouldBe "            ca-certificates gnupg lsb-release"
+        lines[4] shouldBe "      12 B  COPY app /app"
+        lines.all { it.length <= 70 } shouldBe true
+    }
+
+    @Test
+    fun `a column's maxWidth keeps a long cell from widening it`() {
+        naturalWidths(
+            listOf(TableColumn("Fixed in", maxWidth = 10), TableColumn("ID")),
+            listOf(listOf("1.2.3 / 1.3.4 / 1.4.5", "GHSA-1")),
+        ) shouldContainExactly listOf(10, 6)
     }
 }

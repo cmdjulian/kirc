@@ -188,7 +188,7 @@ class TerminalProgressTest {
             progress.transfer("Reading")
             reportingRead(cachedBlob(content), layers[0], progress, 3).use { it.readAllBytes() }
             reportingRead(cachedBlob(content), layers[1], progress, 3).use { it.readAllBytes() }
-            screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ cached"
+            screen(out).last() shouldBe "  ${layers[1].digest.hex.take(12)}: ✔ Cached"
             reportingRead(ByteArrayInputStream(content), layers[2], progress, 3).use { it.readAllBytes() }
             now = 300
         }

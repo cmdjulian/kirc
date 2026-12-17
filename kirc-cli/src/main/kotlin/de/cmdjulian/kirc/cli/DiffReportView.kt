@@ -48,7 +48,7 @@ internal fun renderDiff(
     report.history?.let { historySection(it, view, rows) }
     report.layers?.let { layersSection(it, view, rows) }
     report.packages?.let { packagesSection(it, view, rows) }
-    report.files?.let { filesSection(it, view, rows, tree) }
+    report.files?.let { filesSection(it, view, limit, tree) }
     report.fileDiffs?.forEach { renderFileDiff(report, it, view) }
     return view.text()
 }
@@ -299,18 +299,18 @@ private fun osTypes(removed: List<PackageVersion>): String =
     removed.map { it.type }.filter(::isOsPackageType).distinct().sorted().joinToString("/")
 
 /**
- * The file changes as a tree: marker, `├── `/`└── ` connectors and name, size (`old → new` and the delta of a modified
- * path; a directory's totals), owner, then what else changed.
+ * The file changes as a tree under a legend and column headers: marker, size (B's, A's for a removed path; a
+ * directory's total), the delta of a modified path, then the tree (`├── `/`└── ` connectors, a directory bold and
+ * ending with `/`) with what else changed behind the names. Each directory lists at most [limit] entries (0: all), then
+ * a `… N more` line.
  */
-private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit, tree: FileTreeOptions) {
+private fun filesSection(files: FilesDiff, view: ReportView, limit: Int, tree: FileTreeOptions) {
     view.section("Files  +${files.added} −${files.removed} ~${files.modified} · ${sizeChange(files.sizeA, files.sizeB)}")
-    val drawn = fileTreeRows(tree.entries ?: files.entries, tree.sort, tree.depth)
+    val drawn = fileTreeRows(tree.entries ?: files.entries, tree.sort, tree.depth, limit)
     if (drawn.isEmpty()) {
         view.line(gray("no differences"))
     } else {
-        val shown = limit.take(drawn)
-        val owners = shown.any { !it.entry.owner.isNullOrEmpty() || "owner" in it.entry.changed }
-        view.rows(shown.map { treeRow(it, owners) } + listOf(moreRow(drawn.size, shown.size)).filter { it.isNotEmpty() })
+        fileTree(drawn, view)
     }
     if (files.mtimeOnly >
         0
@@ -321,44 +321,90 @@ private fun filesSection(files: FilesDiff, view: ReportView, limit: RowLimit, tr
     }
 }
 
-/** A line of the tree; the owner column only when [owners] (an older report has none). */
-private fun treeRow(row: FileTreeRow, owners: Boolean): List<Cell> {
-    val entry = row.entry
-    val style = changeStyle(entry.change)
-    val prefix = row.prefix
-    val name = prefix + clean(row.name)
-    val owner = when {
-        "owner" in entry.changed -> "${entry.ownerA} $ARROW ${entry.ownerB}"
-        else -> entry.owner.orEmpty()
+/** The fewest columns the changes behind a name are cut to before they are left out. */
+private const val MIN_TREE_CHANGES = 12
+
+/** The room the changes column keeps: a longer path is followed by its changes instead of aligning them. */
+private const val TREE_CHANGES_ROOM = 40
+
+/**
+ * The tree of [drawn] lines: the marker, Size and Δ columns right-aligned in front, so the tree keeps its full width,
+ * then each path with its changes, aligned behind the longest path where the width allows and cut with `…` at its end.
+ */
+private fun fileTree(drawn: List<FileTreeRow>, view: ReportView) {
+    val sizes = drawn.map { row -> row.entry?.let(::treeSize).orEmpty() }
+    val deltas = drawn.map { row ->
+        row.entry?.takeIf { it.change == FileChange.MODIFIED && it.delta != 0L }?.let { signedBytes(it.delta) }.orEmpty()
     }
-    return listOfNotNull(
-        marker(changeMarker(entry.change), style),
-        Cell(name, { gray(it.take(prefix.length)) + style(it.drop(prefix.length)) }, cap = NAME_CAP + NAME_CAP / 2),
-        Cell(treeSize(entry), right = true),
-        Cell(
-            if (entry.change == FileChange.MODIFIED && entry.delta != 0L) signedBytes(entry.delta) else "",
-            deltaStyle(entry.delta),
-            right = true,
-        ),
-        Cell(owner, { gray(it) }).takeIf { owners },
-        Cell(treeDetail(entry, row.hidden), { gray(it) }),
-    )
+    val paths = drawn.map { row -> row.prefix + clean(row.name) }
+    val details = drawn.map { row ->
+        val entry = row.entry
+        when {
+            entry != null -> treeDetail(entry, row.hidden)
+            row.moreChanges > row.more -> "${row.moreChanges} changes"
+            else -> ""
+        }
+    }
+    val sizeWidth = maxOf("Size".length, sizes.maxOf { it.length })
+    val deltaWidth = deltas.maxOf { it.length }.let { if (it == 0) 0 else maxOf("Δ".length, it) }
+    // marker, size, delta and their gaps
+    val lead = 2 + sizeWidth + 2 + if (deltaWidth > 0) deltaWidth + 2 else 0
+    val pathWidth = paths.filterIndexed { i, _ -> details[i].isNotEmpty() }.maxOfOrNull { it.length } ?: 0
+    // the changes column starts behind the longest path with changes, unless that leaves them too little room
+    val changesRoom = minOf(details.maxOf { it.length }, TREE_CHANGES_ROOM)
+    val withDetails = paths.indices.filter { details[it].isNotEmpty() }
+    val changesAt = minOf(pathWidth + 2, view.width - lead - changesRoom).takeIf { at ->
+        // a column only when most changes line up in it
+        at >= "Path".length + 2 && withDetails.count { paths[it].length + 2 <= at } * 2 >= withDetails.size
+    }
+
+    val legend = "+ added  − removed  ~ modified"
+    val sizeLegend = "   Size: in B (in A when removed), Δ = B − A"
+    view.line(gray(if (legend.length + sizeLegend.length <= view.width) legend + sizeLegend else legend))
+    val header = "  ${"Size".padStart(sizeWidth)}  " + (if (deltaWidth > 0) "${"Δ".padStart(deltaWidth)}  " else "") + "Path"
+    view.line(bold(header) + if (changesAt != null) " ".repeat(changesAt - "Path".length) + bold("Changes") else "")
+    view.line(gray("─".repeat(view.width)))
+    val layout = TreeLayout(sizeWidth, deltaWidth, lead, changesAt, view.width)
+    drawn.forEachIndexed { r, row -> view.line(treeLine(row, TreeCells(sizes[r], deltas[r], paths[r], details[r]), layout)) }
+    if (drawn.any { it.entry == null }) {
+        view.line(
+            gray("… --limit N lists N entries per directory, --limit 0 all of them; --json for tooling"),
+        )
+    }
 }
 
-/** The size of a tree line: an added or removed path's, `old → new` for a modified directory or a file of another size. */
+/** The column widths of a drawn tree: see [fileTree]. */
+private class TreeLayout(val sizeWidth: Int, val deltaWidth: Int, val lead: Int, val changesAt: Int?, val width: Int)
+
+/** The texts of a tree line: its [size], [delta], [path] (connectors and name) and [detail] (what else changed). */
+private class TreeCells(val size: String, val delta: String, val path: String, val detail: String)
+
+/** A line of the tree: marker, size, delta, the connectors and name of [row] and what else changed. */
+private fun treeLine(row: FileTreeRow, cells: TreeCells, layout: TreeLayout): String {
+    val path = cells.path
+    val entry = row.entry
+    val style = entry?.let { changeStyle(it.change) } ?: { text: String -> gray(text) }
+    val name = path.drop(row.prefix.length)
+    val text = StringBuilder()
+    text.append(style(entry?.let { changeMarker(it.change) } ?: " ")).append(' ')
+    text.append(cells.size.padStart(layout.sizeWidth)).append("  ")
+    if (layout.deltaWidth > 0) text.append(deltaStyle(entry?.delta ?: 0L)(cells.delta.padStart(layout.deltaWidth))).append("  ")
+    text.append(gray(row.prefix)).append(if (entry?.type == "dir") bold(style(name)) else style(name))
+    if (cells.detail.isNotEmpty()) {
+        val changesAt = layout.changesAt
+        val aligned = changesAt != null && path.length + 2 <= changesAt
+        val pad = if (aligned) changesAt - path.length else 2
+        val room = layout.width - layout.lead - path.length - pad
+        if (room >= MIN_TREE_CHANGES) text.append(" ".repeat(pad)).append(gray(ellipsize(cells.detail, room)))
+    }
+    return text.toString()
+}
+
+/** The size of a tree line: B's (A's for a removed path), a directory's total; none for a symlink or other type. */
 private fun treeSize(entry: FileDiffEntry): String = when {
     entry.type != "file" && entry.type != "dir" -> ""
-
-    entry.change == FileChange.ADDED -> ProgressRenderer.formatBytes(entry.sizeB ?: 0)
-
     entry.change == FileChange.REMOVED -> ProgressRenderer.formatBytes(entry.sizeA ?: 0)
-
-    entry.type == "dir" || "size" in entry.changed ->
-        "${ProgressRenderer.formatBytes(entry.sizeA ?: 0)} $ARROW ${ProgressRenderer.formatBytes(entry.sizeB ?: 0)}"
-
-    entry.type == "file" -> ProgressRenderer.formatBytes(entry.sizeB ?: entry.sizeA ?: 0)
-
-    else -> ""
+    else -> ProgressRenderer.formatBytes(entry.sizeB ?: entry.sizeA ?: 0)
 }
 
 /** What else changed in a tree line (mode, link, type, content) and the changed paths below it that are not drawn. */
@@ -369,15 +415,17 @@ private fun treeDetail(entry: FileDiffEntry, hidden: Int): String = buildList {
         else -> null
     }
     target?.let { add("$ARROW ${clean(it)}") }
-    entry.changed.filter { it != "size" && it != "owner" && it != CHILDREN_CHANGED }.forEach { attribute ->
+    entry.changed.filter { it != "size" && it != CHILDREN_CHANGED }.forEach { attribute ->
         add(
             when (attribute) {
                 "mode" -> "mode ${entry.modeA} $ARROW ${entry.modeB}"
-                "link" -> "link ${entry.linkA?.let(::clean) ?: NONE} $ARROW ${entry.linkB?.let(::clean) ?: NONE}"
+                "owner" -> "owner ${entry.ownerA} $ARROW ${entry.ownerB}"
+                "link" -> linkChange(entry.linkA?.let(::clean), entry.linkB?.let(::clean))
                 else -> attribute
             },
         )
     }
+    if (isEmptyDirectory(entry, hidden)) add("empty")
     if (hidden > 0) {
         add(
             when (entry.change) {
@@ -387,6 +435,25 @@ private fun treeDetail(entry: FileDiffEntry, hidden: Int): String = buildList {
         )
     }
 }.joinToString(" · ")
+
+/**
+ * `link …/16/bin/psql → …/17/bin/psql`: the targets of a changed symlink without the directories they share, so the
+ * part that changed fits a line.
+ */
+internal fun linkChange(a: String?, b: String?): String {
+    if (a == null || b == null) return "link ${a ?: NONE} $ARROW ${b ?: NONE}"
+    val partsA = a.split('/')
+    val partsB = b.split('/')
+    var shared = 0
+    while (shared < minOf(partsA.size, partsB.size) - 1 && partsA[shared] == partsB[shared]) shared++
+    // only worth it when it saves more than the `…/` it adds
+    if (partsA.take(shared).joinToString("/").length <= 2) return "link $a $ARROW $b"
+    return "link …/${partsA.drop(shared).joinToString("/")} $ARROW …/${partsB.drop(shared).joinToString("/")}"
+}
+
+/** Whether [entry] is a directory added or removed with nothing in it. */
+private fun isEmptyDirectory(entry: FileDiffEntry, hidden: Int): Boolean =
+    entry.type == "dir" && entry.change != FileChange.MODIFIED && (entry.entries ?: 1) <= 1 && hidden == 0
 
 /** `file=PATH`: a unified diff with `---`/`+++` lines naming image, size and layer, or size and SHA-256 of a binary file. */
 private fun renderFileDiff(report: DiffReport, file: FileDiff, view: ReportView) {

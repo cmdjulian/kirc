@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.mordant.rendering.TextColors
 import de.cmdjulian.kirc.cli.service.LayerProgress
 import de.cmdjulian.kirc.image.ProgressEvent
 import io.kotest.matchers.collections.shouldContainExactly
@@ -27,7 +28,7 @@ class ProgressRendererTest {
         bars.event(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024, 1024, totalBlobs = 3)
 
         bars.rows(10) shouldContainExactly listOf(
-            "  aaaaaaaaaaaa: Done",
+            "  aaaaaaaaaaaa: ✔ Done",
             "  bbbbbbbbbbbb: [==========>         ]  50% 1.0 KiB / 2.0 KiB",
             "  cccccccccccc: Waiting",
         )
@@ -36,13 +37,13 @@ class ProgressRendererTest {
     }
 
     @Test
-    fun `a blob read from the blob cache shows as cached and is counted`() {
+    fun `a blob read from the blob cache shows as cached like a done one and is counted`() {
         val bars = ProgressRenderer()
         bars.update(LayerProgress(ProgressEvent.Kind.COMPLETED, "aaaaaaaaaaaa", 1024, 1024, cached = true)) shouldBe true
         bars.event(ProgressEvent.Kind.COMPLETED, "bbbbbbbbbbbb", 2048, 2048)
         bars.update(LayerProgress(ProgressEvent.Kind.COMPLETED, "cccccccccccc", 10, 10, isLayer = false, cached = true))
 
-        bars.rows(10) shouldContainExactly listOf("  aaaaaaaaaaaa: ✔ cached", "  bbbbbbbbbbbb: Done", "  cccccccccccc: ✔ cached")
+        bars.rows(10) shouldContainExactly listOf("  aaaaaaaaaaaa: ✔ Cached", "  bbbbbbbbbbbb: ✔ Done", "  cccccccccccc: ✔ Cached")
         bars.cachedLayers() shouldBe 1
         bars.layerCount() shouldBe 2
     }
@@ -55,7 +56,7 @@ class ProgressRendererTest {
         bars.event(ProgressEvent.Kind.PROGRESS, "aaaaaaaaaaaa", 5, 10) shouldBe false
         bars.event(ProgressEvent.Kind.EXISTED, "aaaaaaaaaaaa", 0, 10) shouldBe true
         bars.event(ProgressEvent.Kind.MOUNTED, "bbbbbbbbbbbb", 0, 10) shouldBe true
-        bars.rows(10) shouldContainExactly listOf("  aaaaaaaaaaaa: Already exists", "  bbbbbbbbbbbb: Mounted")
+        bars.rows(10) shouldContainExactly listOf("  aaaaaaaaaaaa: ✔ Already exists", "  bbbbbbbbbbbb: ✔ Mounted")
         bars.allDone() shouldBe true
     }
 
@@ -89,6 +90,22 @@ class ProgressRendererTest {
         bars.event(ProgressEvent.Kind.PROGRESS, "aaaaaaaaaaaa", 2048, 0)
         bars.rows(1) shouldContainExactly listOf("  aaaaaaaaaaaa: 2.0 KiB")
         bars.isEmpty shouldBe false
+    }
+
+    @Test
+    fun `keys of different lengths keep the statuses in one column`() {
+        val bars = ProgressRenderer()
+        bars.event(ProgressEvent.Kind.COMPLETED, "config", 10, 10, isLayer = false)
+        bars.event(ProgressEvent.Kind.QUEUED, "aaaaaaaaaaaa", 0, 10)
+        bars.rows(10) shouldContainExactly listOf("  config:       ✔ Done", "  aaaaaaaaaaaa: Waiting")
+    }
+
+    @Test
+    fun `finished rows get a green mark, a cached one is dimmed`() {
+        val green = TextColors.green("✔")
+        ProgressRenderer.styleRow("  aaaaaaaaaaaa: ✔ Done") shouldBe "  aaaaaaaaaaaa: $green Done"
+        ProgressRenderer.styleRow("  aaaaaaaaaaaa: ✔ Cached") shouldBe "  aaaaaaaaaaaa: $green${TextColors.gray(" Cached")}"
+        ProgressRenderer.styleRow("  aaaaaaaaaaaa: Waiting") shouldBe "  aaaaaaaaaaaa: Waiting"
     }
 
     @Test

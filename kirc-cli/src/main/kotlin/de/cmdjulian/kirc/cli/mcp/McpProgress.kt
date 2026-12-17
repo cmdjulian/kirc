@@ -28,7 +28,7 @@ internal class McpProgress(private val token: ProgressToken) : OperationProgress
 
     override fun layer(update: LayerProgress) {
         val status = when (update.kind) {
-            ProgressEvent.Kind.COMPLETED -> "done (${ProgressRenderer.formatBytes(update.total)})"
+            ProgressEvent.Kind.COMPLETED -> "${if (update.cached) "cached" else "done"} (${ProgressRenderer.formatBytes(update.total)})"
             ProgressEvent.Kind.EXISTED -> "exists"
             ProgressEvent.Kind.MOUNTED -> "mounted"
             else -> return

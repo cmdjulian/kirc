@@ -1,6 +1,5 @@
 package de.cmdjulian.kirc.cli
 
-import com.github.ajalt.mordant.rendering.OverflowWrap
 import com.github.ajalt.mordant.rendering.TextColors.blue
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
@@ -8,9 +7,6 @@ import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles
 import com.github.ajalt.mordant.rendering.TextStyles.bold
-import com.github.ajalt.mordant.rendering.Whitespace
-import com.github.ajalt.mordant.rendering.Widget
-import com.github.ajalt.mordant.table.ColumnWidth
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
@@ -32,11 +28,11 @@ internal fun renderScan(result: ScanResult.Full, view: ReportView = ReportView()
     )
     if (report.findings.isNotEmpty()) {
         view.section("Vulnerabilities (${report.counts.total})")
-        view.widget(findingsTable(report, view.width))
+        findingsTable(report, view)
         val fixable = report.findings.count { finding -> finding.packages.any { it.fixedVersions.isNotEmpty() } }
         if (fixable in 1 until report.findings.size) {
             view.line()
-            view.line(gray("$fixable of ${report.findings.size} have a fixed version; --fixable lists only those, --json has all details"))
+            view.line(gray("$fixable of ${report.findings.size} have a fixed version: --fixable lists those, --json has all details"))
         }
     }
     if (report.unscanned.isNotEmpty()) {
@@ -107,77 +103,112 @@ internal fun renderCve(result: ScanResult.Cve, view: ReportView = ReportView()):
 }
 
 /**
- * One row per affected package (severity, id and score only on a finding's first row), the finding's summary on a gray
- * line of its own under its rows, so a long summary does not squeeze the columns.
+ * One row per affected package (severity, id, score and summary only on a finding's first row); the summary is the last
+ * column, cut with `…` after [SUMMARY_LINES] lines and without a leading package name the Package column shows. The
+ * summary gets up to [SUMMARY_TARGET] columns before the package name and fixed versions get more than a share (they
+ * wrap at `/`); a terminal too narrow for a readable summary leaves the column out (`--plain` and `--json` have it).
  */
-private fun findingsTable(report: ScanReport, width: Int): Widget {
-    val headers = listOf("Severity", "ID", "Score", "Package", "Installed", "Fixed in")
-    val whole = setOf(0, 1, 2, 4)
-    val rows = report.findings.map { finding ->
-        finding to finding.packages.mapIndexed { i, pkg ->
-            listOf(
-                if (i == 0) finding.severity.label.uppercase() else "",
-                if (i == 0) clean(finding.id) + if (finding.source == VulnerabilitySources.NVD) " nvd" else "" else "",
-                if (i == 0) finding.score?.toString().orEmpty() else "",
-                clean(pkg.name),
-                clean(pkg.version),
-                clean(pkg.fixedVersions.joinToString(" / ").ifEmpty { "-" }),
-            )
+private fun findingsTable(report: ScanReport, view: ReportView) {
+    val findings = report.findings.flatMap { finding ->
+        finding.packages.mapIndexed { i, pkg -> Triple(finding, i == 0, pkg) }
+    }
+    val cells = findings.map { (finding, first, pkg) ->
+        listOf(
+            if (first) finding.severity.label.uppercase() else "",
+            if (first) clean(finding.id) + if (finding.source == VulnerabilitySources.NVD) " nvd" else "" else "",
+            if (first) finding.score?.toString().orEmpty() else "",
+            clean(pkg.name),
+            clean(pkg.version),
+            clean(pkg.fixedVersions.joinToString(" / ").ifEmpty { "-" }),
+            if (first) summaryText(finding.summary, pkg.name) else "",
+        )
+    }
+    val fixedStyle: (String) -> String = { if (it == "-") gray(it) else green(it) }
+    val columns = listOf(
+        TableColumn("Severity", whole = true),
+        TableColumn("ID", whole = true),
+        TableColumn("Score", whole = true),
+        TableColumn("Package"),
+        TableColumn("Installed", whole = true),
+        TableColumn("Fixed in", maxLines = SUMMARY_LINES, style = fixedStyle),
+        TableColumn("Summary", secondary = true, maxLines = SUMMARY_LINES),
+    )
+    val natural = naturalWidths(columns, cells)
+    val shared = view.width - TABLE_CELL_PADDING * columns.size - columns.indices.filter { columns[it].whole }.sumOf { natural[it] }
+    // the package and the fixed versions first get a part of their width, the summary up to its target, then the rest
+    var pkg = minOf(natural[PACKAGE_COLUMN], PACKAGE_SHARE)
+    var fixed = minOf(natural[FIXED_COLUMN], FIXED_SHARE)
+    var extra = shared - pkg - fixed - minOf(natural[SUMMARY_COLUMN], SUMMARY_TARGET)
+    if (extra > 0) {
+        val more = minOf(extra, natural[PACKAGE_COLUMN] - pkg)
+        pkg += more
+        extra -= more
+        fixed += minOf(extra, natural[FIXED_COLUMN] - fixed)
+    }
+    val summaries = cells.any { it[SUMMARY_COLUMN].isNotEmpty() }
+    val withSummary = summaries && shared - pkg - fixed >= minOf(MIN_SUMMARY_WIDTH, natural[SUMMARY_COLUMN])
+    val fitted = columns.mapIndexed { i, column ->
+        when (i) {
+            PACKAGE_COLUMN -> TableColumn(column.header, maxWidth = pkg)
+            FIXED_COLUMN -> TableColumn(column.header, maxLines = SUMMARY_LINES, maxWidth = fixed, style = fixedStyle)
+            else -> column
         }
     }
-    val all = rows.flatMap { it.second }
-    val natural = headers.indices.map { i -> maxOf(headers[i].length, all.maxOfOrNull { it[i].length } ?: 0) }
-    val available = width - TABLE_CELL_PADDING * headers.size
-    val widths = fillWidth(fitColumnWidths(natural, whole, emptySet(), available), available)
-    return sectionTable {
-        headers.indices.forEach { i ->
-            column(i) {
-                this.width = ColumnWidth(priority = headers.size - i, width = widths[i])
-                if (i in whole) {
-                    whitespace = Whitespace.NOWRAP
-                } else {
-                    whitespace = Whitespace.NORMAL
-                    overflowWrap = OverflowWrap.BREAK_WORD
-                }
-            }
-        }
-        header { rowFrom(headers.map { bold(it) }) }
-        body {
-            for ((finding, packageRows) in rows) {
-                val style = severityStyle(finding.severity)
-                for (cells in packageRows) {
-                    row {
-                        cell(style(cells[0]))
-                        cell(
-                            when {
-                                cells[1].isEmpty() -> ""
+    view.table(
+        if (withSummary) fitted else fitted.take(SUMMARY_COLUMN),
+        if (withSummary) cells else cells.map { it.take(SUMMARY_COLUMN) },
+    ) { row, column, text ->
+        val finding = findings[row].first
+        when {
+            column == 0 -> severityStyle(finding.severity)(text)
 
-                                finding.source == VulnerabilitySources.NVD -> "${link(bold(clean(finding.id)), nvdUrl(finding.id))} ${gray(
-                                    "nvd",
-                                )}"
+            column == 1 && text.isNotEmpty() && finding.source == VulnerabilitySources.NVD ->
+                "${link(bold(clean(finding.id)), nvdUrl(finding.id))} ${gray("nvd")}"
 
-                                else -> link(bold(cells[1]), osvUrl(finding.id))
-                            },
-                        )
-                        cell(cells[2])
-                        cell(cells[3])
-                        cell(cells[4])
-                        cell(if (cells[5] == "-") gray(cells[5]) else green(cells[5]))
-                    }
-                }
-                val summary = finding.summary?.takeIf { it.isNotBlank() } ?: continue
-                row {
-                    cell("")
-                    cell(gray(clean(summary))) {
-                        columnSpan = headers.size - 1
-                        whitespace = Whitespace.NORMAL
-                        overflowWrap = OverflowWrap.BREAK_WORD
-                    }
-                }
-            }
+            column == 1 && text.isNotEmpty() -> link(bold(text), osvUrl(finding.id))
+
+            else -> text
         }
     }
+    if (summaries && !withSummary) view.line(gray("summaries left out at this width: widen the terminal, or --plain/--json"))
 }
+
+/**
+ * The [summary] of a finding for its table row: without a leading [pkg] name (`golang.org/x/crypto: Invoking ...`),
+ * which the Package column next to it shows; empty without one.
+ */
+internal fun summaryText(summary: String?, pkg: String): String {
+    val text = summary?.takeIf { it.isNotBlank() }?.let(::clean)?.trim() ?: return ""
+    if (!text.startsWith(pkg) || text.length == pkg.length) return text
+    val rest = text.substring(pkg.length)
+    if (!rest.startsWith(":") && !rest.startsWith(" ")) return text
+    val stripped = rest.removePrefix(":").trim()
+    return if (stripped.isEmpty()) text else stripped.replaceFirstChar { it.uppercaseChar() }
+}
+
+/** The column of a finding's package name. */
+private const val PACKAGE_COLUMN = 3
+
+/** The column of a finding's fixed versions. */
+private const val FIXED_COLUMN = 5
+
+/** The width a package name gets before the summary has its [SUMMARY_TARGET]. */
+private const val PACKAGE_SHARE = 24
+
+/** The width the fixed versions get before the summary has its [SUMMARY_TARGET]. */
+private const val FIXED_SHARE = 12
+
+/** The width the summary gets before the package name and the fixed versions get more than their share. */
+private const val SUMMARY_TARGET = 60
+
+/** The column of a finding's summary, the last one. */
+private const val SUMMARY_COLUMN = 6
+
+/** The most lines a summary takes before it is cut with `…`. */
+private const val SUMMARY_LINES = 2
+
+/** The narrowest summary column worth showing. */
+private const val MIN_SUMMARY_WIDTH = 20
 
 /** The left and right padding of a table cell. */
 private const val TABLE_CELL_PADDING = 2
