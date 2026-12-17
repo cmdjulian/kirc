@@ -321,11 +321,30 @@ private fun shortened(element: JsonElement, depth: Int): JsonElement = when {
     else -> element
 }
 
-/** A config value as one line of text: strings as they are, arrays of strings joined, other JSON as JSON. */
+/**
+ * A config value as one line of text: strings as they are, arrays of strings joined, named objects (a chart's
+ * maintainers or dependencies) as `name (other values)` joined by `; `, other JSON as JSON.
+ */
 internal fun configText(value: JsonElement): String = when {
     value is JsonPrimitive -> value.content
     value is JsonArray && value.all { it is JsonPrimitive } -> value.joinToString(", ") { (it as JsonPrimitive).content }
+    value is JsonArray && value.all(::isNamed) -> value.joinToString("; ") { namedText(it as JsonObject) }
     else -> value.toString()
+}
+
+private fun isNamed(element: JsonElement): Boolean = element is JsonObject && (element["name"] as? JsonPrimitive)?.isString == true
+
+/** `name (a, b)`: the object's name, then its other values (arrays joined, nested objects left out). */
+private fun namedText(obj: JsonObject): String {
+    val others = obj.filterKeys { it != "name" }.values.mapNotNull { value ->
+        when (value) {
+            is JsonPrimitive -> value.content
+            is JsonArray -> value.filterIsInstance<JsonPrimitive>().joinToString(", ") { it.content }.ifEmpty { null }
+            else -> null
+        }
+    }
+    val name = (obj.getValue("name") as JsonPrimitive).content
+    return if (others.isEmpty()) name else "$name (${others.joinToString(", ")})"
 }
 
 private fun shorten(text: String): String = if (text.length <= MAX_CONFIG_VALUE) text else text.take(MAX_CONFIG_VALUE - 1) + "…"

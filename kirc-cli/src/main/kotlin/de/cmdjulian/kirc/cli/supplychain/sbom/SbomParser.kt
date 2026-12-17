@@ -74,6 +74,10 @@ internal fun parseSbom(root: JsonElement, source: String): SbomDocument {
     }
 }
 
+/** Whether [a] and [b] are at the same location, or one of them names none. */
+private fun sameOrUnknownLocation(a: SbomPackage, b: SbomPackage): Boolean =
+    a.location == null || b.location == null || a.location == b.location
+
 /**
  * This document with each package listed once: entries of the same type, namespace, name and version whose locations
  * do not differ (one of them may have none, as the apk packages of Chainguard's SBOMs, listed once without and once
@@ -87,7 +91,7 @@ internal fun SbomDocument.withoutDuplicates(): SbomDocument {
         val key = listOf(pkg.type, pkg.namespace, pkg.name, pkg.version)
         val index = firstIndex[key]
         val known = index?.let(distinct::get)
-        if (index != null && known != null && (known.location == null || pkg.location == null || known.location == pkg.location)) {
+        if (index != null && known != null && sameOrUnknownLocation(known, pkg)) {
             distinct[index] = known.copy(
                 location = known.location ?: pkg.location,
                 purl = known.purl ?: pkg.purl,

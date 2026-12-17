@@ -67,7 +67,7 @@ private fun materialsTable(materials: List<ProvenanceMaterial>, view: ReportView
         TableColumn("Role", whole = true, style = { gray(it) }),
         TableColumn("Material", style = { bold(it) }),
         TableColumn("Digest", whole = true, style = { gray(it) }),
-        TableColumn("Tag now", secondary = true).takeIf { checked },
+        TableColumn("Tag now", whole = true).takeIf { checked },
     )
     val cells = materials.map { material ->
         listOfNotNull(

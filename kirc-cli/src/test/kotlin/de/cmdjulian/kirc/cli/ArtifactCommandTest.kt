@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.configText
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
 import de.cmdjulian.kirc.model.MediaTypes
@@ -11,6 +12,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -54,6 +56,8 @@ class ArtifactCommandTest {
             chart.out shouldContain "demo-1.0.0.tgz"
             chart.out shouldContain "version"
             chart.out shouldContain "1.0.0"
+            chart.out shouldContain "Ada (ada@example.com)"
+            chart.out shouldContain "web, demo"
 
             val json = Json.parseToJsonElement(runKirc("artifact", "show", "--insecure", "--json", "$host/files:v1").out).jsonObject
             json.getValue("kind").jsonPrimitive.content shouldBe "artifact"
@@ -136,5 +140,14 @@ class ArtifactCommandTest {
 
     private companion object {
         const val SPDX_RESOURCE = "/supplychain/sbom/alpine-3.20-buildkit-spdx.intoto.json"
+    }
+
+    @Test
+    fun `config values read as text`() {
+        configText(JsonPrimitive("x")) shouldBe "x"
+        configText(Json.parseToJsonElement("""["a","b"]""")) shouldBe "a, b"
+        configText(Json.parseToJsonElement("""[{"name":"A","url":"u","tags":["t1","t2"],"x":{"y":1}},{"name":"B"}]""")) shouldBe
+            "A (u, t1, t2); B"
+        configText(Json.parseToJsonElement("""[{"id":1}]""")) shouldBe """[{"id":1}]"""
     }
 }
