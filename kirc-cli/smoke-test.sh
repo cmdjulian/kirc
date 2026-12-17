@@ -252,7 +252,7 @@ if command -v script > /dev/null; then
   # on a terminal the layers get bars that collapse into one line when done; the copy above cached the layer
   script -q -e -c "\"$kirc\" copy \"$R3/smoke/app:copied\" \"oci:$work/pulled-tty\"" /dev/null > "$work/pull-tty.txt"
   expect "Copying 1 layer · .*(1 cached, [0-9.]*s)" "$work/pull-tty.txt"
-  expect "✔ cached" "$work/pull-tty.txt"
+  expect "✔.* Cached" "$work/pull-tty.txt"
 fi
 
 step "dive (--ci, --json, registry & oci layout)"

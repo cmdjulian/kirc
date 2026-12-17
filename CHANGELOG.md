@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   limit (`500M`, `20G`, `0` adds nothing; `diff` then keeps the layers it reads twice in its own temporary directory,
   so no layer is downloaded twice). `--no-cache` on every layer-reading command (and `copy`/`sync`/`mutate`/`index create`) neither reads nor adds blobs. New
   `kirc cache ls` (blobs, size, limit, path) and `kirc cache prune [--all]` (`--json` receipts). A layer read from
-  the cache shows `✔ cached` in the progress bars, and the finished line counts them:
+  the cache shows `✔ Cached` in the progress bars, and the finished line counts them:
   `✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`. Cache I/O errors never fail a command
 - A registry-less export (`ImageOperations.export` of an `ImageSource`, and `DockerDaemon.load` of one) honours an
   explicit `TransferOption.parallelism`, prefetching further blobs like a registry export; without it blobs are still
