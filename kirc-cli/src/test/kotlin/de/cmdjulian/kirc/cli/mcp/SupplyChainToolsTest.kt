@@ -290,8 +290,13 @@ class SupplyChainToolsTest {
             obj(all.structured["byType"]).int("jdk") shouldBe 1
             obj(all.structured["source"]).str("kind") shouldBe "generated"
             all.structured.str("os") shouldBe "Alpine Linux v3.20"
-            all.structured.strings("packages").map { it.substringBefore("  ") } shouldContainExactly
-                listOf("apk libcrypto3 3.3.1-r0", "apk libssl3 3.3.1-r0", "apk zlib 1.3.1-r1", "jdk openjdk 21.0.5+11")
+            // like the CLI table: who built a JDK, then where the package was found
+            all.structured.strings("packages") shouldContainExactly listOf(
+                "apk libcrypto3 3.3.1-r0 /lib/apk/db/installed",
+                "apk libssl3 3.3.1-r0 /lib/apk/db/installed",
+                "apk zlib 1.3.1-r1 /lib/apk/db/installed",
+                "jdk openjdk 21.0.5+11 (Eclipse Adoptium Temurin) /usr/lib/jvm/java-21-openjdk",
+            )
             all.text shouldStartWith "4 packages in "
             all.text shouldContain "from the layers"
 

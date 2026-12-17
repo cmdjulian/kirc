@@ -6,6 +6,7 @@ import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.MaterialRoles
 import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
 import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
@@ -35,7 +36,7 @@ import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
 import de.cmdjulian.kirc.cli.supplychain.osv.SeverityCounts
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
-import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
+import de.cmdjulian.kirc.cli.supplychain.sbom.compactLine
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -309,9 +310,12 @@ internal class SupplyChainTools(
                 How an image was built, from its SLSA provenance (v0.2 and v1) in a BuildKit attestation, a verified
                 cosign attestation or an OCI referrer; a cosign attestation whose signature does not verify only as
                 the last resort, then with verification 'unverified' and a warning. Returns builder, build type, source repository, ref and commit, Dockerfile or
-                workflow, frontend, build args, build times, reproducible flag, and the materials. For every base image
-                among the materials it checks whether the tag still points to the digest the image was built from
-                ('updated' means a rebuild would pick up a newer base; noCheckBase skips these lookups).
+                workflow, frontend, build args, build times, reproducible flag, and the materials, each with its role:
+                base-image (FROM of the final stage), build-stage (FROM of an earlier stage, build-time only), image
+                (a FROM, stage unknown), frontend (# syntax=), build-tool (e.g. the SBOM generator), source (git) or
+                file. For the base image and build stages it checks whether the tag still points to the digest the
+                image was built from ('updated' means a rebuild would pick up a newer image; noCheckBase skips these
+                lookups); frontend and build tools are not checked.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
@@ -387,9 +391,6 @@ private fun McpArguments.layer(): String? = try {
 } catch (_: InvalidRequestException) {
     int("layer")?.toString()
 }
-
-private fun SbomPackage.compactLine(): String =
-    "$type ${namespace?.let { "$it:" }.orEmpty()}$name ${version ?: "?"}" + location?.let { "  $it" }.orEmpty()
 
 private fun OsRelease.label(): String = prettyName ?: listOfNotNull(id, versionId).joinToString(" ")
 
@@ -513,10 +514,15 @@ private fun provenanceSummaryLine(summary: ProvenanceSummary): String = buildStr
         summary.sourceCommit?.let { append("@").append(it.take(COMMIT_PREFIX)) }
     }
     summary.entryPoint?.let { append(" (").append(it).append(")") }
-    val bases = summary.materials.filter { it.image != null }
-    if (bases.isNotEmpty()) {
-        append("; base images: ")
-        append(bases.joinToString { base -> base.image + (base.baseImage?.let { " ${it.status}" }.orEmpty()) })
+    fun images(role: String) = summary.materials.filter { it.role == role && it.image != null }
+        .joinToString { it.image + (it.baseImage?.let { check -> " ${check.status}" }.orEmpty()) }
+    for ((role, label) in listOf(
+        MaterialRoles.BASE_IMAGE to "base image",
+        MaterialRoles.BUILD_STAGE to "build stages",
+        MaterialRoles.IMAGE to "images",
+    )) {
+        val shown = images(role)
+        if (shown.isNotEmpty()) append("; ").append(label).append(": ").append(shown)
     }
 }
 

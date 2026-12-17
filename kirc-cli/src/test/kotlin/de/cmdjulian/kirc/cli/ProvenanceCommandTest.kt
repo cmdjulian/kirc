@@ -1,8 +1,11 @@
 package de.cmdjulian.kirc.cli
 
+import de.cmdjulian.kirc.cli.service.MaterialRoles
 import de.cmdjulian.kirc.cli.service.OperationFailedException
+import de.cmdjulian.kirc.cli.service.ProvenanceMaterial
 import de.cmdjulian.kirc.cli.service.ProvenanceRequest
 import de.cmdjulian.kirc.cli.service.RegistryAccess
+import de.cmdjulian.kirc.cli.service.classifyMaterials
 import de.cmdjulian.kirc.cli.service.dockerImage
 import de.cmdjulian.kirc.cli.service.imageProvenance
 import de.cmdjulian.kirc.cli.service.summarizeProvenance
@@ -12,6 +15,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.maps.shouldContainExactly
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
@@ -113,6 +117,45 @@ class ProvenanceCommandTest {
     }
 
     @Test
+    fun `materials are told apart as base image, build stages, frontend and build tools`() {
+        fun material(image: String) = ProvenanceMaterial("pkg:docker/$image", "sha256:$subject", image)
+        val materials = listOf(
+            material("docker/buildkit-syft-scanner:stable-1"),
+            material("docker/dockerfile:1.15.1"),
+            material("golang:1.24.3-alpine"),
+            material("alpine:3.20"),
+            ProvenanceMaterial("https://github.com/o/r.git#main", "sha1:abc"),
+            ProvenanceMaterial("https://example.com/tool.tgz", "sha256:abc"),
+        )
+        val args =
+            mapOf("source" to "docker/dockerfile:1.15.1", "label:org.opencontainers.image.base.name" to "docker.io/library/alpine:3.20")
+
+        classifyMaterials(materials, args, null).map { it.role } shouldContainExactly listOf(
+            MaterialRoles.BUILD_TOOL,
+            MaterialRoles.FRONTEND,
+            MaterialRoles.BUILD_STAGE,
+            MaterialRoles.BASE_IMAGE,
+            MaterialRoles.SOURCE,
+            MaterialRoles.FILE,
+        )
+        // FROM scratch: no material is the base, the images are build stages
+        classifyMaterials(materials.take(3), mapOf("cmdline" to "docker/dockerfile:1.15.1"), "scratch").map { it.role } shouldContainExactly
+            listOf(MaterialRoles.BUILD_TOOL, MaterialRoles.FRONTEND, MaterialRoles.BUILD_STAGE)
+        // without a base name one image is the base, several are images of unknown stage
+        classifyMaterials(listOf(material("alpine:3.20")), emptyMap(), null).single().role shouldBe MaterialRoles.BASE_IMAGE
+        classifyMaterials(materials.drop(2).take(2), emptyMap(), null).map { it.role } shouldContainExactly
+            listOf(MaterialRoles.IMAGE, MaterialRoles.IMAGE)
+        // an SBOM generator named by attest:sbom
+        classifyMaterials(
+            listOf(material("example/scanner:1"), material("alpine:3.20")),
+            mapOf("attest:sbom" to "generator=example/scanner:1"),
+            null,
+        )
+            .map { it.role } shouldContainExactly listOf(MaterialRoles.BUILD_TOOL, MaterialRoles.BASE_IMAGE)
+        roleText(MaterialRoles.BUILD_STAGE) shouldBe "build stage"
+    }
+
+    @Test
     fun `reads image references from docker purls`() {
         dockerImage("pkg:docker/alpine@3.20?platform=linux%2Famd64") shouldBe "alpine:3.20"
         dockerImage("pkg:docker/docker/dockerfile@1") shouldBe "docker/dockerfile:1"
@@ -130,24 +173,42 @@ class ProvenanceCommandTest {
             val baseDigest = Digest.of(registry.manifest("base", "3.20").shouldNotBeNull().second).hex
             registry.tagImage("builder", "1", Platform("linux", "amd64"))
             val layout = writeAlpineLayout(dir.resolve("app"))
+            // the frontend, and the final stage's base named by the build's base.name label
             val statement = fixture("buildkit-v0.2.intoto.json", registry.authority, baseDigest)
                 .replace("pkg:docker/docker/dockerfile@1.7", "pkg:docker/${registry.authority}/dockerfile@1.7")
+                .replace("docker/dockerfile:1.7", "${registry.authority}/dockerfile:1.7")
+                .replace(
+                    "\"label:org.opencontainers.image.source\"",
+                    "\"label:org.opencontainers.image.base.name\": \"${registry.authority}/base:3.20\", \"label:org.opencontainers.image.source\"",
+                )
             attachBuildKitAttestations(layout, listOf("https://slsa.dev/provenance/v0.2" to statement.encodeToByteArray()))
             val reference = pushLayout(registry, layout, "app", "1.0")
 
-            val run = runKirc("artifact", "provenance", "--insecure", reference)
+            val plain = runKirc("artifact", "provenance", "--plain", "--insecure", reference)
 
-            run.status shouldBe 0
-            val out = run.out
+            plain.status shouldBe 0
+            val out = plain.out
             out shouldContain "provenance:   https://slsa.dev/provenance/v0.2 from BuildKit attestation sha256:"
             out shouldContain "builder:      https://github.com/example/app/actions/runs/7311894420/attempts/1"
             out shouldContain "commit:       4a3a1c6c2b3d5e9f0a1b2c3d4e5f60718293a4b5"
             out shouldContain "entry point:  build/Dockerfile"
             out shouldContain "  VERSION=1.0.0"
-            out shouldContain "${registry.authority}/base:3.20 sha256:$baseDigest  [current]"
-            out shouldContain "${registry.authority}/builder:1 sha256:$oldDigest  [updated: tag now at sha256:"
-            out shouldContain "${registry.authority}/dockerfile:1.7 sha256:a57df69d"
-            out shouldContain "[missing: the tag no longer exists]"
+            out shouldContain "  base-image ${registry.authority}/base:3.20 sha256:$baseDigest  [current]"
+            out shouldContain "  build-stage ${registry.authority}/builder:1 sha256:$oldDigest  [updated: tag now at sha256:"
+            // the frontend is no base image: listed, not looked up
+            out shouldContain
+                "  frontend ${registry.authority}/dockerfile:1.7 sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e\n"
+
+            val rich = runKirc("artifact", "provenance", "--insecure", reference)
+            rich.status shouldBe 0
+            rich.out shouldContain "Provenance"
+            rich.out shouldContain "Materials (3)"
+            rich.out shouldContain "build stage"
+            rich.out shouldContain "✔ current"
+            rich.out shouldContain "⚠ moved to"
+            rich.out shouldContain "A build stage moved since the build (build-time only)."
+            rich.out shouldContain "VERSION"
+            rich.out.lines().maxOf { it.length } shouldBeLessThanOrEqual 80
 
             val unchecked =
                 Json.parseToJsonElement(
