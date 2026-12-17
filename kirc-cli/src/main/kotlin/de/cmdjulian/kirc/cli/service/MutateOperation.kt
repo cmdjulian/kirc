@@ -475,6 +475,7 @@ private fun checkDirectEntry(index: ImageIndex, manifest: Digest) {
  * the BuildKit inline cache. [apply] edits the config JSON in place, so fields the model does not know (BuildKit's
  * build info, vendor extensions) and the key order are kept.
  */
+@Suppress("LongParameterList") // one optional field per config change mutate can make
 internal class ConfigEdit(
     private val labels: Map<String, String>? = null,
     private val env: List<String>? = null,
