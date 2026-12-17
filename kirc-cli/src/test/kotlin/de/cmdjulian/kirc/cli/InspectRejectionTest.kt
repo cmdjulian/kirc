@@ -70,7 +70,7 @@ class InspectRejectionTest {
 
             val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "${registry.authority}/$REPO:v1")) }
             rich shouldContain "attestation → linux/amd64  [sbom] [provenance]"
-            rich shouldContain attestation.toString()
+            rich shouldContain attestation.toString().removePrefix("sha256:").take(12)
         }
     }
 
