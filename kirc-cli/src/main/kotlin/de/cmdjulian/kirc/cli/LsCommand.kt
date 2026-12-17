@@ -14,6 +14,7 @@ import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
 import de.cmdjulian.kirc.cli.service.LsRequest
 import de.cmdjulian.kirc.cli.service.LsResult
 import de.cmdjulian.kirc.cli.service.listTarget
+import de.cmdjulian.kirc.cli.service.plural
 
 internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
     init {
@@ -94,17 +95,22 @@ internal class LsCommand : CoreSuspendingCliktCommand(name = "ls") {
                     plain -> result.output.tags.forEach { println(sanitizeForTerminal(it)) }
                     else -> CliTables.renderTagsTable(result.output.repository, result.rows.orEmpty(), wide, result.output.tags.size)
                 }
-                // on stderr, so --json and --plain output stays the list itself
-                tagNotes(result).forEach { System.err.println(it) }
+                // on stderr, so --json and --plain output stays the list itself; -q keeps only the warning that a digest
+                // search stopped early
+                tagNotes(result, quiet = globalConfig().quiet).forEach { System.err.println(it) }
             }
         }
     }
 }
 
-/** The notes under a tag list: the attached tags left out, a digest search that did not check every tag. */
-internal fun tagNotes(result: LsResult.Tags): List<String> = listOfNotNull(
-    result.hiddenTags.takeIf { it > 0 }?.let {
-        "note: $it sha256-* signature, attestation and referrer tags not listed (--attached-tags lists them)"
+/**
+ * The notes under a tag list: the attached tags left out (not with [quiet]), a digest search that did not check every
+ * tag.
+ */
+internal fun tagNotes(result: LsResult.Tags, quiet: Boolean = false): List<String> = listOfNotNull(
+    result.hiddenTags.takeIf { it > 0 && !quiet }?.let {
+        "note: ${plural(it, "sha256-* signature, attestation or referrer tag", "sha256-* signature, attestation and referrer tags")} " +
+            "not listed (--attached-tags lists them)"
     },
     result.digestSearch?.note()?.let { "note: $it (--tag-regex, --all)" },
 )

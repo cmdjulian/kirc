@@ -261,7 +261,7 @@ internal class KircTools(
 
             is LsResult.Tags -> {
                 val search = result.digestSearch
-                val hidden = if (result.hiddenTags > 0) " (${result.hiddenTags} attached sha256-* tags not listed)" else ""
+                val hidden = if (result.hiddenTags > 0) " (${plural(result.hiddenTags, "attached sha256-* tag")} not listed)" else ""
                 val what = if (search != null) "pointing to ${request.digest} in" else "in"
                 ToolOutcome(
                     "${plural(result.output.tags.size, "tag")} $what ${result.output.repository}$hidden" +
