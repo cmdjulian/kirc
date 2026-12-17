@@ -53,11 +53,11 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
         val format = plainFormat(plain, formatOption) ?: "table"
         if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
-        val _ = platform.selectedPlatform()
-        val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName)
+        val request = SbomRequest(image, platform.resolvedPlatform(config), registryAccess(auth, tls, cache, config), packageName)
         val result = progressView(silent = json || format != "table").track { usageErrors { imageSbom(request, it) } }
         val document = filteredDocument(result.document, result.search)
         when {

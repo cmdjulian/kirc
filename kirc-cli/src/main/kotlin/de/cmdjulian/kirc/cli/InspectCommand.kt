@@ -56,7 +56,8 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         if (listOf(effectiveJson, plain, raw, configOnly, digestOnly, referrersOnly).count { it } > 1) {
             throw UsageError("--json, --plain, --raw, --config, --digest, and --referrers exclude each other")
         }
-        val _ = platform.selectedPlatform() // more than one platform fails before any request
+        val config = loadConfig()
+        val selected = platform.resolvedPlatform(config)
         val mode = when {
             digestOnly -> InspectMode.DIGEST
             raw -> InspectMode.RAW
@@ -71,9 +72,9 @@ internal class InspectCommand : CoreSuspendingCliktCommand(name = "inspect") {
         val request = InspectRequest(
             targetRaw,
             mode,
-            platform.platforms.singleOrNull(),
+            selected,
             noTags,
-            registryAccess(auth, tls, cache),
+            registryAccess(auth, tls, cache, config),
             uncompressedSize = uncompressedSize,
         )
         val progress = progressView(silent = mode != InspectMode.VIEW || plain)

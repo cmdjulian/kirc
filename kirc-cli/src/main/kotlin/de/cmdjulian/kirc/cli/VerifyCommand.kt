@@ -58,11 +58,12 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
     override fun help(context: Context): String = "Verify an image's cosign signatures and show who signed it."
 
     override suspend fun run() {
+        val config = loadConfig()
         val _ = platform.selectedPlatform()
         val request = VerifyRequest(
             image = image,
             platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls, cache),
+            access = registryAccess(auth, tls, cache, config),
             keyFile = key,
             identity = identity,
             identityRegexp = identityRegexp,

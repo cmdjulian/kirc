@@ -2,14 +2,12 @@ package de.cmdjulian.kirc.cli
 
 import com.github.ajalt.clikt.command.CoreSuspendingCliktCommand
 import com.github.ajalt.clikt.core.Context
-import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
-import com.github.ajalt.clikt.parameters.types.int
 import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.cli.service.SyncRequest
 import de.cmdjulian.kirc.cli.service.SyncTransport
@@ -22,10 +20,6 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     private val srcTls by TlsOptions("src-")
     private val destTls by TlsOptions("dest-")
     private val cache by CacheOptions()
-    private val cacheRegistryCopy: Boolean by option(
-        "--cache",
-        help = "Also add the blobs of a registry to registry sync to the blob cache (a local destination always does)",
-    ).flag()
     private val platform by PlatformOptions()
     private val authfile: Path? by option("--authfile", help = "Path to Docker/containers auth file").path()
 
@@ -41,11 +35,6 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
         help = "Sync OCI 1.1 referrers (attestations, SBOMs, signatures); --dest docker only",
     ).flag()
     private val tagRegexRaw: String? by option("--tag-regex", help = "Only sync tags matching this regular expression")
-    private val parallelism: Int by option(
-        "-j",
-        "--parallelism",
-        help = "Maximum parallel blob transfers",
-    ).int().default(DEFAULT_PARALLELISM)
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be copied without copying").flag()
     private val quiet: Boolean by option("-q", "--quiet", help = "Suppress progress output").flag()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
@@ -64,7 +53,7 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
     """.trimMargin()
 
     override suspend fun run() {
-        if (cacheRegistryCopy && cache.noCache) throw UsageError("--cache and --no-cache exclude each other")
+        val config = loadConfig()
         val isJson = json || globalConfig().json
         val effectiveQuiet = quiet || globalConfig().quiet || isJson
         val request = SyncRequest(
@@ -72,15 +61,15 @@ internal class SyncCommand : CoreSuspendingCliktCommand(name = "sync") {
             destination = destinationRaw,
             transport = destTransportOption?.let { id -> SyncTransport.entries.first { it.id == id } },
             tagRegex = tagRegexRaw,
-            platforms = platform.platforms,
+            platforms = platform.resolvedPlatforms(all, config),
             all = all,
             includeReferrers = includeReferrers,
-            parallelism = parallelism,
-            srcAccess = registryAccess(srcAuth, srcTls),
-            destAccess = registryAccess(destAuth, destTls),
-            authfile = authfile,
-            cache = cache.cache(),
-            cacheRegistryCopy = cacheRegistryCopy,
+            parallelism = config.effectiveParallelism(),
+            srcAccess = registryAccess(srcAuth, srcTls, config),
+            destAccess = registryAccess(destAuth, destTls, config),
+            authfile = authfile ?: config.authfile?.let { Path.of(it) },
+            cache = cache.cache(config),
+            cacheRegistryCopy = config.isCacheRegistryCopy(),
             dryRun = dryRun,
         )
         val receipt = progressView(silent = effectiveQuiet, report = isJson || dryRun).track { usageErrors { syncRepository(request, it) } }

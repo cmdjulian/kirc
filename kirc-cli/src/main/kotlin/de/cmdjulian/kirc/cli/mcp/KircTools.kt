@@ -22,13 +22,13 @@ import de.cmdjulian.kirc.cli.service.CopyRequest
 import de.cmdjulian.kirc.cli.service.DEFAULT_DIGEST_CHECKS
 import de.cmdjulian.kirc.cli.service.DEFAULT_LS_LIMIT
 import de.cmdjulian.kirc.cli.service.DeleteRequest
-import de.cmdjulian.kirc.cli.service.DiskBlobCache
 import de.cmdjulian.kirc.cli.service.DiveRequest
 import de.cmdjulian.kirc.cli.service.DiveThresholds
 import de.cmdjulian.kirc.cli.service.IndexCreateRequest
 import de.cmdjulian.kirc.cli.service.InspectMode
 import de.cmdjulian.kirc.cli.service.InspectRequest
 import de.cmdjulian.kirc.cli.service.InspectResult
+import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.cli.service.LsRequest
 import de.cmdjulian.kirc.cli.service.LsResult
 import de.cmdjulian.kirc.cli.service.MutateOperation
@@ -366,21 +366,28 @@ internal class KircTools(
         ),
         readOnly = false,
     ) { args, progress ->
+        val config = KircConfigStore.load()
         val request = CopyRequest(
             source = args.requiredString("source"),
             destination = args.requiredString("destination"),
-            srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
-            destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
-            authfile = args.readablePath("authfile"),
+            srcAccess = RegistryAccess(
+                insecure = args.boolean("srcInsecure"),
+                insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+            ),
+            destAccess = RegistryAccess(
+                insecure = args.boolean("destInsecure"),
+                insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+            ),
+            authfile = args.readablePath("authfile") ?: config.authfile?.let(Path::of),
             platforms = args.strings("platforms"),
             all = args.boolean("all"),
             includeReferrers = args.boolean("includeReferrers"),
             format = args.choice("format", ArchiveFormatOption.entries.associateBy { it.id }),
             destCompressFormat = args.choice("compression", CompressionOption.entries.associateBy { it.id }),
             verifyDiffIds = args.boolean("verifyDiffIds"),
-            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
+            parallelism = args.int("parallelism") ?: config.effectiveParallelism(),
             dryRun = args.boolean("dryRun"),
-            cache = DiskBlobCache.fromEnvironment(),
+            cache = config.blobCache(),
         )
         val receipt = if (request.dryRun) copy.plan(copy.prepare(request)) else copy.copy(request, progress)
         ToolOutcome(
@@ -422,6 +429,7 @@ internal class KircTools(
         ),
         readOnly = false,
     ) { args, progress ->
+        val config = KircConfigStore.load()
         val request = SyncRequest(
             source = args.requiredString("source"),
             destination = args.requiredString("destination"),
@@ -430,12 +438,18 @@ internal class KircTools(
             platforms = args.strings("platforms"),
             all = args.boolean("all"),
             includeReferrers = args.boolean("includeReferrers"),
-            parallelism = args.int("parallelism") ?: DEFAULT_PARALLELISM,
-            srcAccess = RegistryAccess(insecure = args.boolean("srcInsecure")),
-            destAccess = RegistryAccess(insecure = args.boolean("destInsecure")),
-            authfile = args.readablePath("authfile"),
+            parallelism = args.int("parallelism") ?: config.effectiveParallelism(),
+            srcAccess = RegistryAccess(
+                insecure = args.boolean("srcInsecure"),
+                insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+            ),
+            destAccess = RegistryAccess(
+                insecure = args.boolean("destInsecure"),
+                insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+            ),
+            authfile = args.readablePath("authfile") ?: config.authfile?.let(Path::of),
             dryRun = args.boolean("dryRun"),
-            cache = DiskBlobCache.fromEnvironment(),
+            cache = config.blobCache(),
         )
         val receipt = syncRepository(request, progress)
         val verb = if (receipt.dryRun) "would sync" else "synced"
@@ -554,7 +568,7 @@ internal class KircTools(
             auth = args.auth(),
             insecure = args.boolean("insecure"),
             dryRun = args.boolean("dryRun"),
-            cache = DiskBlobCache.fromEnvironment(),
+            cache = KircConfigStore.load().blobCache(),
         )
         val result = mutate.mutate(request)
         ToolOutcome(result.summary, encode(MutateOutput.serializer(), result.output))
@@ -587,7 +601,7 @@ internal class KircTools(
             auth = args.auth(),
             insecure = args.boolean("insecure"),
             dryRun = args.boolean("dryRun"),
-            cache = DiskBlobCache.fromEnvironment(),
+            cache = KircConfigStore.load().blobCache(),
         )
         val receipt = createIndex(request, progress)
         val summary = if (receipt.dryRun) {
@@ -647,7 +661,16 @@ private fun SchemaBuilder.transferOptions() {
 internal fun McpArguments.auth(): AuthSettings = AuthSettings(authfile = readablePath("authfile"))
 
 /** The registry access of a tool: its credentials and `insecure`, blobs read and added through the blob cache. */
-internal fun McpArguments.access(): RegistryAccess = RegistryAccess(auth(), boolean("insecure"), DiskBlobCache.fromEnvironment())
+internal fun McpArguments.access(): RegistryAccess {
+    val config = KircConfigStore.load()
+    val authSettings = AuthSettings(authfile = readablePath("authfile") ?: config.authfile?.let(Path::of))
+    return RegistryAccess(
+        auth = authSettings,
+        insecure = boolean("insecure"),
+        cache = config.blobCache(),
+        insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+    )
+}
 
 internal fun readOnlyAnnotations(title: String) = ToolAnnotations(title = title, readOnlyHint = true, openWorldHint = true)
 

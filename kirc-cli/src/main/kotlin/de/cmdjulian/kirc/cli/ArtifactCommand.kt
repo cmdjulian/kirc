@@ -82,9 +82,9 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
-        val _ = platform.selectedPlatform()
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
-        val request = ArtifactListRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
+        val request = ArtifactListRequest(image, platform.resolvedPlatform(config), registryAccess(auth, tls, cache, config))
         val output = progressView(silent = json).track { usageErrors { listArtifacts(request, it) } }
         if (json) {
             println(CliJson.encodeToString(ArtifactListOutput.serializer(), output))
@@ -109,8 +109,9 @@ private class ArtifactShowCommand : CoreSuspendingCliktCommand(name = "show") {
     override fun help(context: Context): String = "Show what an artifact is and which files it holds."
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
-        val request = ArtifactShowRequest(reference, registryAccess(auth, tls, cache))
+        val request = ArtifactShowRequest(reference, registryAccess(auth, tls, cache, config))
         val output = progressView(silent = json).track { usageErrors { showArtifact(request, it) } }
         if (json) {
             println(CliJson.encodeToString(ArtifactShowOutput.serializer(), output))
@@ -138,7 +139,8 @@ private class ArtifactCatCommand : CoreSuspendingCliktCommand(name = "cat") {
     override fun help(context: Context): String = "Print one file of an artifact."
 
     override suspend fun run() {
-        val request = ArtifactCatRequest(reference, file, registryAccess(auth, tls, cache))
+        val config = loadConfig()
+        val request = ArtifactCatRequest(reference, file, registryAccess(auth, tls, cache, config))
         val _ = progressView().track { usageErrors { catArtifact(request, System.out, it) } }
     }
 }
@@ -161,7 +163,8 @@ private class ArtifactPullCommand : CoreSuspendingCliktCommand(name = "pull") {
     override fun help(context: Context): String = "Download the files of an artifact."
 
     override suspend fun run() {
-        val request = ArtifactPullRequest(reference, destination, overwrite, registryAccess(auth, tls, cache))
+        val config = loadConfig()
+        val request = ArtifactPullRequest(reference, destination, overwrite, registryAccess(auth, tls, cache, config))
         val json = jsonOutput || globalConfig().json
         val output =
             progressView(silent = json, report = destination != "-").track { usageErrors { pullArtifact(request, System.out, it) } }
@@ -198,6 +201,7 @@ private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
     override fun help(context: Context): String = "Push files as an OCI artifact, or attach them to an image."
 
     override suspend fun run() {
+        val userConfig = loadConfig()
         val request = ArtifactPushRequest(
             reference = reference,
             files = files,
@@ -206,7 +210,7 @@ private class ArtifactPushCommand : CoreSuspendingCliktCommand(name = "push") {
             subject = subject,
             platform = platform.selectedPlatform()?.let { platform.platforms.single() },
             annotations = annotations,
-            access = registryAccess(auth, tls),
+            access = registryAccess(auth, tls, userConfig),
             dryRun = dryRun,
         )
         val json = jsonOutput || globalConfig().json
@@ -234,8 +238,9 @@ private class ArtifactRmCommand : CoreSuspendingCliktCommand(name = "rm") {
     override fun help(context: Context): String = "Delete an artifact, e.g. an attached SBOM or signature."
 
     override suspend fun run() {
+        val config = loadConfig()
         val json = jsonOutput || globalConfig().json
-        val request = ArtifactRmRequest(reference, registryAccess(auth, tls), dryRun)
+        val request = ArtifactRmRequest(reference, registryAccess(auth, tls, config), dryRun)
         val output = progressView(silent = json).track { usageErrors { removeArtifact(request, it) } }
         when {
             json -> println(CliJson.encodeToString(ArtifactRmOutput.serializer(), output))
@@ -266,8 +271,8 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
-        val _ = platform.selectedPlatform()
-        val request = ArtifactCacheRequest(reference, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache))
+        val config = loadConfig()
+        val request = ArtifactCacheRequest(reference, platform.resolvedPlatform(config), registryAccess(auth, tls, cache, config))
         val json = jsonOutput || globalConfig().json
         val output = progressView(silent = json).track { usageErrors { readCache(request, it) } }
         if (json) {

@@ -11,13 +11,9 @@ import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
-import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
-import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
-import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
 import de.cmdjulian.kirc.cli.service.ScanRequest
 import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
-import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
 import de.cmdjulian.kirc.cli.service.failVerdict
 import de.cmdjulian.kirc.cli.service.failingCount
 import de.cmdjulian.kirc.cli.service.plural
@@ -73,46 +69,29 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     private val generate: Boolean by option("--generate", help = "Scan an SBOM generated from the layers, not the attached one").flag()
     private val jsonOutput: Boolean by option("--json", help = "Output the report as JSON").flag()
     private val plain: Boolean by option("--plain", help = "Output plain lines and a plain table instead of the rich view").flag()
-    private val osvUrl: String? by option(
-        "--osv-url",
-        hidden = true,
-        help = "Base URL of the OSV API (default: \$$OSV_URL_ENV or https://api.osv.dev)",
-    )
-    private val nvdUrl: String? by option(
-        "--nvd-url",
-        hidden = true,
-        help = "URL of the NVD CVE API (default: \$$NVD_URL_ENV or https://services.nvd.nist.gov/rest/json/cves/2.0)",
-    )
-    private val nvdCacheDir: Path? by option(
-        "--nvd-cache-dir",
-        hidden = true,
-        help = "Where NVD answers are cached for a day (default: nvd in $USER_CACHE_DIR_HELP)",
-    ).convert { Path.of(it) }
     private val image: String by argument("IMAGE", help = "Image to scan")
 
-    override fun help(context: Context): String =
-        "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes, \$$NVD_API_KEY_ENV raises its rate limit)."
+    override fun help(context: Context): String = "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes)."
 
     override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         if (cve != null && failOn != null) throw UsageError("--fail-on applies to a full scan, not to --cve")
-        val _ = platform.selectedPlatform()
+        val config = loadConfig()
         val request = ScanRequest(
             image = image,
-            platform = platform.platforms.singleOrNull(),
-            access = registryAccess(auth, tls, cache),
+            platform = platform.resolvedPlatform(config),
+            access = registryAccess(auth, tls, cache, config),
             generate = generate,
             cve = cve,
             minSeverity = severity,
             fixableOnly = fixable,
             packageName = packageName,
-            // clikt-core reads no environment variables, so the override is read here
-            osvUrl = osvUrl ?: System.getenv(OSV_URL_ENV),
+            osvUrl = config.scan?.osvUrl,
             sources = source,
-            nvdUrl = nvdUrl ?: System.getenv(NVD_URL_ENV),
-            nvdApiKey = System.getenv(NVD_API_KEY_ENV),
-            nvdCacheDir = nvdCacheDir ?: NvdCache.defaultDir(),
+            nvdUrl = config.scan?.nvdUrl,
+            nvdApiKey = config.scan?.nvdApiKey,
+            nvdCacheDir = config.scan?.nvdCacheDir?.let { Path.of(it) } ?: NvdCache.defaultDir(),
         )
         val global = globalConfig()
         val json = jsonOutput || global.json

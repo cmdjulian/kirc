@@ -100,13 +100,21 @@ class CliHelpTest {
         referrers shouldNotContain "BuildKit"
     }
 
-    private suspend fun help(command: String): String {
+    @Test
+    fun `kirc --help documents KIRC_CONFIG under Environment`(): Unit = runBlocking {
+        val rootHelp = help()
+        rootHelp shouldContain "Environment:"
+        rootHelp shouldContain "KIRC_CONFIG"
+        rootHelp shouldContain "config.json"
+    }
+
+    private suspend fun help(vararg args: String): String {
         val out = ByteArrayOutputStream()
         val err = ByteArrayOutputStream()
         val prev = System.out
         val code = try {
             System.setOut(PrintStream(out, true, StandardCharsets.UTF_8))
-            runCli(arrayOf(command, "--help"), PrintStream(err, true, StandardCharsets.UTF_8))
+            runCli(arrayOf(*args, "--help"), PrintStream(err, true, StandardCharsets.UTF_8))
         } finally {
             System.setOut(prev)
         }

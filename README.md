@@ -36,7 +36,7 @@ kirc dive postgres:17
 | **Transports** | Registries (`docker://`), OCI layouts (`oci:`), directories (`dir:`), archives (`docker-archive:`, `oci-archive:` in `.tar`, `.tar.gz`, `.tar.zst`), Docker daemon (`docker-daemon:`), pipes (`-`) |
 | **Auth & Network** | `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, `docker-credential-*` helpers, Anonymous / Basic / Bearer / OAuth `IdentityToken`, mTLS, custom CA, proxies, insecure/HTTP registries |
 | **JVM / Kotlin APIs** | Blocking Kotlin & Java 25+ (`kirc`), Kotlin DSL (`kirc-kotlin`), Kotlin Coroutines (`kirc-coroutines`), Project Reactor (`kirc-reactor`), Testcontainers (`kirc-testing`) |
-| **CLI & Agents** | Interactive `dive` TUI & CI gates (`--ci`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `update`; `--json`, `--dry-run`, `--no-input`, `skill install` |
+| **CLI & Agents** | Interactive `dive` TUI (`--json`), `inspect`, `ls`, `copy`, `sync`, `tag`, `mutate`, `index create`, `delete`, `login`/`logout`, `system config`/`cache`, `update`; `--json`, `--dry-run`, `--no-input`, `skill install` |
 
 ---
 
@@ -45,7 +45,7 @@ kirc dive postgres:17
 Full documentation: **[kirc-cli/README.md](kirc-cli/README.md)**.
 
 ```shell
-kirc dive alpine:3.21                                    # interactive layer explorer; --ci fails builds on wasted space
+kirc dive alpine:3.21                                    # interactive layer explorer (--json for structured output)
 kirc inspect alpine:3.21                                 # manifest tree, layer waterfall, labels, attestation kinds
 kirc ls ghcr.io/org/app --wide                           # tags with sizes, platforms and digests
 kirc copy alpine:3.21 registry.example.com/alpine:3.21   # registry ↔ registry, OCI layout, archive, Docker daemon
@@ -92,13 +92,13 @@ kirc verify ghcr.io/org/app:1.0                          # cosign signatures, ke
 |---|---|
 | **`skopeo`** | `copy` across `docker://`, `oci:`, `dir:`, `oci-archive:`, `docker-archive:`, and `docker-daemon:`; `sync` (registry to registry or OCI layouts), `inspect` (registry images and archives), `delete` (registry and Docker daemon), and `login`/`logout`; with Skopeo-compatible `--json` |
 | **`crane`** | `ls` (catalog & tags), `tag`, `mutate` (labels, env, annotations), and `index create` for multi-platform indexes |
-| **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or as a CI gate (`--ci`, `--json`), straight from a registry, archive, OCI layout, or the Docker daemon |
+| **`dive`** | `kirc dive`: layer-by-layer file tree diff, image efficiency and wasted space, interactive or `--json`, straight from a registry, archive, OCI layout, or the Docker daemon |
 | **`oras`** | OCI 1.1 artifacts and referrers (`kirc artifact push|pull|list|show|cat|rm`), shown in `kirc inspect` with SBOM/provenance summaries |
 | **`container-diff`** | `kirc diff` (size, metadata, history, layers, packages and file changes of two images, or the unified diff of one file; a report or `--json`) and `kirc analyze` (the packages and files of one image) |
 | **`cosign`, `syft`, `grype`** | `kirc verify` (cosign signatures and attestations, keyless with Fulcio/Rekor or with a key), `kirc artifact sbom` (attached SBOMs), `kirc analyze` (packages detected from apk, dpkg, rpm, Java archives and runtimes, npm, Python and Go), `kirc scan` (known vulnerabilities via OSV, and NVD for Java runtimes) and `kirc artifact provenance` (SLSA) |
 | **`docker` CLI** | `docker save`/`load` compatible archives (`.tar`, `.tar.gz`, `.tar.zst`) and direct `docker-daemon:` streaming, without a daemon for registry work |
 
-Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (`-j`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`blobs` in the platform cache directory: `~/.cache/kirc`, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows, or `$XDG_CACHE_HOME/kirc`; 10 GiB by default, `KIRC_CACHE_MAX`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc cache ls|prune` manage it, `--no-cache` skips it. The cache is the CLI's disk store behind the library's `BlobCache` extension point (`RegistryClient.builder().blobCache(...)`), which any application can implement.
+Credentials come from `~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`, and Docker credential helpers, just like `docker`. Transfers run in parallel (configurable via `parallelism` in `kirc system config`, by default the number of CPUs, 2 to 8) with bounded memory and on-the-fly digest verification. Layers read from registries are kept in a digest-verified blob cache (`blobs` in the platform cache directory: `~/.cache/kirc`, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows, or `$XDG_CACHE_HOME/kirc`; 10 GiB by default, configurable via `cache.max`), so analyzing, diffing or copying the same image again downloads nothing but its manifests; `kirc system cache ls|prune` manage it, `kirc system config` manages persistent settings (default `platform`, `cache.max`, `parallelism`, `insecureRegistries`, `scan.nvdApiKey`, …), and `--no-cache` skips the cache. The cache is the CLI's disk store behind the library's `BlobCache` extension point (`RegistryClient.builder().blobCache(...)`), which any application can implement.
 
 ### Built for AI Agents & CI Automation
 
@@ -438,7 +438,7 @@ val client = RegistryClient.builder().blobCache(myCache).build() // Kotlin DSL: 
 
 `BlobCache.open(repository, descriptor)` returns the cached content or `null`; `writer(repository, descriptor)` returns a `BlobCache.Writer` that receives a download as it streams in (or `null` to store nothing, e.g. for a read-only cache). Every read of the client goes through it: `blob`, `blobRange`, the configs read while resolving a platform, and the blobs of `pull`, `export`, `copy` (referrers included) and Docker daemon loads. kirc still verifies: a cached blob is checked against its digest like a download (a mismatch fails the read and calls `invalidate`; a config read while resolving a platform is downloaded again instead), and a writer is committed only after the whole blob matched its digest, aborted otherwise, always on the reading thread. Nothing the cache throws fails a read; a closed client and an interrupted thread stop cached reads like downloads.
 
-A hit skips the registry, including its checks that the blob exists in that repository and that the credentials may read it. A cache shared by several users or tenants should therefore key its entries by the repository it is given (or at least the registry). `ProgressEvent.isCached` marks blobs served by the cache. The `kirc` CLI's disk cache (`kirc cache ls`) is such an implementation: a single user's, keyed by digest alone.
+A hit skips the registry, including its checks that the blob exists in that repository and that the credentials may read it. A cache shared by several users or tenants should therefore key its entries by the repository it is given (or at least the registry). `ProgressEvent.isCached` marks blobs served by the cache. The `kirc` CLI's disk cache (`kirc system cache ls`) is such an implementation: a single user's, keyed by digest alone.
 
 ### Image Archives (`ImageArchive`)
 

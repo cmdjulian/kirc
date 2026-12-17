@@ -8,6 +8,7 @@ import com.github.ajalt.clikt.parameters.types.path
 import de.cmdjulian.kirc.auth.CredentialProvider
 import de.cmdjulian.kirc.cli.service.AuthSettings
 import de.cmdjulian.kirc.cli.service.DiskBlobCache
+import de.cmdjulian.kirc.cli.service.KircConfig
 import de.cmdjulian.kirc.cli.service.RegistryAccess
 import de.cmdjulian.kirc.cli.service.platformFilter
 import de.cmdjulian.kirc.cli.service.singlePlatform
@@ -27,8 +28,9 @@ internal class AuthOptions(prefix: String = "") :
     val noCreds: Boolean by option("--${prefix}no-creds", help = "Do not use credentials").flag()
     val authfile: Path? by option("--${prefix}authfile", help = "Path to Docker/containers auth file").path()
 
-    /** These options as the Clikt-free settings the operations take. */
-    fun settings(): AuthSettings = AuthSettings(creds, username, password, noCreds, authfile)
+    /** These options as the Clikt-free settings the operations take, with [config] defaults applied. */
+    fun settings(config: KircConfig = KircConfig()): AuthSettings =
+        AuthSettings(creds, username, password, noCreds, authfile ?: config.authfile?.let { Path.of(it) })
 
     /** Whether any explicit credential option (`--creds`, `--username`, `--password`) or `--no-creds` was given. */
     val isExplicit: Boolean get() = settings().isExplicit
@@ -48,23 +50,26 @@ internal class TlsOptions(prefix: String = "") :
     ).flag()
 }
 
-/** The registry access of [auth] and [tls]. */
-internal fun registryAccess(auth: AuthOptions, tls: TlsOptions): RegistryAccess = RegistryAccess(auth.settings(), tls.insecure)
+/** The registry access of [auth] and [tls], with [config] defaults applied. */
+internal fun registryAccess(auth: AuthOptions, tls: TlsOptions, config: KircConfig = KircConfig()): RegistryAccess = RegistryAccess(
+    auth.settings(config),
+    tls.insecure,
+    insecureRegistries = config.insecureRegistries.orEmpty().toSet(),
+)
 
-/** The registry access of [auth] and [tls], reading and adding blobs through the blob cache of [cache]. */
-internal fun registryAccess(auth: AuthOptions, tls: TlsOptions, cache: CacheOptions): RegistryAccess =
-    registryAccess(auth, tls).copy(cache = cache.cache())
+/** The registry access of [auth] and [tls], reading and adding blobs through the blob cache of [cache] and [config]. */
+internal fun registryAccess(auth: AuthOptions, tls: TlsOptions, cache: CacheOptions, config: KircConfig = KircConfig()): RegistryAccess =
+    registryAccess(auth, tls, config).copy(cache = cache.cache(config))
 
 /**
  * `--no-cache` of a command that reads blobs of registry images: without it they are read through the blob cache
- * (`$XDG_CACHE_HOME/kirc/blobs`, limited by `KIRC_CACHE_MAX`). The hidden `--cache-dir` moves the cache (tests).
+ * (configured via `kirc system config` or the OS cache directory).
  */
 internal class CacheOptions : OptionGroup(name = "Cache") {
     val noCache: Boolean by option("--no-cache", help = "Neither read blobs from nor add them to the local blob cache").flag()
-    private val cacheDir: Path? by option("--cache-dir", hidden = true, help = "Directory of the blob cache").path()
 
-    /** The blob cache, `null` with `--no-cache` (or without a home directory). */
-    fun cache(): DiskBlobCache? = if (noCache) null else usageErrors { DiskBlobCache.fromEnvironment(cacheDir) }
+    /** The blob cache, `null` with `--no-cache` or when disabled in [config] (or without a home directory). */
+    fun cache(config: KircConfig = KircConfig()): DiskBlobCache? = usageErrors { config.blobCache(noCache) }
 }
 
 /**
@@ -88,4 +93,14 @@ internal class PlatformOptions(private val singleFor: String? = null, default: S
     fun toFilter(all: Boolean = false): PlatformFilter = usageErrors { platformFilter(platforms, all) }
 
     fun selectedPlatform(): Platform? = usageErrors { singlePlatform(platforms, singleFor) }
+
+    /** The explicit `--platform`, else `config.platform` (after checking at most one `--platform` was given). */
+    fun resolvedPlatform(config: KircConfig = KircConfig()): String? {
+        val _ = selectedPlatform()
+        return platforms.singleOrNull() ?: config.platform
+    }
+
+    /** The explicit `--platform` values, else `listOf(config.platform)` when [all] is false and `config.platform` is set. */
+    fun resolvedPlatforms(all: Boolean, config: KircConfig = KircConfig()): List<String> =
+        if (!all && platforms.isEmpty() && config.platform != null) listOf(config.platform) else platforms
 }

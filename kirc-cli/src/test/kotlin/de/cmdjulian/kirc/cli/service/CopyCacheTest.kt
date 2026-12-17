@@ -2,7 +2,7 @@ package de.cmdjulian.kirc.cli.service
 
 import com.sun.net.httpserver.HttpServer
 import de.cmdjulian.kirc.cli.MiniRegistry
-import de.cmdjulian.kirc.cli.runKirc
+import de.cmdjulian.kirc.cli.runKircWithConfig
 import de.cmdjulian.kirc.coroutines.SuspendingDockerDaemon
 import de.cmdjulian.kirc.image.ProgressEvent
 import de.cmdjulian.kirc.model.Platform
@@ -10,7 +10,6 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
-import io.kotest.matchers.string.shouldContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -222,19 +221,17 @@ class CopyCacheTest {
     }
 
     @Test
-    fun `the copy and sync commands take --no-cache and --cache, not both`() {
+    fun `the copy command takes --no-cache and reads cache dir from config`() {
         MiniRegistry().use { registry ->
             val image = registry.app()
             val cacheDir = dir.resolve("cli-cache").toString()
-            runKirc("copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}").status shouldBe 0
+            val cfg = dir.resolve("config.json")
+            KircConfigStore.save(KircConfig(cache = KircConfig.CacheSettings(dir = cacheDir)), cfg)
+            runKircWithConfig(cfg, "copy", "-q", "--src-insecure", "--no-cache", image, "oci:${dir.resolve("a")}")
+                .status shouldBe 0
             Files.exists(dir.resolve("cli-cache")) shouldBe false
-            runKirc("copy", "-q", "--src-insecure", "--cache-dir", cacheDir, image, "oci:${dir.resolve("b")}").status shouldBe 0
+            runKircWithConfig(cfg, "copy", "-q", "--src-insecure", image, "oci:${dir.resolve("b")}").status shouldBe 0
             DiskBlobCache(Path.of(cacheDir)).stats().count shouldBe 2
-
-            val both = runKirc("copy", "--cache", "--no-cache", image, "oci:${dir.resolve("c")}")
-            both.status shouldBe 2
-            both.stderr shouldContain "--cache and --no-cache exclude each other"
-            runKirc("sync", "--cache", "--no-cache", "${registry.authority}/app", "oci:${dir.resolve("d")}").status shouldBe 2
         }
     }
 }

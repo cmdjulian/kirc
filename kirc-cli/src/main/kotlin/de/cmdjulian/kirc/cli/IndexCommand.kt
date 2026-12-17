@@ -46,17 +46,18 @@ private class IndexCreateCommand : CoreSuspendingCliktCommand(name = "create") {
             "(or those of --platform); a platform may come from one source only."
 
     override suspend fun run() {
+        val config = loadConfig()
         val isJson = json || globalConfig().json
         val request = IndexCreateRequest(
             destination = destinationRaw,
             sources = sourcesRaw,
             platforms = platform.platforms,
-            auth = auth.settings(),
-            srcAuth = srcAuth.settings(),
-            destAuth = destAuth.settings(),
+            auth = auth.settings(config),
+            srcAuth = srcAuth.settings(config),
+            destAuth = destAuth.settings(config),
             insecure = tls.insecure,
             dryRun = dryRun,
-            cache = cache.cache(),
+            cache = cache.cache(config),
         )
         val receipt = progressView(silent = isJson).track { usageErrors { createIndex(request, it) } }
         when {

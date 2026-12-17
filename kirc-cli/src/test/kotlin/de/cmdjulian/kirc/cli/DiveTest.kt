@@ -22,7 +22,7 @@ class DiveTest {
         val analysis = buildDiveAnalysis("example/app:1.0", "sha256:root", "amd64", "linux", emptyList())
         val error = shouldThrow<CliExecutionError> { DiveTui.run(analysis, stdoutIsTerminal = { false }) }
         error.message shouldContain "stdout is not a terminal"
-        error.message shouldContain "--ci or --json"
+        error.message shouldContain "--json"
     }
 
     @Test
