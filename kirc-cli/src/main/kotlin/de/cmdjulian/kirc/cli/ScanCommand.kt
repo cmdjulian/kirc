@@ -19,6 +19,7 @@ import de.cmdjulian.kirc.cli.service.ScanResult
 import de.cmdjulian.kirc.cli.service.ScanSources
 import de.cmdjulian.kirc.cli.service.USER_CACHE_DIR_HELP
 import de.cmdjulian.kirc.cli.service.failVerdict
+import de.cmdjulian.kirc.cli.service.failingCount
 import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.service.scanImage
 import de.cmdjulian.kirc.cli.service.summaryLine
@@ -30,6 +31,7 @@ import de.cmdjulian.kirc.cli.supplychain.osv.Severity
 import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
 import de.cmdjulian.kirc.cli.supplychain.osv.toJson
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -87,7 +89,7 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
     override fun help(context: Context): String =
         "Scan an image for known vulnerabilities (OSV; NVD for Java runtimes, \$$NVD_API_KEY_ENV raises its rate limit)."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         if (cve != null && failOn != null) throw UsageError("--fail-on applies to a full scan, not to --cve")
@@ -119,18 +121,16 @@ internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
             }
 
             is ScanResult.Full -> {
+                val threshold = failOn
+                val failing = threshold?.let { failingCount(result.report, it) } ?: 0
                 when {
-                    json -> println(
-                        CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(result.report.toJson()).jsonObject),
-                    )
-
+                    json -> println(CliJson.encodeToString(JsonObject.serializer(), scanJson(result, threshold, failing)))
                     plain -> printReport(result.image, result.report)
-
                     else -> print(renderScan(result))
                 }
-                val threshold = failOn ?: return
-                val verdict = failVerdict(result.report, threshold) ?: return
-                System.err.println("FAIL: $verdict")
+                if (threshold == null || failing == 0) return
+                // the JSON says it in failOn; the other views get the verdict on stderr
+                if (!json) failVerdict(result.report, threshold)?.let { System.err.println("FAIL: $it") }
                 throw ProgramResult(1)
             }
         }
@@ -181,6 +181,26 @@ private fun printCve(result: ScanResult.Cve) {
     }
     for (skipped in report.unchecked) println(sanitizeForTerminal("  ${skipped.pkg.name}: not checked, ${skipped.reason}"))
     for (note in report.notes) println("note: ${sanitizeForTerminal(note)}")
+}
+
+/**
+ * The `--json` output of a full scan: the report, and with `--fail-on` the verdict as
+ * `failOn: {threshold, failing, passed}` (the exit code is 1 when it did not pass).
+ */
+internal fun scanJson(result: ScanResult.Full, threshold: Severity?, failing: Int): JsonObject {
+    val report = CliJson.parseToJsonElement(result.report.toJson()).jsonObject
+    if (threshold == null) return report
+    return buildJsonObject {
+        for ((key, value) in report) put(key, value)
+        put(
+            "failOn",
+            buildJsonObject {
+                put("threshold", JsonPrimitive(threshold.label))
+                put("failing", JsonPrimitive(failing))
+                put("passed", JsonPrimitive(failing == 0))
+            },
+        )
+    }
 }
 
 /**

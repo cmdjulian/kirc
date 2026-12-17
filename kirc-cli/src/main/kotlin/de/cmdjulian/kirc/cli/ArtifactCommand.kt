@@ -55,21 +55,7 @@ internal class ArtifactCommand : CoreSuspendingCliktCommand(name = "artifact") {
     override fun help(context: Context): String =
         "Discover, read, push and remove OCI artifacts: attestations, signatures, caches and files."
 
-    override fun helpEpilog(context: Context): String = """
-        ```
-        Examples:
-          kirc artifact list nginx:1.27                       What is attached to an image
-          kirc artifact show ghcr.io/org/chart:1.0            An artifact's kind, files and config
-          kirc artifact cat ghcr.io/org/app@sha256:… FILE     One file of it to stdout
-          kirc artifact pull ghcr.io/org/chart:1.0 out/       Its files into a directory (- = tar)
-          kirc artifact push --subject ghcr.io/org/app:1.0 \
-            ghcr.io/org/app sbom.json:application/spdx+json   Attach a file to an image
-          kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
-          kirc artifact sbom nginx:1.27                       The attached SBOM
-          kirc artifact provenance nginx:1.27                 How the image was built
-          kirc artifact cache ghcr.io/org/app:buildcache      A BuildKit cache (registry or inline)
-        ```
-    """.trimIndent()
+    override fun helpEpilog(context: Context): String = ARTIFACT_EXAMPLES
 
     override suspend fun run() = Unit
 }
@@ -85,7 +71,7 @@ private class ArtifactListCommand : CoreSuspendingCliktCommand(name = "list") {
 
     override fun help(context: Context): String = "List what is attached to an image."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
@@ -245,7 +231,7 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
 
     override fun help(context: Context): String = "Show a BuildKit cache: records, layers and size."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val _ = platform.selectedPlatform()
@@ -259,3 +245,20 @@ private class ArtifactCacheCommand : CoreSuspendingCliktCommand(name = "cache") 
         }
     }
 }
+
+/** The examples of `kirc artifact --help`. */
+internal val ARTIFACT_EXAMPLES: String = """
+    ```
+    Examples:
+      kirc artifact list nginx:1.27                       What is attached to an image
+      kirc artifact show ghcr.io/org/chart:1.0            An artifact's kind, files and config
+      kirc artifact cat ghcr.io/org/app@sha256:… FILE     One file of it to stdout
+      kirc artifact pull ghcr.io/org/chart:1.0 out/       Its files into a directory (- = tar)
+      kirc artifact push --subject ghcr.io/org/app:1.0 \
+        ghcr.io/org/app sbom.json:application/spdx+json   Attach a file to an image
+      kirc artifact rm ghcr.io/org/app@sha256:…           Delete an attached artifact
+      kirc artifact sbom nginx:1.27                       The attached SBOM
+      kirc artifact provenance nginx:1.27                 How the image was built
+      kirc artifact cache ghcr.io/org/app:buildcache      A BuildKit cache (registry or inline)
+    ```
+""".trimIndent()

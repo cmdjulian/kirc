@@ -16,6 +16,8 @@ import com.github.ajalt.mordant.table.ColumnWidth
 import com.github.ajalt.mordant.table.SectionBuilder
 import com.github.ajalt.mordant.table.table
 import com.github.ajalt.mordant.terminal.Terminal
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import java.time.Duration
 import java.time.Instant
@@ -96,7 +98,9 @@ internal data class CatalogRow(
     val latestCreated: String = "",
 )
 
+/** One tag of `ls --details`; [labels], [annotations] and [env] are only read (and only encoded) with `--wide`. */
 @Serializable
+@OptIn(ExperimentalSerializationApi::class)
 internal data class TagRow(
     val tag: String,
     val digest: String,
@@ -104,9 +108,9 @@ internal data class TagRow(
     val sizeBytes: Long?,
     val layerCount: Int?,
     val created: String,
-    val labels: Map<String, String>,
-    val annotations: Map<String, String>,
-    val env: List<String>,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val labels: Map<String, String> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val annotations: Map<String, String> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val env: List<String> = emptyList(),
     /** Why the tag's metadata could not be read, `null` when it was. */
     val error: String? = null,
 )
@@ -210,12 +214,6 @@ internal object CliTables {
     }
 
     private fun renderRuntimeConfig(data: InspectViewData) {
-        val hasConfig = data.entrypoint.isNotEmpty() ||
-            data.cmd.isNotEmpty() ||
-            !data.workingDir.isNullOrEmpty() ||
-            !data.user.isNullOrEmpty() ||
-            data.exposedPorts.isNotEmpty()
-        if (!hasConfig) return
         printSectionTitle("Runtime Config")
         printIndented(
             sectionTable(expand = 1) {
@@ -231,11 +229,9 @@ internal object CliTables {
                     row(bold("Field"), bold("Value"))
                 }
                 body {
-                    if (!data.user.isNullOrEmpty()) row(gray("User"), data.user)
-                    if (!data.workingDir.isNullOrEmpty()) row(gray("WorkingDir"), data.workingDir)
-                    if (data.entrypoint.isNotEmpty()) row(gray("Entrypoint"), data.entrypoint.joinToString(" "))
-                    if (data.cmd.isNotEmpty()) row(gray("Cmd"), data.cmd.joinToString(" "))
-                    if (data.exposedPorts.isNotEmpty()) row(gray("ExposedPorts"), data.exposedPorts.joinToString(", "))
+                    for ((field, value) in runtimeConfigRows(data)) {
+                        row(gray(field), if (field == "User" && data.user.isNullOrEmpty()) gray(value) else value)
+                    }
                 }
             },
         )
@@ -276,6 +272,7 @@ internal object CliTables {
             val uncompressed = layer.uncompressedSizeBytes?.let { " uncompressed=$it" }.orEmpty()
             emit("Layer[${layer.index}]: ${layer.digest} ${layer.sizeBytes} ${layer.mediaType}$uncompressed")
         }
+        for ((field, value) in runtimeConfigRows(data)) emit("$field: $value")
         for (h in data.history) {
             emit("History[${h.index}]: ${h.created} empty=${h.emptyLayer} ${h.command}")
         }
@@ -700,6 +697,24 @@ private const val COMMAND_LINES = 3
 /** The width of the Distribution bar. */
 private const val BAR_WIDTH = 20
 
+/** What a container runs as when the image config names no user. */
+internal const val DEFAULT_USER: String = "root (default)"
+
+/**
+ * The runtime config of [data] as field/value pairs for the inspect views: the user (`root (default)` when unset)
+ * always, then the working directory, entrypoint, cmd, ports, volumes, stop signal and healthcheck that are set.
+ */
+internal fun runtimeConfigRows(data: InspectViewData): List<Pair<String, String>> = listOfNotNull(
+    "User" to (data.user?.ifEmpty { null } ?: DEFAULT_USER),
+    data.workingDir?.ifEmpty { null }?.let { "WorkingDir" to it },
+    data.entrypoint.takeIf { it.isNotEmpty() }?.let { "Entrypoint" to it.joinToString(" ") },
+    data.cmd.takeIf { it.isNotEmpty() }?.let { "Cmd" to it.joinToString(" ") },
+    data.exposedPorts.takeIf { it.isNotEmpty() }?.let { "ExposedPorts" to it.joinToString(", ") },
+    data.volumes.takeIf { it.isNotEmpty() }?.let { "Volumes" to it.joinToString(", ") },
+    data.stopSignal?.ifEmpty { null }?.let { "StopSignal" to it },
+    data.healthcheck.takeIf { it.isNotEmpty() }?.let { "Healthcheck" to it.joinToString(" ") },
+)
+
 /** A platform as `os/architecture[/variant]`, the way `--platform` takes it, so `linux/arm/v6` and `linux/arm/v7` differ. */
 internal fun platformText(os: String, architecture: String, variant: String?): String =
     "$os/$architecture" + variant?.takeIf { it.isNotEmpty() }?.let { "/$it" }.orEmpty()
@@ -766,6 +781,9 @@ private fun InspectViewData.sanitizedForTerminal(): InspectViewData = copy(
     user = user?.let(::clean),
     exposedPorts = exposedPorts.map(::clean),
     author = author?.let(::clean),
+    volumes = volumes.map(::clean),
+    stopSignal = stopSignal?.let(::clean),
+    healthcheck = healthcheck.map(::clean),
     attestations = attestations.map {
         it.copy(
             kind = clean(it.kind),

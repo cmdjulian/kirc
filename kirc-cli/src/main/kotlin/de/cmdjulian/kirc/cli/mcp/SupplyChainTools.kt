@@ -7,6 +7,7 @@ import de.cmdjulian.kirc.cli.service.FsFileOutput
 import de.cmdjulian.kirc.cli.service.FsLsRequest
 import de.cmdjulian.kirc.cli.service.FsSort
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
+import de.cmdjulian.kirc.cli.service.MaterialRoles
 import de.cmdjulian.kirc.cli.service.NVD_API_KEY_ENV
 import de.cmdjulian.kirc.cli.service.NVD_URL_ENV
 import de.cmdjulian.kirc.cli.service.OSV_URL_ENV
@@ -37,7 +38,7 @@ import de.cmdjulian.kirc.cli.supplychain.osv.ScanSource
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
 import de.cmdjulian.kirc.cli.supplychain.osv.SeverityCounts
 import de.cmdjulian.kirc.cli.supplychain.sbom.OsRelease
-import de.cmdjulian.kirc.cli.supplychain.sbom.SbomPackage
+import de.cmdjulian.kirc.cli.supplychain.sbom.compactLine
 import io.modelcontextprotocol.kotlin.sdk.types.Tool
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -59,6 +60,9 @@ private const val DEFAULT_SBOM_PACKAGES = 200
 
 /** Default number of vulnerabilities `scan` returns. */
 private const val DEFAULT_SCAN_FINDINGS = 50
+
+/** The `sort` values of analyze_files. */
+private val FS_SORTS: Map<String, FsSort> = mapOf("name" to FsSort.NAME, "size" to FsSort.SIZE)
 
 private const val IMAGE_DESCRIPTION = "Image: registry reference (alpine:3.21, ghcr.io/org/app:v1, repo@sha256:...), archive path, " +
     "oci:<dir>[:tag] or docker-daemon:<name>"
@@ -130,9 +134,15 @@ internal class SupplyChainTools(
                 string("image", IMAGE_DESCRIPTION, required = true)
                 string("path", "Directory (default /) or glob, e.g. /etc or /etc/**/*.conf")
                 integer("depth", "Directory levels to expand, 0 for all", minimum = 0, default = 1)
-                enum("sort", "Order by name (default) or size, largest first", listOf("name", "size"))
+                enum("sort", "Order by name (default) or size, largest first", FS_SORTS.keys.toList())
                 string("layer", LAYER_DESCRIPTION)
-                integer("limit", "Return at most this many paths, 0 for all", minimum = 0, default = DEFAULT_ANALYZE_ENTRIES.toLong())
+                integer(
+                    "limit",
+                    "A directory tree lists at most this many entries per directory (the rest counted in 'omitted'), a glob " +
+                        "at most this many paths; 0 for all",
+                    minimum = 0,
+                    default = DEFAULT_ANALYZE_ENTRIES.toLong(),
+                )
                 string("platform", PLATFORM_DESCRIPTION)
                 registryOptions()
             },
@@ -169,14 +179,15 @@ internal class SupplyChainTools(
     ) { args, progress -> readFileOutcome(args, args.requiredString("path"), progress) }
 
     private suspend fun listFilesOutcome(args: McpArguments, progress: OperationProgress): ToolOutcome {
+        val limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES
         val request = FsLsRequest(
             image = args.requiredString("image"),
             glob = args.string("path"),
             layer = args.layer(),
-            limit = args.int("limit") ?: DEFAULT_ANALYZE_ENTRIES,
+            limit = limit,
             platform = args.string("platform"),
             access = args.access(),
-            sort = args.choice("sort", mapOf("name" to FsSort.NAME, "size" to FsSort.SIZE)) ?: FsSort.NAME,
+            sort = args.choice("sort", FS_SORTS) ?: FsSort.NAME,
             depth = args.int("depth") ?: 1,
         )
         val output = listImageFiles(request, progress)
@@ -189,17 +200,27 @@ internal class SupplyChainTools(
             output.layer?.let { put("layer", it) }
             output.directory?.let { put("directory", it) }
             put("count", lines.size)
+            put("total", output.total)
+            put("totalSize", output.totalSize)
             put("truncated", output.truncated || cut > 0)
             if (cut > 0) put("hint", "$cut more paths left out to keep the result small: narrow 'path', lower 'depth' or use a glob")
             putJsonArray("files") { lines.forEach { add(it) } }
+            if (output.omitted.isNotEmpty()) {
+                putJsonArray("omitted") {
+                    output.omitted.forEach { add("${it.directory}: ${it.count} more entries, ${it.size} bytes") }
+                }
+            }
         }
+        val listed = if (lines.size < output.total) "${lines.size} of ${output.total}" else "${output.total}"
+        val what = output.directory?.let { "$listed paths below $it" } ?: "$listed paths match ${output.glob}"
         val more = when {
             cut > 0 -> ", $cut more left out (narrow path or depth)"
+            output.omitted.size == 1 -> ", ${output.omitted.single().directory} lists only its first $limit entries (see omitted)"
+            output.omitted.isNotEmpty() -> ", ${output.omitted.size} directories list only their first $limit entries (see omitted)"
             output.truncated -> ", more not shown (raise limit)"
             else -> ""
         }
-        val what = output.directory?.let { "${lines.size} paths below $it" } ?: "${lines.size} paths match ${output.glob}"
-        return ToolOutcome("$what in ${output.image} (${output.platform})$more", structured)
+        return ToolOutcome("$what in ${output.image} (${output.platform}), ${output.totalSize} bytes in all$more", structured)
     }
 
     private suspend fun readFileOutcome(args: McpArguments, path: String, progress: OperationProgress): ToolOutcome {
@@ -346,9 +367,12 @@ internal class SupplyChainTools(
                 How an image was built, from its SLSA provenance (v0.2 and v1) in a BuildKit attestation, a verified
                 cosign attestation or an OCI referrer; a cosign attestation whose signature does not verify only as
                 the last resort, then with verification 'unverified' and a warning. Returns builder, build type, source repository, ref and commit, Dockerfile or
-                workflow, frontend, build args, build times, reproducible flag, and the materials. For every base image
-                among the materials it checks whether the tag still points to the digest the image was built from
-                ('updated' means a rebuild would pick up a newer base; noCheckBase skips these lookups).
+                workflow, frontend, build args, build times, reproducible flag, and the materials, each with its role:
+                base-image (FROM of the final stage), build-stage (FROM of an earlier stage, build-time only), image
+                (a FROM, stage unknown), frontend (# syntax=), build-tool (e.g. the SBOM generator), source (git) or
+                file. For the base image and build stages it checks whether the tag still points to the digest the
+                image was built from ('updated' means a rebuild would pick up a newer image; noCheckBase skips these
+                lookups); frontend and build tools are not checked.
             """.trimIndent().replace('\n', ' '),
             inputSchema = toolSchema {
                 string("image", IMAGE_DESCRIPTION, required = true)
@@ -424,9 +448,6 @@ private fun McpArguments.layer(): String? = try {
 } catch (_: InvalidRequestException) {
     int("layer")?.toString()
 }
-
-private fun SbomPackage.compactLine(): String =
-    "$type ${namespace?.let { "$it:" }.orEmpty()}$name ${version ?: "?"}" + location?.let { "  $it" }.orEmpty()
 
 private fun OsRelease.label(): String = prettyName ?: listOfNotNull(id, versionId).joinToString(" ")
 
@@ -535,10 +556,15 @@ private fun provenanceSummaryLine(summary: ProvenanceSummary): String = buildStr
         summary.sourceCommit?.let { append("@").append(it.take(COMMIT_PREFIX)) }
     }
     summary.entryPoint?.let { append(" (").append(it).append(")") }
-    val bases = summary.materials.filter { it.image != null }
-    if (bases.isNotEmpty()) {
-        append("; base images: ")
-        append(bases.joinToString { base -> base.image + (base.baseImage?.let { " ${it.status}" }.orEmpty()) })
+    fun images(role: String) = summary.materials.filter { it.role == role && it.image != null }
+        .joinToString { it.image + (it.baseImage?.let { check -> " ${check.status}" }.orEmpty()) }
+    for ((role, label) in listOf(
+        MaterialRoles.BASE_IMAGE to "base image",
+        MaterialRoles.BUILD_STAGE to "build stages",
+        MaterialRoles.IMAGE to "images",
+    )) {
+        val shown = images(role)
+        if (shown.isNotEmpty()) append("; ").append(label).append(": ").append(shown)
     }
 }
 

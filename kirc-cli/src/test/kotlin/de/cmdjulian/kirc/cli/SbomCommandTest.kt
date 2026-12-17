@@ -137,7 +137,9 @@ class SbomCommandTest {
         run.status shouldBe 1
         run.stderr shouldContain "no SBOM is attached to oci:$layout"
         run.stderr shouldContain "BuildKit attestation sha256:"
-        run.stderr shouldContain "is no SBOM kirc can read"
+        // the attestation is named once: "<it> is neither SPDX, CycloneDX ..."
+        run.stderr shouldContain "is neither SPDX, CycloneDX nor an in-toto statement"
+        Regex("BuildKit attestation sha256:[0-9a-f]+").findAll(run.stderr).count() shouldBe 1
     }
 
     @Test

@@ -40,6 +40,9 @@ private const val MAX_CONFIG_VALUE = 160
 /** Configs larger than this are not summarized. */
 private const val MAX_CONFIG_BYTES = 1 shl 20
 
+/** How deep a config value is kept as JSON before the rest is one shortened string. */
+private const val MAX_CONFIG_DEPTH = 6
+
 private val artifactJson = Json { ignoreUnknownKeys = true }
 
 /** Lists what is attached to [image] for [platform]. */
@@ -105,8 +108,8 @@ internal data class ArtifactShowOutput(
     val configMediaType: String,
     val size: Long,
     val files: List<ArtifactFile>,
-    /** The config's fields, flattened (`a.b`), for small JSON configs. */
-    val config: Map<String, String> = emptyMap(),
+    /** The config's fields, flattened (`a.b`), for small JSON configs; arrays stay JSON arrays. */
+    val config: Map<String, JsonElement> = emptyMap(),
     val annotations: Map<String, String> = emptyMap(),
     val subject: String? = null,
     /** The files inside a small tar layer (a Helm chart's `.tgz`), what `artifact cat` can read by path. */
@@ -446,7 +449,7 @@ internal fun helmChartBaseName(artifact: OpenedArtifact): String? {
 private fun isSafeHelmPart(part: String?): Boolean = part != null && HELM_NAME_PART.matches(part) && ".." !in part
 
 /** The fields of a small JSON config, flattened to `a.b` keys; empty for other configs. */
-private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<String, String> {
+private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<String, JsonElement> {
     if (config.size > MAX_CONFIG_BYTES || "json" !in config.mediaType || config.mediaType == MediaTypes.OCI_EMPTY) return emptyMap()
     val element = try {
         artifact.openBlob(config).use { artifactJson.parseToJsonElement(it.readNBytes(MAX_CONFIG_BYTES).decodeToString()) }
@@ -455,28 +458,61 @@ private fun configFields(artifact: OpenedArtifact, config: Descriptor): Map<Stri
     } catch (_: IllegalArgumentException) {
         return emptyMap()
     }
-    val fields = LinkedHashMap<String, String>()
+    val fields = LinkedHashMap<String, JsonElement>()
     flatten("", element, fields, depth = 0)
     return fields
 }
 
-private fun flatten(prefix: String, element: JsonElement, into: MutableMap<String, String>, depth: Int) {
+private fun flatten(prefix: String, element: JsonElement, into: MutableMap<String, JsonElement>, depth: Int) {
     if (into.size >= MAX_CONFIG_FIELDS) return
     when (element) {
         is JsonObject -> if (depth >= 2 && prefix.isNotEmpty()) {
-            into[prefix] = shorten(element.toString())
+            into[prefix] = shortened(element, depth)
         } else {
             for ((key, value) in element) flatten(if (prefix.isEmpty()) key else "$prefix.$key", value, into, depth + 1)
         }
 
-        is JsonArray -> if (prefix.isNotEmpty() && element.isNotEmpty()) {
-            into[prefix] = shorten(element.joinToString(", ") { (it as? JsonPrimitive)?.content ?: it.toString() })
-        }
+        is JsonArray -> if (prefix.isNotEmpty() && element.isNotEmpty()) into[prefix] = shortened(element, depth)
 
         is JsonNull -> Unit
 
-        is JsonPrimitive -> if (prefix.isNotEmpty()) into[prefix] = shorten(element.content)
+        is JsonPrimitive -> if (prefix.isNotEmpty()) into[prefix] = shortened(element, depth)
     }
+}
+
+/** [element] with long strings shortened and at most [MAX_CONFIG_FIELDS] entries per array or object, kept as JSON. */
+private fun shortened(element: JsonElement, depth: Int): JsonElement = when {
+    depth > MAX_CONFIG_DEPTH -> JsonPrimitive(shorten(element.toString()))
+    element is JsonArray -> JsonArray(element.take(MAX_CONFIG_FIELDS).map { shortened(it, depth + 1) })
+    element is JsonObject -> JsonObject(element.entries.take(MAX_CONFIG_FIELDS).associate { (k, v) -> k to shortened(v, depth + 1) })
+    element is JsonPrimitive && element.isString -> JsonPrimitive(shorten(element.content))
+    else -> element
+}
+
+/**
+ * A config value as one line of text: strings as they are, arrays of strings joined, named objects (a chart's
+ * maintainers or dependencies) as `name (other values)` joined by `; `, other JSON as JSON.
+ */
+internal fun configText(value: JsonElement): String = when {
+    value is JsonPrimitive -> value.content
+    value is JsonArray && value.all { it is JsonPrimitive } -> value.joinToString(", ") { (it as JsonPrimitive).content }
+    value is JsonArray && value.all(::isNamed) -> value.joinToString("; ") { namedText(it as JsonObject) }
+    else -> value.toString()
+}
+
+private fun isNamed(element: JsonElement): Boolean = element is JsonObject && (element["name"] as? JsonPrimitive)?.isString == true
+
+/** `name (a, b)`: the object's name, then its other values (arrays joined, nested objects left out). */
+private fun namedText(obj: JsonObject): String {
+    val others = obj.filterKeys { it != "name" }.values.mapNotNull { value ->
+        when (value) {
+            is JsonPrimitive -> value.content
+            is JsonArray -> value.filterIsInstance<JsonPrimitive>().joinToString(", ") { it.content }.ifEmpty { null }
+            else -> null
+        }
+    }
+    val name = (obj.getValue("name") as JsonPrimitive).content
+    return if (others.isEmpty()) name else "$name (${others.joinToString(", ")})"
 }
 
 private fun shorten(text: String): String = if (text.length <= MAX_CONFIG_VALUE) text else text.take(MAX_CONFIG_VALUE - 1) + "…"

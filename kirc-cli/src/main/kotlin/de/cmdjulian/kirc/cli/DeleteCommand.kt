@@ -25,13 +25,7 @@ internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
 
     override fun help(context: Context): String = "Delete an image from a registry or the Docker daemon."
 
-    override fun helpEpilog(context: Context): String = """
-        |**Transports** (unprefixed defaults to registry):
-        |
-        || Prefix | Target | Example |
-        ||---|---|---|
-        || (none) / docker:// | Remote OCI/Docker registry | alpine:3.21 |
-        || docker-daemon: | Local Docker daemon via socket | docker-daemon:alpine:3.21 |
+    override fun helpEpilog(context: Context): String = locationsEpilog(Location.REGISTRY, Location.DAEMON) + """
         |
         |A tag is deleted as a tag: other tags of the same image stay. A registry that deletes manifests by digest only
         |would delete those too, so then the delete is refused while other tags point to the image, unless --all-tags.
@@ -44,7 +38,7 @@ internal class DeleteCommand : CoreSuspendingCliktCommand(name = "delete") {
         when {
             isJson -> println(CliJson.encodeToString(DeleteOutput.serializer(), receipt))
             receipt.dryRun -> println("DRY-RUN: " + sanitizeForTerminal(deleteSummary(receipt)))
-            else -> println(sanitizeForTerminal(deleteSummary(receipt)))
+            printsDeleteReceipt() -> println(sanitizeForTerminal(deleteReceiptLine(receipt)))
         }
     }
 }

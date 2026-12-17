@@ -265,6 +265,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   the `.asc` per asset
 - Network failures name the cause (`unknown host registry.example`, `cannot connect to host:443: Connection refused`)
   instead of a bare `ConnectException`
+- `kirc artifact provenance` shows a sectioned view like the other commands (build, build args, a Materials table
+  with a role per material, notes) and `--plain` lines; every material has a `role` in `--json` and MCP:
+  `base-image`, `build-stage` and `image` (only these are checked against their tag), `frontend`, `build-tool`,
+  `source` and `file`. The base image is the one BuildKit names in its build args or the image's
+  `org.opencontainers.image.base.name`; a moved base image says to rebuild, a moved build stage that it is build-time only
+- `--plain` is the same flag everywhere: `analyze packages`, `analyze files`, `artifact sbom` and `artifact provenance`
+  take it next to `--format` (`scan`, `verify` and `ls` already had it)
+- The help of every command that takes images lists the locations in one table, and examples are laid out for the
+  terminal width (long commands get their own line); `kirc mcp --help` lists the tools from the server's registry, and
+  the server instructions name the write tools only when they are served (`--read-only` says it is read-only)
+- `kirc copy`, `sync` and `delete` print a one-line receipt on stdout when stdout is not a terminal (or no progress
+  was shown): `Copied SRC -> DEST (1 manifest, 3 blobs, 3.2 MiB transferred)`, `Synced 2 tags from SRC to DEST (...)`,
+  `Deleted REF (docker)`; an archive written to stdout gets none. `-q` suppresses it and the receipts of `tag` and
+  `mutate`
+- `kirc analyze files --limit` (and MCP `analyze_files`) limits each directory of a tree instead of the whole listing:
+  a cut directory ends in `… N more` with their size, the header gives the size of everything below the directory,
+  and `--json`/MCP report `total`, `totalSize` and `omitted` per directory
+- `kirc inspect` always lists the runtime config (`User` shows `root (default)` when unset, working dir,
+  entrypoint, cmd, ports, volumes, stop signal, health check), in `--plain` too, and names Windows platforms with their
+  OS version, so the `windows/amd64` entries of an index are told apart
+- `kirc scan --json --fail-on` carries the verdict as `failOn` (`threshold`, `failing`, `passed`); `kirc verify --json`
+  is pretty-printed like the other receipts
+- `kirc artifact show --json` and MCP `artifact_show` keep a config's arrays (a chart's `maintainers`, `keywords`) as
+  JSON arrays instead of one string
+- `kirc ls --details --json` and MCP `list` with `details` leave `labels`, `annotations` and `env` out unless `wide`,
+  and take `created` from the `org.opencontainers.image.created` annotation of a chart or artifact without a config date
+- MCP enum arguments accept any case (`SIZE`); `analyze_files` refuses an unknown `sort` instead of sorting by name
+- A path missing from an image (`analyze file`, `analyze files`, MCP `analyze_file`) is a `not_found` error with a hint
+  to list the directory, not an `execution_error`
+- Plain and MCP package lines name a Java runtime's vendor and variant (`jdk openjdk 21.0.4+7 (Eclipse Adoptium JDK)
+  /opt/java/openjdk`), and `jdk`/`jre`/`java` find runtimes by name
 
 - `kirc scan` rates the OSV records that carry no severity (the Go vulnerability database's `GO-*` records) by their
   GitHub, CVE or Bitnami aliases (`severityFrom` names the one); a severity filter that hides findings of unknown
@@ -361,6 +392,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   as no time
 - `kirc artifact pull` creates files with the permissions of the umask, not 0600
 - "1 packages" and "1 vulnerabilities" read "1 package" and "1 vulnerability" in the scan and MCP summaries
+- `kirc analyze packages` no longer reports a detected JDK's own `jrt-fs.jar` as a separate Maven package
+- A verdict exit (`scan --fail-on`, an unverified `verify`) with `--json` writes no empty `cli_error` object to stderr
+- CLI `--json` errors leave `hint` out when there is none, and `mutate --json` leaves unset fields out, like MCP
+- `kirc diff` and MCP `diff`: file group counts add up (a group counts its entries, `truncated` what was left out),
+  `history` gives `addedCount`/`removedCount`, and long package names wrap above an aligned version column
+- `kirc artifact sbom` counts a package an SBOM lists twice once, and a note about an unreadable SBOM names the
+  attestation once
+- Styled values in key-value blocks (verify's signer link, gray digests) wrap at word boundaries instead of mid-token
 
 ## [2.0.0-RC7]
 

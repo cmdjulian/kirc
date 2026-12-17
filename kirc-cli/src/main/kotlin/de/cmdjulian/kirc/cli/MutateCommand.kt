@@ -96,7 +96,10 @@ internal class MutateCommand(private val layerPreparer: (Path) -> AppendedLayer 
             cache = cache.cache(),
         )
         val result = progressView(silent = isJson).track { usageErrors { MutateOperation(layerPreparer).mutate(request, it) } }
-        if (isJson) println(CliJson.encodeToString(MutateOutput.serializer(), result.output)) else println(result.summary)
+        when {
+            isJson -> println(CliJson.encodeToString(MutateOutput.serializer(), result.output))
+            !globalConfig().quiet || request.dryRun -> println(result.summary)
+        }
     }
 }
 

@@ -9,6 +9,7 @@ import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.ArtifactCacheOutput
 import de.cmdjulian.kirc.cli.service.ArtifactListOutput
 import de.cmdjulian.kirc.cli.service.ArtifactShowOutput
+import de.cmdjulian.kirc.cli.service.configText
 
 /** Where an attached artifact lives, as `artifact list` shows it. */
 private val ORIGINS = mapOf(
@@ -96,7 +97,7 @@ internal fun renderArtifactShow(output: ArtifactShowOutput, view: ReportView = R
     }
     if (output.config.isNotEmpty()) {
         view.section("Config")
-        view.table(FIELD_COLUMNS, output.config.map { (key, value) -> listOf(clean(key), clean(value)) })
+        view.table(FIELD_COLUMNS, output.config.map { (key, value) -> listOf(clean(key), clean(configText(value))) })
     }
     if (output.annotations.isNotEmpty()) {
         view.section("Annotations")

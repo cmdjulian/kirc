@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.clikt.command.parse
 import com.github.ajalt.clikt.core.CliktError
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.UsageError
 import de.cmdjulian.kirc.cli.service.INTERRUPTED_STATUS
 import de.cmdjulian.kirc.cli.service.OperationFailure
@@ -65,6 +66,8 @@ internal fun reportInterrupted(args: Array<String>, errOut: PrintStream) {
 
 private fun handleCliktError(cli: KircCli, errOut: PrintStream, jsonMode: Boolean, e: CliktError): Int {
     val code = if (e is UsageError) 2 else e.statusCode
+    // a verdict (scan --fail-on, verify, dive --ci): the command already printed why, only the exit code is left
+    if (e is ProgramResult) return code
     // a usage error a command raises while it runs knows no command: show the usage of the one that ran, not kirc's
     if (e is UsageError && e.context == null) e.context = invokedContext(cli)
     if ((e is UsageError || e.printError) && jsonMode) {

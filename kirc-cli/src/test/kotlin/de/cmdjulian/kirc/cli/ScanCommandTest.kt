@@ -111,6 +111,19 @@ class ScanCommandTest {
             val critical = scan(osv, "--fail-on", "critical", image)
             critical.status shouldBe 1
             critical.stderr shouldContain "FAIL: 1 vulnerability at or above critical (1 of unknown severity)"
+
+            // with --json the verdict is part of the report: no plain FAIL line, no empty error object
+            val json = scan(osv, "--json", "--fail-on", "low", image)
+            json.status shouldBe 1
+            json.stderr shouldNotContain "FAIL"
+            json.stderr shouldNotContain "cli_error"
+            val failOn = Json.parseToJsonElement(json.out).jsonObject.getValue("failOn").jsonObject
+            failOn.getValue("threshold").jsonPrimitive.content shouldBe "low"
+            failOn.getValue("failing").jsonPrimitive.content shouldBe "2"
+            failOn.getValue("passed").jsonPrimitive.content shouldBe "false"
+            // the finding of unknown severity counts against critical too
+            val criticalJson = Json.parseToJsonElement(scan(osv, "--json", "--fail-on", "critical", image).out).jsonObject
+            criticalJson.getValue("failOn").jsonObject.getValue("failing").jsonPrimitive.content shouldBe "1"
         }
     }
 

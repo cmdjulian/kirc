@@ -15,6 +15,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -390,6 +391,67 @@ class CliTest {
         text shouldContain "Attestation[sbom]: sha256:${"c".repeat(64)} application/vnd.in-toto+json https://spdx.dev/Document"
         text shouldContain "Attestation[cache]: sha256:${"d".repeat(64)} application/vnd.buildkit.cacheconfig.v0"
         text shouldNotContain "spdxVersion"
+    }
+
+    @Test
+    fun `plain and rich inspect show the whole runtime config, an unset user as the default root`() {
+        val fullDigest = "sha256:" + "a".repeat(64)
+        val view = InspectViewData(
+            repository = "docker.io/library/postgres",
+            reference = "docker.io/library/postgres:17",
+            digest = fullDigest,
+            selectedManifestDigest = fullDigest,
+            isIndex = false,
+            mediaType = MediaTypes.OCI_MANIFEST,
+            configDigest = "sha256:" + "b".repeat(64),
+            configSizeBytes = 1,
+            architecture = "amd64",
+            os = "linux",
+            platformSelection = "auto-selected",
+            created = "2026-01-01T00:00:00Z",
+            totalSizeBytes = 1,
+            layers = emptyList(),
+            history = emptyList(),
+            repoTags = emptyList(),
+            platforms = emptyList(),
+            labels = emptyMap(),
+            annotations = emptyMap(),
+            env = emptyList(),
+            entrypoint = listOf("docker-entrypoint.sh"),
+            cmd = listOf("postgres"),
+            workingDir = "/",
+            user = null,
+            exposedPorts = listOf("5432/tcp"),
+            volumes = listOf("/var/lib/postgresql/data"),
+            stopSignal = "SIGINT",
+        )
+        fun render(block: () -> Unit): String {
+            val buf = ByteArrayOutputStream()
+            val prev = System.out
+            try {
+                System.setOut(PrintStream(buf, true, Charsets.UTF_8))
+                block()
+            } finally {
+                System.setOut(prev)
+            }
+            return buf.toString(Charsets.UTF_8)
+        }
+
+        val plain = render { CliTables.renderInspectPlain(view) }
+        plain.lines() shouldContainAll listOf(
+            "User: root (default)",
+            "WorkingDir: /",
+            "Entrypoint: docker-entrypoint.sh",
+            "Cmd: postgres",
+            "ExposedPorts: 5432/tcp",
+            "Volumes: /var/lib/postgresql/data",
+            "StopSignal: SIGINT",
+        )
+        val rich = render { CliTables.renderInspect(view) }
+        rich shouldContain "Runtime Config"
+        rich shouldContain "root (default)"
+        rich shouldContain "/var/lib/postgresql/data"
+        rich shouldContain "SIGINT"
     }
 
     @Test

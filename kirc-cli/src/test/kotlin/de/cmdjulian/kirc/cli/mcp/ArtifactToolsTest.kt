@@ -68,6 +68,11 @@ class ArtifactToolsTest {
                 chart.text shouldContain "Helm chart"
                 chart.structured.str("kind") shouldBe "helm"
                 chart.structured.getValue("files").jsonArray.single().jsonObject.str("title") shouldBe "demo-1.0.0.tgz"
+                // arrays of the config stay arrays: a model reads the maintainers as objects, not as one JSON string
+                val config = chart.structured.getValue("config").jsonObject
+                config.getValue("maintainers").jsonArray.single().jsonObject.str("name") shouldBe "Ada"
+                config.getValue("keywords").jsonArray.map { it.jsonPrimitive.content } shouldBe listOf("web", "demo")
+                config.str("name") shouldBe "demo"
 
                 val image = client.callTool("artifact_show", args { put("reference", "${registry.authority}/app:1") })
                 image.isError.shouldBeTrue()
@@ -208,6 +213,34 @@ class ArtifactToolsTest {
                 removed.structured.str("deleted") shouldBe "true"
                 client.ok("artifact_list", args { put("image", "$app:1") }).structured.getValue("entries").jsonArray
                     .map { it.jsonObject.str("type") } shouldNotContain "application/vnd.example.notes"
+            }
+        }
+    }
+
+    @Test
+    fun `list details take a chart's creation time from its annotation and leave labels out without wide`() {
+        artifactRegistry { registry, _ ->
+            client { client ->
+                val details = args {
+                    put("target", "${registry.authority}/charts")
+                    put("details", true)
+                }
+                val row = client.ok("list", details).structured.getValue("details").jsonArray.map { it.jsonObject }
+                    .single { it.str("tag") == "1.0.0" }
+                row.str("created") shouldBe "2026-12-01T10:00:00Z"
+                row.containsKey("annotations").shouldBeFalse()
+                row.containsKey("labels").shouldBeFalse()
+                row.containsKey("env").shouldBeFalse()
+
+                val wide = client.ok(
+                    "list",
+                    args {
+                        put("target", "${registry.authority}/charts")
+                        put("details", true)
+                        put("wide", true)
+                    },
+                ).structured.getValue("details").jsonArray.map { it.jsonObject }.single { it.str("tag") == "1.0.0" }
+                wide.getValue("annotations").jsonObject.str("org.opencontainers.image.created") shouldBe "2026-12-01T10:00:00Z"
             }
         }
     }

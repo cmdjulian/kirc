@@ -15,6 +15,8 @@ import de.cmdjulian.kirc.cli.service.verifyImageSignatures
 import de.cmdjulian.kirc.cli.supplychain.sigstore.SignatureReport
 import de.cmdjulian.kirc.cli.supplychain.sigstore.VerificationStatus
 import de.cmdjulian.kirc.cli.supplychain.sigstore.VerifyReport
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.nio.file.Path
 
 /** `kirc verify`: are an image's cosign / Sigstore signatures valid, and who signed it. */
@@ -69,7 +71,7 @@ internal class VerifyCommand : CoreSuspendingCliktCommand(name = "verify") {
         if (json && plain) throw UsageError("--json and --plain exclude each other")
         val report = progressView(silent = json || plain).track { usageErrors { verifyImageSignatures(request, it) } }
         when {
-            json -> println(report.toJson())
+            json -> println(CliJson.encodeToString(JsonObject.serializer(), CliJson.parseToJsonElement(report.toJson()).jsonObject))
             plain -> verifyLines(report).forEach { println(sanitizeForTerminal(it)) }
             else -> print(renderVerify(report, image))
         }

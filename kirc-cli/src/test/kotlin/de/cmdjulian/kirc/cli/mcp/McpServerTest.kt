@@ -2,6 +2,7 @@ package de.cmdjulian.kirc.cli.mcp
 
 import de.cmdjulian.kirc.cli.EndlessFifo
 import de.cmdjulian.kirc.cli.MiniRegistry
+import de.cmdjulian.kirc.cli.toolsEpilog
 import de.cmdjulian.kirc.cli.writeTestLayout
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.Platform
@@ -17,6 +18,7 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
@@ -55,6 +57,8 @@ class McpServerTest {
             val init = client.initialize().getValue("result").jsonObject
             init.getValue("serverInfo").jsonObject.str("name") shouldBe "kirc"
             init.str("instructions") shouldContain "Docker config"
+            init.str("instructions") shouldContain
+                "Write tools (copy, sync, tag, delete, mutate, index_create, artifact_push, artifact_rm) accept dryRun"
 
             val tools = client.toolsByName()
             tools.keys shouldContainExactlyInAnyOrder READ_ONLY_TOOLS + WRITE_TOOLS
@@ -77,11 +81,27 @@ class McpServerTest {
 
     @Test
     fun `--read-only lists only the tools that change nothing`() {
-        client(readOnly = true).use { client ->
+        McpTestClient().use { client ->
+            client.start(kircMcpServer(readOnly = true))
+            val instructions = client.initialize().getValue("result").jsonObject.str("instructions")
             client.toolsByName().keys shouldContainExactlyInAnyOrder READ_ONLY_TOOLS
             val result = client.callTool("delete", args { put("target", "localhost:1/app:1") })
             result.isError.shouldBeTrue()
+            // the instructions name no tool this server does not have
+            instructions shouldContain "read-only"
+            instructions shouldNotContain "Write tools"
+            instructions shouldNotContain "dryRun"
         }
+    }
+
+    @Test
+    fun `kirc mcp --help lists the tools from the registry, read-only first`() {
+        val help = toolsEpilog(KircTools().tools(readOnly = false))
+        help shouldContain "${READ_ONLY_TOOLS.size} read-only"
+        help shouldContain "${WRITE_TOOLS.size} that write"
+        for (name in READ_ONLY_TOOLS + WRITE_TOOLS) help shouldContain "`$name`"
+        help.substringAfter("that write") shouldContain "`artifact_rm`"
+        help.substringBefore("that write") shouldNotContain "`copy`"
     }
 
     @Test
@@ -118,7 +138,7 @@ class McpServerTest {
                 withClue(summary.text) { summary.isError.shouldBeFalse() }
                 summary.structured.str("platform") shouldBe "linux/amd64"
                 summary.structured.str("digest") shouldStartWith "sha256:"
-                summary.structured.str("user") shouldBe "root"
+                summary.structured.str("user") shouldBe "root (default)"
                 summary.structured.containsKey("tags") shouldBe false
                 summary.text.lines().size shouldBe 2
 

@@ -6,7 +6,6 @@ import com.github.ajalt.clikt.core.UsageError
 import com.github.ajalt.clikt.parameters.arguments.argument
 import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
-import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.types.choice
@@ -33,11 +32,12 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
     private val cache by CacheOptions()
     private val platform by PlatformOptions("sbom")
     private val jsonOutput: Boolean by option("--json", help = "Output the packages as compact JSON").flag()
-    private val format: String by option(
+    private val formatOption: String? by option(
         "--format",
-        help = "table: source, counts and a package table; plain: one line per package (type, name, version, location); " +
+        help = "table (default): source, counts and a package table; plain: one line per package (as --plain); " +
             "cyclonedx: a full CycloneDX SBOM document",
-    ).choice("table", "plain", "cyclonedx").default("table")
+    ).choice("table", "plain", "cyclonedx")
+    private val plain: Boolean by option("--plain", help = "$PLAIN_PACKAGES_HELP; the first line names the SBOM's source").flag()
     private val image: String by argument("IMAGE", help = "Image whose attached SBOM to show")
     private val packageName: String? by argument(
         "NAME",
@@ -46,10 +46,11 @@ internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
 
     override fun help(context: Context): String = "Show the SBOM attached to an image."
 
-    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG.trimMargin()
+    override fun helpEpilog(context: Context): String = CONTENT_LOCATIONS_EPILOG
 
     override suspend fun run() {
         val json = jsonOutput || globalConfig().json
+        val format = plainFormat(plain, formatOption) ?: "table"
         if (json && format != "table") throw UsageError("--json and --format $format exclude each other")
         val _ = platform.selectedPlatform()
         val request = SbomRequest(image, platform.platforms.singleOrNull(), registryAccess(auth, tls, cache), packageName)

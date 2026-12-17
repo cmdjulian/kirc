@@ -99,6 +99,27 @@ class DiffReportViewTest {
         render(report(packages = PackagesDiff(4, 4, "Debian 12", "Debian 12"))) shouldContain "no differences (4 packages)"
     }
 
+    @Test
+    fun `a long package name wraps above its row, so the version columns stay aligned`() {
+        val long = "go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
+        val packages = PackagesDiff(
+            packagesA = 2,
+            packagesB = 2,
+            changed = listOf(
+                PackageChange("golang", long, "v0.46.1", "v0.60.0", VersionChange.UPGRADED),
+                PackageChange("golang", "golang.org/x/crypto", "v0.24.0", "v0.52.0", VersionChange.UPGRADED),
+            ),
+        )
+        val lines = render(report(packages = packages), width = 120).lines()
+        val versionRows = lines.filter { "→" in it }
+        versionRows.map { it.indexOf("→") }.distinct().size shouldBe 1
+        val start = lines.indexOfFirst { "go.opentelemetry.io/" in it }
+        val column = lines[start].indexOf("go.opentelemetry.io/")
+        lines.subList(start, lines.indexOfFirst { "v0.46.1" in it } + 1).joinToString("") { it.drop(column).substringBefore(" ") } shouldBe
+            long
+        lines.forEach { (it.length <= 120) shouldBe true }
+    }
+
     private val treeEntries = listOf(
         FileDiffEntry("/frontend/mopy", FileChange.ADDED, "file", sizeB = 17_000_000, delta = 17_000_000, owner = "65534:65534"),
         FileDiffEntry("/lib/apk/", FileChange.REMOVED, "dir", sizeA = 3_000, delta = -3_000, entries = 10, owner = "0:0"),

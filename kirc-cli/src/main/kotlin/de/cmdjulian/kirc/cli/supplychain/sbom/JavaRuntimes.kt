@@ -225,6 +225,12 @@ internal class JavaRuntimeCollector {
     private val javac = HashSet<String>()
     private val java = HashSet<String>()
 
+    /** Whether the archive at [location] (an absolute image path) lies in the home of a Java runtime found. */
+    fun ownsArchive(location: String?): Boolean {
+        val path = location?.removePrefix("/")?.substringBefore('!') ?: return false
+        return (releases.keys + modules).any { path.startsWith("$it/") }
+    }
+
     /** Records the runtime markers among the walk's entries. */
     fun observe(entry: FsEntry) {
         if (entry.kind != EntryKind.FILE && entry.kind != EntryKind.HARDLINK && entry.kind != EntryKind.SYMLINK) return

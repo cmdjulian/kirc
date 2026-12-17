@@ -193,6 +193,104 @@ private fun wrapParagraph(paragraph: String, width: Int, keepIndent: Boolean): L
 
 private val SPACES = Regex(" {2,}")
 
+/**
+ * A key-value [value] wrapped to [width]: a plain one at spaces, `/` and `-` (see wrapCell), a styled one like it with
+ * its styles kept (see [wrapStyled]); runs of spaces collapse to one, as Mordant's normal whitespace does.
+ */
+private fun wrappedValue(value: String, width: Int): String = if ('\u001B' in value) {
+    wrapStyled(value.replace(SPACES, " "), width)
+} else {
+    wrapCell(value, width).joinToString("\n")
+}
+
+/**
+ * [text], which may hold ANSI styles (SGR codes, OSC 8 hyperlinks), with line breaks so no line shows more than [width]
+ * characters: broken where [wrapCell] breaks (after spaces, `/` and `-` inside a word), inside a word only when it is
+ * wider than [width]. The escape sequences stay where they are, so a style or link spans its wrapped lines; the spaces
+ * a line ends with are dropped. Line breaks in [text] are kept.
+ */
+internal fun wrapStyled(text: String, width: Int): String =
+    text.split('\n').joinToString("\n") { wrapStyledLine(it, width.coerceAtLeast(1)) }
+
+private fun wrapStyledLine(text: String, width: Int): String {
+    // the visible characters and where each stands in text
+    val plain = StringBuilder()
+    val origin = ArrayList<Int>()
+    var i = 0
+    while (i < text.length) {
+        if (text[i] == '\u001B') {
+            i = escapeEnd(text, i)
+        } else {
+            plain.append(text[i])
+            origin += i
+            i++
+        }
+    }
+    if (plain.length <= width) return text
+    val cuts = HashSet<Int>()
+    var lineLength = 0
+    var position = 0
+    for (token in breakTokens(plain.toString())) {
+        val visible = token.trimEnd().length
+        if (lineLength > 0 && lineLength + visible > width) {
+            cuts += position
+            lineLength = 0
+        }
+        var offset = 0
+        // a word wider than a line is cut where the line ends
+        while (lineLength + visible - offset > width) {
+            offset += (width - lineLength).coerceAtLeast(1)
+            cuts += position + offset
+            lineLength = 0
+        }
+        lineLength += token.length - offset
+        position += token.length
+    }
+    val dropped = HashSet<Int>()
+    for (cut in cuts) {
+        var j = cut
+        while (j > 0 && plain[j - 1] == ' ') dropped += --j
+    }
+    val out = StringBuilder(text.length + cuts.size)
+    var next = 0
+    for (index in text.indices) {
+        if (next < origin.size && origin[next] == index) {
+            if (next in cuts) out.append('\n')
+            if (next !in dropped) out.append(text[index])
+            next++
+        } else {
+            out.append(text[index])
+        }
+    }
+    return out.toString()
+}
+
+/** The index after the escape sequence starting at [start] of [text]: a CSI (`ESC [ … final`) or an OSC (`ESC ] … BEL/ST`). */
+private fun escapeEnd(text: String, start: Int): Int {
+    val kind = text.getOrNull(start + 1)
+    var i = start + 2
+    when (kind) {
+        '[' -> {
+            while (i < text.length && text[i].code !in CSI_FINAL) i++
+            return (i + 1).coerceAtMost(text.length)
+        }
+
+        ']' -> {
+            while (i < text.length) {
+                if (text[i] == '\u0007') return i + 1
+                if (text[i] == '\u001B' && text.getOrNull(i + 1) == '\\') return i + 2
+                i++
+            }
+            return text.length
+        }
+
+        else -> return (start + 2).coerceAtMost(text.length)
+    }
+}
+
+/** The final bytes of a CSI escape sequence. */
+private val CSI_FINAL = 0x40..0x7E
+
 /** [text] cut after each run of spaces, each `/` and each `-` between two letters or digits: where a line may break. */
 private fun breakTokens(text: String): List<String> {
     val tokens = ArrayList<String>()
@@ -299,11 +397,7 @@ internal class ReportView(private val terminal: Terminal = stdoutTerminal) {
                     for ((label, value) in shown) {
                         row {
                             cell(gray(label))
-                            if ('\u001B' in value) {
-                                cell(value)
-                            } else {
-                                cell(wrapCell(value, valueWidth).joinToString("\n")) { whitespace = Whitespace.PRE }
-                            }
+                            cell(wrappedValue(value, valueWidth)) { whitespace = Whitespace.PRE }
                         }
                     }
                 }

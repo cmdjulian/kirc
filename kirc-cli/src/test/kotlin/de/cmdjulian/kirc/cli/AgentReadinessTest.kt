@@ -23,6 +23,7 @@ import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldBeEmpty
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -68,6 +69,8 @@ class AgentReadinessTest {
         parsed2.error shouldBe "execution_error"
         parsed2.exitCode shouldBe 1
         parsed2.message shouldContain "--no-input"
+        // like the MCP errors: no "hint": null when there is none
+        errBuf2.toString(StandardCharsets.UTF_8) shouldNotContain "\"hint\""
     }
 
     @Test
