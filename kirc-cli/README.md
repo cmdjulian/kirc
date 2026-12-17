@@ -126,7 +126,7 @@ kirc verify ghcr.io/org/app:1.0 \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 
 # Move images around
-kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21 -j 8
+kirc copy alpine:3.21 registry.example.com/mirror/alpine:3.21
 kirc copy alpine:3.21 oci:./alpine-layout --platform linux/amd64,linux/arm64
 kirc copy alpine:3.21 alpine.tar.zst                 # docker load-able archive, zstd compressed
 kirc copy docker-daemon:myapp:dev registry.example.com/team/myapp:dev
@@ -143,8 +143,10 @@ kirc delete registry.example.com/team/app:old
 # Housekeeping
 kirc login registry.example.com          # reuses stored credentials, prompts if needed
 echo "$TOKEN" | kirc login -u ci registry.example.com
-kirc cache ls                            # the local blob cache: usage bar against the limit, largest blobs, path
-kirc cache prune --all                   # empty it (without --all: down to the limit)
+kirc system cache ls                     # the local blob cache: usage bar against the limit, largest blobs, path
+kirc system cache prune --all            # empty it (without --all: down to the limit)
+kirc system config show                  # persistent defaults (platform, cache.max, parallelism, ...)
+kirc system config set platform linux/amd64
 kirc update --check
 kirc skill install                       # agent skill for Claude Code, Codex, Cursor, ...
 kirc completion zsh
@@ -184,7 +186,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 
 | Command | What it does |
 |---|---|
-| `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space. `--ci` (with `--lowest-efficiency`, `--highest-wasted-bytes`, `--highest-user-wasted-percent`) fails a pipeline on bloated images; `--json` for tooling |
+| `dive` | Interactive layer explorer: per-layer file tree with added/modified/removed files, image efficiency and wasted space; `--json` for tooling |
 | `inspect` | Images only (attestations, signatures and other artifacts are rejected with a pointer to `artifact sbom`, `artifact provenance`, `artifact show` or `verify`): manifest tree with full digests and tagged attestation kinds, OCI labels, and a layer size waterfall next to the build commands, using the whole terminal width (narrow terminals drop the waterfall, created, share and stage columns first; commands are cut after three lines unless `--wide`; `--uncompressed-size` estimates unpacked sizes); registries, archives, `oci:` and `docker-daemon:`; `--json` is Skopeo `inspect` compatible |
 | `diff` | Compares two images like container-diff: `-t size|metadata|history|layers|packages|files|all`, repeatable (default size, metadata and packages; packages always from the layers), `-t file=PATH` adds the unified diff of one file; file changes as a tree under a legend and column headers (size, Δ, path, then mode/owner/link changes), `--sort name\|size`, `--depth N`, `--limit` (default 30 rows per section, in the tree 30 entries per directory, 0 = all); uncompressed sizes exact when the layers are read, else estimated (layers that fail are named). A static report, `--json` for tooling (a flat list) |
 | `analyze` | What is in an image's layers, one subcommand per output: `packages IMAGE [NAME]` (detected from apk, dpkg, rpm, Java archives, Java runtimes (JDK/JRE `release` files, with vendor, CPE and a `pkg:generic/openjdk` purl; runtimes an OS package installed are left to that package), npm, Python and Go binaries, never an attached SBOM; `--layer N\|digest`, `--format table\|plain\|cyclonedx` or `--plain`, `--json`), `files IMAGE [PATH]` (a directory as a tree with mode, uid:gid and sizes, `--depth N`, or a glob; `--layer`, `--sort name\|size`, `--limit` entries per directory, `--plain`, `--json`), `file IMAGE PATH` (byte for byte, or `--json` with mode, size and layer; `--layer`, `--max-bytes`). Layers are read from the top and only as far as needed |
@@ -199,7 +201,7 @@ Docker config) or none. For a source on another registry, `mutate` and `index cr
 | `index create` | Builds a multi-platform OCI index from images and indexes; multi-platform sources contribute all their manifests, `--platform` selects some, a platform may come from one source only (`--dry-run`, `--json`) |
 | `delete` | Deletes an image from a registry (by tag or digest) or from the Docker daemon (`--dry-run`, `--json`). A tag is deleted alone where the registry supports it (OCI distribution 1.1); a registry that deletes by digest only would take every tag of the digest along, so kirc refuses that unless `--all-tags`, and `--dry-run` names those tags |
 | `login` / `logout` | Like `docker login`: tries stored credentials first, otherwise prompts or reads the password from piped stdin; `--json` receipts and `--no-input` guard |
-| `cache` | The local blob cache (see below): `ls` (blobs, size, limit and path), `prune` (removes the least recently used blobs down to the limit, `--all` everything); `--json` |
+| `system` | Local housekeeping: `cache ls` / `cache prune [--all]` for the blob cache, and `config show|get|set|unset|init` for persistent JSON settings (`platform`, `parallelism`, `authfile`, `insecureRegistries`, `cache.*`, `dive.*`, `scan.*`) in the OS config directory; `--json` |
 | `update` | Self-update from GitHub Releases (`--check`, `--json`) |
 | `skill` | `install` the built-in agent skill for the detected coding agents (asks which, user or project scope, symlink or copy; `--agent`, `--all-detected`, `--scope`, `--mode`, `--yes`, `--dry-run`, `--json`), `uninstall` it, or `show` it |
 | `version`, `completion` | Version info (`--json`) and shell completion (bash, zsh, fish) |
@@ -240,10 +242,15 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
 
 - **Credentials** come from the Docker config (`~/.docker/config.json`, `$DOCKER_CONFIG`, `DOCKER_AUTH_CONFIG`) and
   Docker credential helpers (`docker-credential-*`), exactly like the Docker CLI.
-- **Platform**: commands default to the current machine's platform; `--platform` picks others (comma separated where
+- **Platform**: commands default to `platform` in `kirc system config` (else the current machine's platform); `--platform` picks others (comma separated where
   several make sense).
-- **Parallelism**: `-j` defaults to the number of CPUs, at least 2 and at most 8 (on an 8 × 16 MiB image against
-  local registries: 0.62 s at `-j 1`, 0.32 s at `-j 8`, flat beyond `-j 12`). Tar archive outputs are written as one sequential stream.
+- **Parallelism**: `parallelism` in `kirc system config` defaults to the number of CPUs, at least 2 and at most 8 (on an 8 × 16 MiB image against
+  local registries: 0.62 s at `1`, 0.32 s at `8`, flat beyond `12`). Tar archive outputs are written as one sequential stream.
+- **Configuration (`config.json`)**: `kirc system config` manages persistent defaults in `$XDG_CONFIG_HOME/kirc/config.json`
+  (else `~/.config/kirc/config.json` on Linux, `~/Library/Application Support/kirc/config.json` on macOS, `%APPDATA%\kirc\config.json` on Windows).
+  The file is created lazily only on `kirc system config set` or `init` (never on normal commands). Supported keys: `platform`,
+  `parallelism`, `authfile`, `insecureRegistries`, `cache.{enabled,max,dir,registryCopy}`, `dive.{maxEntries,maxPathLength}`, and
+  `scan.{nvdApiKey,osvUrl,nvdUrl,nvdCacheDir}`.
 - **Bounded memory**: blobs stream through fixed buffers and are digest-verified on the fly, also for multi-GiB images.
 - **Blob cache**: the layers and configs kirc reads from registries are kept in `$XDG_CACHE_HOME/kirc/blobs`
   (`blobs` in `$XDG_CACHE_HOME/kirc`, else `~/.cache/kirc` on Linux, `~/Library/Caches/kirc` on macOS, `%LOCALAPPDATA%\kirc\cache` on Windows) and read from there the next time instead of downloaded: by `analyze`, `diff`, `dive`,
@@ -252,10 +259,10 @@ kirc copy alpine:3.21 --format oci - | tar -xf - -C ./alpine-layout         # un
   `mutate` and `index create`; configs read while resolving a platform too. A blob is added only after
   it was read to its end and its SHA-256 matched, atomically, so several kirc processes can share the cache; manifests
   always come from the registry, local sources (`oci:`, `dir:`, archives, the Docker daemon) are never cached. `copy`
-  and `sync` add blobs for a local destination, registry to registry only with `--cache` (they always read the cache,
-  referrers included); `mutate` and `index create` only read it. The cache holds at most 10 GiB: `KIRC_CACHE_MAX` sets another limit
+  and `sync` add blobs for a local destination, registry to registry only when `cache.registryCopy` is `true` (they always read the cache,
+  referrers included); `mutate` and `index create` only read it. The cache holds at most 10 GiB: `kirc system config set cache.max <SIZE>` sets another limit
   (`500M`, `20G`; `0` adds nothing), the least recently used blobs go first. `--no-cache` on a command neither reads nor
-  adds blobs; `kirc cache ls` and `kirc cache prune [--all]` show and shrink it. A layer served from the cache shows
+  adds blobs; `kirc system cache ls` and `kirc system cache prune [--all]` show and shrink it. A layer served from the cache shows
   `✔ Cached` and is counted on the finished line (`✔ Reading 6 layers · 12.2 MiB (4 cached, 0.3s)`). An unwritable
   cache never fails a command.
 - **Multi-platform `mutate`** changes one platform (this machine's, or `--platform`) and pushes a new index in which
