@@ -576,11 +576,13 @@ printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://sl
 "$kirc" artifact push --artifact-type application/vnd.in-toto.provenance+json --subject "$R3/smoke/sc:1" "$R3/smoke/sc" "$work/sc-provenance.json" > /dev/null
 "$kirc" artifact provenance "$R3/smoke/sc:1" > "$work/provenance.txt"
 expect "builder: *https://example.com/smoke-builder" "$work/provenance.txt"
+expect "signature: *unsigned" "$work/provenance.txt"
 expect "commit: *0123456789abcdef0123456789abcdef01234567" "$work/provenance.txt"
 expect "SMOKE=1" "$work/provenance.txt"
 expect "$R2/smoke/app:1 sha256:$manifest  \[current\]" "$work/provenance.txt"
 "$kirc" artifact provenance --json --no-check-base "$R3/smoke/sc:1" > "$work/provenance.json"
 expect '"origin": "referrer"' "$work/provenance.json"
+expect '"verification": "unsigned"' "$work/provenance.json"
 expect_code 1 "$kirc" artifact provenance "oci:$sc"
 
 step "artifact list|show|cat|pull|push|rm (referrers of a registry image, images refused)"

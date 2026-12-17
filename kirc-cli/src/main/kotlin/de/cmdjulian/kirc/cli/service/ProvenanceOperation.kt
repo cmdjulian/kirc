@@ -15,8 +15,8 @@ import kotlinx.serialization.json.booleanOrNull
 import java.io.IOException
 
 /**
- * The SLSA provenance of [image] (BuildKit attestation, OCI referrer or verified cosign attestation, in that order),
- * summarized. With [checkBase] every base image of the materials is looked up: does its tag still point to the digest
+ * The SLSA provenance of [image] (BuildKit attestation, verified cosign attestation, OCI referrer, then a cosign
+ * attestation whose signature does not verify, flagged; see [findAttestations]), summarized. With [checkBase] every base image of the materials is looked up: does its tag still point to the digest
  * the image was built from?
  */
 internal data class ProvenanceRequest(
@@ -59,6 +59,14 @@ internal data class ProvenanceSummary(
     val origin: String,
     /** Where the provenance was found, in one line. */
     val source: String,
+    /**
+     * Whether a signature vouches for the provenance: `verified` (a cosign attestation whose signature verifies, the
+     * signer not pinned), `unsigned` (BuildKit attestation or OCI referrer) or `unverified` (signed, but the signature
+     * does not verify: see [warning]).
+     */
+    val verification: String = "",
+    /** Set when the provenance is taken from an attestation whose signature does not verify. */
+    val warning: String? = null,
     val predicateType: String,
     val builderId: String? = null,
     val buildType: String? = null,
@@ -115,6 +123,8 @@ internal fun provenanceOf(image: OpenedImage): ProvenanceSummary {
             platform = image.platform,
             origin = found.origin.id,
             source = found.description,
+            verification = found.verification.id,
+            warning = found.warning,
             notes = notes + summary.notes,
         )
     }

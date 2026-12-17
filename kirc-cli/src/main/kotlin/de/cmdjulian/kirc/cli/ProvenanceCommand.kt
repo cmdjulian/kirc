@@ -53,6 +53,7 @@ internal fun provenanceLines(summary: ProvenanceSummary): List<String> = buildLi
     }
     field("image", "${summary.image} (${summary.platform})")
     field("provenance", "${summary.predicateType} from ${summary.source}")
+    field("signature", summary.verification.takeIf { it.isNotEmpty() })
     field("builder", summary.builderId)
     field("build type", summary.buildType)
     field("repository", summary.sourceRepository)
@@ -74,6 +75,7 @@ internal fun provenanceLines(summary: ProvenanceSummary): List<String> = buildLi
         summary.materials.forEach { add("  " + materialLine(it)) }
     }
     summary.notes.forEach { add("note: $it") }
+    summary.warning?.let { add("warning: $it") }
 }
 
 private fun materialLine(material: ProvenanceMaterial): String = buildString {

@@ -212,8 +212,9 @@ internal class SupplyChainTools(
             name = "artifact_sbom",
             title = "Show the SBOM attached to an image",
             description = """
-                The SBOM the image declares: attached as a BuildKit attestation, an OCI referrer or a verified cosign
-                attestation; the result names which. Fails with a hint when none is attached: the packages actually in
+                The SBOM the image declares: attached as a BuildKit attestation, a verified cosign attestation or an OCI
+                referrer (a cosign attestation whose signature does not verify only as the last resort, then with
+                verification 'unverified' and a warning); the result names which. Fails with a hint when none is attached: the packages actually in
                 the layers are analyze_packages'. Returns the counts per package type and the packages as 'type name
                 version' lines, capped by limit; 'name' returns only the packages named like it (exact matches
                 first). For known vulnerabilities use scan.
@@ -237,7 +238,7 @@ internal class SupplyChainTools(
         )
         val limit = args.int("limit") ?: DEFAULT_SBOM_PACKAGES
         val result = imageSbom(request)
-        ToolOutcome(sbomSummary(result), sbomStructured(result, limit))
+        ToolOutcome(sbomSummary(result) + warningSuffix(result.source.warning), sbomStructured(result, limit))
     }
 
     private fun scanTool() = KircTool(
@@ -291,7 +292,11 @@ internal class SupplyChainTools(
         )
         val limit = args.int("limit") ?: DEFAULT_SCAN_FINDINGS
         when (val result = scanImage(request)) {
-            is ScanResult.Full -> ToolOutcome(result.report.summaryLine(result.image), scanStructured(result, limit))
+            is ScanResult.Full -> ToolOutcome(
+                result.report.summaryLine(result.image) + warningSuffix(result.report.source.warning),
+                scanStructured(result, limit),
+            )
+
             is ScanResult.Cve -> ToolOutcome(result.report.message, cveStructured(result))
         }
     }
@@ -301,8 +306,9 @@ internal class SupplyChainTools(
             name = "artifact_provenance",
             title = "Show how an image was built",
             description = """
-                How an image was built, from its SLSA provenance (BuildKit attestation, OCI referrer or verified cosign
-                attestation; v0.2 and v1): builder, build type, source repository, ref and commit, Dockerfile or
+                How an image was built, from its SLSA provenance (v0.2 and v1) in a BuildKit attestation, a verified
+                cosign attestation or an OCI referrer; a cosign attestation whose signature does not verify only as
+                the last resort, then with verification 'unverified' and a warning. Returns builder, build type, source repository, ref and commit, Dockerfile or
                 workflow, frontend, build args, build times, reproducible flag, and the materials. For every base image
                 among the materials it checks whether the tag still points to the digest the image was built from
                 ('updated' means a rebuild would pick up a newer base; noCheckBase skips these lookups).
@@ -324,7 +330,7 @@ internal class SupplyChainTools(
             checkBase = !args.boolean("noCheckBase"),
         )
         val summary = imageProvenance(request)
-        ToolOutcome(provenanceSummaryLine(summary), encode(ProvenanceSummary.serializer(), summary))
+        ToolOutcome(provenanceSummaryLine(summary) + warningSuffix(summary.warning), encode(ProvenanceSummary.serializer(), summary))
     }
 
     private fun verifyTool() = KircTool(
@@ -431,6 +437,8 @@ private fun sbomStructured(result: SbomResult, limit: Int): JsonObject {
 private fun sourceJson(source: ScanSource): JsonObject = buildJsonObject {
     put("kind", source.kind)
     put("description", source.description)
+    source.verification?.let { put("verification", it) }
+    source.warning?.let { put("warning", it) }
 }
 
 private fun scanStructured(result: ScanResult.Full, limit: Int): JsonObject {
@@ -513,3 +521,6 @@ private fun provenanceSummaryLine(summary: ProvenanceSummary): String = buildStr
 }
 
 private const val COMMIT_PREFIX = 12
+
+/** `; WARNING: ...` for the text of a tool result read from an attestation whose signature does not verify. */
+private fun warningSuffix(warning: String?): String = warning?.let { "; WARNING: $it" }.orEmpty()

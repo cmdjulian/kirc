@@ -13,7 +13,8 @@ import de.cmdjulian.kirc.cli.supplychain.sbom.generateSbom
 import de.cmdjulian.kirc.cli.supplychain.sbom.parseSbom
 
 /**
- * The SBOM attached to [image] (BuildKit attestation, OCI referrer, verified cosign attestation, in that order).
+ * The SBOM attached to [image] (BuildKit attestation, verified cosign attestation, OCI referrer, then a cosign
+ * attestation whose signature does not verify, flagged; see [findAttestations]).
  * [packageName] filters the packages like `findPackages` (exact names first, then partial matches). The packages
  * detected from the layers are [PackagesRequest]'s.
  */
@@ -120,7 +121,11 @@ private fun attachedSbom(image: OpenedImage, notes: MutableList<String>, progres
             notes += "${found.description} lists no packages, skipped"
             continue
         }
-        return document.copy(notes = notes + document.notes) to ScanSource.attached("${found.description}, ${document.format}")
+        return document.copy(notes = notes + document.notes) to ScanSource.attached(
+            "${found.description}, ${document.format}",
+            found.verification.id,
+            found.warning,
+        )
     }
     return null
 }

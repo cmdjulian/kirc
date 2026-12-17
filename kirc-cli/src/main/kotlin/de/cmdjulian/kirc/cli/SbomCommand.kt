@@ -79,8 +79,11 @@ internal fun sbomJson(result: SbomResult): JsonObject {
         put("sbomSource", JsonPrimitive(result.source.kind))
         for ((key, value) in compact) put(key, value)
         put("source", JsonPrimitive(result.source.description))
+        result.source.verification?.let { put("verification", JsonPrimitive(it)) }
+        result.source.warning?.let { put("warning", JsonPrimitive(it)) }
     }
 }
 
 /** `<kind>: <description>` of an SBOM source. */
-internal fun describe(source: ScanSource): String = "${source.kind} (${source.description})"
+internal fun describe(source: ScanSource): String =
+    "${source.kind} (${source.description})" + source.warning?.let { "\nwarning: $it" }.orEmpty()

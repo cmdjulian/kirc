@@ -232,6 +232,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   pre-authentication encoding (of the entry's hash algorithm), not of the payload. They used to fail with
   "transparency log entry does not match the signature: artifact digest differs". The entry kinds are stricter too: a
   `dsse` or `intoto` entry only records a DSSE envelope and a Rekor v1 `hashedrekord` never does
+- `kirc artifact provenance`, `artifact sbom`, `scan` and the MCP `artifact_provenance`, `artifact_sbom` and `scan`
+  tools no longer read a Sigstore bundle referrer without verifying it: bundles are signed attestations and are used
+  like cosign's `.att` tag, the ones whose signature verifies first (after BuildKit attestations, before unsigned OCI
+  referrers). A signed attestation whose signature does not verify is the last resort and flagged: `verification` is
+  `unverified` with a `warning` in the JSON (`source.verification`/`source.warning` for SBOMs and scans), a
+  `signature:`/`warning:` line in the provenance view, "attached, signature NOT verified" as the SBOM source and a
+  `WARNING` in the MCP text; `verified` and `unsigned` name the other cases
 - `kirc ls` shows the kind of a tag that is no image (`helm` for a Helm chart, `sbom`, `artifact`, ...) in the
   Platforms column instead of an empty `/`
 - `kirc artifact pull` names the files of a Helm chart pushed with `helm push` (no title annotations) as Helm does:

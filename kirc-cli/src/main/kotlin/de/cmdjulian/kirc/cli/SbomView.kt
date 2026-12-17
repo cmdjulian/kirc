@@ -3,6 +3,7 @@ package de.cmdjulian.kirc.cli
 import com.github.ajalt.mordant.rendering.TextColors.cyan
 import com.github.ajalt.mordant.rendering.TextColors.gray
 import com.github.ajalt.mordant.rendering.TextColors.green
+import com.github.ajalt.mordant.rendering.TextColors.red
 import com.github.ajalt.mordant.rendering.TextColors.yellow
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import de.cmdjulian.kirc.cli.service.SbomResult
@@ -96,12 +97,20 @@ private fun packageCounts(packages: List<SbomPackage>): String {
 
 private fun osText(os: OsRelease): String = clean(os.prettyName ?: listOfNotNull(os.id, os.versionId).joinToString(" "))
 
-/** Where an SBOM came from: attached (which attestation, which format) or generated (from how many layers). */
+/**
+ * Where an SBOM came from: attached (which attestation, which format; flagged when its signature does not verify) or
+ * generated (from how many layers).
+ */
 internal fun sourceText(source: ScanSource): String {
     val description = clean(LONG_DIGEST.replace(source.description) { "sha256:${it.groupValues[1]}…" })
-    return when (source.kind) {
-        "attached-sbom" -> "${green("attached")} ${gray("·")} $description"
-        "generated" -> "${yellow("generated")} from ${source.layers.size} layers ${gray("·")} $description"
+    return when {
+        source.kind == "attached-sbom" && source.verification == UNVERIFIED ->
+            "${red("attached, signature NOT verified")} ${gray("·")} $description"
+
+        source.kind == "attached-sbom" -> "${green("attached")} ${gray("·")} $description"
+
+        source.kind == "generated" -> "${yellow("generated")} from ${source.layers.size} layers ${gray("·")} $description"
+
         else -> description
     }
 }
@@ -112,5 +121,8 @@ internal fun notes(notes: List<String>, view: ReportView) {
     view.section("Notes (${notes.size})")
     for (note in notes) view.line("${yellow("•")} ${clean(note)}")
 }
+
+/** [ScanSource.verification] of an attached SBOM whose signature does not verify. */
+internal const val UNVERIFIED = "unverified"
 
 private fun clean(text: String): String = sanitizeForTerminal(text, whitespaceAsSpace = true)

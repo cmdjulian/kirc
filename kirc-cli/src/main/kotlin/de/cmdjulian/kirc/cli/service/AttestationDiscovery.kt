@@ -3,7 +3,15 @@ package de.cmdjulian.kirc.cli.service
 import de.cmdjulian.kirc.KircException
 import de.cmdjulian.kirc.cli.classifyAttestation
 import de.cmdjulian.kirc.cli.supplychain.sbom.isSbomPredicateType
-import de.cmdjulian.kirc.cli.supplychain.sigstore.verifyImage
+import de.cmdjulian.kirc.cli.supplychain.sigstore.Found
+import de.cmdjulian.kirc.cli.supplychain.sigstore.SignatureKind
+import de.cmdjulian.kirc.cli.supplychain.sigstore.SignatureReport
+import de.cmdjulian.kirc.cli.supplychain.sigstore.SignedContent
+import de.cmdjulian.kirc.cli.supplychain.sigstore.SigstoreBundle
+import de.cmdjulian.kirc.cli.supplychain.sigstore.TrustedRoot
+import de.cmdjulian.kirc.cli.supplychain.sigstore.VerificationPolicy
+import de.cmdjulian.kirc.cli.supplychain.sigstore.discoverMaterial
+import de.cmdjulian.kirc.cli.supplychain.sigstore.verifyMaterial
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
 import de.cmdjulian.kirc.model.ImageManifest
@@ -55,35 +63,61 @@ internal enum class AttestationOrigin(val id: String) {
     /** An OCI 1.1 referrer of the image. */
     REFERRER("referrer"),
 
-    /** A cosign attestation (`sha256-<hex>.att` tag or Sigstore bundle), verified. */
+    /** A cosign attestation (`sha256-<hex>.att` tag or Sigstore bundle referrer), see [FoundAttestation.verification]. */
     COSIGN("cosign-attestation"),
+}
+
+/** Whether a signature vouches for an attestation's content. */
+internal enum class AttestationVerification(val id: String) {
+    /** Signed, and the signature verifies against the Sigstore trusted root (the signer is not pinned). */
+    VERIFIED("verified"),
+
+    /** Not signed: a BuildKit attestation (bound to the image index by digest) or a plain OCI referrer. */
+    UNSIGNED("unsigned"),
+
+    /** Signed, but the signature does not verify: the content is not vouched for. */
+    UNVERIFIED("unverified"),
 }
 
 /**
  * An attestation of the image: [document] is what was read (an in-toto statement, a DSSE envelope or a plain SBOM
- * document), [description] says where it came from in one line.
+ * document), [description] says where it came from in one line, [verification] whether a signature vouches for it and
+ * [problem] why the signature of an [AttestationVerification.UNVERIFIED] one does not verify.
  */
 internal class FoundAttestation(
     val origin: AttestationOrigin,
     val description: String,
     val predicateType: String?,
     val document: JsonObject,
-)
+    val verification: AttestationVerification = AttestationVerification.UNSIGNED,
+    val problem: String? = null,
+) {
+    /** The warning to show with what was read from this attestation, `null` unless its signature does not verify. */
+    val warning: String?
+        get() = problem?.takeIf { verification == AttestationVerification.UNVERIFIED }?.let {
+            "the signature of this attestation does not verify ($it): its content is not vouched for"
+        }
+}
 
 private val attestationJson = Json { ignoreUnknownKeys = true }
 
 /**
  * The attestations of [kind] of [image], lazily and in this order: the BuildKit attestation manifests of the index that
- * refer to the selected platform's manifest, the OCI referrers of that manifest and of the index (registry images),
- * then the verified cosign attestations of both digests (registry images). Entries that cannot be read are skipped
+ * refer to the selected platform's manifest (bound to the index by digest), then for registry images the signed
+ * attestations (cosign's `.att` tag and Sigstore bundle referrers) of that manifest and of the index whose signature
+ * verifies, the unsigned OCI referrers, and last the signed attestations whose signature does not verify
+ * ([AttestationVerification.UNVERIFIED], with a [FoundAttestation.warning]). Entries that cannot be read are skipped
  * with a line in [notes]; registry failures of the referrers and cosign lookups too, as those are optional.
  */
 internal fun findAttestations(image: OpenedImage, kind: AttestationKind, notes: MutableList<String>): Sequence<FoundAttestation> =
     sequence {
         yieldAll(buildKitAttestations(image, kind, notes))
         if (image.registry != null) {
+            val unverified = ArrayList<FoundAttestation>()
+            yieldAll(signedAttestations(image, kind, notes, unverified))
             yieldAll(referrerAttestations(image, kind, notes))
-            yieldAll(cosignAttestations(image, kind, notes))
+            // read only when nothing above was taken: signed, but nothing vouches for the content
+            yieldAll(unverified)
         }
     }
 
@@ -133,6 +167,8 @@ private fun referrerAttestations(image: OpenedImage, kind: AttestationKind, note
             val referrers = readOrNote(notes, "the referrers of $subject") { registry.client.referrers(repository, subject) } ?: continue
             for (referrer in referrers) {
                 if (!seen.add(referrer.digest)) continue
+                // a Sigstore bundle is a signed attestation: used only through signedAttestations, verified
+                if (SigstoreBundle.isBundle(referrer.artifactType)) continue
                 val predicateType = referrer.predicateType()
                 if (!kind.matches(predicateType, referrer.mediaType, referrer.artifactType)) continue
                 val found = readOrNote(notes, "referrer ${referrer.digest}") {
@@ -157,31 +193,59 @@ private fun referrerAttestations(image: OpenedImage, kind: AttestationKind, note
         }
     }
 
-private fun cosignAttestations(image: OpenedImage, kind: AttestationKind, notes: MutableList<String>): Sequence<FoundAttestation> =
-    sequence {
-        val registry = image.registry ?: return@sequence
-        for (subject in subjects(image, kind)) {
-            val report = readOrNote(notes, "the cosign attestations of $subject") {
-                verifyImage(registry.client, registry.reference.repositoryRef, subject)
-            } ?: continue
-            val matching = report.attestations.filter { it.predicateType?.let(kind::matchesPredicate) == true }
-            val unverified = matching.count { !it.verified }
-            if (unverified > 0) notes += "$unverified ${kind.label} cosign attestations of $subject do not verify and were ignored"
-            for (attestation in matching) {
-                val statement = attestation.statement ?: continue
-                if (!attestation.verified) continue
-                val signer = attestation.identity?.let { " signed by $it" } ?: attestation.keyFingerprint?.let { " signed with key $it" }
-                yield(
-                    FoundAttestation(
-                        AttestationOrigin.COSIGN,
-                        "cosign attestation ${attestation.artifact ?: subject} (${attestation.predicateType})${signer.orEmpty()}, verified",
-                        attestation.predicateType,
-                        statement,
-                    ),
+/**
+ * The signed attestations of [kind] whose signature verifies (any signer: the trusted root, not a pinned identity);
+ * those whose signature does not verify are added to [unverified] instead, with the reason.
+ */
+private fun signedAttestations(
+    image: OpenedImage,
+    kind: AttestationKind,
+    notes: MutableList<String>,
+    unverified: MutableList<FoundAttestation>,
+): Sequence<FoundAttestation> = sequence {
+    val registry = image.registry ?: return@sequence
+    val repository = registry.reference.repositoryRef
+    for (subject in subjects(image, kind)) {
+        val found = readOrNote(notes, "the cosign attestations of $subject") { discoverMaterial(registry.client, repository, subject) }
+            ?: continue
+        val materials = found.filterIsInstance<Found.Material>().map { it.material }
+            .filter { it.kind == SignatureKind.ATTESTATION && it.predicateType?.let(kind::matchesPredicate) == true }
+        found.filterIsInstance<Found.Unreadable>().filter { it.kind == SignatureKind.ATTESTATION }.forEach {
+            notes += "cosign attestation ${it.artifact ?: subject} of $subject could not be read: ${it.reason}"
+        }
+        for (material in materials) {
+            val report = verifyMaterial(material, subject, VerificationPolicy.discover(), TrustedRoot.embedded())
+            val where = "cosign attestation ${material.artifact} (${material.predicateType})${signer(report)}"
+            if (report.verified && report.statement != null) {
+                val verified = FoundAttestation(
+                    AttestationOrigin.COSIGN,
+                    "$where, verified",
+                    report.predicateType,
+                    report.statement,
+                    AttestationVerification.VERIFIED,
                 )
+                yield(verified)
+                continue
             }
+            val statement = (material.content as? SignedContent.Envelope)?.let {
+                runCatching { parseJson(it.envelope.payload) }.getOrNull()
+            } ?: continue
+            val reason = report.reason ?: "the signature does not verify"
+            notes += "$where of $subject does not verify: $reason"
+            unverified += FoundAttestation(
+                AttestationOrigin.COSIGN,
+                "$where, NOT verified",
+                material.predicateType,
+                statement,
+                AttestationVerification.UNVERIFIED,
+                reason,
+            )
         }
     }
+}
+
+private fun signer(report: SignatureReport): String =
+    report.identity?.let { " signed by $it" } ?: report.keyFingerprint?.let { " signed with key $it" }.orEmpty()
 
 private fun Descriptor.predicateType(): String? = annotations[PREDICATE_TYPE_ANNOTATION] ?: annotations[BUNDLE_PREDICATE_TYPE_ANNOTATION]
 
