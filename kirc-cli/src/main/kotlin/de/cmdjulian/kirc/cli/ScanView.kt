@@ -12,6 +12,8 @@ import com.github.ajalt.mordant.rendering.Whitespace
 import com.github.ajalt.mordant.rendering.Widget
 import com.github.ajalt.mordant.table.ColumnWidth
 import de.cmdjulian.kirc.cli.service.ScanResult
+import de.cmdjulian.kirc.cli.service.hiddenUnknownNote
+import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.cli.supplychain.osv.ScanReport
 import de.cmdjulian.kirc.cli.supplychain.osv.Severity
 import de.cmdjulian.kirc.cli.supplychain.osv.VulnerabilitySources
@@ -221,6 +223,8 @@ private fun scannedText(report: ScanReport): String {
 /** `23 vulnerabilities  9 critical · 14 high`, each count in its severity's color; a green check when none. */
 private fun foundText(report: ScanReport): String {
     val c = report.counts
+    val hidden = report.hiddenUnknownNote().let { if (it.isEmpty()) "" else " ${gray("·")} ${yellow(it)}" }
+    if (c.total == 0 && hidden.isNotEmpty()) return "${yellow("no vulnerabilities match the filters")}$hidden"
     if (c.total == 0) return bold(green("✔ no known vulnerabilities"))
     val parts =
         listOf(
@@ -232,7 +236,7 @@ private fun foundText(report: ScanReport): String {
         )
             .filter { it.second > 0 }
             .joinToString(" ${gray("·")} ") { (severity, count) -> severityStyle(severity)("$count ${severity.label}") }
-    return "${bold("${c.total} vulnerabilities")}: $parts"
+    return "${bold(plural(c.total, "vulnerability", "vulnerabilities"))}: $parts$hidden"
 }
 
 private fun severityStyle(severity: Severity): (String) -> String = when (severity) {

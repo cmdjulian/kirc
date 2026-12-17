@@ -39,6 +39,7 @@ internal class OsvClient(
 ) : AutoCloseable {
     private val ownsClient = httpClient == null
     private val vulnCache = ConcurrentHashMap<String, OsvVulnerability>()
+    private val unknownIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val http: HttpClient = httpClient ?: HttpClient.newBuilder()
         .connectTimeout(Duration.ofSeconds(15))
         .followRedirects(HttpClient.Redirect.NORMAL)
@@ -204,8 +205,16 @@ internal class OsvClient(
 
     /** `GET /v1/vulns/<id>`, cached per client (records are fetched once however many packages or scans name them). */
     fun getVulnerability(id: String): OsvVulnerability {
-        vulnCache[id.uppercase()]?.let { return it }
-        return fetchVulnerability(id).also { vulnCache[id.uppercase()] = it }
+        val key = id.uppercase()
+        vulnCache[key]?.let { return it }
+        // an id OSV does not know (an alias it has no record of) is not asked for again
+        if (key in unknownIds) throw OsvNotFoundException(id)
+        return try {
+            fetchVulnerability(id).also { vulnCache[key] = it }
+        } catch (e: OsvNotFoundException) {
+            unknownIds += key
+            throw e
+        }
     }
 
     private fun fetchVulnerability(id: String): OsvVulnerability {
