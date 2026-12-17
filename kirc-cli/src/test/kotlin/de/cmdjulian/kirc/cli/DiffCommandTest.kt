@@ -4,7 +4,6 @@ import com.github.ajalt.clikt.command.parse
 import de.cmdjulian.kirc.cli.service.KircConfig
 import de.cmdjulian.kirc.cli.service.KircConfigStore
 import de.cmdjulian.kirc.model.MediaTypes
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly

@@ -92,7 +92,7 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
 
     override fun help(context: Context): String = "OCI / Docker container image registry CLI powered by kirc."
 
-    override fun helpEpilog(context: Context): String = KIRC_EXAMPLES
+    override fun helpEpilog(context: Context): String = "$KIRC_EXAMPLES\n\n$KIRC_ENV_EPILOG"
 
     override suspend fun run() {
         if (debug) {
@@ -116,6 +116,14 @@ internal val KIRC_EXAMPLES: String = """
       kirc scan nginx:1.27                     known vulnerabilities
       kirc verify ghcr.io/org/app:1.0          who signed it
       kirc copy nginx:1.27 nginx.tar.gz        export to an archive
-      kirc system config show                  persistent defaults ($CONFIG_ENV overrides with JSON or path)
+      kirc system config show                  show persistent defaults
+    ```
+""".trimIndent()
+
+/** The environment variables documented in `kirc --help`. */
+internal val KIRC_ENV_EPILOG: String = """
+    ```
+    Environment:
+      $CONFIG_ENV   Override config.json with inline JSON ({...}) or a file path
     ```
 """.trimIndent()

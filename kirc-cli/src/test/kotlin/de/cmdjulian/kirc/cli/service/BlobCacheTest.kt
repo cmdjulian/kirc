@@ -7,7 +7,6 @@ import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.Repository
 import de.cmdjulian.kirc.model.RepositoryRef
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.booleans.shouldBeTrue

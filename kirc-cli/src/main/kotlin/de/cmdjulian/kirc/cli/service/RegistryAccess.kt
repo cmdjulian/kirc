@@ -78,14 +78,14 @@ internal fun createClient(
     registries: Collection<Registry>,
     fallbackAuthfile: Path? = null,
     maxParallel: Int? = null,
-): SuspendingRegistryClient = registryClient(
-    access.auth.resolveProvider(fallbackAuthfile),
-    access.insecure,
-    registries,
-    maxParallel,
-    access.cache,
-    access.insecureRegistries,
-)
+): SuspendingRegistryClient {
+    val insecureHosts = if (access.insecure) {
+        registries
+    } else {
+        registries.filter { it.toString() in access.insecureRegistries || it.host in access.insecureRegistries }
+    }
+    return buildRegistryClient(access.auth.resolveProvider(fallbackAuthfile), insecureHosts, maxParallel, access.cache)
+}
 
 /**
  * Creates a client using [credentials]. With [insecure] every one of [registries] is marked insecure, so plain `http`
@@ -99,16 +99,20 @@ internal fun registryClient(
     registries: Collection<Registry>,
     maxParallel: Int? = null,
     cache: BlobCache? = null,
-    insecureRegistries: Set<String> = emptySet(),
+): SuspendingRegistryClient = buildRegistryClient(
+    credentials = credentials,
+    insecureHosts = if (insecure) registries else emptyList(),
+    maxParallel = maxParallel,
+    cache = cache,
+)
+
+private fun buildRegistryClient(
+    credentials: CredentialProvider,
+    insecureHosts: Collection<Registry>,
+    maxParallel: Int?,
+    cache: BlobCache?,
 ): SuspendingRegistryClient {
     if (maxParallel != null && maxParallel < 1) throw InvalidRequestException("--parallelism must be at least 1")
-    val insecureHosts = if (insecure) {
-        registries
-    } else {
-        registries.filter {
-            it.toString() in insecureRegistries || it.host in insecureRegistries
-        }
-    }
     return RegistryClient {
         credentials {
             provider(credentials)
@@ -117,13 +121,11 @@ internal fun registryClient(
             transfers { this.maxParallel = maxParallel }
         }
         blobCache = cache
-        if (insecure || insecureHosts.isNotEmpty()) {
+        if (insecureHosts.isNotEmpty()) {
             hosts {
                 insecureHosts.forEach(::insecure)
             }
-            if (insecureHosts.isNotEmpty()) {
-                transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
-            }
+            transport(JdkHttpTransport.builder().insecureSkipTlsVerify(true).build())
         }
     }.suspending()
 }
