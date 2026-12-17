@@ -194,6 +194,16 @@ private fun wrapParagraph(paragraph: String, width: Int, keepIndent: Boolean): L
 private val SPACES = Regex(" {2,}")
 
 /**
+ * A key-value [value] wrapped to [width]: a plain one at spaces, `/` and `-` (see wrapCell), a styled one like it with
+ * its styles kept (see [wrapStyled]); runs of spaces collapse to one, as Mordant's normal whitespace does.
+ */
+private fun wrappedValue(value: String, width: Int): String = if ('\u001B' in value) {
+    wrapStyled(value.replace(SPACES, " "), width)
+} else {
+    wrapCell(value, width).joinToString("\n")
+}
+
+/**
  * [text], which may hold ANSI styles (SGR codes, OSC 8 hyperlinks), with line breaks so no line shows more than [width]
  * characters: broken where [wrapCell] breaks (after spaces, `/` and `-` inside a word), inside a word only when it is
  * wider than [width]. The escape sequences stay where they are, so a style or link spans its wrapped lines; the spaces
@@ -387,15 +397,7 @@ internal class ReportView(private val terminal: Terminal = stdoutTerminal) {
                     for ((label, value) in shown) {
                         row {
                             cell(gray(label))
-                            // a styled value is wrapped like a plain one, its styles kept (see wrapStyled)
-                            val wrapped = if ('\u001B' in
-                                value
-                            ) {
-                                wrapStyled(value, valueWidth)
-                            } else {
-                                wrapCell(value, valueWidth).joinToString("\n")
-                            }
-                            cell(wrapped) { whitespace = Whitespace.PRE }
+                            cell(wrappedValue(value, valueWidth)) { whitespace = Whitespace.PRE }
                         }
                     }
                 }

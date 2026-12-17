@@ -41,6 +41,12 @@ internal val CONTENT_LOCATIONS_EPILOG: String =
  * example in the middle (Mordant's Markdown boxes them at a fixed width and cuts what does not fit).
  */
 internal class KircHelpFormatter(context: Context) : MordantMarkdownHelpFormatter(context, showDefaultValues = true) {
+    init {
+        // help follows the terminal's width, or COLUMNS in a pipe, like the reports; set only when help is shown, since
+        // creating a terminal probes it natively, which a JVM without --enable-native-access warns about on stderr
+        context.data.putIfAbsent(Context.TERMINAL_KEY, stdoutTerminal)
+    }
+
     override fun renderEpilog(epilog: String): Widget {
         val width = context.terminal.size.width.coerceAtLeast(MIN_HELP_WIDTH)
         val widgets = epilogBlocks(epilog).map { block ->

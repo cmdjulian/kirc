@@ -104,4 +104,25 @@ class ReportWidthTest {
             listOf(listOf("1.2.3 / 1.3.4 / 1.4.5", "GHSA-1")),
         ) shouldContainExactly listOf(10, 6)
     }
+
+    @Test
+    fun `a styled value wraps like a plain one and keeps its styles and links whole`() {
+        val target = "https://github.com/org/repo/.github/workflows/release.yml@refs/tags/v1"
+        val link = "\u001B]8;;https://example.com/a\u001B\\$target\u001B]8;;\u001B\\"
+        val wrapped = wrapStyled("\u001B[90m$link\u001B[39m", 30)
+        val visible = plain(wrapped).replace(Regex("\u001B]8;;[^\u001B]*\u001B\\\\"), "")
+        visible.lines().forEach { (it.length <= 30) shouldBe true }
+        visible.replace("\n", "") shouldBe "https://github.com/org/repo/.github/workflows/release.yml@refs/tags/v1"
+        visible.lines().first() shouldBe "https://github.com/org/repo/"
+        wrapped shouldContain "\u001B]8;;https://example.com/a\u001B\\"
+        wrapStyled("\u001B[1mshort\u001B[0m", 30) shouldBe "\u001B[1mshort\u001B[0m"
+        wrapStyled("a b\nc", 1) shouldBe "a\nb\nc"
+    }
+
+    @Test
+    fun `a styled key-value value collapses runs of spaces like a plain one`() {
+        val view = ReportView(Terminal(ansiLevel = AnsiLevel.TRUECOLOR, width = 80, height = 40, interactive = false))
+        view.keyValues(listOf("Used" to "\u001B[32m███\u001B[39m  3.0 GiB of 10.0 GiB"))
+        plain(view.text()) shouldContain "███ 3.0 GiB of 10.0 GiB"
+    }
 }

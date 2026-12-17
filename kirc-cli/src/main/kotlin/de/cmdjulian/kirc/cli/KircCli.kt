@@ -5,7 +5,6 @@ import com.github.ajalt.clikt.completion.SuspendingCompletionCommand
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.core.context
 import com.github.ajalt.clikt.core.subcommands
-import com.github.ajalt.clikt.core.terminal
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import java.nio.file.Path
@@ -26,8 +25,6 @@ internal class KircCli(internal val globalConfig: GlobalCliConfig = GlobalCliCon
     init {
         context {
             helpFormatter = { KircHelpFormatter(it) }
-            // help follows the terminal's width, or COLUMNS in a pipe, like the reports
-            terminal = stdoutTerminal
             // Clikt-core's default echoer prints everything to stdout; errors and warnings belong on stderr so they
             // never end up in a piped result such as the tar stream of `kirc copy img -`
             echoMessage = { _, message, trailingNewline, err ->
