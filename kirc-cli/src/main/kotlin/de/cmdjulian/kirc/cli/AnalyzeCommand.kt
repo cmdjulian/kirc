@@ -56,6 +56,7 @@ internal const val LAYER_HELP: String =
  * tree or a glob) and `file` (one file's bytes).
  */
 internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
+    private val quiet: Boolean by quietOption()
     init {
         subcommands(AnalyzePackagesCommand(), AnalyzeFilesCommand(), AnalyzeFileCommand())
     }
@@ -78,6 +79,7 @@ internal class AnalyzeCommand : CoreSuspendingCliktCommand(name = "analyze") {
 
 /** `kirc analyze packages IMAGE [NAME]`: the packages detected in the layers (or one layer). */
 private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packages") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -125,6 +127,7 @@ private class AnalyzePackagesCommand : CoreSuspendingCliktCommand(name = "packag
 
 /** `kirc analyze files IMAGE [PATH]`: a directory as a tree, or the paths matching a glob. */
 private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()
@@ -199,6 +202,7 @@ private class AnalyzeFilesCommand : CoreSuspendingCliktCommand(name = "files") {
 
 /** `kirc analyze file IMAGE PATH`: one file byte for byte, or as JSON with where it came from. */
 private class AnalyzeFileCommand : CoreSuspendingCliktCommand(name = "file") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

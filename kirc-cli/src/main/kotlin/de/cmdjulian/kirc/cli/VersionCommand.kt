@@ -14,6 +14,7 @@ import com.github.ajalt.mordant.rendering.TextStyles.dim
 import de.cmdjulian.kirc.KircVersion
 
 internal class VersionCommand : CoreSuspendingCliktCommand(name = "version") {
+    private val quiet: Boolean by quietOption()
     private val json: Boolean by option("--json", help = "Output JSON").flag()
     private val outputFormat: String by option("--output-format", help = "Output format (text, json)").choice("text", "json").default(
         "text",

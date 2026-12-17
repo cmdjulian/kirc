@@ -13,6 +13,7 @@ internal class TagCommand : CoreSuspendingCliktCommand(name = "tag") {
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val json: Boolean by option("--json", help = "Output structured JSON receipt").flag()
+    private val quiet: Boolean by quietOption()
     private val dryRun: Boolean by option("--dry-run", help = "Print what would be tagged without modifying the registry").flag()
     private val imageRaw: String by argument("IMAGE", help = "Source image reference")
     private val newTagRaw: String by argument("NEW_TAG", help = "New tag name")

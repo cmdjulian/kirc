@@ -19,6 +19,7 @@ import java.io.InputStream
  */
 internal class McpCommand(private val tools: () -> KircTools = { KircTools() }, private val input: () -> InputStream = { System.`in` }) :
     CoreSuspendingCliktCommand(name = "mcp") {
+    private val quiet: Boolean by quietOption()
     private val readOnly: Boolean by option(
         "--read-only",
         help = "Expose only the read-only tools (listed below): no copy, sync, tag, delete, mutate or push",

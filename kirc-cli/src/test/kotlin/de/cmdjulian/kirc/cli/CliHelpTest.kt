@@ -1,5 +1,6 @@
 package de.cmdjulian.kirc.cli
 
+import com.github.ajalt.clikt.core.BaseCliktCommand
 import com.github.ajalt.mordant.rendering.AnsiLevel
 import com.github.ajalt.mordant.terminal.Terminal
 import io.kotest.matchers.collections.shouldContain
@@ -18,6 +19,16 @@ class CliHelpTest {
     fun `kirc --help lists the commands alphabetically`() {
         val names = KircCli().registeredSubcommands().map { it.commandName }
         names shouldBe names.sorted()
+    }
+
+    @Test
+    fun `every command takes -q and --quiet after its name`() {
+        fun missing(command: BaseCliktCommand<*>, path: String): List<String> {
+            val here = if (command.registeredOptions().any { "--quiet" in it.names && "-q" in it.names }) emptyList() else listOf(path)
+            return here + command.registeredSubcommands().filter { it.commandName != "completion" }
+                .flatMap { missing(it, "$path ${it.commandName}") }
+        }
+        missing(KircCli(), "kirc") shouldBe emptyList()
     }
 
     @Test

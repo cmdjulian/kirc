@@ -15,6 +15,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** `kirc artifact provenance`: how an image was built, from its SLSA provenance. */
 internal class ProvenanceCommand : CoreSuspendingCliktCommand(name = "provenance") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

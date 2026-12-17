@@ -44,6 +44,7 @@ private const val SEVERITIES = "critical, high, medium, low"
 
 /** `kirc scan`: the known vulnerabilities of an image's packages, from OSV and (for Java runtimes) NVD. */
 internal class ScanCommand : CoreSuspendingCliktCommand(name = "scan") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

@@ -27,6 +27,7 @@ import kotlinx.serialization.json.buildJsonObject
  * Without one it fails and points to `kirc analyze packages`, which detects the packages from the layers.
  */
 internal class SbomCommand : CoreSuspendingCliktCommand(name = "sbom") {
+    private val quiet: Boolean by quietOption()
     private val auth by AuthOptions()
     private val tls by TlsOptions()
     private val cache by CacheOptions()

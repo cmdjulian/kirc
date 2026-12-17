@@ -275,10 +275,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - The help of every command that takes images lists the locations in one table, and examples are laid out for the
   terminal width (long commands get their own line); `kirc mcp --help` lists the tools from the server's registry, and
   the server instructions name the write tools only when they are served (`--read-only` says it is read-only)
-- `kirc copy`, `sync` and `delete` print a one-line receipt on stdout when stdout is not a terminal (or no progress
-  was shown): `Copied SRC -> DEST (1 manifest, 3 blobs, 3.2 MiB transferred)`, `Synced 2 tags from SRC to DEST (...)`,
-  `Deleted REF (docker)`; an archive written to stdout gets none. `-q` suppresses it and the receipts of `tag` and
-  `mutate`
+- `kirc copy` and `sync` print a one-line receipt on stdout when stdout is not a terminal (or no progress was shown):
+  `Copied SRC -> DEST (1 manifest, 3 blobs, 3.2 MiB transferred)`, `Synced 2 tags from SRC to DEST (...)`; an archive
+  written to stdout gets none. `kirc delete` always prints one line, `Deleted REF (sha256:…)` plus the tags a digest
+  delete took along. `-q` suppresses them and the receipts of `tag` and `mutate`
+- `-q` / `--quiet` is accepted after every command (`kirc inspect -q`, `kirc artifact pull -q`, ...), like the global
+  `kirc -q <cmd>`
 - `kirc analyze files --limit` (and MCP `analyze_files`) limits each directory of a tree instead of the whole listing:
   a cut directory ends in `… N more` with their size, the header gives the size of everything below the directory,
   and `--json`/MCP report `total`, `totalSize` and `omitted` per directory

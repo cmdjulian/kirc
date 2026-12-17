@@ -40,6 +40,10 @@ class ReceiptTest {
             tag.status shouldBe 0
             tag.out shouldMatch Regex("$repo:v2@sha256:[0-9a-f]{64}\n")
             runKirc("-q", "tag", "--insecure", source, "v3").out shouldBe ""
+            // -q works after every command, not only the global one
+            runKirc("tag", "-q", "--insecure", source, "v4").out shouldBe ""
+            runKirc("inspect", "-q", "--insecure", "--json", "$repo:v3").status shouldBe 0
+            runKirc("delete", "--quiet", "--insecure", "$repo:v4").out shouldBe ""
 
             val delete = runKirc("delete", "--insecure", "$repo:copy")
             delete.status shouldBe 0
