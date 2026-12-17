@@ -267,6 +267,19 @@ class BlobCacheTest {
     }
 
     @Test
+    fun `prune keeps the newest blobs that fit instead of evicting the older ones behind a large recent one`() {
+        val blobs = listOf(blob(30, 1), blob(30, 2), blob(30, 3), blob(120, 4))
+        blobs.forEach { (descriptor, bytes) ->
+            now += 1000
+            DiskBlobCache(dir.resolve("blobs")) { now }.read(descriptor, bytes)
+        }
+
+        // the large blob used last does not fit the limit: it goes alone, the three small ones stay
+        cache(maxBytes = 100).evict() shouldBe PruneResult(removed = 1, freed = 120, remaining = 3, remainingBytes = 90)
+        blobs.take(3).forEach { (descriptor, _) -> cache().lookup(descriptor).shouldNotBeNull() }
+    }
+
+    @Test
     fun `a blob two writers add at once is cached once`() {
         val cache = cache()
         val (descriptor, bytes) = blob(1000)

@@ -255,7 +255,8 @@ private fun detectUnprefixedLocation(raw: String, isDestination: Boolean): Image
             ImageLocation.OciDir(candidate, null)
         }
     }
-    throw InvalidRequestException("local archive or path not found: $raw (use docker:// if you meant a registry reference)")
+    // a path that is not there is no usage error: the command line was fine, the file is missing (exit 1)
+    throw OperationFailedException("local archive or path not found: $raw\nhint: use docker://$raw if you meant a registry reference")
 }
 
 /**
