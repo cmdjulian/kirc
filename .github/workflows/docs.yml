@@ -1,0 +1,78 @@
+name: Docs
+
+# The site documents the latest release, not main: it is deployed by release.yml after a release is published
+# (like Clikt), so commands, flags and versions on it always match what users can download. Pull requests only build
+# it (strict, no deploy). A manual run republishes a given release tag, e.g. for a docs-only fix cherry-picked there.
+on:
+  pull_request: # build only, no deploy: feedback on the site's own changes
+    paths:
+      - README.md
+      - kirc-cli/README.md
+      - CHANGELOG.md
+      - docs/migration-v1-to-v2.md
+      - docs/library/**
+      - integration/README.md
+      - benchmarks/README.md
+      - docs/images/**
+      - docs/assets/**
+      - zensical.toml
+      - scripts/build-site.py
+      - .github/workflows/docs.yml
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Release tag to publish (e.g. v2.3.0); the site must never be built from unreleased main
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      ref:
+        description: Release tag to build and publish
+        required: true
+        type: string
+
+# deployments never overlap or cancel each other; a newer push to a pull request cancels its outdated build
+concurrency:
+  group: docs-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install Zensical
+        run: "pip install --only-binary :all: zensical==0.1.7" # bump deliberately, not by Renovate (no ecosystem entry)
+      - name: Stage the site sources # fails on unmapped README sections, broken anchors and nav/page mismatches
+        run: python3 scripts/build-site.py
+      - name: Build with Zensical
+        run: zensical build --clean --strict # strict is also set in zensical.toml; broken links fail the build
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: build/zensical-site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    # pull requests only build; the github-pages environment must allow the release tags (v*) and main
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

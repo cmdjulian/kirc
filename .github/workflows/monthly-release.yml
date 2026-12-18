@@ -90,6 +90,7 @@ jobs:
       # build provenance in release.yml; a called workflow gets no more than its caller grants
       id-token: write
       attestations: write
+      pages: write # the docs site deployed by release.yml
     uses: ./.github/workflows/release.yml
     # the JReleaser, Maven Central and GPG secrets; a called workflow gets none unless passed
     secrets: inherit

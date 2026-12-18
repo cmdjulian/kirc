@@ -5,7 +5,11 @@ maps the 1.x API to 2.0, lists the behavioural changes, and closes with recipes 
 
 ## Dependencies
 
-| 1.x (`com.github.cmdjulian.kirc:…`) | 2.0 (`com.github.cmdjulian.kirc:…:2.0.0-RC1`) |
+1.x came from JitPack (`com.github.cmdjulian.kirc`). 2.x is on Maven Central as `de.cmdjulian.kirc:<module>:2.3.0` and
+needs no extra repository; JitPack still has it as `com.github.cmdjulian.kirc:<module>:v2.3.0`. See
+[Adding the dependency](library/modules.md#adding-the-dependency).
+
+| 1.x (`com.github.cmdjulian.kirc:…`, JitPack) | 2.x (`de.cmdjulian.kirc:…:2.3.0`, Maven Central) |
 |---|---|
 | `blocking` (`kirc-blocking`) | `kirc` |
 | `suspending` (`kirc-suspending`) | `kirc-coroutines` (brings `kirc` and `kirc-kotlin`) |
@@ -19,7 +23,7 @@ Java 25 is required. Packages: `de.cmdjulian.kirc.model` (references, digests, m
 exceptions in `de.cmdjulian.kirc`. Transitive dependencies dropped: Jackson, Ktor, kotlinx-io, Fuel, goodforgod graalvm
 hints. kirc still logs with kotlin-logging (`io.github.oshai:kotlin-logging-jvm` 8, like 1.x) over SLF4J and brings
 `slf4j-api` itself; the loggers are `de.cmdjulian.kirc.http` (DEBUG, HTTP exchanges) and `de.cmdjulian.kirc.docker`
-(WARN), see [Logging](../README.md#logging).
+(WARN), see [Logging](library/runtime.md#logging).
 
 ## Types and methods
 
@@ -61,7 +65,7 @@ with `ImageReference.parse`, `RepositoryRef.parse`, `Tag(…)`, `Digest.parse` o
 | `initiateBlobUpload`, `uploadBlobChunks`, `uploadBlobStream`, `finishBlobUpload`, `uploadStatus`, `cancelBlobUpload` | `startUpload`, `uploadChunk`, `uploadStream`, `completeUpload`, `uploadStatus`, `cancelUpload`; or simply `pushBlob(repositoryRef, BlobSource.of(path))` |
 | `uploadManifest(repository, reference, manifest)` | `client.putManifest(reference, bytes, mediaType)` / `putManifest(reference, manifestResponse)` |
 | `upload(repository, reference, tar: Source, uploadMode): Digest` | `client.images().push(reference, archivePath).digest`, or from a stream: `ImageArchive.open(inputStream).use { client.images().push(reference, it.image().source()) }` |
-| `download(repository, reference): Source` / `download(…, destination: Sink)` | `client.images().export(reference, outputStream \| path, ExportOption...)` (`docker save` format, Docker 25+) |
+| `download(repository, reference): Source` / `download(…, destination: Sink)` | `client.images().export(reference, outputStream, ExportOption...)` or `export(reference, path, ExportOption...)` (`docker save` format, Docker 25+) |
 
 | 1.x `*ContainerImageClient` | 2.0 |
 |---|---|
@@ -161,9 +165,10 @@ Kotlin, `pull(ref, dir, PlatformFilter.all(), TransferOption.parallelism(4))`, a
 The registry comes from the reference. To reach a registry at a different address or over plain HTTP (the 1.x `url`
 with `http://`), configure `RegistryHosts`: `RegistryHosts.builder().endpoint("registry.example.com",
 URI("http://10.0.0.5:5000"))` or `.insecure("registry.example.com")` (https without verification, then http, like the
-Docker daemon; `localhost` and `127.0.0.1` are insecure by default). `tmpPath` is gone: pulls write into the target,
-and temporary files go to `java.io.tmpdir`. Exports with parallelism above 1 (the default, 3) prefetch up to 512 MiB of
-blobs into owner-only spool files there; `TransferOption.parallelism(1)` streams every blob without temporary files.
+Docker daemon; `localhost` and `127.0.0.1` are insecure by default).
+
+`tmpPath` is gone: pulls write into the target, and temporary files go to `java.io.tmpdir`. Exports with parallelism
+above 1 (the default, 3) prefetch up to 512 MiB of blobs into owner-only spool files there; `TransferOption.parallelism(1)` streams every blob without temporary files.
 `ImageArchive.open(InputStream)` and images streamed from the Docker daemon spool the archive there too. To use another
 volume, set `java.io.tmpdir`.
 

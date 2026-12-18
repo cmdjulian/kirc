@@ -5,3 +5,6 @@
 build
 /.idea/
 /.kotlin/
+
+# Zensical build cache (the site itself is built into build/)
+/.cache/

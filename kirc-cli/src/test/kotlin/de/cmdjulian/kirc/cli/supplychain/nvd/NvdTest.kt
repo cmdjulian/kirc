@@ -189,7 +189,7 @@ class NvdTest {
                 fake.failures += listOf(429, 429, 429)
                 val e = shouldThrow<NvdRateLimitedException> { client.cvesFor("cpe:2.3:a:oracle:jdk") }
                 e.message!! shouldContain "HTTP 429"
-                e.message!! shouldContain "NVD_API_KEY"
+                e.message!! shouldContain "kirc system config set scan.nvdApiKey <KEY>"
 
                 fake.failures += 400
                 shouldThrow<NvdException> { client.cve("CVE-2025-21502") }.message!! shouldContain "HTTP 400"
