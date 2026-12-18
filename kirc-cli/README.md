@@ -47,12 +47,13 @@ gh attestation verify kirc-linux-amd64 --repo cmdjulian/kirc
 
 Every asset also carries a keyless [cosign](https://github.com/sigstore/cosign) signature bundle
 (`<asset>.sigstore.json`): a Sigstore Fulcio certificate and Rekor transparency log entry, issued for this
-repository's release workflow. Verify one with:
+repository's release workflow (`release.yml`, run from a release tag or, for the monthly release, from `main`).
+Verify one with:
 
 ```shell
 cosign verify-blob kirc-linux-amd64 \
   --bundle kirc-linux-amd64.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/cmdjulian/kirc/' \
+  --certificate-identity-regexp '^https://github\.com/cmdjulian/kirc/\.github/workflows/release\.yml@refs/(tags/v.+|heads/main)$' \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
 ```
 

@@ -255,9 +255,10 @@ jobs:
           JRELEASER_GPG_PASSPHRASE: ${{ secrets.JRELEASER_GPG_PASSPHRASE }}
 
   sign:
-    # keyless cosign signatures for every CLI asset on the GitHub Release (Fulcio certificate, Rekor transparency
-    # log entry), tied to this repository's release workflow; verified again after upload so what CI checks is
-    # exactly what users download. Runs after jreleaser: the assets must be attached to the release first
+    # keyless cosign signatures for every CLI asset (Fulcio certificate, Rekor transparency log entry), tied to this
+    # repository's release workflow. The bytes the build jobs produced (and attested) are signed, not the release's
+    # copies; verifying the release's assets against the published bundles then also proves they are those bytes.
+    # Runs after jreleaser, so the release is already public for a few minutes before its bundles are attached
     name: Sign & verify release assets (cosign)
     needs: [jreleaser]
     if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
@@ -265,49 +266,51 @@ jobs:
     permissions:
       contents: write # upload the .sigstore.json bundles to the release
       id-token: write # keyless signing: OIDC token for the Fulcio certificate and Rekor entry
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
+      ASSETS: kirc-linux-amd64 kirc-linux-arm64 kirc-darwin-arm64 kirc-windows-amd64.exe kirc.jar kirc-jvm
+      # the certificate names the called workflow at the ref it ran from: the tag for a release published by hand,
+      # main for the monthly release (workflow_call from monthly-release.yml). Keep in sync with kirc-cli/README.md
+      CERT_IDENTITY: '^https://github\.com/cmdjulian/kirc/\.github/workflows/release\.yml@refs/(tags/v.+|heads/main)$'
+      CERT_ISSUER: https://token.actions.githubusercontent.com
     steps:
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v3.1.7'
-      - name: Download release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
-        run: |
-          mkdir -p assets bundles
-          cd assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
-            --pattern 'kirc-linux-amd64' --pattern 'kirc-linux-arm64' \
-            --pattern 'kirc-darwin-arm64' --pattern 'kirc-windows-amd64.exe' \
-            --pattern 'kirc.jar' --pattern 'kirc-jvm'
-      - name: Sign assets (keyless)
-        working-directory: assets
+      - name: Download the built CLI artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          # only the CLI's: the container job's build record (*.dockerbuild) would fail the download
+          pattern: kirc-*
+          path: built
+          merge-multiple: true
+      - name: Sign the built assets (keyless)
+        working-directory: built
         env:
           COSIGN_YES: "true"
         run: |
-          for asset in kirc-linux-amd64 kirc-linux-arm64 kirc-darwin-arm64 kirc-windows-amd64.exe kirc.jar kirc-jvm; do
+          mkdir -p ../bundles
+          for asset in $ASSETS; do
             cosign sign-blob --bundle "../bundles/$asset.sigstore.json" "$asset"
           done
-      # --clobber keeps a re-run of this job (workflow_dispatch on the same tag) idempotent
+      # --clobber: a re-run of this job ("Re-run jobs" on the release run) replaces the bundles of the previous attempt
       - name: Upload signature bundles to the release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
         run: gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber bundles/*.sigstore.json
-      - name: Verify the published signatures
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag_name || github.event.release.tag_name }}
-        working-directory: assets
+      - name: Verify the release's assets against the published signatures
         run: |
-          # download the bundles fresh from the release and verify each asset against them
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.sigstore.json' --dir ../bundles-published
-          for asset in kirc-linux-amd64 kirc-linux-arm64 kirc-darwin-arm64 kirc-windows-amd64.exe kirc.jar kirc-jvm; do
+          # assets and bundles fresh from the release: what CI checks is exactly what users download
+          mkdir -p published
+          cd published
+          patterns=()
+          for asset in $ASSETS; do patterns+=(--pattern "$asset" --pattern "$asset.sigstore.json"); done
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" "${patterns[@]}"
+          for asset in $ASSETS; do
             cosign verify-blob "$asset" \
-              --bundle "../bundles-published/$asset.sigstore.json" \
-              --certificate-identity-regexp '^https://github\.com/cmdjulian/kirc/' \
-              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com'
+              --bundle "$asset.sigstore.json" \
+              --certificate-identity-regexp "$CERT_IDENTITY" \
+              --certificate-oidc-issuer "$CERT_ISSUER"
           done
 
   container:
