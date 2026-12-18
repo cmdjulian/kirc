@@ -2,7 +2,7 @@
 kotlin = "2.5.0"
 kotlinx-serialization = "1.13.0"
 kotlinx-coroutines = "1.11.0"
-reactor = "3.9.0"
+reactor = "3.9.1"
 aircompressor = "3.17"
 commons-compress = "1.28.0"
 ayza = "10.1.2"
