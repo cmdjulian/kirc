@@ -230,6 +230,18 @@ object ImageBuilder {
         return index(entries, docker = docker)
     }
 
+    /**
+     * [multiPlatform] that also has the platform of the host the tests run on, so the operations that default to it
+     * (`pull`, `export`, ...) find an image on a macOS or Windows host too (`darwin/arm64` is not one of the Linux ones).
+     */
+    fun multiPlatformWithHost(docker: Boolean = false, attestations: Boolean = true): TestImage {
+        val linux = listOf(Platform("linux", "amd64"), Platform("linux", "arm64"), Platform("linux", "arm", "v7"))
+        val platforms = (linux + Platform.current()).distinct()
+        val images = platforms.map { image(it, layers = listOf(layer("base"), layer(it.format())), docker = docker) }
+        val entries = if (attestations) images + images.map { attestation(it) } else images
+        return index(entries, docker = docker)
+    }
+
     /** An OCI artifact (e.g. a signature) of [artifactType] referring to [subject]. */
     fun artifact(subject: Descriptor, artifactType: String, content: String = "signature of ${subject.digest}"): TestImage {
         val payload = content.encodeToByteArray()

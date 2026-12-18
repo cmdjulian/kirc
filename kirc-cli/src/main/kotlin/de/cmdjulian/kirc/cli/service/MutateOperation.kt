@@ -112,7 +112,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         progress: OperationProgress,
     ): MutateResult {
         progress.step("Resolving $src")
-        val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolve(src)
+        val resolved = if (selected != null) client.images().resolve(src, selected) else client.images().resolveDefault(src)
         val output = MutateOutput(
             source = src.toString(),
             destination = dest.toString(),
@@ -136,7 +136,7 @@ internal class MutateOperation(private val layerPreparer: (Path) -> AppendedLaye
         suspend fun run(selected: Platform?, parsedLabels: Map<String, String>, parsedAnnotations: Map<String, String>): MutateResult {
             if (request.changesIndexOnly()) return runOnIndex()
             progress.step("Resolving $src")
-            val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolve(src)
+            val resolved = if (selected != null) srcClient.images().resolve(src, selected) else srcClient.images().resolveDefault(src)
             if (resolved.index == null && request.changesIndex()) throw indexRequired()
             copyToDestination(resolved.digest)
 

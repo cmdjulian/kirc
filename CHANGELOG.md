@@ -28,11 +28,15 @@ minor release. Every breaking change, in the library or the CLI, is marked **Bre
   this repository's release workflow.
   - The release workflow verifies every asset against its bundle again after upload.
   - The CLI README shows the `cosign verify-blob` command.
+- `PlatformFilter.host(platform)` selects the image for a machine running `platform` the way `current()` does for this
+  machine, e.g. Linux images on a Mac. Unlike `single`, it accepts a single-platform image whatever its platform.
 
 ### Fixed
 
 - The `kirc scan` note about NVD's rate limit no longer names the removed `NVD_API_KEY` variable; it points to
   `kirc system config set scan.nvdApiKey <KEY>`.
+- On macOS and Windows, the CLI without `--platform` (and without a configured `platform`) selects Linux images for
+  the machine's architecture, like Docker Desktop, instead of failing with `no manifest for platform darwin/arm64`.
 
 ## [2.3.0] - 2026-12-17
 

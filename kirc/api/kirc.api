@@ -700,6 +700,7 @@ public final class de/cmdjulian/kirc/image/PlatformFilter : de/cmdjulian/kirc/im
 	public static final field Companion Lde/cmdjulian/kirc/image/PlatformFilter$Companion;
 	public static final fun all ()Lde/cmdjulian/kirc/image/PlatformFilter;
 	public static final fun current ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public static final fun host (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public static final fun matching (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public static final fun matching (Ljava/util/List;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public static final fun matching ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
@@ -711,6 +712,7 @@ public final class de/cmdjulian/kirc/image/PlatformFilter : de/cmdjulian/kirc/im
 public final class de/cmdjulian/kirc/image/PlatformFilter$Companion {
 	public final fun all ()Lde/cmdjulian/kirc/image/PlatformFilter;
 	public final fun current ()Lde/cmdjulian/kirc/image/PlatformFilter;
+	public final fun host (Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public final fun matching (Lde/cmdjulian/kirc/model/PlatformMatcher;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public final fun matching (Ljava/util/List;)Lde/cmdjulian/kirc/image/PlatformFilter;
 	public final fun matching ([Lde/cmdjulian/kirc/model/Platform;)Lde/cmdjulian/kirc/image/PlatformFilter;

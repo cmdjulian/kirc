@@ -57,13 +57,14 @@ class ImageOperationsExtensionsTest {
 
     @Test
     fun `pull - no options, named options, trailing lambda`(@TempDir dir: Path) {
-        val image = ImageBuilder.multiPlatform(attestations = false)
+        // with this machine's platform, which the pulls without platforms select (darwin/arm64 on a Mac)
+        val image = ImageBuilder.multiPlatformWithHost(attestations = false)
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
 
         // the member: the image for this machine
         images.pull(reference, dir.resolve("member")).manifests shouldHaveSize 1
-        images.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all()).manifests shouldHaveSize 4
+        images.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all()).manifests shouldHaveSize image.manifests.size
         images.pull(
             registry.reference("app:v1"),
             dir.resolve("amd64"),
@@ -79,7 +80,7 @@ class ImageOperationsExtensionsTest {
         images.pull(reference, ImageSink.ociLayout(dir.resolve("sink2")), platforms = PlatformFilter.all()) {
             events += it
         }.manifests shouldHaveSize
-            4
+            image.manifests.size
         events.shouldNotBeEmpty()
     }
 

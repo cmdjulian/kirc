@@ -51,7 +51,7 @@ internal enum class InspectMode {
 
 /**
  * Inspects [image] (a registry reference or an image archive) in [mode]. [platform] selects one platform of a
- * multi-platform image (default: the current platform); [noTags] skips listing the repository's tags.
+ * multi-platform image (default: [defaultPlatform]); [noTags] skips listing the repository's tags.
  */
 internal data class InspectRequest(
     val image: String,
@@ -123,7 +123,7 @@ private class RegistryInspection(
             // the manifest the reference points to, like skopeo: the index of a multi-platform image
             return InspectResult.RawManifest((directManifest ?: client.manifest(reference)).text())
         }
-        val resolved = if (selected != null) client.images().resolve(reference, selected) else client.images().resolve(reference)
+        val resolved = if (selected != null) client.images().resolve(reference, selected) else client.images().resolveDefault(reference)
         special(reference, resolved)?.let { return it }
 
         val tags = if (request.noTags) {
@@ -250,7 +250,7 @@ private suspend fun inspectArchive(target: ImageLocation.Archive, request: Inspe
     val archive = openArchive(path, { SuspendingImageArchive.open(it) }, { SuspendingImageArchive.open(it) })
     return archive.use { opened ->
         val image = if (target.tag != null) opened.image(target.tag) else opened.image()
-        val meta = if (selected != null) opened.metadata(image, selected) else opened.metadata(image)
+        val meta = if (selected != null) opened.metadata(image, selected) else opened.metadataDefault(image)
         // like the registry view: the digest is the index's, the manifest tree lists its entries
         val topLevel = meta.index ?: meta.manifest
         val index = meta.index?.parsed as? ImageIndex

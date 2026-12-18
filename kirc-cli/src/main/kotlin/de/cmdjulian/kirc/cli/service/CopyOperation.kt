@@ -362,7 +362,7 @@ internal class CopyOperation(
                     image.repoTags.all { ImageReference.parseOrNull(it) == dest.reference }
                 if (!named) return@withArchive null
                 try {
-                    val meta = archive.metadata(image)
+                    val meta = archive.metadataDefault(image)
                     UnchangedLoad(manifests = 1, blobs = 1 + meta.imageManifest.layers.size)
                 } catch (_: KircException) {
                     // no image for this machine, or metadata the daemon may still accept: the load goes ahead uncounted

@@ -642,7 +642,9 @@ Explicit credential flags are sent only to the registry they are meant for:
 
 ### Platform, parallelism & memory
 
-- **Platform**: commands default to `platform` in `kirc system config`, else the current machine's platform.
+- **Platform**: commands default to `platform` in `kirc system config`, else the current machine's platform: on
+  macOS and Windows, Linux on the machine's architecture (e.g. `linux/arm64` on Apple Silicon), like Docker Desktop.
+  Without `--platform`, an image that is not multi-platform is taken whatever its platform.
   `--platform` picks others (comma separated where several make sense).
 - **Parallelism**: `parallelism` in `kirc system config` defaults to the number of CPUs, at least 2 and at most 8.
   On an 8 × 16 MiB image against local registries: 0.62 s at `1`, 0.32 s at `8`, flat beyond `12`.
