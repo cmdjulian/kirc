@@ -151,7 +151,7 @@ curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install
 kirc update                                                                             # self-update from GitHub Releases (sudo if installed system-wide)
 ```
 
-Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the single-file JVM executable (`kirc-jvm`), and the fat JAR (`kirc.jar`, Java 25+) are on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**. To build from source: `./gradlew :kirc-cli:nativeCompile` (GraalVM 25) or `./gradlew :kirc-cli:fatJar`.
+Prebuilt native binaries (`kirc-linux-amd64`, `kirc-linux-arm64`, `kirc-darwin-arm64`, `kirc-windows-amd64.exe`), the single-file JVM executable (`kirc-jvm`), and the fat JAR (`kirc.jar`, Java 25+) are on the **[GitHub Releases page](https://github.com/cmdjulian/kirc/releases)**. Every asset carries a `.sha256` checksum, signed build provenance (`gh attestation verify`) and a keyless [cosign](https://github.com/sigstore/cosign) signature bundle — verification commands are in the [CLI README](kirc-cli/README.md). To build from source: `./gradlew :kirc-cli:nativeCompile` (GraalVM 25) or `./gradlew :kirc-cli:fatJar`.
 
 ---
 

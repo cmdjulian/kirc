@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- every CLI asset on a GitHub Release now carries a keyless cosign signature bundle (`<asset>.sigstore.json`):
+  the release workflow signs each asset with cosign (Sigstore Fulcio certificate, Rekor transparency log entry,
+  issued for this repository's release workflow), uploads the bundles next to the assets and verifies them again
+  after upload; see the CLI README for the `cosign verify-blob` command
 - `BlobCache`, an extension point of the core client for caching blob contents: `RegistryClient.Builder.blobCache`
   (and `blobCache = …` in the Kotlin DSL) sets one, and every blob the client reads goes through it: `blob`,
   `blobRange`, the configs read while resolving a platform, and the blobs of pulls, exports, copies (referrers
