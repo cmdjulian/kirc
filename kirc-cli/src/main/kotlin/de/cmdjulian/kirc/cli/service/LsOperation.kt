@@ -197,7 +197,7 @@ private class Lister(
         val ref = repo.withTag(Tag(tagName))
         val topLevel = client.manifest(ref)
         val index = topLevel.parsed as? ImageIndex
-        val resolved = client.images().resolve(ref)
+        val resolved = client.images().resolveDefault(ref)
         val manifest = resolved.manifest.parsed as ImageManifest
         val config = resolved.config.parsed
         // a Helm chart, an SBOM, ...: no platform, its kind instead of an empty "/"

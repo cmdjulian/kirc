@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.core.parse
 import com.github.ajalt.clikt.parameters.groups.provideDelegate
 import de.cmdjulian.kirc.cli.service.InvalidRequestException
 import de.cmdjulian.kirc.cli.service.OperationFailedException
+import de.cmdjulian.kirc.cli.service.defaultPlatform
 import de.cmdjulian.kirc.image.PlatformFilter
 import de.cmdjulian.kirc.model.Descriptor
 import de.cmdjulian.kirc.model.Digest
@@ -600,7 +601,8 @@ class CliTest {
         }
 
         val defaultCmd = Cmd().apply { parse(emptyList()) }
-        defaultCmd.platform.toFilter().toString() shouldBe PlatformFilter.current().toString()
+        // this machine's platform on Linux, else Linux on its architecture
+        defaultCmd.platform.toFilter().toString() shouldBe PlatformFilter.host(defaultPlatform()).toString()
         defaultCmd.platform.toFilter(all = true).toString() shouldBe PlatformFilter.all().toString()
 
         val singleCmd = Cmd().apply { parse(listOf("--platform", "linux/arm64")) }

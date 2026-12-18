@@ -13,7 +13,7 @@ import de.cmdjulian.kirc.model.PlatformMatcher
  *   the index, a **new index** is built for it, which has another digest than the original one.
  *
  * For an image that is a single manifest, every filter transfers that manifest; [single] and [matching] check that
- * its config's platform matches, except [current] (the default of pulls), which accepts any platform like
+ * its config's platform matches, except [current] (the default of pulls) and [host], which accept any platform like
  * `docker pull` without `--platform` does.
  *
  * It is an option of [ImageOperations.pull], [ImageOperations.push], [ImageOperations.copy] and
@@ -45,10 +45,19 @@ public class PlatformFilter private constructor(
 
         /**
          * The image for the platform of this machine, chosen like `docker pull` does ([PlatformMatcher.current]). A
-         * single-manifest image is accepted whatever its platform.
+         * single-manifest image is accepted whatever its platform. Same as `host(Platform.current())`.
          */
         @JvmStatic
-        public fun current(): PlatformFilter = PlatformFilter(Mode.SINGLE, PlatformMatcher.current(), Platform.current(), false)
+        public fun current(): PlatformFilter = host(Platform.current())
+
+        /**
+         * The image for a machine of [platform], chosen like `docker pull` without `--platform` does on it
+         * ([PlatformMatcher.host]). Like [current], and unlike [single], a single-manifest image is accepted whatever
+         * its platform. E.g. `host(Platform("linux", Platform.current().architecture))` on a Mac, whose containers run
+         * in a Linux VM.
+         */
+        @JvmStatic
+        public fun host(platform: Platform): PlatformFilter = PlatformFilter(Mode.SINGLE, PlatformMatcher.host(platform), platform, false)
 
         /**
          * The image that suits [platform] best ([PlatformMatcher.only]), like `docker pull --platform`.

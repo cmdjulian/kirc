@@ -202,7 +202,8 @@ class KircJavaApiTest {
                 RegistryClient client = RegistryClient.builder()
                         .registryHosts(RegistryHosts.builder().endpoint(registry.getRegistry(), registry.getServer().getBase()).build())
                         .build()) {
-            TestImage image = ImageBuilder.INSTANCE.multiPlatform(false, true);
+            // with the host's platform: the calls without a PlatformFilter use it
+            TestImage image = ImageBuilder.INSTANCE.multiPlatformWithHost(false, true);
             registry.put("app", image, "v1");
             ImageOperations images = client.images();
             ImageReference reference = registry.reference("app:v1");

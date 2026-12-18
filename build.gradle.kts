@@ -382,12 +382,16 @@ tasks.register("buildChecksTest") {
 
 /**
  * The temporary directory (`java.io.tmpdir`) of the test task [task] of this project: `kirc-test-<checkout>/<project>/<task>`
- * in the system's one, so no other test JVM (another task, another build or checkout) shares it. Not in the build
- * directory: the tests create Unix domain sockets in JUnit temp directories, whose paths may not exceed ~100 bytes.
+ * in a short system one, so no other test JVM (another task, another build or checkout) shares it. Not in the build
+ * directory: the tests create Unix domain sockets in JUnit temp directories, whose paths may not exceed 104 bytes on
+ * macOS (108 on Linux). macOS' own `java.io.tmpdir` (`/var/folders/xx/<32 characters>/T`) is already ~50 bytes long,
+ * so there `/tmp` is used when it exists.
  */
 fun Project.testTmpDir(task: String): File {
     val checkout = Integer.toHexString(rootDir.absolutePath.hashCode())
-    return File(System.getProperty("java.io.tmpdir"), "kirc-test-$checkout/$name/$task")
+    val shortTmp = File("/tmp").takeIf { it.isDirectory && it.canWrite() }
+    val base = shortTmp ?: File(System.getProperty("java.io.tmpdir"))
+    return File(base, "kirc-test-$checkout/$name/$task")
 }
 
 /**

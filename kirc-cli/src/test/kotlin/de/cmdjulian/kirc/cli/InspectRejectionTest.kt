@@ -68,7 +68,10 @@ class InspectRejectionTest {
             ).encode()
             registry.putManifest(REPO, MediaTypes.OCI_INDEX, index, "v1")
 
-            val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "${registry.authority}/$REPO:v1")) }
+            // the index has amd64 only: selected explicitly, so it does not depend on the architecture of this machine
+            val rich = captureStdout {
+                InspectCommand().parse(listOf("--insecure", "--platform", "linux/amd64", "${registry.authority}/$REPO:v1"))
+            }
             rich shouldContain "attestation → linux/amd64  [sbom] [provenance]"
             rich shouldContain attestation.toString().removePrefix("sha256:").take(12)
         }

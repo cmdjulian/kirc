@@ -272,6 +272,30 @@ class TransferTest {
     }
 
     @Test
+    fun `host picks the platform of that machine from an index and accepts a single manifest of any platform`(@TempDir dir: Path) {
+        val armHost = PlatformFilter.host(arm64)
+        armHost.toString() shouldBe "PlatformFilter(single linux/arm64)"
+        val index = ImageBuilder.multiPlatform(attestations = false)
+        registry.put("multi", index, "v1")
+        val picked = images.pull(registry.reference("multi:v1"), dir.resolve("multi"), armHost)
+        picked.manifests shouldHaveSize 1
+        picked.digest shouldBe images.resolve(registry.reference("multi:v1"), arm64).manifestDigest
+
+        // like current(), unlike single(): a single-manifest image is taken whatever its platform
+        val amd64Only = ImageBuilder.image(amd64)
+        registry.put("amd64-only", amd64Only, "v1")
+        images.pull(registry.reference("amd64-only:v1"), dir.resolve("lenient"), armHost).digest shouldBe amd64Only.digest
+        shouldThrow<PlatformNotFoundException> {
+            images.pull(registry.reference("amd64-only:v1"), dir.resolve("strict"), PlatformFilter.single(arm64))
+        }
+
+        // no image for that machine in an index is an error naming it
+        shouldThrow<PlatformNotFoundException> {
+            images.pull(registry.reference("multi:v1"), dir.resolve("s390x"), PlatformFilter.host(Platform("linux", "s390x")))
+        }.message shouldContain "linux/s390x"
+    }
+
+    @Test
     fun `a corrupt blob fails the pull and leaves nothing behind`(@TempDir dir: Path) {
         val image = ImageBuilder.image(amd64, layers = listOf(ImageBuilder.layer("a")))
         registry.put("app", image)

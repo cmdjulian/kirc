@@ -183,8 +183,8 @@ volume, set `java.io.tmpdir`.
   short form (`alpine:latest`).
 - **Platforms** are open strings with containerd's normalization and matching (`aarch64` = `arm64`, `arm64` matches
   `arm64/v8`, `arm` defaults to `v7`, …), not enums. `Platform.current()` is the platform of the JVM like containerd
-  sees it: `darwin/arm64` on a Mac, so pass `Platform("linux", Platform.current().architecture)` where Linux images
-  are wanted on a Mac. Resolution follows nested indexes, skips attestation manifests and falls back to the
+  sees it: `darwin/arm64` on a Mac, so pass `PlatformFilter.host(Platform("linux", Platform.current().architecture))`
+  where Linux images are wanted on a Mac. Resolution follows nested indexes, skips attestation manifests and falls back to the
   config's platform; a single-manifest image is accepted whatever its platform unless a platform is requested.
 - **Push of `docker save` archives** compresses uncompressed `layer.tar` files with gzip on the fly (like `docker
   push`) instead of pushing them uncompressed, so digests now match `docker push`. A `Compression.NONE` push option
