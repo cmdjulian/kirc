@@ -1,8 +1,14 @@
-# Phase 0 transport benchmark
+# Transport benchmark (v2 design)
 
-Checks whether the agreed v2 design (blocking core on the JDK `HttpClient` running on virtual threads, coroutine facade
-`withContext(virtualThreadDispatcher) { runInterruptible { blocking } }`) keeps up with a coroutine-native Ktor CIO client.
-See the Phase 0 row in [`docs/v2-plan.md`](../docs/v2-plan.md). Not published, not part of the library.
+> **Design record:** this benchmark was run while designing kirc 2 to choose between the JDK `HttpClient` on virtual
+> threads and Ktor CIO. It is kept as the record of that decision; the result is summarised in
+> [Outcome in kirc 2](#outcome-in-kirc-2).
+
+It checks whether the v2 design (a blocking core on the JDK `HttpClient` running on virtual threads, and a coroutine
+facade `withContext(virtualThreadDispatcher) { runInterruptible { blocking } }`) keeps up with a coroutine-native Ktor
+CIO client. See the Phase 0 row in [`docs/v2-plan.md`](../docs/v2-plan.md).
+
+The benchmark module is not published as a library and is not part of kirc.
 
 ## Variants
 
@@ -13,13 +19,19 @@ See the Phase 0 row in [`docs/v2-plan.md`](../docs/v2-plan.md). Not published, n
 | C | `KtorTransport` | Ktor CIO, `bodyAsChannel()` for pull, `OutgoingContent.WriteChannelContent` for push, 8 `async` on `Dispatchers.Default` |
 | D | `JdkTransport(clients = 8)` | A, but with one `HttpClient` per layer (extra variant, see results) |
 
-Pull = `GET /v2/<repo>/blobs/<digest>` for all layers in parallel. Push = `POST` upload + one streamed `PATCH` with
-known length + `PUT ?digest=`, all layers in parallel, a new repository per iteration. The application-side copy loops
-use 64 KiB buffers; the transports' internal chunking is left at each library's defaults (the JDK client reads and
-writes in its own ~16 KiB chunks, `jdk.httpclient.bufsize`). Every variant hashes with SHA-256 while streaming, checks
-the digest and discards the bytes. Layer data is deterministic
-pseudo-random data (`SplittableRandom`, seed 42 + layer index), made on the fly one 64 KiB block at a time, so nothing is
-held in memory and nothing is written to disk.
+What each operation does:
+
+- **Pull:** `GET /v2/<repo>/blobs/<digest>` for all layers in parallel.
+- **Push:** `POST` upload + one streamed `PATCH` with known length + `PUT ?digest=`, all layers in parallel, a new
+  repository per iteration.
+
+How the data flows:
+
+- The application-side copy loops use 64 KiB buffers. The transports' internal chunking is left at each library's
+  defaults (the JDK client reads and writes in its own ~16 KiB chunks, `jdk.httpclient.bufsize`).
+- Every variant hashes with SHA-256 while streaming, checks the digest and discards the bytes.
+- Layer data is deterministic pseudo-random data (`SplittableRandom`, seed 42 + layer index), made on the fly one
+  64 KiB block at a time, so nothing is held in memory and nothing is written to disk.
 
 ## Running
 
@@ -35,14 +47,20 @@ Settings (`key=value`): `layers`, `layerMiB`, `seed`, `warmups`, `iterations`, `
 1.5, see below), `childCpus=4-15` (run the child JVMs under `taskset -c`) and `registryCpus=0-3` (`docker
 --cpuset-cpus` for the registry).
 
-The orchestrator needs Docker on Linux. It starts `registry:2` with its storage in tmpfs, so disk speed does not
-matter, and turns off the registry's access log. The registry is reached on its bridge network IP, not on a published
-port, so no userland `docker-proxy` copies the traffic. It pushes the test image `bench/image:latest`, then
-starts one fresh JVM (`-Xmx256m`) for each operation, variant and round. The variant order rotates every round. Before each child JVM
-it waits (up to a minute) until the idle machine uses at most `maxIdleBusyCores` cores, measured from `/proc/stat` over
-two seconds, and prints a warning if it never gets there. The container is removed at the end, also on failure.
+The orchestrator needs Docker on Linux.
+
+- It starts `registry:2` with its storage in tmpfs, so disk speed does not matter, and turns off the registry's access
+  log.
+- The registry is reached on its bridge network IP, not on a published port, so no userland `docker-proxy` copies the
+  traffic.
+- It pushes the test image `bench/image:latest`, then starts one fresh JVM (`-Xmx256m`) for each operation, variant
+  and round. The variant order rotates every round.
+- Before each child JVM it waits (up to a minute) until the idle machine uses at most `maxIdleBusyCores` cores,
+  measured from `/proc/stat` over two seconds, and prints a warning if it never gets there.
+- The container is removed at the end, also on failure.
 
 Measured per iteration in the child JVM:
+
 - wall time, reported as MiB/s
 - process CPU time (`OperatingSystemMXBean.getProcessCpuTime`), reported per GiB
 - other busy cores: CPU time of the whole machine (`/proc/stat`) minus this JVM, divided by wall time. This is mostly
@@ -112,11 +130,14 @@ pressure (no `OutOfMemoryError`; numbers are less stable than the table above):
   (3.0-3.15 vs 4.6 s). Push is bounded by the registry: it keeps about 9 other cores busy (hashing and storing),
   so it does not separate the clients by throughput.
 - **Pull:** Ktor CIO is faster. A single JDK `HttpClient` (A) reaches about 1.1 GiB/s; Ktor reaches about 1.7 GiB/s.
-  The JDK limit is structural: each `HttpClient` does all HTTP/1.1 socket reads on **one `SelectorManager` platform
-  thread**, and `top -H` shows that thread at 100 % during a pull. A's lower CPU per GiB is a side effect of that cap
-  (fewer, larger wakeups at lower throughput), not a more efficient stack. With the cap removed (D, one client per
-  layer), the JDK reaches about 1.65 GiB/s at 5.45 CPU s per GiB, while Ktor does 1.74 GiB/s at 5.11. So on pull Ktor
-  matches or beats the JDK client on both throughput and CPU, and the JDK client allocates about 14x more.
+  - The JDK limit is structural: each `HttpClient` does all HTTP/1.1 socket reads on **one `SelectorManager` platform
+    thread**, and `top -H` shows that thread at 100 % during a pull.
+  - A's lower CPU per GiB is a side effect of that cap (fewer, larger wakeups at lower throughput), not a more
+    efficient stack.
+  - With the cap removed (D, one client per layer), the JDK reaches about 1.65 GiB/s at 5.45 CPU s per GiB, while Ktor
+    does 1.74 GiB/s at 5.11.
+  - So on pull Ktor matches or beats the JDK client on both throughput and CPU, and the JDK client allocates about 14x
+    more.
 - **Heap:** the peak heap (sum of pool peaks) is about 90 MiB for every variant under `-Xmx256m`; that is G1 young-gen
   sizing, not buffering. The old gen peak, which is where retained data would show up, stays at about 5.5 MiB for every
   JDK variant and 20-45 MiB for Ktor, independent of the 1.5 GiB transferred. Under `-Xmx64m` every variant still
@@ -127,18 +148,25 @@ pressure (no `OutOfMemoryError`; numbers are less stable than the table above):
 - **Platform threads:** constant and independent of the layer count: A 23, B 32, D 30, C 46-52. No thread per transfer
   in any variant.
 
-Verdict: keep the design. Ktor CIO is the faster and, at equal throughput, no less CPU-efficient pull client, and the
-JDK client allocates far more. But a single JDK `HttpClient` still does about 1.1 GiB/s (about 9 Gbit/s) per client on
-pull and about 1 GiB/s on push, far above typical registry links, with bounded heap and no thread per transfer. Push is
-on par with Ktor at lower CPU. The JDK client's zero dependencies and native-image friendliness outweigh the pull gap.
-If very high per-client pull throughput ever matters, `JdkHttpTransport` can spread parallel blob transfers over a
-small pool of `HttpClient`s (variant D) without changing the design.
+**Verdict: keep the design.**
+
+- Against it: Ktor CIO is the faster and, at equal throughput, no less CPU-efficient pull client, and the JDK client
+  allocates far more.
+- For it: a single JDK `HttpClient` still does about 1.1 GiB/s (about 9 Gbit/s) per client on pull and about 1 GiB/s
+  on push, far above typical registry links, with bounded heap and no thread per transfer.
+- Push is on par with Ktor at lower CPU.
+- The JDK client's zero dependencies and native-image friendliness outweigh the pull gap.
+- If very high per-client pull throughput ever matters, `JdkHttpTransport` can spread parallel blob transfers over a
+  small pool of `HttpClient`s (variant D) without changing the design.
 
 ## Outcome in kirc 2
 
 The pool was adopted (decision in [`docs/v2-plan.md`](../docs/v2-plan.md)): kirc's `JdkHttpTransport` spreads
-exchanges over a small pool of `HttpClient`s, giving each new exchange the least busy client. Clients are created on
-demand up to `JdkHttpTransport.Builder.clients(n)` (default `min(8, available processors)`), so sequential use needs a
-single client and selector thread, while parallel blob transfers (3 down / 5 up by default) get their own clients like
-variant D. The variants above are the phase-0 prototypes in this module (`JdkTransport`, `KtorTransport`), not kirc's
-transport; the benchmark is kept as the record of that decision and still builds with the library (`./gradlew build`).
+exchanges over a small pool of `HttpClient`s, giving each new exchange the least busy client.
+
+- Clients are created on demand up to `JdkHttpTransport.Builder.clients(n)` (default `min(8, available processors)`).
+- Sequential use therefore needs a single client and selector thread, while parallel blob transfers (3 down / 5 up by
+  default) get their own clients like variant D.
+
+The variants above are the phase-0 prototypes in this module (`JdkTransport`, `KtorTransport`), not kirc's transport.
+The benchmark is kept as the record of that decision and still builds with the library (`./gradlew build`).

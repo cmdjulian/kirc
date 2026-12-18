@@ -401,3 +401,16 @@ jobs:
           subject-name: index.docker.io/cmdjulian/kirc
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+
+  docs:
+    name: Publish documentation site (GitHub Pages)
+    # after the release is out, so the site never describes a version users cannot download yet
+    needs: [jreleaser]
+    if: ${{ github.event_name == 'release' || inputs.tag_name != '' }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: ${{ inputs.tag_name || github.ref_name }}

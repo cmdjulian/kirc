@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 
-/** `kirc cache ls` and `kirc cache prune`, and the layer-reading commands filling the cache. */
+/** `kirc system cache ls` and `kirc system cache prune`, and the layer-reading commands filling the cache. */
 @Timeout(120)
 class CacheCommandTest {
     @TempDir

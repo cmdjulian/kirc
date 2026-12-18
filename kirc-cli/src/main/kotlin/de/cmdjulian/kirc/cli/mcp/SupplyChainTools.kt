@@ -71,8 +71,8 @@ private const val LAYER_DESCRIPTION = "Read one layer only: N counts from 1 (the
 /**
  * The tools that interpret an image's content: its layers (`analyze_packages`, `analyze_files`, `analyze_file`), attached SBOM (`artifact_sbom`), known
  * vulnerabilities (`scan`), build provenance (`artifact_provenance`) and signatures (`verify`). All read-only. [osvUrl] gives the
- * OSV API to scan with (`KIRC_OSV_URL`, default the public API), [nvdUrl] the NVD API (`KIRC_NVD_URL`), [nvdCacheDir] where
- * NVD answers are cached (the user cache directory); tests replace them. `NVD_API_KEY` raises NVD's rate limit.
+ * OSV API to scan with (`scan.osvUrl`, default the public API), [nvdUrl] the NVD API (`scan.nvdUrl`), [nvdCacheDir] where
+ * NVD answers are cached (`scan.nvdCacheDir`, default the user cache directory); tests replace them. `scan.nvdApiKey` raises NVD's rate limit.
  */
 internal class SupplyChainTools(
     private val osvUrl: () -> String? = { KircConfigStore.load().scan?.osvUrl },

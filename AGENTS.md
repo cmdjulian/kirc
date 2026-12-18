@@ -30,4 +30,20 @@
 - **Coverage**: Keep Sonar New Code coverage >= 80% by adding unit tests for new or modified code.
 - **CLI smoke tests**: Keep `kirc-cli/smoke-test.sh` covering all CLI commands and transports (including `docker-daemon` via `dind`).
 - **Binary / ABI compatibility (`2.x`)**: Published library modules (`kirc`, `kirc-kotlin`, `kirc-coroutines`, `kirc-reactor`, `kirc-testing`) are guarded by Kotlin's built-in `abiValidation` (`api/*.api`). Never remove, rename, or break public signatures without a major version bump; add binary-compatible overloads instead, keep internal helpers `internal`, and run `./gradlew checkKotlinAbi` (only run `./gradlew updateKotlinAbi` for intentional additive API changes).
+- **Changelog**: Every user-visible change (library API, CLI command/flag/output, behavior, distribution) gets an entry
+  in `CHANGELOG.md` under `## [Unreleased]`, in the right Keep a Changelog category (`Added`, `Changed`, `Deprecated`,
+  `Removed`, `Fixed`, `Security`), with breaking changes marked **Breaking**. Describe the outcome for the user in one
+  or two short lines (nested bullets for detail), not the implementation. If a later change in the same unreleased
+  cycle alters or reverts something, edit the existing entry instead of adding a new one, so the changelog shows only
+  what was released. On release, the `[Unreleased]` entries move under `## [x.y.z] - YYYY-MM-DD`, and a link
+  definition is added at the bottom of the file.
+- **Documentation**: Keep the docs in sync with the code in the same change. Update `README.md`, `kirc-cli/README.md`,
+  `docs/library/*.md`, `docs/migration-v1-to-v2.md` and `.agents/skills/kirc/SKILL.md` wherever a change affects what
+  they describe. The documentation site **[cmdjulian.github.io/kirc](https://cmdjulian.github.io/kirc/)** is built
+  from these files by `scripts/build-site.py` and Zensical (`zensical.toml`), and published by
+  `.github/workflows/docs.yml` on every release (it documents the latest release, not `main`; pull requests only build
+  it). Edit those sources, never `build/`. When you add or rename a `##` section of a README,
+  or add a `docs/library` page, update `scripts/build-site.py` and the `nav` in `zensical.toml`. Before committing,
+  check that the site still builds with `python3 scripts/build-site.py && zensical build --clean --strict` (Python 3.10+,
+  `pip install zensical==0.1.7`).
 - **JUnit `@Test` return type**: JUnit 6 silently skips `@Test` methods that return a non-`Unit` value. Never write `@Test fun foo() = runBlocking { ... }` without `: Unit`; always declare `: Unit = runBlocking { ... }` or use a block body `{ runBlocking { ... } }`. Enforced by Detekt (`kirc > TestFunctionReturnUnit`).

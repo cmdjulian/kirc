@@ -116,7 +116,7 @@ class InspectCommandTest {
 
             val plain = captureStdout { InspectCommand().parse(listOf("--plain", "--insecure", "--platform", "linux/arm64", image)) }
             plain shouldContain "Attestation[sbom]: ${Digest.of(SBOM)}"
-            // the kinds are listed, their content is what kirc sbom and kirc provenance read
+            // the kinds are listed, their content is what kirc artifact sbom and kirc artifact provenance read
             plain shouldNotContain "spdxVersion"
 
             val rich = captureStdout { InspectCommand().parse(listOf("--insecure", "--platform", "linux/arm64", image)) }
