@@ -488,7 +488,8 @@ class SuspendingRegistryClientTest {
 
     @Test
     suspend fun `the configuration DSL and the named options of every transfer`(@TempDir dir: Path) {
-        val image = ImageBuilder.multiPlatform(attestations = false)
+        // with this machine's platform, which the transfers without platforms select (darwin/arm64 on a Mac)
+        val image = ImageBuilder.multiPlatformWithHost(attestations = false)
         registry.put("app", image, "v1")
         val reference = registry.reference("app:v1")
         val dsl = SuspendingRegistryClient {
@@ -501,7 +502,8 @@ class SuspendingRegistryClientTest {
             own.maxParallelTransfers shouldBe 6
             val ops = own.images()
             val events = CopyOnWriteArrayList<ProgressEvent>()
-            ops.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all(), parallelism = 2).manifests shouldHaveSize 4
+            ops.pull(reference, dir.resolve("all"), platforms = PlatformFilter.all(), parallelism = 2).manifests shouldHaveSize
+                image.manifests.size
             ops.pull(reference, ImageSink.ociLayout(dir.resolve("sink"))) { events += it }
             ops.push(registry.reference("pushed:v1"), dir.resolve("all"), mountFrom = registry.repository("app")) { events += it }
             events.map { it.kind } shouldContainAll listOf(ProgressEvent.Kind.COMPLETED, ProgressEvent.Kind.MOUNTED)

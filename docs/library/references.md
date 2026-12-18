@@ -55,7 +55,8 @@ Platform types describe and select the OS/architecture of an image.
 
 | Factory | Behavior |
 |---|---|
-| `PlatformFilter.current()` | Selects the manifest matching the current machine's platform |
+| `PlatformFilter.current()` | Selects the manifest matching the current machine's platform; a single-manifest image is accepted whatever its platform |
+| `PlatformFilter.host(platform)` | Like `current()`, for a machine running `platform`, e.g. `Platform("linux", Platform.current().architecture)` on a Mac |
 | `PlatformFilter.all()` | Selects all platform manifests in a multi-platform index |
 | `PlatformFilter.single(platform)` | Selects a single exact/compatible platform |
 | `PlatformFilter.single(matcher)` | Selects the best single match according to `matcher` |

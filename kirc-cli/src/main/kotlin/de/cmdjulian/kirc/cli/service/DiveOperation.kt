@@ -104,9 +104,9 @@ private class DiveLoader(private val request: DiveRequest) {
                 val resolved = if (selected != null) {
                     client.images().resolve(target.reference, selected)
                 } else {
-                    // like the local paths (resolveImage): the host platform, else the first image of the index
+                    // like the local paths (resolveImage): the default platform, else the first image of the index
                     try {
-                        client.images().resolve(target.reference)
+                        client.images().resolveDefault(target.reference)
                     } catch (e: PlatformNotFoundException) {
                         val first = e.available.firstOrNull() ?: throw e
                         client.images().resolve(target.reference, first)

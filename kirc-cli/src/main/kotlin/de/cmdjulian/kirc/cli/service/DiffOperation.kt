@@ -804,11 +804,11 @@ private fun readRange(file: Path, offset: Long, length: Int): ByteArray = FileCh
     buffer.array().copyOf(buffer.position())
 }
 
-/** The platform [selected] of [reference] (none: the current one, else the first image of the index). */
+/** The platform [selected] of [reference] (none: the default one, else the first image of the index). */
 private suspend fun resolveRegistryImage(client: SuspendingRegistryClient, reference: ImageReference, selected: Platform?): ResolvedImage {
     if (selected != null) return client.images().resolve(reference, selected)
     return try {
-        client.images().resolve(reference)
+        client.images().resolveDefault(reference)
     } catch (e: PlatformNotFoundException) {
         val first = e.available.firstOrNull() ?: throw e
         client.images().resolve(reference, first)

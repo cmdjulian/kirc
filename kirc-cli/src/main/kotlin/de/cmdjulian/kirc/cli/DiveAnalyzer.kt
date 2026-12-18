@@ -4,6 +4,7 @@ import de.cmdjulian.kirc.CorruptArchiveException
 import de.cmdjulian.kirc.DigestMismatchException
 import de.cmdjulian.kirc.PlatformNotFoundException
 import de.cmdjulian.kirc.cli.service.OperationFailedException
+import de.cmdjulian.kirc.cli.service.defaultPlatformFilter
 import de.cmdjulian.kirc.cli.service.plural
 import de.cmdjulian.kirc.client.BlobSource
 import de.cmdjulian.kirc.coroutines.SuspendingImageOperations
@@ -693,7 +694,7 @@ private fun drainQuietly(input: InputStream) {
  * resolution (as `kirc pull` and `kirc cp` choose): index entries without platform get the platform of their config,
  * nested indexes are flattened, attestations and artifacts are skipped. With [selectedPlatform], the best match of
  * [PlatformMatcher.only] (a single image manifest must match it), failing with [PlatformNotFoundException]; without,
- * the best match of [PlatformMatcher.current], else the first image of the index.
+ * the best match of the CLI's [defaultPlatformFilter], else the first image of the index.
  *
  * A single image manifest whose root descriptor (its `index.json` or archive index entry) carries a platform matching
  * [selectedPlatform] is taken as it is, like a registry index entry: its config may name a less specific platform,
@@ -710,7 +711,8 @@ internal suspend fun resolveImage(source: ImageSource, selectedPlatform: Platfor
         return filter to resolveWith(source, filter)
     }
     return try {
-        PlatformFilter.current() to resolveWith(source, PlatformFilter.current())
+        val filter = defaultPlatformFilter()
+        filter to resolveWith(source, filter)
     } catch (e: PlatformNotFoundException) {
         val first = e.available.firstOrNull() ?: throw OperationFailedException("No image manifest found in image index")
         val filter = PlatformFilter.single(first)
