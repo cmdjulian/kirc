@@ -132,7 +132,7 @@ internal class NvdClient(
 
                 status == 403 || status == 429 -> throw NvdRateLimitedException(
                     "NVD refused ?$query (HTTP $status) $attempt times, its rate limit was hit" +
-                        if (hasApiKey) "" else "; an API key (NVD_API_KEY) raises it",
+                        if (hasApiKey) "" else "; an API key raises it (kirc system config set scan.nvdApiKey <KEY>)",
                 )
 
                 else -> {

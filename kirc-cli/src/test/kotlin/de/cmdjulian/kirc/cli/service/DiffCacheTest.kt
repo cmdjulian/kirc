@@ -59,7 +59,7 @@ class DiffCacheTest {
     }
 
     @Test
-    fun `a cache that keeps nothing (KIRC_CACHE_MAX=0) downloads each layer once`() {
+    fun `a cache that keeps nothing (cache max of 0) downloads each layer once`() {
         assertEachLayerDownloadedOnce(DiskBlobCache(dir.resolve("cache"), maxBytes = 0))
     }
 

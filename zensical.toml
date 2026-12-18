@@ -1,0 +1,106 @@
+# Zensical site, published to GitHub Pages on every release (the latest release, not main): https://cmdjulian.github.io/kirc/
+#
+# scripts/build-site.py stages the pages into build/zensical-src from two sources: the READMEs (README.md and
+# kirc-cli/README.md, split by section, plus CHANGELOG.md, docs/migration-v1-to-v2.md, integration/README.md and
+# benchmarks/README.md) and the hand-written library guide in docs/library/*.md. Edit those sources, never build/.
+#
+# Locally (Python 3.10+, `pip install zensical==0.1.7`):
+#   python3 scripts/build-site.py && zensical serve
+# `zensical serve` only sees the staged copies: re-run the script after editing a source, or keep
+# `python3 scripts/build-site.py --watch` running next to it.
+#
+# Every page below must be staged by the script and every staged page must be listed here; the script checks both.
+# Labels match each page's H1 (sentence case).
+
+[project]
+site_name = "kirc"
+site_description = "Fast, agent-ready container image CLI and OCI / Docker registry client for Kotlin & Java 25+"
+site_url = "https://cmdjulian.github.io/kirc/"
+repo_url = "https://github.com/cmdjulian/kirc"
+repo_name = "cmdjulian/kirc"
+edit_uri = ""
+copyright = "Copyright © 2023 Julian · MIT License"
+# broken links, anchors and unknown settings fail the build, locally and in CI
+strict = true
+
+docs_dir = "build/zensical-src"
+site_dir = "build/zensical-site"
+
+nav = [
+  { "Overview" = "index.md" },
+  { "CLI" = [
+    "cli/index.md",
+    { "Why kirc?" = "cli/why-kirc.md" },
+    { "Install" = "cli/install.md" },
+    { "Quick tour" = "cli/tour.md" },
+    { "Commands" = "cli/commands.md" },
+    { "Transports & piping" = "cli/transports.md" },
+    { "Configuration & behavior" = "cli/configuration.md" },
+    { "AI agents & MCP" = "cli/agents.md" },
+  ] },
+  { "Library" = [
+    { "Modules & dependencies" = "library/modules.md" },
+    { "Quick start" = "library/quick-start.md" },
+    { "Client & transport" = "library/client.md" },
+    { "Authentication & Docker config" = "library/authentication.md" },
+    { "References, platforms & digests" = "library/references.md" },
+    { "Image operations" = "library/image-operations.md" },
+    { "Low-level OCI registry API" = "library/registry-api.md" },
+    { "Progress & cancellation" = "library/progress.md" },
+    { "Blob cache" = "library/blob-cache.md" },
+    { "Image archives" = "library/archives.md" },
+    { "Kotlin DSL, coroutines & Reactor" = "library/facades.md" },
+    { "Testing (kirc-testing)" = "library/testing.md" },
+    { "GraalVM, resources & errors" = "library/runtime.md" },
+  ] },
+  { "Development" = [
+    { "Building from source" = "dev/building.md" },
+    { "Integration test registries" = "dev/integration.md" },
+    { "Transport benchmark (v2 design)" = "dev/benchmarks.md" },
+  ] },
+  { "Releases" = [
+    { "Migrating from kirc 1.x to 2.0" = "migration-v1-to-v2.md" },
+    { "Changelog" = "changelog.md" },
+  ] },
+]
+
+# No [project.markdown_extensions] table: defining one replaces Zensical's whole default set (admonition, attr_list,
+# md_in_html, pymdownx.details/superfences/tabbed/highlight, toc with permalinks, ...), which covers everything the
+# pages use.
+
+[project.theme]
+logo = "assets/logo.png"
+favicon = "assets/logo.png"
+icon.repo = "fontawesome/brands/github"
+features = [
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "search.share",
+  "search.suggest",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/brightness-7"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "indigo"
+toggle.icon = "material/brightness-4"
+toggle.name = "Switch to light mode"

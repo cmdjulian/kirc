@@ -25,7 +25,7 @@ internal data class GlobalCliConfig(
 
 internal fun CoreSuspendingCliktCommand.globalConfig(): GlobalCliConfig = currentContext.findObject<GlobalCliConfig>() ?: GlobalCliConfig()
 
-/** Loads the user's [KircConfig] from `--config-file`, `KIRC_CONFIG`, or the default path (never creating it). */
+/** Loads the user's [KircConfig] from `KIRC_CONFIG` or the default path (never creating it); tests pin a file with [GlobalCliConfig.configFile]. */
 internal fun CoreSuspendingCliktCommand.loadConfig(): KircConfig = usageErrors { KircConfigStore.load(globalConfig().configFile) }
 
 /**
