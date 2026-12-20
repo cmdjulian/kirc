@@ -16,7 +16,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 // Usage: jbang analyze.java [image] [file-path]
 void main(String[] args) throws Exception {
     var ref = ImageReference.parse(args.length > 0 ? args[0] : "alpine:3.21");
-    var target = (args.length > 1 ? args[1] : "etc/os-release").replaceFirst("^/", "");
+    var target = (args.length > 1 ? args[1] : "etc/alpine-release").replaceFirst("^/", "");
 
     try (var client = RegistryClient.builder().dockerCredentials().build()) {
         var layers = client.images().resolve(ref, Platform.LINUX_AMD64).getImageManifest().getLayers();
@@ -29,7 +29,11 @@ void main(String[] args) throws Exception {
                 TarArchiveEntry entry;
                 while ((entry = tar.getNextEntry()) != null) {
                     if (entry.getName().replaceFirst("^\\./", "").equals(target)) {
-                        IO.print(new String(tar.readAllBytes(), StandardCharsets.UTF_8));
+                        if (entry.isSymbolicLink()) {
+                            IO.println("/" + target + " -> " + entry.getLinkName());
+                        } else {
+                            IO.print(new String(tar.readAllBytes(), StandardCharsets.UTF_8));
+                        }
                         return;
                     }
                 }

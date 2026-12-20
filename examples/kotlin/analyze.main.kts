@@ -12,7 +12,7 @@ import java.util.zip.GZIPInputStream
 
 // Usage: kotlinr analyze.main.kts [image] [file-path]
 val ref = ImageReference.parse(args.getOrElse(0) { "alpine:3.21" })
-val target = args.getOrElse(1) { "etc/os-release" }.removePrefix("/")
+val target = args.getOrElse(1) { "etc/alpine-release" }.removePrefix("/")
 
 RegistryClient { credentials { dockerConfig() } }.use { client ->
     val layers = client.images().resolve(ref, Platform.LINUX_AMD64).imageManifest.layers
@@ -22,7 +22,10 @@ RegistryClient { credentials { dockerConfig() } }.use { client ->
             TarArchiveInputStream(stream).use { tar ->
                 generateSequence { tar.nextEntry }
                     .firstOrNull { it.name.removePrefix("./") == target }
-                    ?.let { tar.readBytes().decodeToString() }
+                    ?.let { entry ->
+                        if (entry.isSymbolicLink) "/$target -> ${entry.linkName}\n"
+                        else tar.readBytes().decodeToString()
+                    }
             }
         }
         if (text != null) return@use print(text)

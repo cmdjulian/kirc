@@ -1,5 +1,6 @@
 ///usr/bin/env jbang --quiet "$0" "$@" ; exit $?
 //JAVA 25
+//JAVA_OPTIONS --sun-misc-unsafe-memory-access=allow
 //DEPS de.cmdjulian.kirc:kirc:2.3.0
 //DEPS org.slf4j:slf4j-nop:2.0.20
 
