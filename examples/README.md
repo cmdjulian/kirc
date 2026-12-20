@@ -14,7 +14,7 @@ kotlinr examples/kotlin/inspect.main.kts alpine:3.21
 ./examples/kotlin/inspect.main.kts alpine:3.21
 ```
 
-> **Note:** On the very first run, `kotlinr` downloads `de.cmdjulian.kirc` and its transitive dependencies via Eclipse Aether, which prints resolver log lines once. Subsequent runs use the local cache and are silent.
+> **Note:** On the very first run, `kotlinr` downloads `de.cmdjulian.kirc` and its transitive dependencies via Eclipse Aether, which prints resolver log lines once. Subsequent runs use the local cache and are silent. To suppress them on a cold cache, pass `-J-Dorg.slf4j.simpleLogger.defaultLogLevel=warn` to `kotlinr`.
 
 ### Java 25 (compact source files + JBang `//DEPS`)
 

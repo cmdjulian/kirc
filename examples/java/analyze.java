@@ -1,4 +1,4 @@
-///usr/bin/env jbang "$0" "$@" ; exit $?
+///usr/bin/env jbang --quiet "$0" "$@" ; exit $?
 //JAVA 25
 //DEPS de.cmdjulian.kirc:kirc:2.3.0
 //DEPS org.apache.commons:commons-compress:1.28.0
