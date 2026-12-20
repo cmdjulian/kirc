@@ -1,0 +1,19 @@
+#!/usr/bin/env kotlin
+@file:DependsOn("de.cmdjulian.kirc:kirc-reactor:2.3.0")
+
+import de.cmdjulian.kirc.client.RegistryClient
+import de.cmdjulian.kirc.model.ImageReference
+import de.cmdjulian.kirc.reactor.reactive
+
+// Usage: kotlin reactor.main.kts [image]
+val ref = ImageReference.parse(args.getOrElse(0) { "alpine:3.21" })
+
+RegistryClient.builder().dockerCredentials().build().reactive().use { client ->
+    val digest = client.images().resolve(ref).map { it.digest }.block()
+    println("Resolved $ref -> $digest")
+    client.tagPages(ref.repositoryRef, 10)
+        .take(1)
+        .flatMapIterable { it.items }
+        .doOnNext(::println)
+        .blockLast()
+}

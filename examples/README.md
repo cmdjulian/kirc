@@ -1,51 +1,56 @@
-# kirc library examples (Kotlin & Java)
+# kirc single-file examples (Kotlin & Java 25)
 
-Standalone Gradle projects showing how to implement the **`kirc` CLI** use cases in **Kotlin** (`examples/kotlin`) and **Java 25+** (`examples/java`) using the published `de.cmdjulian.kirc` library modules (`2.3.0`).
+Minimal, self-contained single-file examples showing how to use **`kirc`** in **Kotlin** (`.main.kts`) and **Java 25** (compact source files with **JBang**). No Gradle or Maven project files needed — each script declares its own `de.cmdjulian.kirc` dependency inline.
 
-Both projects are self-contained and pull dependencies straight from Maven Central — copy either directory to get started quickly.
+## Running
 
-## Running an example
+### Kotlin (`.main.kts` + `@file:DependsOn`)
 
-Requires **Java 25+** and Gradle (you can use the repository's `./gradlew` or a local `gradle` installation):
+Requires the `kotlin` CLI (e.g. `brew install kotlin`) and Java 25+:
 
 ```shell
-# Kotlin
-cd examples/kotlin
-gradle run -Pexample=InspectExample --args="alpine:3.21 linux/amd64"
-
-# Java
-cd examples/java
-gradle run -Pexample=InspectExample --args="alpine:3.21 linux/amd64"
+kotlin examples/kotlin/inspect.main.kts alpine:3.21
+# or directly:
+./examples/kotlin/inspect.main.kts alpine:3.21
 ```
 
-Replace `InspectExample` with any example class name from the table below.
+### Java 25 (compact source files + JBang `//DEPS`)
 
-## CLI use cases mapped to examples
+Requires [JBang](https://www.jbang.dev/) (e.g. `brew install jbang`) — JBang automatically downloads Java 25 and resolves Maven dependencies:
 
-| CLI command / feature | Kotlin example | Java example |
+```shell
+jbang examples/java/inspect.java alpine:3.21
+# or directly:
+./examples/java/inspect.java alpine:3.21
+```
+
+## CLI use cases
+
+| CLI command / feature | Kotlin (`.main.kts`) | Java 25 (`.java`) |
 |---|---|---|
-| `kirc inspect` (manifest, config, labels, env, layers, referrers) | [`InspectExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/InspectExample.kt) | [`InspectExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/InspectExample.java) |
-| `kirc ls` (catalog & paginated tags) | [`ListExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/ListExample.kt) | [`ListExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/ListExample.java) |
-| `kirc copy` (registry ↔ registry + referrers, OCI layout, archives, `docker-daemon:`) | [`CopyExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/CopyExample.kt) | [`CopyExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/CopyExample.java) |
-| `kirc sync` (mirror repository tags with regex filter) | [`SyncExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/SyncExample.kt) | [`SyncExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/SyncExample.java) |
-| `kirc tag` (retag without pulling blobs) | [`TagExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/TagExample.kt) | [`TagExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/TagExample.java) |
-| `kirc delete` (OCI 1.1 tag delete, digest delete, `docker-daemon:`) | [`DeleteExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/DeleteExample.kt) | [`DeleteExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/DeleteExample.java) |
-| `kirc mutate` (update labels, env, annotations, history) | [`MutateExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/MutateExample.kt) | [`MutateExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/MutateExample.java) |
-| `kirc index create` (build multi-platform OCI index) | [`IndexCreateExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/IndexCreateExample.kt) | [`IndexCreateExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/IndexCreateExample.java) |
-| `kirc artifact list` / `push --subject` / `pull` (OCI 1.1 referrers) | [`ArtifactExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/ArtifactExample.kt) | [`ArtifactExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/ArtifactExample.java) |
-| `docker save` / OCI / gzip / zstd archives (inspect, verify, push) | [`ArchiveExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/ArchiveExample.kt) | [`ArchiveExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/ArchiveExample.java) |
-| `kirc analyze file` / `kirc diff` (stream layer tars, compare images) | [`AnalyzeAndDiffExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/AnalyzeAndDiffExample.kt) | [`AnalyzeAndDiffExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/AnalyzeAndDiffExample.java) |
-| `kirc login` / registry checks (`ping`, `verifyCredentials`, Docker config & Basic auth) | [`AuthExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/AuthExample.kt) | [`AuthExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/AuthExample.java) |
-| `kirc-coroutines` (`SuspendingRegistryClient`, `Flow<Page>`, progress) | [`CoroutinesExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/CoroutinesExample.kt) | — |
-| `kirc-reactor` (`ReactiveRegistryClient`, `Mono` / `Flux`) | [`ReactorExample.kt`](kotlin/src/main/kotlin/de/cmdjulian/kirc/examples/ReactorExample.kt) | [`ReactorExample.java`](java/src/main/java/de/cmdjulian/kirc/examples/ReactorExample.java) |
+| `kirc inspect` (manifest, config, labels, layers) | [`inspect.main.kts`](kotlin/inspect.main.kts) | [`inspect.java`](java/inspect.java) |
+| `kirc ls` (catalog & tags) | [`ls.main.kts`](kotlin/ls.main.kts) | [`ls.java`](java/ls.java) |
+| `kirc copy` (registry, OCI layout, archive, `docker-daemon:`) | [`copy.main.kts`](kotlin/copy.main.kts) | [`copy.java`](java/copy.java) |
+| `kirc sync` (mirror tags with regex) | [`sync.main.kts`](kotlin/sync.main.kts) | [`sync.java`](java/sync.java) |
+| `kirc tag` (retag without pulling blobs) | [`tag.main.kts`](kotlin/tag.main.kts) | [`tag.java`](java/tag.java) |
+| `kirc delete` (OCI 1.1 tag, digest, `docker-daemon:`) | [`delete.main.kts`](kotlin/delete.main.kts) | [`delete.java`](java/delete.java) |
+| `kirc mutate` (labels, env, config blob) | [`mutate.main.kts`](kotlin/mutate.main.kts) | [`mutate.java`](java/mutate.java) |
+| `kirc index create` (multi-platform OCI index) | [`index-create.main.kts`](kotlin/index-create.main.kts) | [`index_create.java`](java/index_create.java) |
+| `kirc artifact` (push & list OCI 1.1 referrers) | [`artifact.main.kts`](kotlin/artifact.main.kts) | [`artifact.java`](java/artifact.java) |
+| `docker save` / OCI / gzip / zstd archives | [`archive.main.kts`](kotlin/archive.main.kts) | [`archive.java`](java/archive.java) |
+| `kirc analyze file` (stream a file from layers) | [`analyze.main.kts`](kotlin/analyze.main.kts) | [`analyze.java`](java/analyze.java) |
+| `kirc diff` (compare sizes and layers) | [`diff.main.kts`](kotlin/diff.main.kts) | [`diff.java`](java/diff.java) |
+| `kirc login` / registry checks (`ping`, `verifyCredentials`) | [`auth.main.kts`](kotlin/auth.main.kts) | [`auth.java`](java/auth.java) |
+| `kirc-coroutines` (`SuspendingRegistryClient`, `Flow`) | [`coroutines.main.kts`](kotlin/coroutines.main.kts) | — |
+| `kirc-reactor` (`ReactiveRegistryClient`, `Mono` / `Flux`) | [`reactor.main.kts`](kotlin/reactor.main.kts) | [`reactor.java`](java/reactor.java) |
 
 ## CLI-only features
 
-A few commands live in the `kirc-cli` application rather than the published library modules:
+These live in `kirc-cli` rather than the published library modules:
 
 - **`kirc scan`** (OSV / NVD vulnerability scanning)
 - **`kirc verify`** (Sigstore / cosign signature verification)
-- **`kirc dive`** interactive TUI (the underlying layer tar streaming is shown in `AnalyzeAndDiffExample`)
-- **`kirc mcp`**, **`kirc skill`**, **`kirc update`**, **`kirc completion`**, **`kirc system config`** / **`cache`** (CLI tooling)
+- **`kirc dive`** interactive TUI (layer tar streaming is shown in `analyze.*`)
+- **`kirc mcp`**, **`kirc skill`**, **`kirc update`**, **`kirc completion`**, **`kirc system config`** / **`cache`**
 
 For full API documentation, see the [Library guide](https://cmdjulian.github.io/kirc/library/modules/).

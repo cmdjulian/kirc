@@ -1,0 +1,22 @@
+///usr/bin/env jbang "$0" "$@" ; exit $?
+//JAVA 25
+//DEPS de.cmdjulian.kirc:kirc-reactor:2.3.0
+
+import de.cmdjulian.kirc.client.RegistryClient;
+import de.cmdjulian.kirc.model.ImageReference;
+import de.cmdjulian.kirc.reactor.KircReactor;
+
+// Usage: jbang reactor.java [image]
+void main(String[] args) {
+    var ref = ImageReference.parse(args.length > 0 ? args[0] : "alpine:3.21");
+
+    try (var client = KircReactor.reactive(RegistryClient.builder().dockerCredentials().build())) {
+        var digest = client.images().resolve(ref).map(r -> r.getDigest()).block();
+        IO.println("Resolved " + ref + " -> " + digest);
+        client.tagPages(ref.getRepositoryRef(), 10)
+            .take(1)
+            .flatMapIterable(page -> page.getItems())
+            .doOnNext(IO::println)
+            .blockLast();
+    }
+}

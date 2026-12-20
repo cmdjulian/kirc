@@ -284,7 +284,7 @@ dependencies {
 
 ## Quick start
 
-These examples resolve, pull, copy and export images with each module. Add the module first (see [Modules](docs/library/modules.md)); `RegistryClient` is thread-safe, so create one per application (or credential set) and close it on shutdown. For standalone **Kotlin** and **Java** Gradle projects covering all CLI use cases (`inspect`, `ls`, `copy`, `sync`, `tag`, `delete`, `mutate`, `index create`, `artifact`, archives, `analyze`/`diff`, auth, coroutines, and Reactor), see **[examples/](examples/README.md)**.
+These examples resolve, pull, copy and export images with each module. Add the module first (see [Modules](docs/library/modules.md)); `RegistryClient` is thread-safe, so create one per application (or credential set) and close it on shutdown. For minimal single-file **Kotlin** (`.main.kts`) and **Java 25** (JBang) examples covering all CLI use cases, see **[examples/](examples/README.md)**.
 
 ### `kirc` — blocking Kotlin
 
