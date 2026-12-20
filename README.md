@@ -19,7 +19,7 @@
 **[Documentation: cmdjulian.github.io/kirc](https://cmdjulian.github.io/kirc/)**
 <!-- /site:skip -->
 
-[CLI](kirc-cli/README.md) · [Library guide](#library-guide) · [Migration v1 → v2](docs/migration-v1-to-v2.md) · [Changelog](CHANGELOG.md)
+[CLI](kirc-cli/README.md) · [Library guide](#library-guide) · [Examples](examples/README.md) · [Migration v1 → v2](docs/migration-v1-to-v2.md) · [Changelog](CHANGELOG.md)
 
 ```shell
 curl -fsSL https://raw.githubusercontent.com/cmdjulian/kirc/main/scripts/install.sh | sh
@@ -284,7 +284,7 @@ dependencies {
 
 ## Quick start
 
-These examples resolve, pull, copy and export images with each module. Add the module first (see [Modules](docs/library/modules.md)); `RegistryClient` is thread-safe, so create one per application (or credential set) and close it on shutdown.
+These examples resolve, pull, copy and export images with each module. Add the module first (see [Modules](docs/library/modules.md)); `RegistryClient` is thread-safe, so create one per application (or credential set) and close it on shutdown. For standalone **Kotlin** and **Java** Gradle projects covering all CLI use cases (`inspect`, `ls`, `copy`, `sync`, `tag`, `delete`, `mutate`, `index create`, `artifact`, archives, `analyze`/`diff`, auth, coroutines, and Reactor), see **[examples/](examples/README.md)**.
 
 ### `kirc` — blocking Kotlin
 
