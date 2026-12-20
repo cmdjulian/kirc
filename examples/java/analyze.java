@@ -2,6 +2,7 @@
 //JAVA 25
 //DEPS de.cmdjulian.kirc:kirc:2.3.0
 //DEPS org.apache.commons:commons-compress:1.28.0
+//DEPS org.slf4j:slf4j-nop:2.0.20
 
 import de.cmdjulian.kirc.client.RegistryClient;
 import de.cmdjulian.kirc.model.ImageReference;

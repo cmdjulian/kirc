@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.RegistryClient
@@ -6,7 +6,7 @@ import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.Registry
 import de.cmdjulian.kirc.model.RepositoryRef
 
-// Usage: kotlin ls.main.kts [repository]
+// Usage: kotlinr ls.main.kts [repository]
 //        kotlin ls.main.kts catalog [registry]
 val first = args.getOrElse(0) { "docker.io/library/alpine" }
 

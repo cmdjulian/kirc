@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.RegistryClient
@@ -13,7 +13,7 @@ import de.cmdjulian.kirc.kotlin.pull
 import de.cmdjulian.kirc.model.ImageReference
 import java.nio.file.Path
 
-// Usage: kotlin copy.main.kts <src> <dest>
+// Usage: kotlinr copy.main.kts <src> <dest>
 // dest: ./layout | oci:./layout | ./app.tar.zst | docker-daemon:app:dev | registry/repo:tag
 val src = ImageReference.parse(args.getOrElse(0) { "alpine:3.21" })
 val dest = args.getOrElse(1) { "./alpine-layout" }

@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.RegistryClient
@@ -6,7 +6,7 @@ import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 
-// Usage: kotlin diff.main.kts [image-a] [image-b]
+// Usage: kotlinr diff.main.kts [image-a] [image-b]
 val first = ImageReference.parse(args.getOrElse(0) { "alpine:3.20" })
 val second = ImageReference.parse(args.getOrElse(1) { "alpine:3.21" })
 

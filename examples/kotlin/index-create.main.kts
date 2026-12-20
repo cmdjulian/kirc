@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.RegistryClient
@@ -8,7 +8,7 @@ import de.cmdjulian.kirc.model.ImageIndex
 import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 
-// Usage: kotlin index-create.main.kts <dest-image> <src-image>...
+// Usage: kotlinr index-create.main.kts <dest-image> <src-image>...
 require(args.size >= 2) { "Usage: index-create.main.kts <dest-image> <src-image>..." }
 val dest = ImageReference.parse(args[0])
 val sources = args.drop(1).map(ImageReference::parse)

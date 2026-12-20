@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.BlobSource
@@ -10,7 +10,7 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.MediaTypes
 import de.cmdjulian.kirc.model.Platform
 
-// Usage: kotlin mutate.main.kts <src-image> <dest-image>
+// Usage: kotlinr mutate.main.kts <src-image> <dest-image>
 require(args.size >= 2) { "Usage: mutate.main.kts <src-image> <dest-image>" }
 val src = ImageReference.parse(args[0])
 val dest = ImageReference.parse(args[1])

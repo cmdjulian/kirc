@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.archive.ArchiveOption
@@ -10,7 +10,7 @@ import de.cmdjulian.kirc.model.ImageReference
 import de.cmdjulian.kirc.model.Platform
 import java.nio.file.Path
 
-// Usage: kotlin archive.main.kts <archive.tar[.gz|.zst]> [push-dest]
+// Usage: kotlinr archive.main.kts <archive.tar[.gz|.zst]> [push-dest]
 require(args.isNotEmpty()) { "Usage: archive.main.kts <archive.tar[.gz|.zst]> [push-dest]" }
 val archivePath = Path.of(args[0])
 val pushDest = args.getOrNull(1)?.let(ImageReference::parse)

@@ -1,6 +1,7 @@
 ///usr/bin/env jbang "$0" "$@" ; exit $?
 //JAVA 25
 //DEPS de.cmdjulian.kirc:kirc:2.3.0
+//DEPS org.slf4j:slf4j-nop:2.0.20
 
 import de.cmdjulian.kirc.client.RegistryClient;
 import de.cmdjulian.kirc.image.PlatformFilter;

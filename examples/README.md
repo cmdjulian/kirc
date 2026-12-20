@@ -6,13 +6,15 @@ Minimal, self-contained single-file examples showing how to use **`kirc`** in **
 
 ### Kotlin (`.main.kts` + `@file:DependsOn`)
 
-Requires the `kotlin` CLI (e.g. `brew install kotlin`) and Java 25+:
+Requires the `kotlinr` CLI (Kotlin 2.5+, e.g. `brew install kotlin`) and Java 25+:
 
 ```shell
-kotlin examples/kotlin/inspect.main.kts alpine:3.21
+kotlinr examples/kotlin/inspect.main.kts alpine:3.21
 # or directly:
 ./examples/kotlin/inspect.main.kts alpine:3.21
 ```
+
+> **Note:** On the very first run, `kotlinr` downloads `de.cmdjulian.kirc` and its transitive dependencies via Eclipse Aether, which prints resolver log lines once. Subsequent runs use the local cache and are silent.
 
 ### Java 25 (compact source files + JBang `//DEPS`)
 

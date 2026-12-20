@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 @file:DependsOn("org.apache.commons:commons-compress:1.28.0")
 
@@ -10,7 +10,7 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import java.io.BufferedInputStream
 import java.util.zip.GZIPInputStream
 
-// Usage: kotlin analyze.main.kts [image] [file-path]
+// Usage: kotlinr analyze.main.kts [image] [file-path]
 val ref = ImageReference.parse(args.getOrElse(0) { "alpine:3.21" })
 val target = args.getOrElse(1) { "etc/os-release" }.removePrefix("/")
 

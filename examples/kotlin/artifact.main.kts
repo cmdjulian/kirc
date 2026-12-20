@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.BlobSource
@@ -12,7 +12,7 @@ import de.cmdjulian.kirc.model.MediaTypes
 import java.nio.file.Files
 import java.nio.file.Path
 
-// Usage: kotlin artifact.main.kts <subject-image> [file] [media-type]
+// Usage: kotlinr artifact.main.kts <subject-image> [file] [media-type]
 require(args.isNotEmpty()) { "Usage: artifact.main.kts <subject-image> [file] [media-type]" }
 val subjectRef = ImageReference.parse(args[0])
 val file = args.getOrNull(1)?.let(Path::of)

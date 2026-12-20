@@ -1,4 +1,4 @@
-#!/usr/bin/env kotlin
+#!/usr/bin/env kotlinr
 @file:DependsOn("de.cmdjulian.kirc:kirc-kotlin:2.3.0")
 
 import de.cmdjulian.kirc.client.RegistryClient
@@ -6,7 +6,7 @@ import de.cmdjulian.kirc.docker.DockerDaemon
 import de.cmdjulian.kirc.kotlin.invoke
 import de.cmdjulian.kirc.model.ImageReference
 
-// Usage: kotlin delete.main.kts <image-ref | docker-daemon:image-ref>
+// Usage: kotlinr delete.main.kts <image-ref | docker-daemon:image-ref>
 require(args.isNotEmpty()) { "Usage: delete.main.kts <image-ref | docker-daemon:image-ref>" }
 val target = args[0]
 
