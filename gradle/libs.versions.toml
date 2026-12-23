@@ -26,7 +26,7 @@ test-logger = "4.0.0"
 git-properties = "4.0.2"
 detekt = "2.0.0-alpha.8"
 # the official MCP Kotlin SDK (kirc mcp, stdio only); the server artifact brings the core
-mcp = "0.16.0"
+mcp = "0.17.0"
 
 [libraries]
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinx-serialization" }

@@ -31,6 +31,12 @@ minor release. Every breaking change, in the library or the CLI, is marked **Bre
 - `PlatformFilter.host(platform)` selects the image for a machine running `platform` the way `current()` does for this
   machine, e.g. Linux images on a Mac. Unlike `single`, it accepts a single-platform image whatever its platform.
 
+### Changed
+
+- `kirc mcp` updated the MCP Kotlin SDK to 0.17.0: calling a tool the server does not have (e.g. a write tool under
+  `--read-only`) now answers with a JSON-RPC protocol error (`INVALID_PARAMS`, "Tool not found: …") instead of an
+  error result. Tool execution failures still come back as error results, unchanged.
+
 ### Fixed
 
 - The `kirc scan` note about NVD's rate limit no longer names the removed `NVD_API_KEY` variable; it points to

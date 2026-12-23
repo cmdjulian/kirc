@@ -132,7 +132,14 @@ internal class McpTestClient : AutoCloseable {
 
     /** Calls tool [name] with [arguments] (and a progress token if given) and returns the `result` object. */
     fun callTool(name: String, arguments: JsonObject = JsonObject(emptyMap()), progressToken: String? = null): JsonObject =
-        awaitResponse(sendToolCall(name, arguments, progressToken)).getValue("result").jsonObject
+        callToolResponse(name, arguments, progressToken).getValue("result").jsonObject
+
+    /**
+     * Calls tool [name] and returns the whole response: `result` for a tool the server has, or an `error` object for
+     * protocol errors, such as calling a tool the server does not have (SDK 0.17+ answers INVALID_PARAMS).
+     */
+    fun callToolResponse(name: String, arguments: JsonObject = JsonObject(emptyMap()), progressToken: String? = null): JsonObject =
+        awaitResponse(sendToolCall(name, arguments, progressToken))
 
     /** Sends a tool call without waiting and returns its request id. */
     fun sendToolCall(name: String, arguments: JsonObject, progressToken: String? = null): Long = sendRequest(

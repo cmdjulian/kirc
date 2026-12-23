@@ -85,8 +85,10 @@ class McpServerTest {
             client.start(kircMcpServer(readOnly = true))
             val instructions = client.initialize().getValue("result").jsonObject.str("instructions")
             client.toolsByName().keys shouldContainExactlyInAnyOrder READ_ONLY_TOOLS
-            val result = client.callTool("delete", args { put("target", "localhost:1/app:1") })
-            result.isError.shouldBeTrue()
+            // SDK 0.17+ answers a call to a tool the server does not have with a protocol error, not an error result
+            val rejected = client.callToolResponse("delete", args { put("target", "localhost:1/app:1") })
+            withClue(rejected.toString()) { rejected.containsKey("result").shouldBeFalse() }
+            obj(rejected["error"]).str("code") shouldBe "-32602"
             // the instructions name no tool this server does not have
             instructions shouldContain "read-only"
             instructions shouldNotContain "Write tools"
@@ -626,8 +628,9 @@ class McpServerTest {
                 file.structured.str("error") shouldBe "execution_error"
                 file.structured.str("hint") shouldContain "docker://"
 
-                val unknown = client.callTool("frobnicate")
-                unknown.isError.shouldBeTrue()
+                val unknown = client.callToolResponse("frobnicate")
+                withClue(unknown.toString()) { unknown.containsKey("result").shouldBeFalse() }
+                obj(unknown["error"]).str("message") shouldContain "Tool not found: frobnicate"
             }
         }
     }
