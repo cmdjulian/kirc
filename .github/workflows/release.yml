@@ -57,7 +57,8 @@ jobs:
           fetch-depth: 0
       - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # v1.6.11
         with:
-          java-version: "25"
+          # the innovation line: it gets the security updates, while the free 25.0 download stopped at 25.0.4 (July 2026)
+          version: "25.6"
           distribution: graalvm
           github-token: ${{ secrets.GITHUB_TOKEN }}
           # the musl toolchain (x86_64-linux-musl-gcc) for the fully static linux-amd64 binary

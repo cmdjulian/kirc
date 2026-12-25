@@ -12,6 +12,15 @@
       "matchPackageNames": ["registry"],
       "matchCurrentValue": "/^2\\./",
       "allowedVersions": "<3.0.0"
+    },
+    {
+      "description": "GraalVM of setup-graalvm (version: \"25.6\"): releases since 25.1 are tagged graal-25.6.5.1, of which the action takes 25.6. Stays on 25.x, the JDK baseline of the project",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["graalvm/graalvm-ce-builds"],
+      "extractVersion": "^graal-(?<version>\\d+\\.\\d+)\\.",
+      "versioning": "loose",
+      "allowedVersions": "<26",
+      "groupName": "graalvm"
     }
   ],
   "customManagers": [
