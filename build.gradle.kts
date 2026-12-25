@@ -490,6 +490,8 @@ fun Project.reflectionGuard() {
             languageVersion = JavaLanguageVersion.of(25)
             nativeImageCapable = true
         }
+        // Gradle keys the launcher by its major version only: without this, a GraalVM update restores the old result
+        inputs.property("graalvmRuntimeVersion", javaLauncher.map { it.metadata.javaRuntimeVersion })
         outputs.dir(agentOutput)
         outputs.cacheIf { true }
         jvmArgumentProviders.add(

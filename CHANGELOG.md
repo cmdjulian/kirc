@@ -36,6 +36,9 @@ minor release. Every breaking change, in the library or the CLI, is marked **Bre
 - `kirc mcp` updated the MCP Kotlin SDK to 0.17.0: calling a tool the server does not have (e.g. a write tool under
   `--read-only`) now answers with a JSON-RPC protocol error (`INVALID_PARAMS`, "Tool not found: …") instead of an
   error result. Tool execution failures still come back as error results, unchanged.
+- The native CLI binaries are built with Oracle GraalVM 25.6 (JDK 25.0.5.1) instead of 25.0.4. They include the JDK
+  security updates since July 2026, among them the trust store update that distrusts the compromised eMudhra
+  certificates, and are about 6% smaller (measured on macOS arm64).
 
 ### Fixed
 
