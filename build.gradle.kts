@@ -318,9 +318,9 @@ dependencies {
 }
 
 // SonarQube Cloud (CI: `./gradlew sonar` in the JVM job, after build, koverXmlReport and resourceTest; SONAR_TOKEN from
-// the environment). Coverage is the aggregated Kover report of the published modules (JaCoCo XML format); the quality
-// gate wait makes the task, and so the JVM job, fail when the gate fails. The benchmarks and the CLI (kirc-cli) are not
-// analysed.
+// the environment, a short-lived token from sonarqube-auth-action). Coverage is the aggregated Kover report of the
+// published modules (JaCoCo XML format); the quality gate wait makes the task, and so the JVM job, fail when the gate
+// fails. The benchmarks and the CLI (kirc-cli) are not analysed.
 sonar {
     properties {
         property("sonar.host.url", "https://sonarcloud.io")
