@@ -339,7 +339,7 @@ flowchart TB
         j5 --> j6["JitPack build: publishToMavenLocal<br/>JITPACK=true -Pkirc.integration=false"]
         j6 -.->|always| j7["test results: check 'JVM test results',<br/>annotations, job summary"]
         j7 -.->|always| j8["coverage: HTML report artifact"]
-        j8 -.->|build passed, SONAR_TOKEN set| j9["sonar: SonarQube Cloud analysis,<br/>waits for the quality gate"]
+        j8 -.->|build passed, OIDC token available| j9["sonar: SonarQube Cloud analysis,<br/>waits for the quality gate"]
         j9 -.->|on failure| j10["upload test reports"]
     end
     subgraph native["Job native – GraalVM CE 21, 120 min"]
@@ -377,8 +377,9 @@ Reporting, also when tests fail (unless the run is cancelled):
 - **SonarQube Cloud:** `./gradlew sonar` (`org.sonarqube` plugin, configured in the root `build.gradle.kts`) analyses
   the published modules with the Kover coverage and the JUnit results (`resourceTest` counts as test code; benchmarks
   and samples are not analysed) and waits for the quality gate (`sonar.qualitygate.wait`): a failed gate fails the JVM
-  job, which makes it the pull request gate. It needs the `SONAR_TOKEN` secret; without it (pull requests from forks,
-  which get no secrets) the step is skipped with a warning in the job summary.
+  job, which makes it the pull request gate. It needs no stored secret: `sonarqube-auth-action` exchanges the
+  job's GitHub OIDC token (`id-token: write`) for a short-lived project token. Pull requests from forks get no OIDC
+  token, so there the analysis is skipped with a warning in the job summary.
 
 Pull requests from forks get a read-only token: test results are then only annotations and the job summary, and
 coverage only the HTML report artifact.

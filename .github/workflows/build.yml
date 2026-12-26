@@ -18,8 +18,10 @@ concurrency:
 # tests, and the job summary). Coverage: the aggregated Kover report (JaCoCo XML) goes to SonarQube Cloud; its HTML is an
 # artifact.
 # SonarQube Cloud: `./gradlew sonar` (org.sonarqube plugin, configured in build.gradle.kts) waits for the quality gate and
-# so fails the JVM job when the gate fails. Pull requests from forks get a read-only token and no secrets: test results
-# are then only annotations and summary, and the Sonar analysis is skipped (noted in the summary).
+# so fails the JVM job when the gate fails. It authenticates without a stored secret: sonarqube-auth-action exchanges the
+# job's GitHub OIDC token (id-token: write) for a short-lived token of the project. Pull requests from forks get a
+# read-only token, no OIDC token and no secrets: test results are then only annotations and summary, and the Sonar
+# analysis is skipped (noted in the summary).
 #
 # Both jobs start the integration registries (integration/compose.yaml) with the runner's Docker and must not skip
 # them (KIRC_IT_REQUIRED). The registries keep their data in memory: the resource tests divide their layer sizes by 4
@@ -32,6 +34,7 @@ jobs:
     permissions:
       contents: read
       checks: write # test results check run
+      id-token: write # OIDC token for the SonarQube Cloud analysis
     env:
       KIRC_IT_REQUIRED: "true"
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -108,37 +111,46 @@ jobs:
           name: coverage-report
           path: build/reports/kover/html/
           retention-days: 14
-      - name: Check for the SonarQube Cloud token
-        id: sonar-token
+      - name: Check for a GitHub OIDC token
+        # the runner sets ACTIONS_ID_TOKEN_REQUEST_URL only when the job has id-token: write, which forks never get
+        id: sonar-oidc
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        env:
-          HAS_TOKEN: ${{ secrets.SONAR_TOKEN != '' }}
         run: |
-          echo "available=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
-          if [ "$HAS_TOKEN" != "true" ]; then
-            echo "::warning title=SonarQube Cloud::analysis skipped: no SONAR_TOKEN (pull request from a fork, or the secret is not set)"
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=SonarQube Cloud::analysis skipped: no GitHub OIDC token (pull request from a fork)"
             echo "### SonarQube Cloud: skipped" >> "$GITHUB_STEP_SUMMARY"
-            echo "No \`SONAR_TOKEN\` secret available (pull request from a fork, or the secret is not set), so no analysis and no quality gate." >> "$GITHUB_STEP_SUMMARY"
+            echo "No GitHub OIDC token available (pull request from a fork), so no analysis and no quality gate." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: SonarQube Cloud cache key
         # a new key every month, so the scanner's plugin cache refreshes (a fixed key is never saved again once it hits)
         id: sonar-cache
-        if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
+        if: ${{ !cancelled() && steps.sonar-oidc.outputs.available == 'true' }}
         run: echo "key=${{ runner.os }}-sonar-$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
       - name: Restore SonarQube Cloud packages
         id: sonar-restore
-        if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
+        if: ${{ !cancelled() && steps.sonar-oidc.outputs.available == 'true' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.sonar/cache
           key: ${{ steps.sonar-cache.outputs.key }}
           restore-keys: ${{ runner.os }}-sonar-
+      - name: Authenticate to SonarQube Cloud
+        # right before the analysis: the token is valid for 30 minutes. Not exported, so only the analysis step gets it.
+        id: sonar-auth
+        if: ${{ !cancelled() && steps.sonar-oidc.outputs.available == 'true' }}
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+        with:
+          project-key: cmdjulian_kirc
+          export-env: false
       - name: SonarQube Cloud analysis and quality gate
         # after the tests (and the resource test, when it ran) so their results and the coverage are there; everything
         # is compiled already. sonar.qualitygate.wait (build.gradle.kts) fails the step when the quality gate fails.
-        if: ${{ !cancelled() && steps.sonar-token.outputs.available == 'true' }}
+        if: ${{ !cancelled() && steps.sonar-auth.outcome == 'success' }}
         env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_TOKEN: ${{ steps.sonar-auth.outputs.sonar-token }}
         # without $CI_GRADLE_FLAGS: sonar.projectVersion is the real (git describe) version, which a New Code period of
         # "previous version" needs; skipCompile keeps the scanner from rebuilding anything
         run: ./gradlew sonar -Dsonar.gradle.skipCompile=true
